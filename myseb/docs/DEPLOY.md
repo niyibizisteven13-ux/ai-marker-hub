@@ -44,7 +44,7 @@ The Windows and Mac installers are not code-signed, so Windows SmartScreen and m
 In the live room, **Show** chooses Face, Screen, or Face and screen; **If a student leaves** chooses Only record it, Pause them, **Pause, then end the second time** (recommended), or End their test at once. A student who leaves appears at the top with a beep and an **End their test now** button.
 - **Laptop app:** shares the whole main screen without a picker, so a student cannot pick a smaller window. While the screen is shared, the "screenshots show black" protection is lifted so the lecturer sees the exam instead of a black rectangle.
 - **Phone app:** the phone's in-app browser cannot share its screen, so a phone student shows their camera instead and is never penalised for it. Real screen capture on Android needs native code (MediaProjection) and is not built yet.
-- Stopping the share counts as leaving the test, once per stop, and the leave rule applies. Pictures of the screen stay in memory for about 3 minutes and are never saved.
+- Screen setup and reconnection lock the questions. Students may retry the picker and resume after sharing their entire screen. The live room shows the latest interruption. Pictures of the screen stay in memory for about 3 minutes and are never saved.
 
 ## How many students can be live at once (measured)
 `node myseb/scripts/loadtest-live.mjs <appUrl> <directUrl> <teacherKey> <students>` simulates a live class: every student sends heartbeats and status reports, holds a "wait for the lecturer" connection, and lecturers watch the instant stream. Measured on one 4-core machine that ALSO ran PostgreSQL and the test tool itself (so a real server with its own database does better):

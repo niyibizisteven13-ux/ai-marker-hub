@@ -1,3 +1,4 @@
+import { screenSetupOpen } from '../utils/mySebScreenSetup';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CameraOff, Clock, Pause, ShieldCheck, TriangleAlert } from 'lucide-react';
 import DynamicForm from './DynamicForm';
@@ -115,11 +116,11 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
   useEffect(() => {
     if (phase !== 'running') return;
     let away = false, timer = 0, lastShortcut = 0;
-    const out = () => { if (!away) { away = true; sendEvent('tab_hidden'); } };
+    const out = () => { if (!screenSetupOpen() && !away) { away = true; sendEvent('tab_hidden'); } };
     const back = () => { window.clearTimeout(timer); if (away) { away = false; sendEvent('tab_back'); } };
     const onVis = () => (document.hidden ? out() : back());
     // Losing focus for a moment (a notification) is ignored: it counts after 1.5 seconds.
-    const onBlur = () => { window.clearTimeout(timer); timer = window.setTimeout(() => { if (!document.hasFocus()) out(); }, 1500); };
+    const onBlur = () => { if (screenSetupOpen()) return; window.clearTimeout(timer); timer = window.setTimeout(() => { if (!document.hasFocus()) out(); }, 1500); };
     const blocked = () => { const now = Date.now(); if (now - lastShortcut > 1000) { lastShortcut = now; sendEvent('shortcut_blocked'); } };
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -147,7 +148,7 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
   // Full screen (when the creator asks for it): leaving it is recorded like leaving the page.
   useEffect(() => {
     if (phase !== 'running' || !view?.requireFullscreen || !document.documentElement.requestFullscreen) return;
-    const onChange = () => { const out = !document.fullscreenElement; setFsOut(out); sendEvent(out ? 'fullscreen_exit' : 'fullscreen_back'); };
+    const onChange = () => { const out = !document.fullscreenElement; setFsOut(out); if (screenSetupOpen()) return; sendEvent(out ? 'fullscreen_exit' : 'fullscreen_back'); };
     document.addEventListener('fullscreenchange', onChange);
     setFsOut(!document.fullscreenElement);
     return () => document.removeEventListener('fullscreenchange', onChange);

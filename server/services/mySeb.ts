@@ -281,7 +281,7 @@ export async function relayLive(sessionId: string, body: any): Promise<LiveAnswe
   const q = body?.question && typeof body.question === 'object' ? { index: body.question.index, total: body.question.total, label: String(body.question.label ?? '').slice(0, 200) } : undefined;
   const frame = typeof body?.frame === 'string' && body.frame.length <= 16000 ? body.frame : undefined;
   const screen = typeof body?.screen === 'string' && body.screen.length <= 30000 ? body.screen : undefined;
-  const r = await mysebFetch(`/sessions/${sessionId}/live`, { method: 'POST', body: { question: q, camera: body?.camera, frame, screen, screenState: body?.screenState } });
+  const r = await mysebFetch(`/sessions/${sessionId}/live`, { method: 'POST', body: { question: q, camera: body?.camera, frame, screen, screenState: body?.screenState, screenStoppedAt: body?.screenStoppedAt } });
   const answer: LiveAnswer = { faces: !!r.faces, live: !!r.live, sound: !!r.sound, source: (['camera', 'screen', 'both'] as const).includes(r.source) ? r.source : 'camera', pictures: r.pictures === true, every: Math.max(3, Math.min(30, Number(r.every) || 5)) };
   lastAnswer.set(sessionId, answer);
   if (lastAnswer.size > 5000) lastAnswer.clear();
