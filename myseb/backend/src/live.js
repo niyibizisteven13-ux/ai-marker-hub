@@ -36,7 +36,7 @@ export const reportEverySeconds = () => (store.size < 500 ? 5 : store.size < 200
 /** Did anything the lecturer sees as text change (question, camera or screen state)? Then the room is told at once. */
 export function liveChanged(prev, next, bigRoom = false) {
   // In a very big room a new question is not news (it would mean thousands of refreshes a second); a camera/screen problem always is.
-  return !prev || (!bigRoom && prev.question?.index !== next.question?.index) || prev.camera !== next.camera || prev.screenState !== next.screenState;
+  return !prev || (!bigRoom && prev.question?.index !== next.question?.index) || prev.camera !== next.camera || prev.screenState !== next.screenState || prev.screenStoppedAt !== next.screenStoppedAt;
 }
 
 export function saveLive(sessionId, body, keepFrames) {
@@ -50,6 +50,8 @@ export function saveLive(sessionId, body, keepFrames) {
     frame: keepFrames ? (c.frame ?? prev?.frame ?? null) : null,
     frameAt: keepFrames && c.frame ? now : (keepFrames ? prev?.frameAt ?? null : null),
     screenState: c.screenState,
+    // The reporter repeats the timestamp so a quick reconnect between polls is visible.
+    screenStoppedAt: Math.max(prev?.screenStoppedAt ?? 0, Number.isSafeInteger(body.screenStoppedAt) ? Math.min(now, body.screenStoppedAt) : 0),
     screen: keepFrames ? (c.screen ?? prev?.screen ?? null) : null,
     screenAt: keepFrames && c.screen ? now : (keepFrames ? prev?.screenAt ?? null : null),
     at: now,

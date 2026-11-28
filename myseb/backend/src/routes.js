@@ -192,7 +192,7 @@ async function buildMonitor(id, withFrames) {
     counts[r.status]++;
     const risk = assess(byType.get(r.id), { sharedDevice: shared.has(r.id) });
     const l = r.status === 'ENDED' ? null : getLive(r.id);
-    return { ...r, risk, aside_seconds: getAside(r.id), live: l ? { question: l.question, camera: l.camera, screen_state: l.screenState, frame: withFrames && ex.live_faces ? l.frame : null, frame_age: l.frameAt ? Math.round((Date.now() - l.frameAt) / 1000) : null, screen: withFrames && ex.live_faces ? l.screen : null, screen_age: l.screenAt ? Math.round((Date.now() - l.screenAt) / 1000) : null } : null };
+    return { ...r, risk, aside_seconds: getAside(r.id), live: l ? { question: l.question, camera: l.camera, screen_state: l.screenState, screen_stopped_at: l.screenStoppedAt, frame: withFrames && ex.live_faces ? l.frame : null, frame_age: l.frameAt ? Math.round((Date.now() - l.frameAt) / 1000) : null, screen: withFrames && ex.live_faces ? l.screen : null, screen_age: l.screenAt ? Math.round((Date.now() - l.screenAt) / 1000) : null } : null };
   });
   return { exam: { id: ex.id, title: ex.title, status: ex.status, live_faces: ex.live_faces, live_mode: ex.live_mode, live_sound: ex.live_sound, live_source: ex.live_source, allow_web: ex.allow_web, web_strict: ex.web_strict, web_devices: ex.web_devices, multi_face: ex.multi_face, id_check: ex.id_check, leave_action: ex.leave_action }, counts, students };
 }
@@ -388,13 +388,8 @@ api.post('/sessions/:id/live', requireTeacher, wrap(async (req, res) => {
   if (!rows[0]) return res.status(404).json({ error: 'not found' });
   if (rows[0].status === 'ENDED') return res.json({ faces: false, live: false, sound: false, source: 'camera', status: 'ENDED' });
   const before = getLive(req.params.id);
-  const wasSharing = !['denied', 'partial'].includes(before?.screenState);
   saveLive(req.params.id, req.body || {}, rows[0].live_faces);
   if (liveChanged(before, getLive(req.params.id), liveStats().reports >= 300)) notify(rows[0].exam_id, 'live');   // a new question (small rooms), or the camera/screen state changed   // pictures are dropped on the spot when the lecturer has not asked for them
-  // The screen must stay shared: stopping it counts as leaving the exam, and the exam's leave policy applies (once per stop).
-  if (rows[0].live_faces && rows[0].live_source !== 'camera' && wasSharing && ['denied', 'partial'].includes(getLive(req.params.id)?.screenState) && ['IN_EXAM', 'LEFT'].includes(rows[0].status)) {
-    await recordViolation({ id: req.params.id, exam_id: rows[0].exam_id, status: rows[0].status }, { leave_action: rows[0].leave_action }, 'screen_share_stopped', { state: getLive(req.params.id).screenState });
-  }
   res.json({ faces: rows[0].live_faces, live: rows[0].live_mode === 'live', sound: rows[0].live_mode === 'live' && rows[0].live_sound && rows[0].live_source !== 'screen', source: rows[0].live_source, status: rows[0].status, pictures: picturesWanted(req.params.id), every: reportEverySeconds() });
 }));
 

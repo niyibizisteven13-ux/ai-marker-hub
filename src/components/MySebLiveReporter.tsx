@@ -34,14 +34,16 @@ function currentQuestion(total?: number): { index: number | null; total: number 
   return { index: n ? Number(n[1]) : at + 1, total: total ?? (labels.length > 1 ? labels.length : null), label: text.replace(/^\d+\.\s*/, '').replace(/\*\s*\(required\)$/, '').slice(0, 120) };
 }
 
+import MySebScreenSetup from './MySebScreenSetup';
 import MySebWebGuard from './MySebWebGuard';
 type ReporterProps = { kind: 'form' | 'task'; refId: string; total?: number; status?: () => string | null };
 /** The browser guard (for tests opened to browsers) and the live reporter share one mount point: both pages that need MySEB already render this. */
-export default function MySebLiveReporter(props: ReporterProps) { return (<><MySebWebGuard /><LiveReporter {...props} /></>); }
+export default function MySebLiveReporter(props: ReporterProps) { return (<><MySebWebGuard /><LiveReporter key={props.kind + ':' + props.refId} {...props} /></>); }
 
 function LiveReporter({ kind, refId, total, status }: ReporterProps) {
   const [, force] = useState(0);
   useEffect(() => { const f = () => force((n) => n + 1); window.addEventListener('myseb-web-active', f); return () => window.removeEventListener('myseb-web-active', f); }, []);
+  const [policyKnown, setPolicyKnown] = useState(false);
   const [faces, setFaces] = useState(false);
   const [liveVideo, setLiveVideo] = useState(false);
   const [sound, setSound] = useState(false);
@@ -56,6 +58,10 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
   const [source, setSource] = useState<Source>('camera');
   const [screen, setScreen] = useState<Screen>('off');
   const screenRef = useRef<Screen>('off');
+  const [confirmed, setConfirmed] = useState(false);
+  const [screenMessage, setScreenMessage] = useState('Choose Entire screen in the browser window, then select Share.');
+  const captureEpoch = useRef(0);
+  const lastScreenStop = useRef(0);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
   const lastScreen = useRef(0);
@@ -102,7 +108,7 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
       return c.toDataURL('image/jpeg', 0.5);
     };
     const stopCamera = () => { closeAll(); haltStream(streamRef.current); streamRef.current = null; haveAudio.current = false; setCam('off'); };
-    const stopScreen = () => { closeAll(); screenStreamRef.current?.getTracks().forEach((t) => t.stop()); screenStreamRef.current = null; setScreen('off'); };
+    const stopScreen = () => { captureEpoch.current++; setConfirmed(false); closeAll(); screenStreamRef.current?.getTracks().forEach((t) => t.stop()); screenStreamRef.current = null; setScreenMessage('Choose Entire screen in the browser window, then select Share.'); setScreen('off'); };
     const send = async () => {
       if (stopped) return;
       try {
@@ -110,12 +116,14 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
         const note = statusRef.current?.();
         const res = await fetch(url, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', keepalive: true,
-          body: JSON.stringify({ question: note ? { index: null, total: null, label: note } : q, camera: camRef.current, frame: frame(), screen: screenFrame(), screenState: screenRef.current }),
+          body: JSON.stringify({ question: note ? { index: null, total: null, label: note } : q, camera: camRef.current, frame: frame(), screen: screenFrame(), screenState: screenRef.current, screenStoppedAt: lastScreenStop.current }),
         });
-        if (res.status === 204 || res.status === 403 || res.status === 404) { if (++misses >= 3) stopped = true; return; }   // not a MySEB test, or not allowed: stop quietly
+        if (res.status === 204 || res.status === 403 || res.status === 404) { if (!stopped) setPolicyKnown(true); if (++misses >= 3) stopped = true; return; }   // not a MySEB test, or not allowed: stop quietly
         misses = 0;
         const b = await res.json().catch(() => ({}));
+        if (stopped) return;
         if (typeof b.faces === 'boolean') {
+          setPolicyKnown(true);
           // A phone's in-app browser cannot share its screen: it shows its camera instead, and that is never counted against the student.
           const canShare = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
           if (b.pictures === true && !picturesRef.current) { lastFrame.current = 0; lastScreen.current = 0; }   // someone just started looking: send a picture at once
@@ -136,7 +144,7 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
     let t = 0;
     const tick = () => { t = window.setTimeout(async () => { await send(); if (!stopped) tick(); }, everyRef.current * (slowNetwork() ? 2 : 1) * 1000); };
     tick();
-    return () => { stopped = true; window.clearTimeout(t); closeAll(); haltStream(streamRef.current); streamRef.current = null; screenStreamRef.current?.getTracks().forEach((x) => x.stop()); screenStreamRef.current = null; };
+    return () => { stopped = true; captureEpoch.current++; window.clearTimeout(t); closeAll(); haltStream(streamRef.current); streamRef.current = null; screenStreamRef.current?.getTracks().forEach((x) => x.stop()); screenStreamRef.current = null; };
   }, [live, kind, refId, total]);
 
   // Live video: answer the lecturer's "watch" with a small stream.
@@ -255,22 +263,42 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
   }, [live, needCamera, cam]);
   /** The whole screen, never a window or a tab: the lecturer must see what the student sees. */
   const turnOnScreen = async () => {
+    const epoch = ++captureEpoch.current;
     try {
       const s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor', frameRate: { ideal: 5, max: 8 }, width: { ideal: 1920, max: 1920 } } as MediaTrackConstraints, audio: false });
+      if (epoch !== captureEpoch.current) { s.getTracks().forEach(t => t.stop()); return; }
       const track = s.getVideoTracks()[0];
       if (track && 'contentHint' in track) track.contentHint = 'detail';   // text on a screen: keep it sharp rather than smooth
       const surface = (track?.getSettings() as { displaySurface?: string } | undefined)?.displaySurface;
-      if (!track || (surface && surface !== 'monitor')) { s.getTracks().forEach((t) => t.stop()); setScreen('partial'); return; }
+      if (!track || surface !== 'monitor') {
+        s.getTracks().forEach(t => t.stop());
+        setScreenMessage(surface ? 'You selected a tab or window. Choose Entire screen to continue.' : 'This browser could not verify the shared screen. Try a supported desktop browser or contact your lecturer.');
+        setScreen('partial');
+        return;
+      }
       closeAllRef.current();
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = s;
-      if (screenVideoRef.current) { screenVideoRef.current.srcObject = s; await screenVideoRef.current.play().catch(() => undefined); }
-      track.addEventListener('ended', () => setScreen('denied'));
+      if (screenVideoRef.current) { screenVideoRef.current.srcObject = s; void screenVideoRef.current.play().catch(() => undefined); }
+      track.addEventListener('ended', () => {
+        if (screenStreamRef.current !== s) return;
+        lastScreenStop.current = Date.now();
+        setConfirmed(false);
+        setScreenMessage('Sharing stopped. Reconnect your entire screen to continue.');
+        setScreen('denied');
+      }, { once: true });
       setScreen('on');
-    } catch { setScreen('denied'); }
+    } catch {
+      if (epoch !== captureEpoch.current) return;
+      setScreenMessage('Screen sharing was cancelled or blocked. Choose Entire screen to continue.');
+      setScreen('denied');
+    }
   };
   const startSharing = async () => {
-    if (needScreen && screenRef.current !== 'on') await turnOnScreen();   // the screen first: the browser wants this to come straight from the click
+    if (needScreen && screenRef.current !== 'on') {
+      await turnOnScreen();
+      if (screenStreamRef.current?.getVideoTracks()[0]?.readyState !== 'live') return;
+    }   // the screen first: the browser wants this to come straight from the click
     if (needCamera && camRef.current !== 'on') await turnOnCamera();
   };
 
@@ -284,18 +312,20 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
           <span className="h-2 w-2 rounded-full bg-rose-500" />Your screen is shared with your lecturer
         </div>
       )}
-      {((needCamera && cam === 'ask') || (needScreen && screen === 'ask')) && (
+      {(!policyKnown || (needScreen && (!confirmed || screen !== 'on'))) && (
+        <MySebScreenSetup checking={!policyKnown} message={screenMessage} verified={screen === 'on'}
+          capture={startSharing} sharingCamera={needCamera} sharingSound={needCamera && sound}
+          resume={() => { if (screenStreamRef.current?.getVideoTracks()[0]?.readyState === 'live') setConfirmed(true); }} />
+      )}
+      {needCamera && cam === 'ask' && (!needScreen || confirmed) && (
         <div role="dialog" aria-label="Camera notice" className="fixed inset-x-3 bottom-3 z-[80] mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-2xl">
-          <p className="text-sm font-bold text-slate-900">{source === 'camera' ? (liveVideo ? 'Your lecturer can watch you during this test' : 'Your lecturer can see you during this test') : source === 'screen' ? 'Your lecturer can see your screen during this test' : 'Your lecturer can see your screen and your camera during this test'}</p>
+          <p className="text-sm font-bold text-slate-900">Share your camera with your lecturer</p>
           <p className="mt-1 text-[13px] leading-relaxed text-slate-600">
-            {source !== 'camera' && 'Your whole screen is shown to your lecturer, including anything else that is open on it. Close private messages and other windows first, and choose "Entire screen" if you are asked. If you stop sharing, it counts as leaving the test. '}
-            {source !== 'screen' && (liveVideo
-              ? `Your camera is shown live to your lecturer, so they can see you are taking the test yourself.${sound ? ' Your microphone stays silent unless your lecturer chooses to listen to you, and you will see a notice when they do.' : ''} `
-              : 'A small picture from your camera is shown to your lecturer every 10 seconds, so they can see you are taking the test yourself. ')}
-            Nothing is recorded or saved anywhere. Without {source === 'camera' ? 'the camera' : 'sharing'}, tell your lecturer.
+            {liveVideo ? 'Your lecturer can watch your camera live.' : 'Your lecturer can see a small camera picture every 10 seconds.'}
+            {sound && liveVideo && ' You will see a notice when your lecturer listens.'}
           </p>
           <div className="mt-3 flex gap-2">
-            <button type="button" onClick={startSharing} className="min-h-11 flex-1 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white">{source === 'screen' ? 'Share my screen' : source === 'both' ? 'Share my screen and camera' : 'Turn on my camera'}</button>
+            <button type="button" onClick={() => void turnOnCamera()} className="min-h-11 flex-1 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white">Turn on my camera</button>
           </div>
         </div>
       )}
@@ -308,12 +338,6 @@ function LiveReporter({ kind, refId, total, status }: ReporterProps) {
         <div role="alert" className="fixed inset-x-3 bottom-3 z-[80] mx-auto max-w-md rounded-2xl border border-amber-300 bg-amber-50 p-3 text-[13px] text-amber-900 shadow-lg">
           {camWhy || 'The camera is off or blocked.'} Your lecturer can see that.{cam === 'busy' && ' MySEB keeps trying and will turn your camera on by itself.'}
           <button type="button" onClick={() => void turnOnCamera()} className="ml-2 font-semibold underline">Try again</button>
-        </div>
-      )}
-      {needScreen && (screen === 'denied' || screen === 'partial') && (
-        <div role="alert" className="fixed inset-x-3 bottom-3 z-[80] mx-auto max-w-md rounded-2xl border border-rose-300 bg-rose-50 p-3 text-[13px] text-rose-900 shadow-lg">
-          {screen === 'partial' ? 'You shared a window or a tab. Please share your entire screen.' : 'Your screen is not being shared. Your lecturer can see that, and it counts as leaving the test.'}
-          <button type="button" onClick={turnOnScreen} className="ml-2 font-semibold underline">Share my screen</button>
         </div>
       )}
     </>

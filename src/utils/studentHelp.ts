@@ -80,7 +80,7 @@ export function helpFor(s: HelpStudent): Help {
         tell: `${name}, please stop sharing and share your entire screen.` };
     }
     if (s.live.screen_state === 'denied') {
-      return { level: 'info', title: 'Screen sharing is off', why: `${name} is not sharing their screen, which counts as leaving the test.`, can: [], tell: `${name}, please share your entire screen again.` };
+      return { level: 'info', title: 'Screen sharing is off', why: `${name} needs to reconnect their entire screen to continue.`, can: [], tell: `${name}, please share your entire screen again.` };
     }
   }
   if (s.status === 'ENDED') return { level: 'ok', title: 'Finished', why: s.end_reason === 'time_up' ? 'Time was up.' : s.end_reason === 'teacher' ? 'You ended their test.' : 'The test is over for this student.', can: [] };

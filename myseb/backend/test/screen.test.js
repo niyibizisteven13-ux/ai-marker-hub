@@ -63,18 +63,23 @@ test('pause, then end: the first time away pauses; the second time ends the quiz
   assert.equal(end.status, 'ENDED'); assert.equal(end.end_reason, 'visibility_hidden');
 });
 
-test('stopping the screen share counts as leaving, once per stop, and the leave policy applies', async () => {
-  const exam = (await call('/api/exams', { method: 'POST', headers: T, body: { title: 'Stop share', leaveAction: 'pause' } })).json;
+test('setup retries and reconnects do not penalize the student under an end-on-leave policy', async () => {
+  const exam = (await call('/api/exams', { method: 'POST', headers: T, body: { title: 'Stop share', leaveAction: 'end' } })).json;
   await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { liveMode: 'pictures', liveSource: 'screen' } });
   const code = (await call(`/api/exams/${exam.id}/generate-code`, { method: 'POST', headers: T })).json;
   const a = (await call('/api/verify-code', { method: 'POST', body: { code: code.code, studentName: 'Cy', deviceId: 'dev-cy-123456', clientType: 'desktop' } })).json;
-  const live = (screenState) => call(`/api/sessions/${a.sessionId}/live`, { method: 'POST', headers: T, body: { screenState } });
+  const live = (screenState, screenStoppedAt = 0) => call(`/api/sessions/${a.sessionId}/live`, { method: 'POST', headers: T, body: { screenState, screenStoppedAt } });
   const row = async () => (await q('SELECT status, violation_count FROM exam_sessions WHERE id=$1', [a.sessionId])).rows[0];
-  await live('ask'); await live('on');
-  assert.equal((await row()).status, 'IN_EXAM');
-  await live('denied'); await live('denied');
-  const r = await row(); assert.equal(r.status, 'PAUSED'); assert.equal(r.violation_count, 1, 'counted once, not every report');
-  assert.equal((await q("SELECT count(*)::int n FROM violations WHERE session_id=$1 AND type='screen_share_stopped'", [a.sessionId])).rows[0].n, 1);
+  for (const state of ['ask', 'partial', 'denied', 'on']) await live(state);
+  const stoppedAt = Date.now();
+  await live('denied', stoppedAt);
+  await live('on', stoppedAt);
+  const r = await row();
+  assert.equal(r.status, 'IN_EXAM');
+  assert.equal(r.violation_count, 0);
+  const monitor = await call(`/api/exams/${exam.id}/monitor`, { headers: T });
+  assert.equal(monitor.json.students[0].live.screen_stopped_at, stoppedAt);
+
 });
 
 test('a camera that another app is holding is shown to the lecturer as "busy", is not a rule break, and an unknown value is ignored', async () => {

@@ -28,10 +28,11 @@
   chrome.runtime.onMessage.addListener((m) => { if (m.type === 'status') show(m.status); });
 
   /* ---------- full screen ---------- */
-  const goFull = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); };
+  const screenSetupOpen = () => !!document.querySelector('dialog[data-myseb-screen-setup]:modal');
+  const goFull = () => { if (!screenSetupOpen() && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); };
   document.addEventListener('click', goFull, { once: false });       // browsers only allow it from a user gesture
   document.addEventListener('keydown', goFull, { once: false });
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) report('fullscreen_exit'); });
+  document.addEventListener('fullscreenchange', () => { if (!screenSetupOpen() && !document.fullscreenElement) report('fullscreen_exit'); });
 
   /* ---------- blocked keys ---------- */
   window.addEventListener('keydown', (e) => {
@@ -49,10 +50,11 @@
   let hiddenTimer = null;
   document.addEventListener('visibilitychange', () => {
     clearTimeout(hiddenTimer);
-    if (document.hidden) hiddenTimer = setTimeout(() => report('visibility_hidden'), 1500);   // hidden > 1.5 s
+    if (!screenSetupOpen() && document.hidden) hiddenTimer = setTimeout(() => report('visibility_hidden'), 1500);   // hidden > 1.5 s
   });
   let blurTimer = null;
-  window.addEventListener('blur', () => { clearTimeout(blurTimer); blurTimer = setTimeout(() => { if (!document.hasFocus() && !document.hidden) report('blur'); }, 1500); });
+  window.addEventListener('blur', () => { clearTimeout(blurTimer); if (screenSetupOpen()) return; blurTimer = setTimeout(() => { if (!document.hasFocus() && !document.hidden) report('blur'); }, 1500); });
+  window.addEventListener('myseb-screen-setup', () => { clearTimeout(hiddenTimer); clearTimeout(blurTimer); });
   window.addEventListener('focus', () => clearTimeout(blurTimer));
   window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
 })();

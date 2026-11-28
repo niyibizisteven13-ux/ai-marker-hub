@@ -16,7 +16,7 @@ interface Student {
   id: string; student_name: string; status: Status; client_type: string; platform: string | null; violation_count: number;
   last_violation: string | null; pause_reason: string | null; end_reason: string | null; seen_ago: number;
   aside_seconds?: number; reinstated_count?: number; id_status?: string; has_partial?: boolean;
-  live: { question: { index: number | null; total: number | null; label: string } | null; camera: string; screen_state?: string; frame: string | null; frame_age: number | null; screen?: string | null; screen_age?: number | null } | null;
+  live: { question: { index: number | null; total: number | null; label: string } | null; camera: string; screen_state?: string; screen_stopped_at?: number; frame: string | null; frame_age: number | null; screen?: string | null; screen_age?: number | null } | null;
 }
 interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios' }; counts: Record<Status, number>; students: Student[] }
 interface AgentView { rules: { on: boolean; autoResume: boolean; afterSeconds: number; maxResumes: number; endAfterMax: boolean; level: 'watch' | 'assist' | 'run'; dryRun: boolean; maxAddMinutes: number; maxRoomPauses: number; serious: 'flag' | 'end'; seriousStrikes: number; autoClose: boolean; closeAfterMinutes: number; opensAt: string | null; closesAt: string | null; vision: boolean; maxPictures: number }; report?: { at: string; text: string }; usage: { roomPauses: number; addedMinutes: number; notices: number }; resumed: number; log: Array<{ at: string; kind: string; student?: string; text: string }> }
@@ -988,7 +988,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
               </div>
             </div>
         {mode !== 'off' && <p className="mb-4 text-xs leading-relaxed text-slate-500">
-          Students were told what is shown ({source === 'camera' ? 'their camera' : source === 'screen' ? 'their whole screen' : 'their screen and camera'}) and must agree.{showScreen ? ' If a student stops sharing the screen it counts as leaving the test.' : ''} {mode === 'live' ? `Live video is shown for the ${maxLive} students on screen at a time; tap a student to zoom in and see them in full quality; the rest show a small picture. Nothing is recorded or saved.${sound ? ' Press Listen on a tile to hear that student; they see a notice while you do.' : ''}` : 'Pictures are small, replaced every 10 seconds, and never saved.'}
+          Students were told what is shown ({source === 'camera' ? 'their camera' : source === 'screen' ? 'their whole screen' : 'their screen and camera'}) and must agree.{showScreen ? ' If sharing stops, questions lock until the student reconnects.' : ''} {mode === 'live' ? `Live video is shown for the ${maxLive} students on screen at a time; tap a student to zoom in and see them in full quality; the rest show a small picture. Nothing is recorded or saved.${sound ? ' Press Listen on a tile to hear that student; they see a notice while you do.' : ''}` : 'Pictures are small, replaced every 10 seconds, and never saved.'}
         </p>}
 
           {!room ? <p className="py-20 text-center text-slate-500">Loading…</p> : students.length === 0 ? (
@@ -1035,6 +1035,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
                       })()}
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2 pt-9 md:px-3 md:pb-2.5 md:pt-10">
                         <p className={`truncate font-bold text-white ${dense ? 'text-[11px] leading-tight' : 'text-sm'}`} title={s.student_name}>{s.student_name}</p>
+                        {!!s.live?.screen_stopped_at && <p className="text-[11px] text-amber-200">Sharing interrupted at {new Date(s.live.screen_stopped_at).toLocaleTimeString()}</p>}
                         {!dense && <p className="truncate text-[11px] text-slate-300" title={q?.label}>{qText}</p>}
                       </div>
                       {q?.total ? <div className="absolute inset-x-0 bottom-0 h-1 bg-white/10"><div className="h-full bg-emerald-400" style={{ width: `${pct}%` }} /></div> : null}

@@ -1,3 +1,4 @@
+import { screenSetupOpen } from '../utils/mySebScreenSetup';
 import { useEffect, useRef, useState } from 'react';
 import { createFaceDetector } from '../lib/faceDetector';
 import { FaceWatch, frameStatus } from '../../shared/examRules';
@@ -160,11 +161,12 @@ export default function MySebWebGuard() {
       }
       const saver = window.setInterval(() => { if (!ended) void saveAnswers(); }, 15_000);
       undo.push(() => window.clearInterval(saver));
+      on(window, 'myseb-screen-setup', () => { window.clearTimeout(hidden); window.clearTimeout(blur); void saveAnswers(); });
       ready = true;
       // Leaving the page: another tab, another app, the screen locked. A glance shorter than 1.5 s is not reported
       // (strict rules: a longer glance ends the test; closing the page does at once).
-      on(document, 'visibilitychange', () => { window.clearTimeout(hidden); if (document.hidden) { void saveAnswers(); hidden = window.setTimeout(() => void report('visibility_hidden'), strictOn ? 0 : 1500); } });   // strict: at once, no glance allowed
-      on(window, 'blur', () => { window.clearTimeout(blur); blur = window.setTimeout(() => { if (!document.hasFocus() && !document.hidden) void report('blur'); }, 1500); });
+      on(document, 'visibilitychange', () => { window.clearTimeout(hidden); if (!screenSetupOpen() && document.hidden) { void saveAnswers(); hidden = window.setTimeout(() => void report('visibility_hidden'), strictOn ? 0 : 1500); } });   // strict: at once, no glance allowed
+      on(window, 'blur', () => { window.clearTimeout(blur); if (screenSetupOpen()) return; blur = window.setTimeout(() => { if (!document.hasFocus() && !document.hidden) void report('blur'); }, 1500); });
       on(window, 'focus', () => window.clearTimeout(blur));
       on(window, 'pagehide', () => { void saveAnswers(); void report('background'); });
       // No copying, pasting or right-click; developer-tool and print shortcuts are caught.
@@ -174,9 +176,9 @@ export default function MySebWebGuard() {
       on(window, 'beforeunload', (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; });
       // Full screen where the browser allows it (computers; not iPhones).
       if (document.documentElement.requestFullscreen) {
-        const goFull = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => undefined); };
+        const goFull = () => { if (!screenSetupOpen() && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => undefined); };
         on(document, 'click', goFull); on(document, 'keydown', goFull);
-        on(document, 'fullscreenchange', () => { if (!document.fullscreenElement) void report('fullscreen_exit'); });
+        on(document, 'fullscreenchange', () => { if (!screenSetupOpen() && !document.fullscreenElement) void report('fullscreen_exit'); });
       }
 
       // Strict rules: the camera must stay on with the student's face in it. Nothing is recorded or uploaded by this check.

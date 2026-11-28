@@ -1,3 +1,4 @@
+import { screenSetupOpen } from '../utils/mySebScreenSetup';
 /**
  * DynamicForm — respondent-side form renderer (drop-in replacement).
  *
@@ -966,7 +967,7 @@ export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, co
   // Leaving the page or window is counted (and how long for).
   useEffect(() => {
     if (!integrityOn || result) return;
-    const leave = () => { if (!away.current.since) { away.current.since = Date.now(); away.current.count += 1; } };
+    const leave = () => { if (!screenSetupOpen() && !away.current.since) { away.current.since = Date.now(); away.current.count += 1; } };
     const back = () => { if (away.current.since) { away.current.ms += Date.now() - away.current.since; away.current.since = 0; persistActivity(); } };
     const onVisibility = () => (document.hidden ? leave() : back());
     document.addEventListener('visibilitychange', onVisibility);
@@ -1125,7 +1126,7 @@ export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, co
 
   useEffect(() => {
     if (result || !parsedSchema) return;
-    const timer = setTimeout(() => {
+    const save = () => {
       try {
         const keep: Answers = {};
         Object.entries(answers).forEach(([id, value]) => {
@@ -1134,8 +1135,10 @@ export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, co
         if (Object.keys(keep).length) sessionStorage.setItem(storageKey, JSON.stringify({ answers: keep }));
         else sessionStorage.removeItem(storageKey);
       } catch { /* storage unavailable */ }
-    }, 400);
-    return () => clearTimeout(timer);
+    };
+    const timer = setTimeout(save, 400);
+    window.addEventListener('myseb-save-draft', save);
+    return () => { clearTimeout(timer); window.removeEventListener('myseb-save-draft', save); };
   }, [answers, fieldMap, storageKey, result, parsedSchema]);
 
   const dirty = !result && Object.keys(answers).length > 0;
