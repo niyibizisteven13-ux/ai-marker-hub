@@ -388,7 +388,8 @@ api.post('/sessions/:id/live', requireTeacher, wrap(async (req, res) => {
   if (!isUuid(req.params.id)) return res.status(400).json({ error: 'bad id' });
   // Every student reports every few seconds. The exam's live settings are the same for the whole class, so they are read once per
   // 3 s (not once per student); only the student's own status is looked up.
-  const sess = (await q('SELECT status, exam_id FROM exam_sessions WHERE id=$1', [req.params.id])).rows[0];
+  const sess = (await q('SELECT status, exam_id, auth_pending FROM exam_sessions WHERE id=$1', [req.params.id])).rows[0];
+  if(sess?.auth_pending)return res.status(409).json({error:'Private sign-in is in progress.'});
   let cfg = sess && examLive.get(sess.exam_id);
   if (sess && (!cfg || Date.now() - cfg.at > 3000)) {
     const r = (await q('SELECT live_faces, live_mode, live_sound, live_source, leave_action FROM exams WHERE id=$1', [sess.exam_id])).rows[0];
@@ -531,6 +532,7 @@ api.post('/id-check', wrap(async (req, res) => {
   if (!a.exam.id_check || !(a.session.client_type === 'web' || (a.session.client_type === 'desktop' && a.session.preparing))) return res.status(400).json({ error: 'No card check for this test.' });
   const image = typeof req.body?.image === 'string' ? req.body.image : '';
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 140_000) return res.status(400).json({ error: 'That picture could not be used.' });
+  if (a.session.auth_pending) return res.status(409).json({error:'Complete private sign-in first.'});
   if (a.session.status === 'ENDED' || a.session.id_status === 'approved') return res.json({ idStatus: a.session.id_status });
   setIdPic(a.session.id, image);
   await q(`UPDATE exam_sessions SET id_status='pending' WHERE id=$1`, [a.session.id]);
@@ -546,6 +548,7 @@ api.post('/id-check', wrap(async (req, res) => {
 api.post('/partial', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
   const s = a.session;
+  if (s.preparing) return res.status(409).json({error:'Start the test before saving answers.'});
   if (s.status === 'ENDED' && !(s.ended_at && Date.now() - new Date(s.ended_at).getTime() < 10 * 60_000)) return res.status(409).json({ error: 'This test has ended.' });
   const body = req.body ?? {};
   const answers = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : null;
@@ -615,7 +618,7 @@ api.post('/heartbeat', wrap(async (req, res) => {
   if (typeof req.body?.aside === 'number') setAside(session.id, req.body.aside);
   if (session.status === 'ENDED') return res.json({ status: 'ENDED', reason: session.end_reason, remainingSeconds: 0 });
   if (new Date(session.deadline_at) < new Date() || session.exam_status === 'ended') {
-    await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason='time_up' WHERE id=$1`, [session.id]);
+    await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason=$2 WHERE id=$1 AND status<>'ENDED'`, [session.id,session.preparing ? 'setup_timeout' : 'time_up']);
     notify(session.exam_id, 'status');
     return res.json({ status: 'ENDED', reason: session.preparing ? 'setup_timeout' : 'time_up', remainingSeconds: 0 });
   }
@@ -647,8 +650,11 @@ api.post('/violation', wrap(async (req, res) => {
 /** The student's own "I'm finished" / "I confirmed leaving the exam". */
 api.post('/finish', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
+  const reason=str(req.body?.reason,40)||'student';
+  if(a.session.preparing && reason==='submitted')return res.status(409).json({error:'The test has not started.'});
   await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason=$2 WHERE id=$1 AND status<>'ENDED'`,
-    [a.session.id, str(req.body?.reason, 40) || 'student']);
+    [a.session.id, reason]);
+  forgetLive(a.session.id);dropSignals(['s:'+a.session.id]);
   notify(a.session.exam_id, 'status');
   res.json({ ok: true });
 }));
