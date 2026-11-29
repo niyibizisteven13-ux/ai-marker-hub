@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let authPending=false, authLoading=false, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let authPending=false, authLoading=false, prepRequirements=null, prepIdentity=null, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -22,7 +22,7 @@ $('form').addEventListener('submit', async (e) => {
   $('go').disabled = false; $('go').textContent = 'Join examination';
   if (r.error) { $('err').textContent = r.error; return; }
   $('title').textContent = r.title;
-  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl; examKind = r.kind; authPending=!!r.authPending; prepSeconds = r.remainingSeconds; $('preflight').hidden = !preparing; $('wv').hidden = preparing;
+  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl; examKind = r.kind; authPending=!!r.authPending; prepRequirements=r.requirements; prepIdentity=r.idStatus; prepSeconds = r.remainingSeconds; $('preflight').hidden = !preparing; $('wv').hidden = preparing;
   deadline = Date.now() + r.remainingSeconds * 1000; showTimer(); clearInterval(tick); tick = setInterval(showTimer, 1000);
   $('start').hidden = true; $('examView').hidden = false;
   $('submitted').hidden = preparing || r.kind !== 'form';   // a form tool: the student can also tell MySEB they are done
@@ -51,7 +51,7 @@ window.myseb.onProviderPage(async s=>{
   $('wv').hidden=true;authLoading=false;
   if(s.ready){
     const r=await window.myseb.providerReady();
-    if(r.ok){authPending=false;prepSignature='';window.setupMonitor.configure();renderPreparation();return;}
+    if(r.ok){authPending=false;prepSignature='';window.setupMonitor.configure(prepRequirements,prepIdentity);renderPreparation();return;}
     setupError=r.error||'Could not confirm access.';
   }else setupError=s.error||'Could not connect.';
   renderAuth();
@@ -98,11 +98,12 @@ function onStatus(s) {
   if (ended) return;
   if (s.status === 'PREPARING') {
     preparing = true; prepOnline=!s.offline; if(s.remainingSeconds!=null)prepSeconds=s.remainingSeconds; showTimer();
-    if(!authPending) window.setupMonitor.configure(s.requirements,s.idStatus);
+    prepRequirements=s.requirements||prepRequirements;prepIdentity=s.idStatus||prepIdentity;
+    if(!authPending) window.setupMonitor.configure(prepRequirements,prepIdentity);
     if (!closing && !setupBusy) renderPreparation();
     return;
   }
-  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('preflight').hidden=true; $('wv').hidden=false; $('wv').src = pendingUrl; $('submitted').hidden = examKind !== 'form'; }
+  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('preflight').hidden=true; $('wv').hidden=false; if (!authLoading) $('wv').src = pendingUrl; $('submitted').hidden = examKind !== 'form'; }
   if (s.remainingSeconds != null) deadline = Date.now() + s.remainingSeconds * 1000;
   $('dot').className = s.status === 'IN_EXAM' && !s.offline ? '' : 'bad';
   if (s.status === 'ENDED') {
