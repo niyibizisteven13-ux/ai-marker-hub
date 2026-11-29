@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('myseb', {
   onUpdate: (cb) => ipcRenderer.on('app-update', (_e, s) => cb(s)),
   openLinkRoom: view => ipcRenderer.invoke('open-link-room', view),
   info: () => ipcRenderer.invoke('info'),
+  startPreparedExam: () => ipcRenderer.invoke('start-prepared-exam'),
   verify: (code, name) => ipcRenderer.invoke('verify', { code, name }),
   confirmExit: () => ipcRenderer.invoke('confirm-exit'),
   formSubmitted: () => ipcRenderer.invoke('form-submitted'),
