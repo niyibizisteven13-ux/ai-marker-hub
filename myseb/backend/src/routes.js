@@ -471,6 +471,7 @@ api.post('/verify-code',
       const other = (await q(`SELECT 1 FROM exam_sessions WHERE exam_id=$1 AND device_id=$2 AND client_type='web' LIMIT 1`, [row.id, deviceId])).rows[0];
       if (other) return res.status(409).json({ error: 'This browser has already taken this test. Ask your lecturer.' });
     }
+    if (row.send_key === false && row.live_mode !== 'off' && (clientType !== 'desktop' || b.preparation !== true)) return res.status(409).json({error:'This external assessment requires monitoring. Use an updated compatible MySEB client.'});
     const prepare = row.send_key === false && b.preparation === true && ['desktop','mobile'].includes(clientType);
     const token = newToken();
     let session;
@@ -490,7 +491,7 @@ api.post('/verify-code',
     if (clientType === 'web') res.append('Set-Cookie', `myseb_s=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${config.publicUrl.startsWith('https') ? '; Secure' : ''}`);
     res.json({
       sessionId: session.id, token, title: row.title, examUrl: row.key_param ? withKey(row.exam_url, row.key_param, examKey(session.id)) : row.exam_url, lock: lockFor(row), examKey: row.key_param ? examKey(session.id) : null,
-      status: session.preparing ? 'PREPARING' : session.status, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
+      status: session.preparing && session.status !== 'ENDED' ? 'PREPARING' : session.status, requirements: { mode: row.live_mode, source: row.live_source, sound: row.live_sound, idCheck: row.id_check }, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
       remainingSeconds: session.preparing ? row.duration_minutes * 60 : Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000)),
     });
   }));
@@ -546,6 +547,7 @@ api.post('/partial', wrap(async (req, res) => {
 // Atomic, idempotent activation: a retry or reconnect cannot reset the examination clock.
 api.post('/start-exam', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
+  if (a.session.preparing && (a.exam.live_mode !== 'off' || a.exam.id_check)) return res.status(409).json({error:'This client does not yet support the required external assessment monitoring or identity check. Ask your lecturer for a compatible assessment.'});
   const { rows } = await q(`UPDATE exam_sessions s SET preparing=false, started_at=now(), last_heartbeat=now(),
     deadline_at=LEAST(now()+make_interval(mins=>e.duration_minutes),COALESCE(e.ends_at,'infinity'))
     FROM exams e WHERE s.id=$1 AND s.exam_id=e.id AND s.preparing AND s.status='IN_EXAM'
@@ -568,7 +570,7 @@ api.post('/heartbeat', wrap(async (req, res) => {
   }
   if (session.preparing && session.status === 'IN_EXAM') {
     markAlive(session.id);
-    return res.json({status:'PREPARING',remainingSeconds:session.duration_minutes*60});
+    return res.json({status:'PREPARING',remainingSeconds:session.duration_minutes*60,requirements:{mode:session.live_mode,source:session.live_source,sound:session.live_sound,idCheck:session.id_check}});
   }
   let status = session.status;
   if (status === 'LEFT') status = a.exam.leave_action === 'record' ? 'IN_EXAM' : 'PAUSED';   // back after a lost connection: teacher decides
