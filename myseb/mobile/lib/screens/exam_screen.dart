@@ -37,7 +37,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   late int _remaining;
   late String _status;
   String? _reason;
-  bool _offline = false, _locked = false, _ended = false;
+  bool _offline = false, _locked = false, _ended = false, _starting = false, _prepared = false, _beating = false;
   String? _noticeId, _notice; // a message from the teacher, shown until the student taps OK
   String _seenNotice = '';
   int _fails = 0;
@@ -57,12 +57,12 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     _status = s.status;
     _remaining = s.remainingSeconds;
     _origins = <String>{Uri.parse(s.examUrl).origin, ...s.origins};
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (_status != 'PREPARING') SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _startUp();
     _native = Lock.events.listen(_onNative);
     _initWebView();
     _hb = Timer.periodic(const Duration(seconds: 5), (_) => _beat());
-    _clock = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted && _remaining > 0) setState(() => _remaining--); });
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted && _status != 'PREPARING' && _remaining > 0) setState(() => _remaining--); });
   }
 
 
@@ -71,6 +71,12 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   /// asks for it and the student agrees on the exam page.
   Future<void> _startUp() async {
     try { await _prepareCamera(); } catch (_) {}
+    if (_status == 'PREPARING') { if (mounted) setState(() => _prepared = true); return; }
+    await _activateLock();
+  }
+
+  Future<void> _activateLock() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     final v = await Lock.lock();
     if (mounted) setState(() => _locked = v);
   }
@@ -166,7 +172,15 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     final ua = (await _wc.getUserAgent()) ?? '';
     // A plain Chrome tab never sends this marker, so the server can tell it apart.
     await _wc.setUserAgent('$ua ${widget.api.userAgent}');
-    await _load();
+    if (_status != 'PREPARING') await _load();
+  }
+
+  Future<void> _startPrepared() async {
+    if (_starting || !_prepared || _offline || _ended || _status != 'PREPARING') return;
+    setState(() => _starting = true);
+    try { _apply(await widget.api.startExam(s)); }
+    catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()))); }
+    finally { if (mounted) setState(() => _starting = false); }
   }
 
   // The header goes on the page request. Sub-resources (scripts, images, XHR) cannot carry it from a web view, so the
@@ -184,7 +198,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
 
   /// A form that shows a "submitted" address (Google Forms: .../formResponse) ends the exam by itself.
   void _checkDone(String url) {
-    if (_ended || s.done.isEmpty) return;
+    if (_ended || _status == 'PREPARING' || s.done.isEmpty) return;
     if (s.done.any((d) => d.isNotEmpty && url.contains(d))) _submitted();
   }
 
@@ -212,7 +226,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
 
   /* ---------------- reporting ---------------- */
   Future<void> _violation(String type, [Map<String, dynamic>? detail]) async {
-    if (_ended) return;
+    if (_ended || _status == 'PREPARING') return;
     final last = _lastSent[type];
     if (last != null && DateTime.now().difference(last) < const Duration(seconds: 1)) return;
     _lastSent[type] = DateTime.now();
@@ -221,8 +235,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _beat() async {
-    if (_ended) return;
+    if (_ended || _beating) return;
+    _beating = true;
     final r = await widget.api.heartbeat(s);
+    _beating = false;
     if (r == null) {
       if (++_fails >= 2 && mounted) setState(() => _offline = true);
       return;
@@ -233,13 +249,15 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   }
 
   void _apply(HeartbeatResult r) {
-    if (!mounted) return;
+    if (!mounted || _ended || (r.status == 'PREPARING' && _status != 'PREPARING')) return;
+    final wasPreparing = _status == 'PREPARING';
     final wasPaused = _status != 'IN_EXAM';
     setState(() {
       _status = r.status; _reason = r.reason; if (r.status != 'ENDED') _remaining = r.remainingSeconds > 0 ? r.remainingSeconds : _remaining;
       if (r.noticeId != null && r.noticeId != _noticeId) { _noticeId = r.noticeId; _notice = r.notice; }
     });
     if (r.status == 'ENDED') _finish(r.reason);
+    if (wasPreparing && r.status != 'PREPARING' && r.status != 'ENDED') unawaited(_activateLock());
     if (r.status == 'IN_EXAM' && wasPaused) _load(); // teacher let us continue: reopen the exam
   }
 
@@ -342,9 +360,9 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                   const SizedBox(width: 8),
                   Expanded(child: Text(s.title, overflow: TextOverflow.ellipsis)),
                   if (s.examKey != null) Padding(padding: const EdgeInsets.only(right: 8), child: Text('Key ${s.examKey}', style: const TextStyle(fontSize: 11, color: Colors.white54))),
-                  if (s.kind == 'form' && !_ended) TextButton(onPressed: _confirmSubmitted, child: const Text('I have submitted')),
+                  if (s.kind == 'form' && !_ended && _status != 'PREPARING') TextButton(onPressed: _confirmSubmitted, child: const Text('I have submitted')),
                   if (_locked) const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.lock, size: 14, color: Colors.white54)),
-                  Text(_mmss, style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
+                  Text(_status == 'PREPARING' ? 'Not started' : _mmss, style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
                 ]),
               ),
               Expanded(child: WebViewWidget(controller: _wc)),
@@ -374,6 +392,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
       title = 'Exam finished';
       text = _reason == 'time_up' ? 'Time is up.' : 'Your exam has ended. You can close MySEB now.';
       actions = [FilledButton(onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const StartScreen())), child: const Text('Done'))];
+    } else if (_status == 'PREPARING') {
+      title = 'Prepare for your test';
+      text = _offline ? 'Reconnecting…' : _prepared ? 'Ready to begin. Your timer and restrictions start only when the server confirms your request.' : 'Complete device preparation first.';
+      actions = [FilledButton(onPressed: _prepared && !_offline && !_starting ? _startPrepared : null, child: Text(_starting ? 'Starting…' : 'Start test'))];
     } else if (_offline) {
       title = 'Connection lost';
       text = 'Reconnecting… stay on this screen. Your teacher can see you are offline.';
