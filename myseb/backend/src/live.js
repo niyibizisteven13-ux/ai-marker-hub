@@ -116,6 +116,8 @@ export const waitingCount = () => waiting;
 export function pullSignal(key, after, waitMs, signal) {
   if (waiting >= MAX_WAITERS) waitMs = 0;            // overloaded: answer now (empty) instead of holding one more connection
   const b = box(key);
+  // A restarted or expired mailbox has a lower sequence than the caller's old cursor.
+  if (after >= b.next) after = 0;
   const ready = () => b.msgs.filter((m) => m.n > after);
   const done = () => { const msgs = ready(); return { msgs: msgs.map((m) => ({ n: m.n, ...m.msg })), next: msgs.length ? msgs[msgs.length - 1].n : Math.max(after, b.next - 1) }; };
   if (ready().length || waitMs <= 0) return Promise.resolve(done());
