@@ -40,7 +40,7 @@ export async function authSession(req, { allowCookie = false } = {}) {
   if (!key || key.length > 100) return { error: 'missing' };
 
   const { rows } = await q(
-    `SELECT s.*, e.title, e.exam_url, e.require_myseb, e.allow_extension, e.allow_web, e.web_strict, e.web_devices, e.multi_face, e.id_check, e.leave_action, e.status AS exam_status
+    `SELECT s.*, e.title, e.exam_url, e.duration_minutes, e.require_myseb, e.allow_extension, e.allow_web, e.web_strict, e.web_devices, e.multi_face, e.id_check, e.leave_action, e.status AS exam_status
        FROM exam_sessions s JOIN exams e ON e.id = s.exam_id WHERE s.token_hash = $1`, [tokenHash(key)]);
   const row = rows[0];
   if (!row) return { error: 'invalid' };
@@ -63,6 +63,7 @@ export async function authSession(req, { allowCookie = false } = {}) {
 
 /** Records a violation and applies the exam's leave policy. */
 export async function recordViolation(session, exam, type, detail = {}) {
+  if (session.preparing && type !== 'token_misuse') return;
   let json = JSON.stringify(detail ?? {});
   if (json.length > 2000) json = JSON.stringify({ truncated: json.slice(0, 1900) });
   await q('INSERT INTO violations (session_id, exam_id, type, detail) VALUES ($1,$2,$3,$4)', [session.id, session.exam_id, type, json]);
@@ -104,7 +105,7 @@ export async function sweep() {
   await flushHeartbeats();
   const lost = await q(
     `UPDATE exam_sessions SET status='LEFT', pause_reason='heartbeat_lost'
-      WHERE status='IN_EXAM' AND last_heartbeat < now() - make_interval(secs => CASE WHEN client_type='web' THEN $1 * 3 ELSE $1 END)   -- a phone on a weak network gets three times as long
+      WHERE status='IN_EXAM' AND NOT preparing AND last_heartbeat < now() - make_interval(secs => CASE WHEN client_type='web' THEN $1 * 3 ELSE $1 END)   -- a phone on a weak network gets three times as long
       RETURNING id, exam_id`, [config.heartbeatTimeoutSeconds]);
   for (const r of lost.rows) {
     notify(r.exam_id, 'status');

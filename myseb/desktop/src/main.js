@@ -120,7 +120,7 @@ function applyStatus(s) {
 }
 
 async function sendViolation(type, detail = {}) {
-  if (!exam || exam.status === 'ENDED') return;
+  if (!exam || exam.status === 'ENDED' || exam.status === 'PREPARING') return;
   const now = Date.now();
   if (now - (lastSent.get(type) || 0) < 1000) return;      // one per second per kind: key-repeat must not flood the log
   lastSent.set(type, now);
@@ -165,7 +165,7 @@ async function releaseWindowsLock() {
 
 function startExam(data) {
   const lock = lockOf(data);
-  void engageWindowsLock(lock);
+  if (data.status !== 'PREPARING') void engageWindowsLock(lock);
   exam = { token: data.token, sessionId: data.sessionId, title: data.title, status: data.status, examOrigin: lock.examOrigin, lock };
   clipboard.clear();                                       // nothing copied before the exam can be pasted into it
   hbFails = 0; lastNoticeId = '';
@@ -305,13 +305,23 @@ ipcMain.handle('open-link-room', (event, view) => {
   linkRoomWindow.on('closed', () => { linkRoomWindow = null; });
 });
 
+ipcMain.handle('start-prepared-exam', async (event) => {
+  if (event.sender !== win.webContents || !exam || exam.status !== 'PREPARING') return {error:'No exam is preparing.'};
+  try {
+    const r = await post('/api/start-exam');
+    if (!r.ok) return {error:r.json.error || 'Could not start.'};
+    void engageWindowsLock(exam.lock);
+    applyStatus(r.json);
+    return r.json;
+  } catch { return {error:'Connection lost. Try again.'}; }
+});
 ipcMain.handle('verify', async (_e, { code, name }) => {
   if (typeof code !== 'string' || typeof name !== 'string') return { error: 'Enter your name and code.' };
   if (linkRoomWindow || joiningExam || appUpdater?.state().status === 'installing') return { error: 'Please wait for MySEB to finish.' };
   joiningExam = true;
   try {
     const r = await post('/api/verify-code', {
-      code, studentName: name, deviceId: DEVICE, clientType: 'desktop', platform: process.platform,
+      code, studentName: name, deviceId: DEVICE, clientType: 'desktop', preparation: true, platform: process.platform,
     }, { auth: false });
     if (!r.ok) return { error: r.json.error || 'Could not verify the code.' };
     startExam(r.json);

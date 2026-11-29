@@ -471,6 +471,7 @@ api.post('/verify-code',
       const other = (await q(`SELECT 1 FROM exam_sessions WHERE exam_id=$1 AND device_id=$2 AND client_type='web' LIMIT 1`, [row.id, deviceId])).rows[0];
       if (other) return res.status(409).json({ error: 'This browser has already taken this test. Ask your lecturer.' });
     }
+    const prepare = row.send_key === false && b.preparation === true && ['desktop','mobile'].includes(clientType);
     const token = newToken();
     let session;
     if (prev) {
@@ -480,17 +481,17 @@ api.post('/verify-code',
         [prev.id, tokenHash(token), clientType, clientType === 'web' ? sha(req.get('user-agent') || '') : null])).rows[0];   // rotating the token kills the old one
     } else {
       session = (await q(
-        `INSERT INTO exam_sessions (exam_id, code_id, student_name, token_hash, client_type, platform, device_id, deadline_at, ua_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7, LEAST(now() + make_interval(mins => $8), COALESCE($9::timestamptz, 'infinity')), $10) RETURNING *`,
-        [row.id, row.code_id, name, tokenHash(token), clientType, str(b.platform, 60), deviceId, row.duration_minutes, row.ends_at, clientType === 'web' ? sha(req.get('user-agent') || '') : null])).rows[0];
+        `INSERT INTO exam_sessions (exam_id, code_id, student_name, token_hash, client_type, platform, device_id, deadline_at, ua_hash, preparing)
+         VALUES ($1,$2,$3,$4,$5,$6,$7, LEAST(now() + make_interval(mins => CASE WHEN $11 THEN 15 ELSE $8 END), COALESCE($9::timestamptz, 'infinity')), $10, $11) RETURNING *`,
+        [row.id, row.code_id, name, tokenHash(token), clientType, str(b.platform, 60), deviceId, row.duration_minutes, row.ends_at, clientType === 'web' ? sha(req.get('user-agent') || '') : null, prepare])).rows[0];
     }
     notify(row.id, 'join');
     // A browser keeps its key in a secure cookie (the page's own script can never read it). Only for tests the lecturer opened to browsers.
     if (clientType === 'web') res.append('Set-Cookie', `myseb_s=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${config.publicUrl.startsWith('https') ? '; Secure' : ''}`);
     res.json({
       sessionId: session.id, token, title: row.title, examUrl: row.key_param ? withKey(row.exam_url, row.key_param, examKey(session.id)) : row.exam_url, lock: lockFor(row), examKey: row.key_param ? examKey(session.id) : null,
-      status: session.status, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
-      remainingSeconds: Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000)),
+      status: session.preparing ? 'PREPARING' : session.status, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
+      remainingSeconds: session.preparing ? row.duration_minutes * 60 : Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000)),
     });
   }));
 
@@ -542,6 +543,19 @@ api.post('/partial', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Atomic, idempotent activation: a retry or reconnect cannot reset the examination clock.
+api.post('/start-exam', wrap(async (req, res) => {
+  const a = await studentAuth(req, res); if (!a) return;
+  const { rows } = await q(`UPDATE exam_sessions s SET preparing=false, started_at=now(), last_heartbeat=now(),
+    deadline_at=LEAST(now()+make_interval(mins=>e.duration_minutes),COALESCE(e.ends_at,'infinity'))
+    FROM exams e WHERE s.id=$1 AND s.exam_id=e.id AND s.preparing AND s.status='IN_EXAM'
+    AND s.deadline_at>now() AND e.status='active' AND (e.ends_at IS NULL OR e.ends_at>now()) RETURNING s.*`, [a.session.id]);
+  const current = rows[0] ?? (await q('SELECT * FROM exam_sessions WHERE id=$1', [a.session.id])).rows[0];
+  if (!current || current.preparing || current.status !== 'IN_EXAM' || a.session.exam_status !== 'active' || new Date(current.deadline_at) <= new Date()) return res.status(409).json({error:'The session cannot start. Ask your lecturer.'});
+  notify(current.exam_id,'status');
+  res.json({status:current.status,remainingSeconds:Math.max(0,Math.floor((new Date(current.deadline_at)-Date.now())/1000))});
+}));
+
 api.post('/heartbeat', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
   let { session } = a;
@@ -551,6 +565,10 @@ api.post('/heartbeat', wrap(async (req, res) => {
     await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason='time_up' WHERE id=$1`, [session.id]);
     notify(session.exam_id, 'status');
     return res.json({ status: 'ENDED', reason: 'time_up', remainingSeconds: 0 });
+  }
+  if (session.preparing && session.status === 'IN_EXAM') {
+    markAlive(session.id);
+    return res.json({status:'PREPARING',remainingSeconds:session.duration_minutes*60});
   }
   let status = session.status;
   if (status === 'LEFT') status = a.exam.leave_action === 'record' ? 'IN_EXAM' : 'PAUSED';   // back after a lost connection: teacher decides
