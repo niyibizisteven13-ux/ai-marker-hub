@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let authPending=false, authLoading=false, providerLoaded=false, prepRequirements=null, prepIdentity=null, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let authPending=false, authLoading=false, authTimer=null, providerLoaded=false, prepRequirements=null, prepIdentity=null, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -30,25 +30,34 @@ $('form').addEventListener('submit', async (e) => {
   if (!preparing) $('wv').src = r.examUrl;                    // the main process adds the secret header; nothing secret is here
   if (preparing && !authPending) window.setupMonitor.configure(r.requirements,r.idStatus);
   if (r.status !== 'IN_EXAM') onStatus(r);
+  if (preparing && authPending) connectAssessment();
 });
 
+function connectAssessment(){
+  if(!preparing||!authPending||ended||authLoading)return;
+  setupError='';authLoading=true;renderAuth();
+  const wv=$('wv');
+  if(wv.getAttribute('src')===pendingUrl){try{wv.reload();}catch{wv.src=pendingUrl;}}
+  else wv.src=pendingUrl;
+  clearTimeout(authTimer);
+  authTimer=setTimeout(()=>{if(!authPending||!preparing||ended)return;authLoading=false;setupError='The form is taking too long to open. Check your connection and retry.';renderAuth();},30000);
+}
 function renderAuth(){
-  if(authLoading)return;
   $('preflight').hidden=false; $('wv').hidden=true; hideOverlay();
-  $('prepTitle').textContent='Connect your assessment';
-  $('prepDescription').textContent='Sign in with your own account if the provider asks. Your timer and monitoring have not started.';
+  $('prepTitle').textContent=authLoading?'Checking form access…':'Connect your assessment';
+  $('prepDescription').textContent='Public forms open without signing in. If the provider requires an account, sign in privately. Your timer and monitoring have not started.';
   $('prepCount').textContent='0 / 1';$('prepPercent').textContent='0%';$('prepProgress').value=0;
   $('prepDuration').textContent=String(Math.floor(prepSeconds/60)).padStart(2,'0')+':'+String(prepSeconds%60).padStart(2,'0');
-  $('prepStatus').textContent='Private sign-in required';$('prepStart').disabled=true;$('prepError').textContent=setupError;
+  $('prepStatus').textContent=authLoading?'Checking respondent access':'Form connection needs attention';$('prepStart').disabled=true;$('prepError').textContent=setupError;
   $('prepFormNote').textContent='MySEB does not receive your password or verification code.';
-  const b=document.createElement('button');b.className='primary';b.textContent='Connect assessment';b.onclick=()=>{authLoading=true;setupError='';$('preflight').hidden=true;$('wv').hidden=true;$('wv').src=pendingUrl;};
+  const b=document.createElement('button');b.className='primary';b.textContent=authLoading?'Checking…':'Retry form connection';b.disabled=authLoading;b.onclick=connectAssessment;
   $('prepChecks').replaceChildren(b);
 }
 window.myseb.onProviderPage(async s=>{
   if(!authPending||!preparing||ended)return;
   if(s.loading){$('wv').hidden=true;return;}
-  if(s.login){$('preflight').hidden=true;$('wv').hidden=false;return;}
-  $('wv').hidden=true;authLoading=false;
+  if(s.login){clearTimeout(authTimer);authLoading=true;$('preflight').hidden=true;$('wv').hidden=false;return;}
+  clearTimeout(authTimer);$('wv').hidden=true;authLoading=false;
   if(s.ready){
     const r=await window.myseb.providerReady();
     if(r.ok){providerLoaded=true;authPending=false;prepSignature='';window.setupMonitor.configure(prepRequirements,prepIdentity);renderPreparation();return;}
@@ -58,7 +67,7 @@ window.myseb.onProviderPage(async s=>{
 });
 function renderPreparation(){
   if (!preparing || ended || closing || setupBusy) return;
-  if(authPending){renderAuth();return;}
+  if(authPending){if(!authLoading)renderAuth();return;}
   const items=window.setupMonitor.items(), ready=prepOnline && window.setupMonitor.ready();
   const signature=JSON.stringify([items,ready,setupError,prepOnline,prepSeconds]);
   if(signature===prepSignature)return; prepSignature=signature;
@@ -107,7 +116,7 @@ function onStatus(s) {
   if (s.remainingSeconds != null) deadline = Date.now() + s.remainingSeconds * 1000;
   $('dot').className = s.status === 'IN_EXAM' && !s.offline ? '' : 'bad';
   if (s.status === 'ENDED') {
-    ended = true; preparing=false; $('preflight').hidden=true; window.setupMonitor.end(); $('wv').remove(); clearInterval(tick);
+    clearTimeout(authTimer);ended = true; preparing=false; $('preflight').hidden=true; window.setupMonitor.end(); $('wv').remove(); clearInterval(tick);
     overlay(s.reason === 'submitted' ? 'Submitted' : 'Exam finished', s.reason === 'time_up' ? 'Time is up.' : s.reason === 'submitted' ? 'Your answers were sent. You can close MySEB now.' : 'Your exam has ended. You can close MySEB now.', [['Exit MySEB', 'primary', () => window.myseb.confirmExit()]]);
   } else if (s.offline) {
     closing = false;
