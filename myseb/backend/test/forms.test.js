@@ -16,7 +16,8 @@ test('known form tools are recognised with the sites they need; unknown sites ge
   const g = analyzeFormUrl('https://docs.google.com/forms/d/e/1FAIpQLSdXYZ/viewform');
   assert.equal(g.provider.id, 'google'); assert.equal(g.kind, 'form'); assert.equal(g.sendKey, false);
   assert.ok(g.origins.includes('https://docs.google.com') && g.origins.includes('https://accounts.google.com') && g.origins.includes('https://forms.gle')); assert.deepEqual(g.done, ['/formResponse']); assert.ok(g.tips.length >= 2 && /entry\./.test(g.keyHint));
-  assert.equal(analyzeFormUrl('https://forms.gle/abc123').provider.id, 'google'); assert.equal(analyzeFormUrl('https://forms.office.com/r/abcd').provider.id, 'microsoft'); assert.ok(analyzeFormUrl('https://forms.office.com/r/abcd').origins.includes('https://login.microsoftonline.com'));
+  assert.equal(analyzeFormUrl('https://forms.gle/abc123').provider.id, 'google');
+  assert.ok(analyzeFormUrl('https://forms.gle/abc123').origins.includes('https://docs.google.com'), 'short form links must allow the canonical redirect'); assert.equal(analyzeFormUrl('https://forms.office.com/r/abcd').provider.id, 'microsoft'); assert.ok(analyzeFormUrl('https://forms.office.com/r/abcd').origins.includes('https://login.microsoftonline.com'));
   assert.equal(analyzeFormUrl('https://acme.typeform.com/to/xyz').provider.id, 'typeform'); assert.deepEqual(analyzeFormUrl('https://acme.typeform.com/to/xyz').origins, ['https://acme.typeform.com', 'https://typeform.com']);
   assert.equal(analyzeFormUrl('https://docs.google.com/document/d/abc/edit').provider.id, 'custom', 'a Google Doc is not a form');
   const c = analyzeFormUrl('https://school.example.org/exam/1'); assert.equal(c.kind, 'form'); assert.equal(c.sendKey, false, 'an unknown site never receives the MySEB key'); assert.deepEqual(c.origins, ['https://school.example.org']);
@@ -30,7 +31,7 @@ test('extra sites, submitted markers and the key field are cleaned; the key is s
   const k1 = examKey('11111111-1111-1111-1111-111111111111', 's'), k2 = examKey('22222222-2222-2222-2222-222222222222', 's'); assert.match(k1, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/); assert.equal(k1, examKey('11111111-1111-1111-1111-111111111111', 's')); assert.notEqual(k1, k2); assert.notEqual(k1, examKey('11111111-1111-1111-1111-111111111111', 'other secret'));
   assert.equal(withKey('https://docs.google.com/forms/d/e/X/viewform?usp=pp_url', 'entry.1', 'AB-CD'), 'https://docs.google.com/forms/d/e/X/viewform?usp=pp_url&entry.1=AB-CD'); assert.equal(withKey('https://x.org/f', null, 'K'), 'https://x.org/f'); assert.equal(withKey('https://x.org/f', 'bad name', 'K'), 'https://x.org/f');
   assert.equal(isDone('https://docs.google.com/forms/d/e/X/formResponse', ['/formResponse']), true); assert.equal(isDone('https://docs.google.com/forms/d/e/X/viewform', ['/formResponse']), false); assert.equal(isDone('https://x.org', []), false);
-  assert.deepEqual(lockFor({ exam_url: 'https://docs.google.com/forms/d/e/X/viewform', allowed_origins: ['https://accounts.google.com'], send_key: false, done_patterns: ['/formResponse'], form_provider: 'google' }), { origins: ['https://docs.google.com', 'https://accounts.google.com'], sendKey: false, done: ['/formResponse'], kind: 'form', provider: 'google', windows: { level: 'standard', block: ['taskmgr', 'winkey', 'lock', 'snip'] } });
+  assert.deepEqual(lockFor({ exam_url: 'https://docs.google.com/forms/d/e/X/viewform', allowed_origins: ['https://accounts.google.com'], send_key: false, done_patterns: ['/formResponse'], form_provider: 'google' }), { origins: ['https://docs.google.com', 'https://accounts.google.com', 'https://forms.gle', 'https://forms.google.com'], sendKey: false, done: ['/formResponse'], kind: 'form', provider: 'google', windows: { level: 'standard', block: ['taskmgr', 'winkey', 'lock', 'snip'] } });
   assert.equal(lockFor({ exam_url: 'https://myseb.example.org/exam/1/' }).sendKey, true, 'exams made before this feature behave as before');
 });
 
@@ -80,4 +81,13 @@ test('desktop lock: the student stays on the form\'s sites; anything else is ref
   assert.equal(lockLib.hostOf('https://chat.openai.com/c/secret-id?x=1'), 'chat.openai.com', 'only the site is logged');
   const old = lockLib.lockOf({ examUrl: 'https://myseb.example.org/exam/1/' }); assert.equal(old.sendKey, true); assert.equal(old.kind, 'site'); assert.deepEqual([...old.origins], ['https://myseb.example.org']); assert.equal(lockLib.allowed('https://myseb.example.org/exam/1/x', old), true);
   assert.equal(lockLib.allowed('https://x.org', null), false);
+});
+
+ test('previously created short-link rooms permit the canonical form without allowing unrelated sites', () => {
+  const lock = lockFor({ exam_url: 'https://forms.gle/abc123', allowed_origins: ['https://forms.gle', 'https://accounts.google.com'], send_key: false, form_provider: 'google' });
+  assert.ok(lock.origins.includes('https://docs.google.com'));
+  assert.equal(lock.sendKey, false);
+  const desktop = lockLib.lockOf({ examUrl: 'https://forms.gle/abc123', lock });
+  assert.equal(lockLib.allowed('https://docs.google.com/forms/d/e/X/viewform', desktop), true);
+  assert.equal(lockLib.allowed('https://example.org/', desktop), false);
 });
