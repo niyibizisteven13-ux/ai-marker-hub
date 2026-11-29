@@ -188,7 +188,7 @@ async function buildMonitor(id, withFrames) {
             s.started_at, s.deadline_at, s.id_status, s.reinstated_count, (s.partial_at IS NOT NULL) AS has_partial, EXTRACT(EPOCH FROM (now() - s.last_heartbeat))::int AS seen_ago,
             (SELECT type FROM violations v WHERE v.session_id=s.id ORDER BY v.id DESC LIMIT 1) AS last_violation
        FROM exam_sessions s WHERE s.exam_id=$1 ORDER BY s.started_at`, [id]);
-  const counts = { IN_EXAM: 0, PAUSED: 0, LEFT: 0, ENDED: 0 };
+  const counts = { IN_EXAM: 0, PAUSED: 0, LEFT: 0, ENDED: 0, PREPARING: 0 };
   const byType = new Map();
   for (const v of (await q('SELECT session_id, type, count(*)::int AS n FROM violations WHERE exam_id=$1 GROUP BY session_id, type', [id])).rows) {
     if (!byType.has(v.session_id)) byType.set(v.session_id, {});
@@ -197,7 +197,7 @@ async function buildMonitor(id, withFrames) {
   // One device used by two different students AT THE SAME TIME (lab computers that students use one after another are fine) (a second person sitting the test on someone else's laptop, or a shared login).
   const shared = new Set((await q(`SELECT s.id FROM exam_sessions s WHERE s.exam_id=$1 AND EXISTS (SELECT 1 FROM exam_sessions o WHERE o.exam_id=s.exam_id AND o.device_id=s.device_id AND lower(o.student_name) <> lower(s.student_name) AND o.started_at < COALESCE(s.ended_at, now()) AND s.started_at < COALESCE(o.ended_at, now()))`, [id])).rows.map((r) => r.id));
   const students = rows.map((r) => {
-    counts[r.status]++;
+    counts[r.preparing && r.status!=='ENDED' ? 'PREPARING' : r.status]++;
     const risk = assess(byType.get(r.id), { sharedDevice: shared.has(r.id) });
     const l = r.status === 'ENDED' || r.auth_pending ? null : getLive(r.id);
     return { ...r, phase:displayPhase(r), risk, aside_seconds: getAside(r.id), live: l ? { question: l.question, camera: l.camera, screen_state: l.screenState, screen_stopped_at: l.screenStoppedAt, frame: withFrames && ex.live_faces ? l.frame : null, frame_age: l.frameAt ? Math.round((Date.now() - l.frameAt) / 1000) : null, screen: withFrames && ex.live_faces ? l.screen : null, screen_age: l.screenAt ? Math.round((Date.now() - l.screenAt) / 1000) : null } : null };
@@ -677,11 +677,11 @@ api.post('/gate', (req, res, next) => (req.get('x-myseb-service-key') ? next() :
   if (service) {
     if (!safeEqual(service, config.teacherKey) || !isUuid(examId)) return res.status(401).json({ allowed: false, reason: 'unauthorized' });
     ({ rows } = await q(
-      `SELECT s.id AS session_id, s.status, s.client_type, s.device_id, s.ua_hash, s.student_name, e.allow_extension, e.allow_web, e.id AS exam_id
+      `SELECT s.id AS session_id, s.status, s.preparing, s.client_type, s.device_id, s.ua_hash, s.student_name, e.allow_extension, e.allow_web, e.id AS exam_id
          FROM exam_sessions s JOIN exams e ON e.id=s.exam_id WHERE s.token_hash=$1 AND s.exam_id=$2`, [tokenHash(String(key)), examId]));
   } else {
     ({ rows } = await q(
-      `SELECT s.id AS session_id, s.status, s.client_type, s.device_id, s.ua_hash, s.student_name, e.allow_extension, e.allow_web, e.id AS exam_id
+      `SELECT s.id AS session_id, s.status, s.preparing, s.client_type, s.device_id, s.ua_hash, s.student_name, e.allow_extension, e.allow_web, e.id AS exam_id
          FROM exam_sessions s JOIN exam_codes c ON c.id=s.code_id JOIN exams e ON e.id=s.exam_id
         WHERE s.token_hash=$1 AND c.secret_hash=$2`, [tokenHash(String(key)), secretHash(secret)]));
   }
@@ -696,6 +696,7 @@ api.post('/gate', (req, res, next) => (req.get('x-myseb-service-key') ? next() :
     : s.client_type === 'web' ? !!s.allow_web && client === 'cookie' && !!s.ua_hash && s.ua_hash === sha(userAgent || '')
     : /MySEB\//.test(userAgent || '');
   if (kind !== s.client_type || !markerOk || (s.client_type !== 'mobile' && s.client_type !== 'web' && device !== s.device_id)) return res.json({ allowed: false, reason: 'MySEB Needed', webAllowed });
+  if (s.preparing) return res.json({allowed:false,reason:'PREPARING'});
   if (s.status !== 'IN_EXAM') return res.json({ allowed: false, reason: s.status });
   res.json({ allowed: true, studentName: s.student_name, examId: s.exam_id, clientType: s.client_type, sessionId: s.session_id });
 }));
