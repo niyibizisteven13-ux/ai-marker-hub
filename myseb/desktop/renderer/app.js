@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let authPending=false, authLoading=false, prepRequirements=null, prepIdentity=null, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let authPending=false, authLoading=false, providerLoaded=false, prepRequirements=null, prepIdentity=null, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -51,7 +51,7 @@ window.myseb.onProviderPage(async s=>{
   $('wv').hidden=true;authLoading=false;
   if(s.ready){
     const r=await window.myseb.providerReady();
-    if(r.ok){authPending=false;prepSignature='';window.setupMonitor.configure(prepRequirements,prepIdentity);renderPreparation();return;}
+    if(r.ok){providerLoaded=true;authPending=false;prepSignature='';window.setupMonitor.configure(prepRequirements,prepIdentity);renderPreparation();return;}
     setupError=r.error||'Could not confirm access.';
   }else setupError=s.error||'Could not connect.';
   renderAuth();
@@ -75,7 +75,7 @@ function renderPreparation(){
   $('prepDuration').textContent=String(Math.floor(prepSeconds/60)).padStart(2,'0')+':'+String(prepSeconds%60).padStart(2,'0');
   $('prepStatus').textContent=!prepOnline?'Connection lost. Reconnecting…':ready?'Ready to start':'Complete the remaining checks to continue.';
   $('prepError').textContent=setupError;
-  $('prepFormNote').textContent=examKind==='form'?'The respondent form opens after Start. If the provider requires sign-in, follow its instructions.':'Your assessment opens after Start.';
+  $('prepFormNote').textContent=examKind==='form'?'Your connected respondent form opens when you start.':'Your assessment opens after Start.';
   $('prepChecks').replaceChildren(...items.map(([kind,label,ok])=>{
     const row=document.createElement('div');row.className='prep-check'+(ok?' is-ready':'');
     const icon=document.createElement('span');icon.className='check-mark';icon.textContent=ok?'✓':'○';icon.setAttribute('aria-hidden','true');
@@ -103,7 +103,7 @@ function onStatus(s) {
     if (!closing && !setupBusy) renderPreparation();
     return;
   }
-  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('preflight').hidden=true; $('wv').hidden=false; if (!authLoading) $('wv').src = pendingUrl; $('submitted').hidden = examKind !== 'form'; }
+  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('preflight').hidden=true; $('wv').hidden=false; if (!providerLoaded) $('wv').src = pendingUrl; $('submitted').hidden = examKind !== 'form'; }
   if (s.remainingSeconds != null) deadline = Date.now() + s.remainingSeconds * 1000;
   $('dot').className = s.status === 'IN_EXAM' && !s.offline ? '' : 'bad';
   if (s.status === 'ENDED') {
