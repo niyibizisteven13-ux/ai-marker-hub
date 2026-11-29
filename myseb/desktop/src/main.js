@@ -102,7 +102,7 @@ const headersFor = () => ({
   'User-Agent': `MySEB/${VERSION} (desktop; ${process.platform})`,
 });
 const winLock = require('./winLock');
-const { lockOf, allowed: pageAllowed, isDone, hostOf, originOf } = require('./formLock');
+const { lockOf, allowed: pageAllowed, isDone, hostOf, originOf, providerPage } = require('./formLock');
 const toRenderer = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); };
 
 /* ------------------------------------------------------------------ server calls */
@@ -224,9 +224,14 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)log('visibi
 const CSS = '*{-webkit-user-select:none!important;user-select:none!important}input,textarea,[contenteditable="true"]{-webkit-user-select:text!important;user-select:text!important}';
 
 function lockGuest(wc) {
-  const allowed = (url) => pageAllowed(url, exam && exam.lock);
+  const allowed = (url) => pageAllowed(url, exam && exam.lock) || (exam?.status==='PREPARING' && exam.authPending && providerPage(url,exam.lock)==='login');
   const blocked = (url) => { if (exam) sendViolation('blocked_navigation', { host: hostOf(url) }); };    // recorded, never pauses: the page simply does not open
-  wc.setWindowOpenHandler(({ url }) => { blocked(url); return { action: 'deny' }; });       // no pop-ups, no new windows/tabs
+  wc.setWindowOpenHandler(({ url }) => {
+    if(exam?.status==='PREPARING' && exam.authPending && providerPage(url,exam.lock)==='login'){
+      void wc.loadURL(url).catch(()=>toRenderer('provider-page',{error:'Sign-in could not open. Ask your lecturer for a supported login method.'}));
+    }else blocked(url);
+    return { action: 'deny' };
+  });       // no pop-ups, no new windows/tabs
   wc.on('will-navigate', (e, url) => { if (!allowed(url)) { e.preventDefault(); blocked(url); } });
   wc.on('will-frame-navigate', (e) => { if (e.isMainFrame && !allowed(e.url)) { e.preventDefault(); blocked(e.url); } });
   // A page on an allowed site that bounces the student to another site (a redirect, not a click) is stopped the same way.
@@ -235,7 +240,7 @@ function lockGuest(wc) {
   const submitted = (url) => { if (exam && exam.status !== 'PREPARING' && isDone(url, exam.lock)) finishSubmitted(); };
   wc.on('did-navigate', (_e, url) => submitted(url));
   wc.on('did-navigate-in-page', (_e, url) => submitted(url));
-  wc.on('context-menu', (e) => e.preventDefault());           // right-click
+  wc.on('context-menu', (e) => { if(exam?.status!=='PREPARING')e.preventDefault(); });           // right-click
   wc.on('dom-ready', () => {
     if(exam?.status==='PREPARING')return;
     wc.executeJavaScript(HOOK).catch(() => {}); wc.insertCSS(CSS).catch(() => {});
@@ -244,12 +249,15 @@ function lockGuest(wc) {
   wc.on('did-finish-load',()=>{
     if(!exam?.authPending||exam.status!=='PREPARING')return;
     const url=wc.getURL();
-    const host=hostOf(url);
-    const login=['accounts.google.com','login.microsoftonline.com','login.live.com'].includes(host);
-    if(login){exam.providerReady=false;toRenderer('provider-page',{login:true});return;}
-    if(pageAllowed(url,exam.lock)&&url!=='about:blank'){
-      exam.providerReady=true;toRenderer('provider-page',{ready:true});
+    const kind=providerPage(url,exam.lock);
+    if(kind==='login'){exam.providerReady=false;toRenderer('provider-page',{login:true});return;}
+    if(kind==='respondent'){
+      exam.providerReady=true;exam.guest=wc;toRenderer('provider-page',{ready:true});return;
     }
+    if(kind==='unverified'){
+      exam.providerReady=false;toRenderer('provider-page',{error:'This provider needs a supported readiness integration. Ask your lecturer to use a compatible assessment link.'});return;
+    }
+    if(kind==='blocked'&&url!=='about:blank')toRenderer('provider-page',{error:'This is not the permitted respondent or sign-in page.'});
   });
   wc.on('did-start-navigation',(_event,url,_inPlace,mainFrame)=>{
     if(exam?.authPending&&mainFrame){exam.providerReady=false;toRenderer('provider-page',{loading:true});}
@@ -349,10 +357,12 @@ ipcMain.handle('start-prepared-exam', async (event) => {
   if (event.sender !== win.webContents || !exam || exam.status !== 'PREPARING') return {error:'No exam is preparing.'};
   try {
     if(exam.authPending) return {error:'Complete private sign-in first.'};
+    if(exam.lock.kind==='form' && (!exam.guest || exam.guest.isDestroyed() || providerPage(exam.guest.getURL(),exam.lock)!=='respondent'))return {error:'Reconnect the respondent form before starting.'};
     const r = await post('/api/start-exam');
     if (!r.ok) return {error:r.json.error || 'Could not start.'};
     clearTimeout(blurTimer); lastSent.clear(); reportedOnce.clear();
     applyStatus(r.json);
+    if(exam.guest&&!exam.guest.isDestroyed()){await exam.guest.executeJavaScript(HOOK).catch(()=>{});await exam.guest.insertCSS(CSS).catch(()=>{});}
     void engageWindowsLock(exam.lock);
     if (!DEV) { win.setFullScreen(true); win.setKiosk(true); win.setAlwaysOnTop(true,'screen-saver'); }
     void checkEnvironment();
