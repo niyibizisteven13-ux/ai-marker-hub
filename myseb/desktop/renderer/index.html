@@ -14,10 +14,10 @@
   <form id="form" autocomplete="off">
     <label>Full name<input id="name" autocomplete="off" maxlength="80" required></label>
     <label>Exam code<input id="code" class="codein" placeholder="8492-KIGALI-77" maxlength="24" required autofocus></label>
-    <button id="go" class="primary">Start exam</button>
+    <button id="go" class="primary">Join examination</button>
     <p id="err" class="err" role="alert"></p>
   </form>
-  <p class="note">Your device is locked to the exam until it ends. Leaving the app is recorded and may pause your exam.</p>
+  <p class="note">Join with your lecturer’s invitation. When preparation is available, complete the required checks before starting.</p>
   <nav aria-label="External activities"><button id="directLink" class="link">Open a link</button>
   <button id="liveRoom" class="link">LiveRoom</button>
   <button id="managedRoom" class="link">Room</button></nav>
@@ -28,6 +28,22 @@
 
 <section id="examView" class="screen" hidden>
   <div id="bar"><span id="dot"></span><b id="title"></b><span id="timer"></span><span id="keyShow" hidden></span><button id="submitted" class="primary" hidden>I have submitted</button></div>
+  <section id="preflight" hidden aria-labelledby="prepTitle">
+    <header class="prep-brand"><img src="icon.png" alt="" width="32" height="32"><strong>MySEB</strong><span>Secure assessment</span></header>
+    <ol class="prep-steps" aria-label="Examination progress"><li class="done">1 <span>Verify</span></li><li id="stepPrepare" aria-current="step">2 <span>Prepare</span></li><li id="stepReady">3 <span>Ready</span></li><li>4 <span>Exam</span></li></ol>
+    <main class="prep-main">
+      <div class="prep-intro"><p class="eyebrow">EXAMINATION SETUP</p><h1 id="prepTitle">Prepare for your test</h1><p id="prepDescription">Complete the requirements selected by your lecturer.</p></div>
+      <div class="prep-layout">
+        <section class="prep-card" aria-label="Required checks"><div class="prep-card-head"><h2>Required checks</h2><span id="prepCount"></span></div><div id="prepChecks"></div><p class="prep-note" id="prepFormNote"></p></section>
+        <aside class="prep-side">
+          <section class="prep-card prep-clock"><p>Examination duration</p><strong id="prepDuration">—</strong><span>Timer not started</span></section>
+          <section class="prep-card"><div class="prep-card-head"><h2>Setup progress</h2><span id="prepPercent">0%</span></div><progress id="prepProgress" value="0" max="1"></progress><p id="prepStatus" role="status" aria-live="polite"></p><button class="primary prep-start" id="prepStart" disabled>Start test</button><p class="prep-note">Your time begins only when the server confirms the start.</p></section>
+        </aside>
+      </div>
+      <p id="prepError" role="alert" class="err"></p>
+    </main>
+    <footer class="prep-footer">MySEB · Stay on this screen while you prepare.</footer>
+  </section>
   <webview id="wv" partition="myseb-exam"></webview>
 </section>
 
