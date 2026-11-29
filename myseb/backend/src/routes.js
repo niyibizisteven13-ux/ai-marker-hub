@@ -9,6 +9,7 @@ import { notify, roomVersion, subscribe } from './events.js';
 import { noticeFor, setNotice } from './notices.js';
 import { captureEvidence, evidenceCounts, evidenceOf } from './evidence.js';
 import { analyzeFormUrl, cleanDone, cleanKeyParam, cleanOrigins, cleanWinBlock, examKey, lockFor, withKey } from './forms.js';
+import { preparationMissing } from './preparation.js';
 import { assess } from './integrity.js';
 import { getControls, overview as adminOverview, retentionDays, saveControls } from './admin.js';
 
@@ -491,7 +492,7 @@ api.post('/verify-code',
     if (clientType === 'web') res.append('Set-Cookie', `myseb_s=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${config.publicUrl.startsWith('https') ? '; Secure' : ''}`);
     res.json({
       sessionId: session.id, token, title: row.title, examUrl: row.key_param ? withKey(row.exam_url, row.key_param, examKey(session.id)) : row.exam_url, lock: lockFor(row), examKey: row.key_param ? examKey(session.id) : null,
-      status: session.preparing && session.status !== 'ENDED' ? 'PREPARING' : session.status, requirements: { mode: row.live_mode, source: row.live_source, sound: row.live_sound, idCheck: row.id_check }, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
+      status: session.preparing && session.status !== 'ENDED' ? 'PREPARING' : session.status, idStatus:session.id_status, requirements: { mode: row.live_mode, source: row.live_source, sound: row.live_sound, idCheck: row.id_check }, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
       remainingSeconds: session.preparing ? row.duration_minutes * 60 : Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000)),
     });
   }));
@@ -514,7 +515,7 @@ api.get('/web/me', wrap(async (req, res) => {
 /** The student card picture (browsers, when the lecturer turned the check on). One small JPEG, kept only until the lecturer decides. */
 api.post('/id-check', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
-  if (!a.exam.id_check || a.session.client_type !== 'web') return res.status(400).json({ error: 'No card check for this test.' });
+  if (!a.exam.id_check || !(a.session.client_type === 'web' || (a.session.client_type === 'desktop' && a.session.preparing))) return res.status(400).json({ error: 'No card check for this test.' });
   const image = typeof req.body?.image === 'string' ? req.body.image : '';
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 140_000) return res.status(400).json({ error: 'That picture could not be used.' });
   if (a.session.status === 'ENDED' || a.session.id_status === 'approved') return res.json({ idStatus: a.session.id_status });
@@ -545,9 +546,32 @@ api.post('/partial', wrap(async (req, res) => {
 }));
 
 // Atomic, idempotent activation: a retry or reconnect cannot reset the examination clock.
+// Authenticated native desktop monitoring, independent of third-party form scripts.
+api.post('/desktop-monitor', wrap(async (req,res) => {
+  const a = await studentAuth(req,res); if (!a) return;
+  const s = a.session;
+  if (s.client_type !== 'desktop' || s.status === 'ENDED' || s.exam_status !== 'active') return res.status(403).json({error:'Monitoring is unavailable.'});
+  const before = getLive(s.id);
+  saveLive(s.id, req.body || {}, s.live_mode !== 'off');
+  if (liveChanged(before,getLive(s.id))) notify(s.exam_id,'live');
+  const missing = preparationMissing(s,getLive(s.id));
+  res.json({missing,idStatus:s.id_status,requirements:{mode:s.live_mode,source:s.live_source,sound:s.live_sound,idCheck:s.id_check}});
+}));
+api.post('/desktop-signal', wrap(async (req,res) => {
+  const a = await studentAuth(req,res); if (!a) return;
+  const s=a.session;
+  if (s.client_type !== 'desktop' || s.status === 'ENDED' || s.live_mode !== 'live') return res.status(403).json({error:'Live video is unavailable.'});
+  if (req.body?.msg) {
+    const msg=cleanSignal(req.body.msg);
+    if (!msg || !['offer','ice','state'].includes(msg.type)) return res.status(400).json({error:'Bad signal'});
+    pushSignal('e:'+s.exam_id,{...msg,sid:s.id}); return res.json({ok:true});
+  }
+  return res.json(await pullSignal('s:'+s.id,Math.max(0,Number(req.body?.after)||0),0));
+}));
 api.post('/start-exam', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
-  if (a.session.preparing && (a.exam.live_mode !== 'off' || a.exam.id_check)) return res.status(409).json({error:'This client does not yet support the required external assessment monitoring or identity check. Ask your lecturer for a compatible assessment.'});
+  const missing = a.session.preparing ? preparationMissing(a.session, getLive(a.session.id)) : [];
+  if (missing.length) return res.status(409).json({error:'Complete setup first: '+missing.join(', ')+'.',missing});
   const { rows } = await q(`UPDATE exam_sessions s SET preparing=false, started_at=now(), last_heartbeat=now(),
     deadline_at=LEAST(now()+make_interval(mins=>e.duration_minutes),COALESCE(e.ends_at,'infinity'))
     FROM exams e WHERE s.id=$1 AND s.exam_id=e.id AND s.preparing AND s.status='IN_EXAM'
@@ -570,7 +594,7 @@ api.post('/heartbeat', wrap(async (req, res) => {
   }
   if (session.preparing && session.status === 'IN_EXAM') {
     markAlive(session.id);
-    return res.json({status:'PREPARING',remainingSeconds:session.duration_minutes*60,requirements:{mode:session.live_mode,source:session.live_source,sound:session.live_sound,idCheck:session.id_check}});
+    return res.json({status:'PREPARING',idStatus:session.id_status,remainingSeconds:session.duration_minutes*60,requirements:{mode:session.live_mode,source:session.live_source,sound:session.live_sound,idCheck:session.id_check}});
   }
   let status = session.status;
   if (status === 'LEFT') status = a.exam.leave_action === 'record' ? 'IN_EXAM' : 'PAUSED';   // back after a lost connection: teacher decides
