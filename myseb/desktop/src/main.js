@@ -166,7 +166,7 @@ async function releaseWindowsLock() {
 function startExam(data) {
   const lock = lockOf(data);
   if (data.status !== 'PREPARING') void engageWindowsLock(lock);
-  exam = { token: data.token, sessionId: data.sessionId, title: data.title, status: data.status, examOrigin: lock.examOrigin, lock };
+  exam = { authPending: !!data.authPending, providerReady: false, token: data.token, sessionId: data.sessionId, title: data.title, status: data.status, examOrigin: lock.examOrigin, lock };
   clipboard.clear();                                       // nothing copied before the exam can be pasted into it
   hbFails = 0; lastNoticeId = '';
   clearInterval(hbTimer);
@@ -226,11 +226,31 @@ function lockGuest(wc) {
   // A page on an allowed site that bounces the student to another site (a redirect, not a click) is stopped the same way.
   wc.on('will-redirect', (e, url, _inPlace, isMainFrame) => { if (isMainFrame !== false && !allowed(url)) { e.preventDefault(); blocked(url); } });
   // A form that shows a "submitted" address (Google Forms: .../formResponse) ends the exam by itself.
-  const submitted = (url) => { if (exam && isDone(url, exam.lock)) finishSubmitted(); };
+  const submitted = (url) => { if (exam && exam.status !== 'PREPARING' && isDone(url, exam.lock)) finishSubmitted(); };
   wc.on('did-navigate', (_e, url) => submitted(url));
   wc.on('did-navigate-in-page', (_e, url) => submitted(url));
   wc.on('context-menu', (e) => e.preventDefault());           // right-click
-  wc.on('dom-ready', () => { wc.executeJavaScript(HOOK).catch(() => {}); wc.insertCSS(CSS).catch(() => {}); });
+  wc.on('dom-ready', () => {
+    if(exam?.status==='PREPARING')return;
+    wc.executeJavaScript(HOOK).catch(() => {}); wc.insertCSS(CSS).catch(() => {});
+  });
+  // Keep the form covered until Start; only the identity provider is shown during sign-in.
+  wc.on('did-finish-load',()=>{
+    if(!exam?.authPending||exam.status!=='PREPARING')return;
+    const url=wc.getURL();
+    const host=hostOf(url);
+    const login=['accounts.google.com','login.microsoftonline.com','login.live.com'].includes(host);
+    if(login){exam.providerReady=false;toRenderer('provider-page',{login:true});return;}
+    if(pageAllowed(url,exam.lock)&&url!=='about:blank'){
+      exam.providerReady=true;toRenderer('provider-page',{ready:true});
+    }
+  });
+  wc.on('did-start-navigation',(_event,url,_inPlace,mainFrame)=>{
+    if(exam?.authPending&&mainFrame){exam.providerReady=false;toRenderer('provider-page',{loading:true});}
+  });
+  wc.on('did-fail-load',(_event,code,_desc,_url,mainFrame)=>{
+    if(exam?.authPending&&mainFrame&&code!==-3)toRenderer('provider-page',{error:'Could not load the provider. Retry or ask your lecturer.'});
+  });
   wc.on('console-message', (...a) => {
     const msg = typeof a[0]?.message === 'string' ? a[0].message : a[2];   // Electron >=35 passes one event object
     if (typeof msg === 'string' && msg.startsWith('__MYSEB__')) {
@@ -264,7 +284,7 @@ function createWindow() {
   // A glance shorter than that is not reported. After reporting we pull focus back, and keep pulling while it is away.
   const regain = () => { if (win && !win.isDestroyed() && !win.isFocused()) { win.show(); win.focus(); win.moveTop(); } };
   win.on('blur', () => {
-    if (!exam || exam.status === 'ENDED') return;
+    if (!exam || exam.status === 'ENDED' || exam.status === 'PREPARING') return;
     clearTimeout(blurTimer);
     const arm = (ms) => { blurTimer = setTimeout(() => {
       if (!win || win.isFocused()) return;
@@ -277,8 +297,8 @@ function createWindow() {
   setInterval(() => { if (exam && exam.status !== 'ENDED' && exam.status !== 'PREPARING' && !DEV && Date.now() >= fileGraceUntil) regain(); }, 1000).unref();
   screen.on('display-added', () => { if (exam) checkEnvironment(); });
   win.on('focus', () => clearTimeout(blurTimer));
-  win.on('minimize', () => { if (exam) { win.restore(); sendViolation('leave', { how: 'minimize' }); } });
-  win.on('leave-full-screen', () => { if (!DEV && exam) { win.setFullScreen(true); sendViolation('fullscreen_exit'); } });
+  win.on('minimize', () => { if (exam && exam.status !== 'PREPARING') { win.restore(); sendViolation('leave', { how: 'minimize' }); } });
+  win.on('leave-full-screen', () => { if (!DEV && exam && exam.status !== 'PREPARING') { win.setFullScreen(true); sendViolation('fullscreen_exit'); } });
 
   win.on('close', (e) => {
     if (allowQuit) return;
@@ -309,14 +329,20 @@ ipcMain.handle('open-link-room', (event, view) => {
 // Only the trusted local renderer may publish monitoring or identity data.
 for (const [channel, endpoint] of [['monitor-report','/api/desktop-monitor'],['monitor-signal','/api/desktop-signal'],['monitor-id','/api/id-check']]) {
   ipcMain.handle(channel,async(event,body)=>{
-    if(event.sender!==win.webContents || !exam || exam.status==='ENDED') return {error:'No active session'};
+    if(event.sender!==win.webContents || !exam || exam.authPending || exam.status==='ENDED') return {error:'No active session'};
     try { const r=await post(endpoint,body); return r.ok?r.json:{error:r.json.error||'Request failed'}; }
     catch {return {error:'Connection lost'};}
   });
 }
+ipcMain.handle('provider-ready',async(event)=>{
+  if(event.sender!==win.webContents||!exam||!exam.authPending||!exam.providerReady)return {error:'The respondent form has not loaded yet.'};
+  try {const r=await post('/api/provider-ready');if(!r.ok)return {error:r.json.error||'Could not confirm access'};exam.authPending=false;return {ok:true};}
+  catch{return {error:'Connection lost. Retry.'};}
+});
 ipcMain.handle('start-prepared-exam', async (event) => {
   if (event.sender !== win.webContents || !exam || exam.status !== 'PREPARING') return {error:'No exam is preparing.'};
   try {
+    if(exam.authPending) return {error:'Complete private sign-in first.'};
     const r = await post('/api/start-exam');
     if (!r.ok) return {error:r.json.error || 'Could not start.'};
     void engageWindowsLock(exam.lock);
@@ -331,12 +357,12 @@ ipcMain.handle('verify', async (_e, { code, name }) => {
   joiningExam = true;
   try {
     const r = await post('/api/verify-code', {
-      code, studentName: name, deviceId: DEVICE, clientType: 'desktop', preparation: true, platform: process.platform,
+      code, studentName: name, deviceId: DEVICE, clientType: 'desktop', preparation: true, privateAuth: true, platform: process.platform,
     }, { auth: false });
     if (!r.ok) return { error: r.json.error || 'Could not verify the code.' };
     if (r.json.status === 'PREPARING') { win.setKiosk(false); win.setAlwaysOnTop(false); }
     startExam(r.json);
-    return { title: r.json.title, examUrl: r.json.examUrl, status: r.json.status, remainingSeconds: r.json.remainingSeconds, requirements:r.json.requirements,idStatus:r.json.idStatus,kind: exam ? exam.lock.kind : 'site', examKey: r.json.examKey ?? null };
+    return { title: r.json.title, examUrl: r.json.examUrl, status: r.json.status, remainingSeconds: r.json.remainingSeconds, authPending:r.json.authPending,requirements:r.json.requirements,idStatus:r.json.idStatus,kind: exam ? exam.lock.kind : 'site', examKey: r.json.examKey ?? null };
   } catch { return { error: 'Cannot reach the exam server. Check your internet and the server address.' }; }
   finally { joiningExam = false; }
 });
