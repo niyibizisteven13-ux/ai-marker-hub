@@ -11,10 +11,33 @@ function lockOf(data) {
   const l = (data && data.lock) || {};
   const w = l.windows || {};
   const windows = { level: w.level === 'strict' ? 'strict' : 'standard', block: Array.isArray(w.block) ? w.block.filter((b) => typeof b === 'string') : ['taskmgr', 'winkey', 'lock', 'snip'] };
-  return { windows, origins, examOrigin, sendKey: l.sendKey !== false, kind: l.kind === 'form' ? 'form' : 'site', done: Array.isArray(l.done) ? l.done.filter((d) => typeof d === 'string' && d).slice(0, 5) : [] };
+  return { windows, origins, examOrigin, examUrl: data.examUrl, sendKey: l.sendKey !== false, kind: l.kind === 'form' ? 'form' : 'site', done: Array.isArray(l.done) ? l.done.filter((d) => typeof d === 'string' && d).slice(0, 5) : [] };
 }
 /** May the page go to this address? Only https/http pages on an allowed site (plus blank, data and blob pages the page itself needs). */
-const allowed = (url, lock) => /^(about:|data:|blob:)/.test(url) || (!!lock && lock.origins.has(originOf(url)));
+function allowed(url, lock) {
+  if (url === 'about:blank') return true;
+  if (!lock || !lock.origins.has(originOf(url))) return false;
+  if (lock.kind !== 'form') return true;
+  try {
+    const u = new URL(url), initial = new URL(lock.examUrl);
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    const path = decodeURIComponent(u.pathname);
+    if (/(?:^|\/)(?:admin|dashboard|edit|copy|builder|design|results|reports|manage|analytics)(?:\/|$)/i.test(path)) return false;
+    if (u.hostname === 'docs.google.com') {
+      const form = p => p.match(/^\/forms\/(?:u\/\d+\/)?d\/(e\/)?([^/]+)\/(?:viewform|formResponse)\/?$/i);
+      const next = form(path);
+      if (!next) return false;
+      const first = initial.hostname === u.hostname ? form(initial.pathname) : null;
+      return !first || (first[1] === next[1] && first[2] === next[2]);
+    }
+    if (['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(u.hostname)) {
+      if (!/^\/(?:r\/[^/]+|pages\/responsepage\.aspx)\/?$/i.test(path)) return false;
+      const id = initial.searchParams.get('id'), nextId = u.searchParams.get('id');
+      return !id || id === nextId;
+    }
+    return true;
+  } catch { return false; }
+}
 /** Does this address mean the student has submitted the form? */
 const isDone = (url, lock) => !!lock && lock.done.some((d) => String(url).includes(d));
 /** What goes in the violation log for a blocked page: the site only, never the whole address (it can hold personal data). */
