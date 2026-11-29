@@ -245,7 +245,7 @@ api.get('/exams/:id/frames', requireTeacher, wrap(async (req, res) => {
   const ids = String(req.query.ids || '').split(',').filter(isUuid).slice(0, 60);
   const ex = (await q('SELECT live_faces FROM exams WHERE id=$1', [req.params.id])).rows[0];
   if (!ex || !ex.live_faces || !ids.length) return res.json({ frames: {} });
-  const mine = (await q('SELECT id FROM exam_sessions WHERE exam_id=$1 AND id = ANY($2::uuid[])', [req.params.id, ids])).rows.map((r) => r.id);
+  const mine = (await q('SELECT id FROM exam_sessions WHERE exam_id=$1 AND id = ANY($2::uuid[]) AND status<>\'ENDED\' AND NOT auth_pending', [req.params.id, ids])).rows.map((r) => r.id);
   wantPictures(mine);   // these students are on the lecturer's screen: their next reports carry pictures
   const frames = {};
   for (const id of mine) { const l = getLive(id); if (l?.frame || l?.screen) frames[id] = { frame: l.frame, age: l.frameAt ? Math.round((Date.now() - l.frameAt) / 1000) : null, screen: l.screen, screen_age: l.screenAt ? Math.round((Date.now() - l.screenAt) / 1000) : null }; }
@@ -620,6 +620,7 @@ api.post('/violation', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
   const type = str(req.body?.type, 40);
   if (!VIOLATION_TYPES.has(type)) return res.status(400).json({ error: 'unknown violation type' });
+  if(a.session.preparing && type!=='token_misuse')return res.json({status:'PREPARING',reason:null});
   await recordViolation(a.session, a.exam, type, req.body?.detail && typeof req.body.detail === 'object' ? req.body.detail : {});
   notify(a.session.exam_id, 'violation');
   const { rows } = await q('SELECT status, pause_reason, end_reason FROM exam_sessions WHERE id=$1', [a.session.id]);
