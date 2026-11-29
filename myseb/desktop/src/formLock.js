@@ -44,7 +44,7 @@ function allowed(url, lock) {
 const isDone = (url, lock) => !!lock && lock.done.some((d) => String(url).includes(d));
 /** What goes in the violation log for a blocked page: the site only, never the whole address (it can hold personal data). */
 const hostOf = (url) => { try { return new URL(url).hostname.slice(0, 80); } catch { return 'unknown'; } };
-// Known identity providers and teacher-approved external identity origins are usable only in preparation.
+// Classify identity-provider redirects without opening an account sign-in screen.
 function providerPage(url,lock){
   try{
     const u=new URL(url);
@@ -55,10 +55,28 @@ function providerPage(url,lock){
     if(h==='forms.gle'||(h==='forms.office.com'&&/^\/r\//i.test(u.pathname)))return 'loading';
     if(h==='docs.google.com')return allowed(url,lock)&&/\/viewform\/?$/i.test(u.pathname)?'respondent':'blocked';
     if(['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(h))return allowed(url,lock)&&/\/pages\/responsepage\.aspx\/?$/i.test(u.pathname)?'respondent':'blocked';
-    if(u.origin!==initial.origin)return 'login';
+    if(u.origin!==initial.origin)return 'blocked';
     if(/(?:^|\/)(?:login|log-in|signin|sign-in|sso|oauth|authorize|auth|saml)(?:\/|$)/i.test(u.pathname))return 'login';
     // Unknown sites cannot be certified as authenticated from their URL alone.
     return allowed(url,lock)?'unverified':'blocked';
   }catch{return 'blocked';}
 }
-module.exports = { lockOf, allowed, isDone, hostOf, originOf, providerPage };
+// Public respondent-only mode must not open login pages, including when
+// an otherwise permitted resource redirects there. Provider access rules remain intact.
+function isAccountPage(url) {
+  try {
+    const u = new URL(url);
+    return ['accounts.google.com','login.microsoftonline.com','login.live.com'].includes(u.hostname) ||
+      /(?:^|\/)(?:login|log-in|signin|sign-in|sso|oauth|authorize|auth|saml)(?:\/|$)/i.test(decodeURIComponent(u.pathname));
+  } catch { return false; }
+}
+function respondentNavigation(url, lock, preparing, accessPending) {
+  if (!lock) return false;
+  if (lock.kind !== 'form') return allowed(url,lock);
+  if (url === 'about:blank') return true;
+  if (isAccountPage(url)) return false;
+  if (!preparing) return allowed(url,lock);
+  const kind = providerPage(url,lock);
+  return kind === 'respondent' || (accessPending && kind === 'loading');
+}
+module.exports = { lockOf, allowed, isDone, hostOf, originOf, providerPage, isAccountPage, respondentNavigation };

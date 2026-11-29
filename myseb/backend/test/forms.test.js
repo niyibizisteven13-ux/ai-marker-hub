@@ -129,3 +129,13 @@ test('resource permissions preserve automatic provider origins and reject invali
   assert.equal(lockLib.providerPage('https://forms.office.com/pages/responsepage.aspx?id=X',ms),'respondent');
   assert.equal(lockLib.providerPage('https://login.microsoftonline.com/common/oauth2/authorize',ms),'login');
 });
+
+test('respondent-only navigation rejects account pages before and during testing',()=>{
+ const lock=lockLib.lockOf({examUrl:'https://forms.gle/abc',lock:{kind:'form',sendKey:false,origins:['https://forms.gle','https://docs.google.com','https://accounts.google.com']}});
+ for(const preparing of [true,false]){
+ assert.equal(lockLib.respondentNavigation('https://accounts.google.com/signin',lock,preparing,true),false);
+ assert.equal(lockLib.respondentNavigation('https://docs.google.com/forms/d/e/X/viewform',lock,preparing,true),true);
+ assert.equal(lockLib.respondentNavigation('https://docs.google.com/forms/d/e/X/edit',lock,preparing,true),false);
+ }
+ assert.equal(lockLib.respondentNavigation('https://forms.gle/abc',lock,true,true),true);
+});

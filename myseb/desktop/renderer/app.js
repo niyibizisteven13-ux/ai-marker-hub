@@ -45,18 +45,18 @@ function connectAssessment(){
 function renderAuth(){
   $('preflight').hidden=false; $('wv').hidden=true; hideOverlay();
   $('prepTitle').textContent=authLoading?'Checking form access…':'Connect your assessment';
-  $('prepDescription').textContent='Public forms open without signing in. If the provider requires an account, sign in privately. Your timer and monitoring have not started.';
+  $('prepDescription').textContent='Checking the public respondent link. Your timer and monitoring have not started.';
   $('prepCount').textContent='0 / 1';$('prepPercent').textContent='0%';$('prepProgress').value=0;
   $('prepDuration').textContent=String(Math.floor(prepSeconds/60)).padStart(2,'0')+':'+String(prepSeconds%60).padStart(2,'0');
   $('prepStatus').textContent=authLoading?'Checking respondent access':'Form connection needs attention';$('prepStart').disabled=true;$('prepError').textContent=setupError;
-  $('prepFormNote').textContent='MySEB does not receive your password or verification code.';
+  $('prepFormNote').textContent='Use a form that anyone with the link can respond to.';
   const b=document.createElement('button');b.className='primary';b.textContent=authLoading?'Checking…':'Retry form connection';b.disabled=authLoading;b.onclick=connectAssessment;
   $('prepChecks').replaceChildren(b);
 }
 window.myseb.onProviderPage(async s=>{
   if(!authPending||!preparing||ended)return;
   if(s.loading){$('wv').hidden=true;return;}
-  if(s.login){clearTimeout(authTimer);authLoading=true;$('preflight').hidden=true;$('wv').hidden=false;return;}
+  if(s.login){s={error:'This form is not publicly accessible. Ask your lecturer to enable public responses.'};}
   clearTimeout(authTimer);$('wv').hidden=true;authLoading=false;
   if(s.ready){
     const r=await window.myseb.providerReady();
