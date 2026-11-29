@@ -61,7 +61,7 @@ export function analyzeFormUrl(raw) {
   const origin = u.origin;
   if (prov) {
     // The form's own site, the provider's other form sites (not those limited to a path), and the sign-in sites. Nothing else.
-    const hosts = prov.hosts.filter((h) => !prov.pathOnly || !prov.pathOnly[h]);
+    const hosts = prov.hosts; // short respondent links redirect to the provider's canonical form host
     return { ok: true, url: u.toString(), kind: 'form', provider: { id: prov.id, name: prov.name }, sendKey: false, origins: [...new Set([origin, ...hosts.map((h) => `https://${h}`), ...prov.login.map((h) => `https://${h}`)])].slice(0, 12), done: [...prov.done],
       keyHint: prov.keyHint ?? 'If your form can be pre-filled from the link, give the name of the question\'s field here, for example entry.123456 (Google) or the parameter name the tool shows.', tips: prov.tips };
   }
@@ -90,7 +90,9 @@ export const WIN_BLOCKS = ['taskmgr', 'winkey', 'lock', 'snip'];
 export const cleanWinBlock = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => WIN_BLOCKS.includes(x)))] : null);
 export function lockFor(row) {
   const examOrigin = cleanOrigin(row.exam_url) ?? (() => { try { return new URL(row.exam_url).origin; } catch { return null; } })();
-  const origins = [...new Set([examOrigin, ...(row.allowed_origins ?? [])].filter(Boolean))];
+  // Recompute known provider origins on join, including rooms created before the short-link fix.
+  const analysis = row.send_key === false ? analyzeFormUrl(row.exam_url) : null;
+  const origins = [...new Set([examOrigin, ...(row.allowed_origins ?? []), ...(analysis?.ok ? analysis.origins : [])].filter(Boolean))];
   return { origins, sendKey: row.send_key !== false, done: row.done_patterns ?? [], kind: row.send_key === false ? 'form' : 'site', provider: row.form_provider ?? null,
     windows: { level: row.windows_lock === 'strict' ? 'strict' : 'standard', block: cleanWinBlock(row.win_block) ?? WIN_BLOCKS } };
 }
