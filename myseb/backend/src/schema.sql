@@ -140,3 +140,6 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS win_block text[] NOT NULL DEFAULT '{t
 
 -- Opt-in preparation for updated native clients; legacy sessions retain their existing deadlines.
 ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS preparing boolean NOT NULL DEFAULT false;
+
+-- Private provider authentication before capture and exam activation.
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS auth_pending boolean NOT NULL DEFAULT false;

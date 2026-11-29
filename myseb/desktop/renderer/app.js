@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let authPending=false, authLoading=false, examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -22,18 +22,43 @@ $('form').addEventListener('submit', async (e) => {
   $('go').disabled = false; $('go').textContent = 'Join examination';
   if (r.error) { $('err').textContent = r.error; return; }
   $('title').textContent = r.title;
-  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl; examKind = r.kind; prepSeconds = r.remainingSeconds; $('preflight').hidden = !preparing; $('wv').hidden = preparing;
+  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl; examKind = r.kind; authPending=!!r.authPending; prepSeconds = r.remainingSeconds; $('preflight').hidden = !preparing; $('wv').hidden = preparing;
   deadline = Date.now() + r.remainingSeconds * 1000; showTimer(); clearInterval(tick); tick = setInterval(showTimer, 1000);
   $('start').hidden = true; $('examView').hidden = false;
   $('submitted').hidden = preparing || r.kind !== 'form';   // a form tool: the student can also tell MySEB they are done
   if (r.examKey) { $('keyShow').textContent = 'Exam key ' + r.examKey; $('keyShow').hidden = false; }
   if (!preparing) $('wv').src = r.examUrl;                    // the main process adds the secret header; nothing secret is here
-  if (preparing) window.setupMonitor.configure(r.requirements,r.idStatus);
+  if (preparing && !authPending) window.setupMonitor.configure(r.requirements,r.idStatus);
   if (r.status !== 'IN_EXAM') onStatus(r);
 });
 
+function renderAuth(){
+  if(authLoading)return;
+  $('preflight').hidden=false; $('wv').hidden=true; hideOverlay();
+  $('prepTitle').textContent='Connect your assessment';
+  $('prepDescription').textContent='Sign in with your own account if the provider asks. Your timer and monitoring have not started.';
+  $('prepCount').textContent='0 / 1';$('prepPercent').textContent='0%';$('prepProgress').value=0;
+  $('prepDuration').textContent=String(Math.floor(prepSeconds/60)).padStart(2,'0')+':'+String(prepSeconds%60).padStart(2,'0');
+  $('prepStatus').textContent='Private sign-in required';$('prepStart').disabled=true;$('prepError').textContent=setupError;
+  $('prepFormNote').textContent='MySEB does not receive your password or verification code.';
+  const b=document.createElement('button');b.className='primary';b.textContent='Connect assessment';b.onclick=()=>{authLoading=true;setupError='';$('preflight').hidden=true;$('wv').hidden=true;$('wv').src=pendingUrl;};
+  $('prepChecks').replaceChildren(b);
+}
+window.myseb.onProviderPage(async s=>{
+  if(!authPending||!preparing||ended)return;
+  if(s.loading){$('wv').hidden=true;return;}
+  if(s.login){$('preflight').hidden=true;$('wv').hidden=false;return;}
+  $('wv').hidden=true;authLoading=false;
+  if(s.ready){
+    const r=await window.myseb.providerReady();
+    if(r.ok){authPending=false;prepSignature='';window.setupMonitor.configure();renderPreparation();return;}
+    setupError=r.error||'Could not confirm access.';
+  }else setupError=s.error||'Could not connect.';
+  renderAuth();
+});
 function renderPreparation(){
   if (!preparing || ended || closing || setupBusy) return;
+  if(authPending){renderAuth();return;}
   const items=window.setupMonitor.items(), ready=prepOnline && window.setupMonitor.ready();
   const signature=JSON.stringify([items,ready,setupError,prepOnline,prepSeconds]);
   if(signature===prepSignature)return; prepSignature=signature;
@@ -63,7 +88,7 @@ function renderPreparation(){
   $('prepStart').disabled=!ready;
 }
 $('prepStart').onclick=async()=>{
-  if(!preparing||closing||setupBusy||!prepOnline||!window.setupMonitor.ready())return;
+  if(!preparing||authPending||closing||setupBusy||!prepOnline||!window.setupMonitor.ready())return;
   closing=true;$('prepStart').disabled=true;$('prepStart').textContent='Starting…';
   try{await window.setupMonitor.report();const r=await window.myseb.startPreparedExam();closing=false;if(r.error){setupError=r.error;prepSignature='';renderPreparation();}else onStatus(r);}
   catch(e){closing=false;setupError='Could not start. Please retry.';prepSignature='';renderPreparation();}
@@ -73,7 +98,7 @@ function onStatus(s) {
   if (ended) return;
   if (s.status === 'PREPARING') {
     preparing = true; prepOnline=!s.offline; if(s.remainingSeconds!=null)prepSeconds=s.remainingSeconds; showTimer();
-    window.setupMonitor.configure(s.requirements,s.idStatus);
+    if(!authPending) window.setupMonitor.configure(s.requirements,s.idStatus);
     if (!closing && !setupBusy) renderPreparation();
     return;
   }

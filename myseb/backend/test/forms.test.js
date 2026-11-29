@@ -91,3 +91,13 @@ test('desktop lock: the student stays on the form\'s sites; anything else is ref
   assert.equal(lockLib.allowed('https://docs.google.com/forms/d/e/X/viewform', desktop), true);
   assert.equal(lockLib.allowed('https://example.org/', desktop), false);
 });
+
+test('desktop blob URLs must inherit an allowed origin; respondent route rules remain enforced', () => {
+  const lock = lockLib.lockOf({ examUrl: 'https://docs.google.com/forms/d/e/X/viewform', lock: { origins: ['https://docs.google.com', 'https://accounts.google.com'], kind: 'form', sendKey: false } });
+  assert.equal(lockLib.allowed('blob:https://docs.google.com/abc', lock), true);
+  for (const url of ['blob:https://evil.org/abc', 'blob:https://docs.google.com.evil.org/abc', 'blob:null/abc', 'blob:http://docs.google.com/abc', 'data:text/html,hello', 'https://docs.google.com/forms/d/e/X/edit', 'https://docs.google.com/forms/d/e/Y/viewform']) assert.equal(lockLib.allowed(url, lock), false, url);
+  const native = lockLib.lockOf({ examUrl: 'https://myseb.example.org/exam/1/' });
+  assert.equal(lockLib.allowed('blob:https://myseb.example.org/abc', native), true);
+  assert.equal(lockLib.allowed('blob:https://evil.org/abc', native), false);
+  assert.equal(lockLib.allowed('blob:https://docs.google.com/abc', null), false);
+});
