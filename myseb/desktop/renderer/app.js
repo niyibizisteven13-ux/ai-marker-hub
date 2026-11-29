@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -10,6 +10,7 @@ function overlay(title, text, buttons = []) {
 const hideOverlay = () => { $('overlay').hidden = true; };
 
 function showTimer() {
+  if (preparing) { $('timer').textContent = 'Not started'; return; }
   const s = Math.max(0, Math.round((deadline - Date.now()) / 1000));
   $('timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
@@ -21,16 +22,23 @@ $('form').addEventListener('submit', async (e) => {
   $('go').disabled = false; $('go').textContent = 'Start exam';
   if (r.error) { $('err').textContent = r.error; return; }
   $('title').textContent = r.title;
+  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl;
   deadline = Date.now() + r.remainingSeconds * 1000; showTimer(); clearInterval(tick); tick = setInterval(showTimer, 1000);
   $('start').hidden = true; $('examView').hidden = false;
   $('submitted').hidden = r.kind !== 'form';   // a form tool: the student can also tell MySEB they are done
   if (r.examKey) { $('keyShow').textContent = 'Exam key ' + r.examKey; $('keyShow').hidden = false; }
-  $('wv').src = r.examUrl;                    // the main process adds the secret header; nothing secret is here
+  if (!preparing) $('wv').src = r.examUrl;                    // the main process adds the secret header; nothing secret is here
   if (r.status !== 'IN_EXAM') onStatus({ status: r.status });
 });
 
 function onStatus(s) {
   if (ended) return;
+  if (s.status === 'PREPARING') {
+    preparing = true; showTimer();
+    if (!closing) overlay('Ready to begin?', 'Check your connection and device. Your exam time starts only when you press Start examination. The form opens immediately afterwards.', [['Start examination', 'primary', async () => { closing = true; const r = await window.myseb.startPreparedExam(); closing = false; if (r.error) overlay('Could not start', r.error, [['Try again', 'primary', () => onStatus({status:'PREPARING'})]]); else onStatus(r); }]]);
+    return;
+  }
+  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('wv').src = pendingUrl; }
   if (s.remainingSeconds != null) deadline = Date.now() + s.remainingSeconds * 1000;
   $('dot').className = s.status === 'IN_EXAM' && !s.offline ? '' : 'bad';
   if (s.status === 'ENDED') {
