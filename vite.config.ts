@@ -46,11 +46,14 @@ export default defineConfig(() => {
     },
     build: {
       outDir: browserOutput,
+      manifest: true,
+      sourcemap: process.env.BWENGE_PRIVATE_SOURCEMAPS === 'true' ? 'hidden' : false,
       rollupOptions: {
         // scanner.html: the document scanner opened from the Telegram bot (Mini App).
         input: { main: path.resolve(__dirname, 'index.html'), scanner: path.resolve(__dirname, 'scanner.html') },
         // Libraries in their own files: they change rarely, so browsers keep them cached between releases.
         output: {
+          onlyExplicitManualChunks: true,
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
             if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
