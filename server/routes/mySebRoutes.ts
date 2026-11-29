@@ -79,7 +79,7 @@ function createMySebOwnerRouterFor(target: (userId: string, id: string) => Targe
   r.post('/:id/myseb/resume-all', requireAuth, run(async (req, res) => { res.json(await resumeAll(t(req))); }));
   r.post('/:id/myseb/settings', requireAuth, run(async (req, res) => {
     const mode = ['off', 'pictures', 'live'].includes(req.body?.liveMode) ? req.body.liveMode : req.body?.liveFaces === true ? 'pictures' : 'off';
-    res.json(await setLiveMode(t(req), mode, req.body?.liveSound === true, { source: req.body?.liveSource, leaveAction: req.body?.leaveAction, allowWeb: req.body?.allowWeb, webStrict: req.body?.webStrict, multiFace: req.body?.multiFace, idCheck: req.body?.idCheck, webDevices: req.body?.webDevices }));
+    res.json(await setLiveMode(t(req), mode, req.body?.liveSound === true, { source: req.body?.liveSource, leaveAction: req.body?.leaveAction, allowWeb: req.body?.allowWeb, webStrict: req.body?.webStrict, multiFace: req.body?.multiFace, idCheck: req.body?.idCheck, webDevices: req.body?.webDevices, extraOrigins: req.body?.extraOrigins }));
   }));
   // The room assistant: the lecturer's rules for routine moments, and what it did.
   r.get('/:id/myseb/agent', requireAuth, run(async (req, res) => { res.json({ success: true, data: await getAgent(t(req)) }); }));
