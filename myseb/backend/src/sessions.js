@@ -109,10 +109,10 @@ export async function sweep() {
       RETURNING id, exam_id`, [config.heartbeatTimeoutSeconds]);
   for (const r of lost.rows) {
     notify(r.exam_id, 'status');
-    await q(`INSERT INTO violations (session_id, exam_id, type, detail) VALUES ($1,$2,'heartbeat_lost','{}')`, [r.id, r.exam_id]);
-    await q('UPDATE exam_sessions SET violation_count = violation_count + 1 WHERE id=$1', [r.id]);
+    // A transport outage is shown as LEFT, not counted as misconduct.
+    // Existing lecturer pause/resume controls still apply.
   }
-  const timedOut = await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason='time_up' WHERE status <> 'ENDED' AND deadline_at < now() RETURNING id, exam_id`);
+  const timedOut = await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason=CASE WHEN preparing THEN 'setup_timeout' ELSE 'time_up' END WHERE status <> 'ENDED' AND deadline_at < now() RETURNING id, exam_id`);
   timedOut.rows.forEach((r) => { forgetLive(r.id); notify(r.exam_id, 'status'); });
   sweepLive(); sweepEvidence();
   sweepSignals();
