@@ -135,3 +135,39 @@ export async function publicDirectory(search: string, after: string) {
     }),
   };
 }
+
+// Separate profile sitemap pages ensure that profiles are never dropped by the
+// shared sitemap's size limit. Only live, valid canonical profiles are queried.
+export const PROFILE_SITEMAP_PAGE_SIZE = 10000;
+export function profileSitemapIndex(count: number): string {
+  const pages = Math.max(1, Math.ceil(count / PROFILE_SITEMAP_PAGE_SIZE));
+  const entries = Array.from({ length: pages }, (_, i) => '<sitemap><loc>' + SITE_ORIGIN + '/profiles-sitemap-' + (i + 1) + '.xml</loc></sitemap>');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + entries.join('\n') + '\n</sitemapindex>\n';
+}
+export function renderProfileSitemap(rows: Array<{slug: string | null; updated: Date}>): string {
+  const entries = new Map<string, string | undefined>();
+  for (const row of rows) if (row.slug && slugPattern.test(row.slug)) entries.set(row.slug, date(row.updated));
+  const urls = [...entries].map(([slug, updated]) => '<url><loc>' + SITE_ORIGIN + '/p/' + slug + '</loc>' + (updated ? '<lastmod>' + updated + '</lastmod>' : '') + '</url>');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls.join('\n') + '\n</urlset>\n';
+}
+export async function publicProfileSitemapIndex() {
+  const { prisma } = await import('../db.js');
+  const rows = await prisma.$queryRaw<Array<{count: bigint}>>`
+    SELECT count(*) AS count FROM "AppSetting"
+    WHERE key LIKE 'biz:%' AND value->>'category' = 'profile'
+      AND value->'published' = 'true'::jsonb AND value->>'suspended' IS NULL
+      AND value->>'slug' ~ '^[a-z0-9][a-z0-9-]{0,63}$'`;
+  return profileSitemapIndex(Number(rows[0]?.count ?? 0));
+}
+export async function publicProfileSitemap(page: number) {
+  if (!Number.isSafeInteger(page) || page < 1 || page > 50000) return null;
+  const { prisma } = await import('../db.js');
+  const rows = await prisma.$queryRaw<Array<{slug:string;updated:Date}>>`
+    SELECT value->>'slug' AS slug, "updatedAt" AS updated FROM "AppSetting"
+    WHERE key LIKE 'biz:%' AND value->>'category' = 'profile'
+      AND value->'published' = 'true'::jsonb AND value->>'suspended' IS NULL
+      AND value->>'slug' ~ '^[a-z0-9][a-z0-9-]{0,63}$'
+    ORDER BY key LIMIT ${PROFILE_SITEMAP_PAGE_SIZE} OFFSET ${(page - 1) * PROFILE_SITEMAP_PAGE_SIZE}`;
+  if (!rows.length && page !== 1) return null;
+  return renderProfileSitemap(rows);
+}
