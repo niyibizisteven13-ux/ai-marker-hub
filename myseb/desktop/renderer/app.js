@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -25,24 +25,32 @@ $('form').addEventListener('submit', async (e) => {
   preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl;
   deadline = Date.now() + r.remainingSeconds * 1000; showTimer(); clearInterval(tick); tick = setInterval(showTimer, 1000);
   $('start').hidden = true; $('examView').hidden = false;
-  $('submitted').hidden = r.kind !== 'form';   // a form tool: the student can also tell MySEB they are done
+  $('submitted').hidden = preparing || r.kind !== 'form';   // a form tool: the student can also tell MySEB they are done
   if (r.examKey) { $('keyShow').textContent = 'Exam key ' + r.examKey; $('keyShow').hidden = false; }
   if (!preparing) $('wv').src = r.examUrl;                    // the main process adds the secret header; nothing secret is here
-  if (r.status !== 'IN_EXAM') onStatus({ status: r.status });
+  if (preparing) window.setupMonitor.configure(r.requirements,r.idStatus);
+  if (r.status !== 'IN_EXAM') onStatus(r);
 });
 
+function renderPreparation(){
+  const items=window.setupMonitor.items(), ready=window.setupMonitor.ready();
+  const buttons=items.filter(x=>!x[2]).map(([kind,label])=>[kind==='id'?'Show ID card and capture':'Set up '+label,'',async()=>{setupBusy=true;setupError='';try{await window.setupMonitor.setup(kind);}catch(e){setupError=e.message||'Permission failed';}finally{setupBusy=false;renderPreparation();}}]);
+  if(ready)buttons.push(['Start test','primary',async()=>{closing=true;await window.setupMonitor.report();const r=await window.myseb.startPreparedExam();closing=false;if(r.error){setupError=r.error;renderPreparation();}else onStatus(r);}]);
+  overlay(ready?"You're all set!":'Prepare for your test', (items.map(x=>(x[2]?'✓ ':'○ ')+x[1]).join(' · ')||'No additional monitoring required')+'. Timer has not started. '+setupError,buttons);
+}
 function onStatus(s) {
   if (ended) return;
   if (s.status === 'PREPARING') {
     preparing = true; showTimer();
-    if (!closing) overlay('Ready to begin?', 'Check your connection and device. Your exam time starts only when you press Start examination. The form opens immediately afterwards.', [['Start examination', 'primary', async () => { closing = true; const r = await window.myseb.startPreparedExam(); closing = false; if (r.error) overlay('Could not start', r.error, [['Try again', 'primary', () => onStatus({status:'PREPARING'})]]); else onStatus(r); }]]);
+    window.setupMonitor.configure(s.requirements,s.idStatus);
+    if (!closing && !setupBusy) renderPreparation();
     return;
   }
-  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('wv').src = pendingUrl; }
+  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('wv').src = pendingUrl; $('submitted').hidden = false; }
   if (s.remainingSeconds != null) deadline = Date.now() + s.remainingSeconds * 1000;
   $('dot').className = s.status === 'IN_EXAM' && !s.offline ? '' : 'bad';
   if (s.status === 'ENDED') {
-    ended = true; $('wv').remove(); clearInterval(tick);
+    ended = true; window.setupMonitor.end(); $('wv').remove(); clearInterval(tick);
     overlay(s.reason === 'submitted' ? 'Submitted' : 'Exam finished', s.reason === 'time_up' ? 'Time is up.' : s.reason === 'submitted' ? 'Your answers were sent. You can close MySEB now.' : 'Your exam has ended. You can close MySEB now.', [['Exit MySEB', 'primary', () => window.myseb.confirmExit()]]);
   } else if (s.offline) {
     closing = false;

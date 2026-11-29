@@ -51,7 +51,7 @@ function runningPrograms() {
 }
 const reportedOnce = new Set();   // a VM or remote session does not change mid-test: tell the lecturer once, not every check
 async function checkEnvironment() {
-  if (!exam || exam.status === 'ENDED') return;
+  if (!exam || exam.status === 'ENDED' || exam.status === 'PREPARING') return;
   if (screen.getAllDisplays().length > 1) sendViolation('extra_display', { displays: screen.getAllDisplays().length });
   const running = await runningPrograms();
   const extra = winLock.extraBlockedPrograms(exam.lock.windows.level, exam.lock.windows.block);
@@ -115,7 +115,7 @@ async function post(pathname, body, { auth = true } = {}) {
 function applyStatus(s) {
   if (!exam) return;
   exam.status = s.status;
-  toRenderer('status', { status: s.status, reason: s.reason ?? null, remainingSeconds: s.remainingSeconds ?? null, offline: false });
+  toRenderer('status', { status: s.status, reason: s.reason ?? null, remainingSeconds: s.remainingSeconds ?? null, requirements: s.requirements, idStatus: s.idStatus, offline: false });
   if (s.status === 'ENDED') stopExam();
 }
 
@@ -199,6 +199,7 @@ function blockedKey(input) {
 }
 function guardInput(contents) {
   contents.on('before-input-event', (event, input) => {
+    if (exam?.status === 'PREPARING') return;
     const why = blockedKey(input);
     if (!why) return;
     event.preventDefault();
@@ -269,11 +270,11 @@ function createWindow() {
       if (!win || win.isFocused()) return;
       if (Date.now() < fileGraceUntil) return arm(fileGraceUntil - Date.now() + 50);   // a file dialog is open: look again when the allowance ends
       sendViolation('leave', { thresholdMs: BLUR_LIMIT_MS });
-      regain();
+      if (exam?.status !== 'PREPARING') regain();
     }, ms); };
     arm(BLUR_LIMIT_MS);
   });
-  setInterval(() => { if (exam && exam.status !== 'ENDED' && !DEV && Date.now() >= fileGraceUntil) regain(); }, 1000).unref();
+  setInterval(() => { if (exam && exam.status !== 'ENDED' && exam.status !== 'PREPARING' && !DEV && Date.now() >= fileGraceUntil) regain(); }, 1000).unref();
   screen.on('display-added', () => { if (exam) checkEnvironment(); });
   win.on('focus', () => clearTimeout(blurTimer));
   win.on('minimize', () => { if (exam) { win.restore(); sendViolation('leave', { how: 'minimize' }); } });
@@ -305,12 +306,21 @@ ipcMain.handle('open-link-room', (event, view) => {
   linkRoomWindow.on('closed', () => { linkRoomWindow = null; });
 });
 
+// Only the trusted local renderer may publish monitoring or identity data.
+for (const [channel, endpoint] of [['monitor-report','/api/desktop-monitor'],['monitor-signal','/api/desktop-signal'],['monitor-id','/api/id-check']]) {
+  ipcMain.handle(channel,async(event,body)=>{
+    if(event.sender!==win.webContents || !exam || exam.status==='ENDED') return {error:'No active session'};
+    try { const r=await post(endpoint,body); return r.ok?r.json:{error:r.json.error||'Request failed'}; }
+    catch {return {error:'Connection lost'};}
+  });
+}
 ipcMain.handle('start-prepared-exam', async (event) => {
   if (event.sender !== win.webContents || !exam || exam.status !== 'PREPARING') return {error:'No exam is preparing.'};
   try {
     const r = await post('/api/start-exam');
     if (!r.ok) return {error:r.json.error || 'Could not start.'};
     void engageWindowsLock(exam.lock);
+    if (!DEV) { win.setFullScreen(true); win.setKiosk(true); win.setAlwaysOnTop(true,'screen-saver'); }
     applyStatus(r.json);
     return r.json;
   } catch { return {error:'Connection lost. Try again.'}; }
@@ -324,8 +334,9 @@ ipcMain.handle('verify', async (_e, { code, name }) => {
       code, studentName: name, deviceId: DEVICE, clientType: 'desktop', preparation: true, platform: process.platform,
     }, { auth: false });
     if (!r.ok) return { error: r.json.error || 'Could not verify the code.' };
+    if (r.json.status === 'PREPARING') { win.setKiosk(false); win.setAlwaysOnTop(false); }
     startExam(r.json);
-    return { title: r.json.title, examUrl: r.json.examUrl, status: r.json.status, remainingSeconds: r.json.remainingSeconds, kind: exam ? exam.lock.kind : 'site', examKey: r.json.examKey ?? null };
+    return { title: r.json.title, examUrl: r.json.examUrl, status: r.json.status, remainingSeconds: r.json.remainingSeconds, requirements:r.json.requirements,idStatus:r.json.idStatus,kind: exam ? exam.lock.kind : 'site', examKey: r.json.examKey ?? null };
   } catch { return { error: 'Cannot reach the exam server. Check your internet and the server address.' }; }
   finally { joiningExam = false; }
 });
@@ -410,6 +421,17 @@ app.whenReady().then(() => {
     }).catch(() => cb({}));
   }, { useSystemPicker: false });
   createWindow();
+  const local = win.webContents.session;
+  local.setPermissionRequestHandler((wc,perm,cb)=>cb(wc===win.webContents && !!exam && perm==='media'));
+  local.setDisplayMediaRequestHandler(async(request,cb)=>{
+    if (!exam || request.frame!==win.webContents.mainFrame) return cb({});
+    try {
+      const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0}});
+      const src=sources.find(x=>x.display_id===String(screen.getPrimaryDisplay().id))||sources[0];
+      if(!src)return cb({});
+      win.setContentProtection(false); cb({video:src});
+    } catch {cb({});}
+  },{useSystemPicker:false});
   if (app.isPackaged && process.platform === 'darwin') {
     const check = async () => { const s = await checkMacUpdate(); if (s.status === 'available') toRenderer('app-update', s); };
     win.webContents.once('did-finish-load', () => void check());
