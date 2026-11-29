@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import '../styles/landing.css';
 import { useLang } from '../i18n/useLang';
 import { useTheme } from '../hooks/useTheme';
@@ -14,6 +14,14 @@ import { MfaStep } from '../components/MfaStep';
 export default function LandingPage({ onLoginSuccess }: { onLoginSuccess: (user?: any) => void }) {
   const { lang, setLang, t } = useLang();
   const { theme, toggleTheme } = useTheme();
+  const [showDesktopHero, setShowDesktopHero] = useState(() => window.matchMedia('(min-width: 960px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 960px)');
+    const update = () => setShowDesktopHero(query.matches);
+    query.addEventListener('change', update);
+    update();
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   // Back from Google with a passkey still to be checked (the server held the sign-in): show the second step instead of the sign-in form.
   const waitingForPasskey = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mfa') === '1';
@@ -105,8 +113,7 @@ export default function LandingPage({ onLoginSuccess }: { onLoginSuccess: (user?
         </main>
 
         <aside className="hero" aria-hidden="true">
-          <LogoHeroOutline />
-          <QrCard qrTitle={t('qr')} />
+          {showDesktopHero && <><LogoHeroOutline /><QrCard qrTitle={t('qr')} /></>}
         </aside>
       </div>
     </>
