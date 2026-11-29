@@ -341,7 +341,7 @@ ipcMain.handle('open-link-room', (event, view) => {
 });
 
 // Only the trusted local renderer may publish monitoring or identity data.
-for (const [channel, endpoint] of [['monitor-report','/api/desktop-monitor'],['monitor-signal','/api/desktop-signal'],['monitor-id','/api/id-check']]) {
+for (const [channel, endpoint] of [['monitor-ice','/api/desktop-ice'],['monitor-report','/api/desktop-monitor'],['monitor-signal','/api/desktop-signal'],['monitor-id','/api/id-check']]) {
   ipcMain.handle(channel,async(event,body)=>{
     if(event.sender!==win.webContents || !exam || exam.authPending || exam.status==='ENDED') return {error:'No active session'};
     try { const r=await post(endpoint,body); return r.ok?r.json:{error:r.json.error||'Request failed'}; }
