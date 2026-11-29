@@ -117,3 +117,15 @@ test('resource permissions preserve automatic provider origins and reject invali
   assert.equal(lockLib.allowed('https://library.example.edu.evil.org/document/1',lock),false);
   assert.equal(lockLib.allowed('https://docs.google.com/forms/d/e/X/edit',lock),false);
 });
+
+ test('public respondent links do not require identity-provider navigation', () => {
+  const lock = lockLib.lockOf({examUrl:'https://forms.gle/abc',lock:{kind:'form',sendKey:false,origins:['https://forms.gle','https://docs.google.com','https://accounts.google.com']}});
+  assert.equal(lockLib.providerPage('https://forms.gle/abc',lock),'loading');
+  assert.equal(lockLib.providerPage('https://docs.google.com/forms/d/e/X/viewform',lock),'respondent');
+  assert.equal(lockLib.providerPage('https://accounts.google.com/signin',lock),'login');
+  assert.equal(lockLib.providerPage('https://docs.google.com/forms/d/e/X/edit',lock),'blocked');
+  assert.equal(lockLib.providerPage('https://evil.example/login',lock),'blocked');
+  const ms=lockLib.lockOf({examUrl:'https://forms.office.com/r/abc',lock:{kind:'form',origins:['https://forms.office.com','https://login.microsoftonline.com']}});
+  assert.equal(lockLib.providerPage('https://forms.office.com/pages/responsepage.aspx?id=X',ms),'respondent');
+  assert.equal(lockLib.providerPage('https://login.microsoftonline.com/common/oauth2/authorize',ms),'login');
+});
