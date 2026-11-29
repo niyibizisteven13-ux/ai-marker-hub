@@ -13,10 +13,12 @@ function lockOf(data) {
   const windows = { level: w.level === 'strict' ? 'strict' : 'standard', block: Array.isArray(w.block) ? w.block.filter((b) => typeof b === 'string') : ['taskmgr', 'winkey', 'lock', 'snip'] };
   return { windows, origins, examOrigin, examUrl: data.examUrl, sendKey: l.sendKey !== false, kind: l.kind === 'form' ? 'form' : 'site', done: Array.isArray(l.done) ? l.done.filter((d) => typeof d === 'string' && d).slice(0, 5) : [] };
 }
-/** May the page go to this address? Only https/http pages on an allowed site (plus blank, data and blob pages the page itself needs). */
+/** May the page go to this address? Only allowed origins, about:blank, and same-policy blob URLs. */
 function allowed(url, lock) {
   if (url === 'about:blank') return true;
   if (!lock || !lock.origins.has(originOf(url))) return false;
+  // Blob URLs inherit their creator origin; the allowlist above still applies.
+  if (new URL(url).protocol === 'blob:') return originOf(url) !== 'null';
   if (lock.kind !== 'form') return true;
   try {
     const u = new URL(url), initial = new URL(lock.examUrl);

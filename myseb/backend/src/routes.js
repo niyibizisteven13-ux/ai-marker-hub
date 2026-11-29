@@ -183,7 +183,7 @@ async function buildMonitor(id, withFrames) {
   const ex = (await q('SELECT id, title, status, exam_url, allowed_origins, live_faces, live_mode, live_sound, live_source, require_myseb, allow_web, web_strict, web_devices, multi_face, id_check, leave_action FROM exams WHERE id=$1', [id])).rows[0];
   if (!ex) return null;
   const { rows } = await q(
-    `SELECT s.id, s.student_name, s.status, s.client_type, s.platform, s.violation_count, s.pause_reason, s.end_reason,
+    `SELECT s.id, s.student_name, s.status, s.preparing, s.auth_pending, s.client_type, s.platform, s.violation_count, s.pause_reason, s.end_reason,
             s.started_at, s.deadline_at, s.id_status, s.reinstated_count, (s.partial_at IS NOT NULL) AS has_partial, EXTRACT(EPOCH FROM (now() - s.last_heartbeat))::int AS seen_ago,
             (SELECT type FROM violations v WHERE v.session_id=s.id ORDER BY v.id DESC LIMIT 1) AS last_violation
        FROM exam_sessions s WHERE s.exam_id=$1 ORDER BY s.started_at`, [id]);
@@ -198,7 +198,7 @@ async function buildMonitor(id, withFrames) {
   const students = rows.map((r) => {
     counts[r.status]++;
     const risk = assess(byType.get(r.id), { sharedDevice: shared.has(r.id) });
-    const l = r.status === 'ENDED' ? null : getLive(r.id);
+    const l = r.status === 'ENDED' || r.auth_pending ? null : getLive(r.id);
     return { ...r, risk, aside_seconds: getAside(r.id), live: l ? { question: l.question, camera: l.camera, screen_state: l.screenState, screen_stopped_at: l.screenStoppedAt, frame: withFrames && ex.live_faces ? l.frame : null, frame_age: l.frameAt ? Math.round((Date.now() - l.frameAt) / 1000) : null, screen: withFrames && ex.live_faces ? l.screen : null, screen_age: l.screenAt ? Math.round((Date.now() - l.screenAt) / 1000) : null } : null };
   });
   const automaticOrigins = analyzeFormUrl(ex.exam_url).origins ?? [];
@@ -481,7 +481,8 @@ api.post('/verify-code',
       if (other) return res.status(409).json({ error: 'This browser has already taken this test. Ask your lecturer.' });
     }
     if (row.send_key === false && row.live_mode !== 'off' && (clientType !== 'desktop' || b.preparation !== true)) return res.status(409).json({error:'This external assessment requires monitoring. Use an updated compatible MySEB client.'});
-    const prepare = row.send_key === false && b.preparation === true && ['desktop','mobile'].includes(clientType);
+    const prepare = b.preparation === true && (row.send_key === false || (clientType === 'desktop' && b.privateAuth === true && row.live_mode === 'off' && !row.id_check)) && ['desktop','mobile'].includes(clientType);
+    const authPending = prepare && row.send_key === false && clientType === 'desktop' && b.privateAuth === true;
     const token = newToken();
     let session;
     if (prev) {
@@ -491,16 +492,16 @@ api.post('/verify-code',
         [prev.id, tokenHash(token), clientType, clientType === 'web' ? sha(req.get('user-agent') || '') : null])).rows[0];   // rotating the token kills the old one
     } else {
       session = (await q(
-        `INSERT INTO exam_sessions (exam_id, code_id, student_name, token_hash, client_type, platform, device_id, deadline_at, ua_hash, preparing)
-         VALUES ($1,$2,$3,$4,$5,$6,$7, LEAST(now() + make_interval(mins => CASE WHEN $11 THEN 15 ELSE $8 END), COALESCE($9::timestamptz, 'infinity')), $10, $11) RETURNING *`,
-        [row.id, row.code_id, name, tokenHash(token), clientType, str(b.platform, 60), deviceId, row.duration_minutes, row.ends_at, clientType === 'web' ? sha(req.get('user-agent') || '') : null, prepare])).rows[0];
+        `INSERT INTO exam_sessions (exam_id, code_id, student_name, token_hash, client_type, platform, device_id, deadline_at, ua_hash, preparing, auth_pending)
+         VALUES ($1,$2,$3,$4,$5,$6,$7, LEAST(now() + make_interval(mins => CASE WHEN $11 THEN 15 ELSE $8 END), COALESCE($9::timestamptz, 'infinity')), $10, $11, $12) RETURNING *`,
+        [row.id, row.code_id, name, tokenHash(token), clientType, str(b.platform, 60), deviceId, row.duration_minutes, row.ends_at, clientType === 'web' ? sha(req.get('user-agent') || '') : null, prepare, authPending])).rows[0];
     }
     notify(row.id, 'join');
     // A browser keeps its key in a secure cookie (the page's own script can never read it). Only for tests the lecturer opened to browsers.
     if (clientType === 'web') res.append('Set-Cookie', `myseb_s=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${config.publicUrl.startsWith('https') ? '; Secure' : ''}`);
     res.json({
       sessionId: session.id, token, title: row.title, examUrl: row.key_param ? withKey(row.exam_url, row.key_param, examKey(session.id)) : row.exam_url, lock: lockFor(row), examKey: row.key_param ? examKey(session.id) : null,
-      status: session.preparing && session.status !== 'ENDED' ? 'PREPARING' : session.status, idStatus:session.id_status, requirements: { mode: row.live_mode, source: row.live_source, sound: row.live_sound, idCheck: row.id_check }, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
+      status: session.preparing && session.status !== 'ENDED' ? 'PREPARING' : session.status, idStatus:session.id_status, authPending:session.auth_pending, requirements: { mode: row.live_mode, source: row.live_source, sound: row.live_sound, idCheck: row.id_check }, requireMyseb: row.require_myseb, heartbeatSeconds: 5,
       remainingSeconds: session.preparing ? row.duration_minutes * 60 : Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000)),
     });
   }));
@@ -559,6 +560,7 @@ api.post('/desktop-monitor', wrap(async (req,res) => {
   const a = await studentAuth(req,res); if (!a) return;
   const s = a.session;
   if (s.client_type !== 'desktop' || s.status === 'ENDED' || s.exam_status !== 'active') return res.status(403).json({error:'Monitoring is unavailable.'});
+  if (s.auth_pending && s.preparing) return res.status(409).json({error:'Private sign-in is in progress.'});
   const before = getLive(s.id);
   saveLive(s.id, req.body || {}, s.live_mode !== 'off');
   if (liveChanged(before,getLive(s.id))) notify(s.exam_id,'live');
@@ -568,7 +570,7 @@ api.post('/desktop-monitor', wrap(async (req,res) => {
 api.post('/desktop-signal', wrap(async (req,res) => {
   const a = await studentAuth(req,res); if (!a) return;
   const s=a.session;
-  if (s.client_type !== 'desktop' || s.status === 'ENDED' || s.live_mode !== 'live') return res.status(403).json({error:'Live video is unavailable.'});
+  if (s.client_type !== 'desktop' || s.status === 'ENDED' || (s.preparing && s.auth_pending) || s.live_mode !== 'live') return res.status(403).json({error:'Live video is unavailable.'});
   if (req.body?.msg) {
     const msg=cleanSignal(req.body.msg);
     if (!msg || !['offer','ice','state'].includes(msg.type)) return res.status(400).json({error:'Bad signal'});
@@ -576,13 +578,21 @@ api.post('/desktop-signal', wrap(async (req,res) => {
   }
   return res.json(await pullSignal('s:'+s.id,Math.max(0,Number(req.body?.after)||0),0));
 }));
+// The trusted native client reports successful navigation; provider credentials never reach MySEB.
+api.post('/provider-ready', wrap(async(req,res)=>{
+  const a=await studentAuth(req,res); if(!a)return;
+  if(a.session.client_type!=='desktop'||!a.session.preparing||a.session.status!=='IN_EXAM'||a.session.exam_status!=='active')return res.status(409).json({error:'No preparation session.'});
+  await q('UPDATE exam_sessions SET auth_pending=false WHERE id=$1 AND preparing AND status=\'IN_EXAM\'',[a.session.id]);
+  notify(a.session.exam_id,'status');res.json({ok:true});
+}));
 api.post('/start-exam', wrap(async (req, res) => {
   const a = await studentAuth(req, res); if (!a) return;
+  if(a.session.preparing && a.session.auth_pending)return res.status(409).json({error:'Complete private provider sign-in first.'});
   const missing = a.session.preparing ? preparationMissing(a.session, getLive(a.session.id)) : [];
   if (missing.length) return res.status(409).json({error:'Complete setup first: '+missing.join(', ')+'.',missing});
   const { rows } = await q(`UPDATE exam_sessions s SET preparing=false, started_at=now(), last_heartbeat=now(),
     deadline_at=LEAST(now()+make_interval(mins=>e.duration_minutes),COALESCE(e.ends_at,'infinity'))
-    FROM exams e WHERE s.id=$1 AND s.exam_id=e.id AND s.preparing AND s.status='IN_EXAM'
+    FROM exams e WHERE s.id=$1 AND s.exam_id=e.id AND s.preparing AND NOT s.auth_pending AND s.status='IN_EXAM'
     AND s.deadline_at>now() AND e.status='active' AND (e.ends_at IS NULL OR e.ends_at>now()) RETURNING s.*`, [a.session.id]);
   const current = rows[0] ?? (await q('SELECT * FROM exam_sessions WHERE id=$1', [a.session.id])).rows[0];
   if (!current || current.preparing || current.status !== 'IN_EXAM' || a.session.exam_status !== 'active' || new Date(current.deadline_at) <= new Date()) return res.status(409).json({error:'The session cannot start. Ask your lecturer.'});
@@ -602,7 +612,7 @@ api.post('/heartbeat', wrap(async (req, res) => {
   }
   if (session.preparing && session.status === 'IN_EXAM') {
     markAlive(session.id);
-    return res.json({status:'PREPARING',idStatus:session.id_status,remainingSeconds:session.duration_minutes*60,requirements:{mode:session.live_mode,source:session.live_source,sound:session.live_sound,idCheck:session.id_check}});
+    return res.json({status:'PREPARING',authPending:session.auth_pending,idStatus:session.id_status,remainingSeconds:session.duration_minutes*60,requirements:{mode:session.live_mode,source:session.live_source,sound:session.live_sound,idCheck:session.id_check}});
   }
   let status = session.status;
   if (status === 'LEFT') status = a.exam.leave_action === 'record' ? 'IN_EXAM' : 'PAUSED';   // back after a lost connection: teacher decides

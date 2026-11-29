@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('myseb', {
   monitorReport: body => ipcRenderer.invoke('monitor-report',body),
   monitorSignal: body => ipcRenderer.invoke('monitor-signal',body),
   monitorId: body => ipcRenderer.invoke('monitor-id',body),
+  providerReady: () => ipcRenderer.invoke('provider-ready'),
+  onProviderPage: cb => ipcRenderer.on('provider-page',(_e,s)=>cb(s)),
   startPreparedExam: () => ipcRenderer.invoke('start-prepared-exam'),
   verify: (code, name) => ipcRenderer.invoke('verify', { code, name }),
   confirmExit: () => ipcRenderer.invoke('confirm-exit'),
