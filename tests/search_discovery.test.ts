@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { newBusiness, publicView } from '../server/services/biz/model.js';
 import { renderShell } from '../server/services/biz/shell.js';
-import { renderSearchPage, renderSitemap, SITE_ORIGIN } from '../server/services/searchDiscovery.js';
+import { renderSearchPage, renderSitemap, SITE_ORIGIN, profileSitemapIndex, renderProfileSitemap } from '../server/services/searchDiscovery.js';
 
 const base = readFileSync('index.html', 'utf8');
 const id = '12345678-1234-5678-9123-123456789abc';
@@ -50,9 +50,30 @@ test('research paper preview replaces site metadata and keeps a crawlable abstra
 test('a public profile exposes a name, handle, headline and bio for name searches', () => {
   const profile = publicView(newBusiness('id', 'owner', 'Niyibizi Steven', 'niyibizisteven', 'profile', updated.toISOString()));
   profile.about = 'Works on digital tools for education and research.';
+  profile.tagline = 'Founder of Bwenge.space';
   const html = renderShell(base, profile, SITE_ORIGIN);
   assert.match(html, /<title>Niyibizi Steven · Founder of Bwenge.space · Bwenge4Profile<\/title>/);
   assert.match(html, /<meta name="description" content="Niyibizi Steven · Founder of Bwenge.space · Works on digital tools/);
   assert.match(html, /"alternateName":"niyibizisteven"/);
   assert.match(html, /<h1>Niyibizi Steven<\/h1><p>Founder of Bwenge.space<\/p>/);
+});
+
+test('dedicated profile sitemap covers multiple pages and excludes invalid slugs', () => {
+  const index = profileSitemapIndex(20001);
+  for (const n of [1,2,3]) assert.ok(index.includes(SITE_ORIGIN + '/profiles-sitemap-' + n + '.xml'));
+  assert.ok(!index.includes('/profiles-sitemap-4.xml'));
+  const xml = renderProfileSitemap([{slug:'new-person',updated},{slug:'new-person',updated},{slug:'<script>',updated}]);
+  assert.equal(xml.split('/p/new-person').length - 1, 1);
+  assert.ok(!xml.includes('<script>'));
+});
+test('uniform SEO uses each public profile name and skills without hardcoded claims', () => {
+  const p = publicView(newBusiness('id','owner','Demo Person','demo-person','profile',updated.toISOString()));
+  p.profile = { headline:'Data analyst', school:'Demo University', skills:['Data analysis','Research'], links:[], featured:[], timeline:[] };
+  const html = renderShell(base,p,SITE_ORIGIN);
+  assert.match(html, /Demo Person · Data analyst · Bwenge4Profile/);
+  assert.match(html, /"knowsAbout":\["Data analysis","Research"\]/);
+  assert.match(html, /<li>Data analysis<\/li>/);
+  assert.match(html, /name="twitter:title"/);
+  const other = publicView(newBusiness('id2','owner','Another Person','niyibizisteven','profile',updated.toISOString()));
+  assert.ok(!renderShell(base,other,SITE_ORIGIN).includes('Founder of Bwenge.space'));
 });

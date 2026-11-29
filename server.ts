@@ -568,6 +568,22 @@ app.get('/sitemap.xml', async (_req, res) => {
     res.status(503).end();
   }
 });
+app.get('/profiles-sitemap.xml', async (_req, res) => {
+  try {
+    const { publicProfileSitemapIndex } = await import('./server/services/searchDiscovery.js');
+    res.type('application/xml').setHeader('Cache-Control', 'public, no-cache');
+    res.send(await publicProfileSitemapIndex());
+  } catch { res.setHeader('Cache-Control','no-store'); res.status(503).end(); }
+});
+app.get(/^\/profiles-sitemap-([1-9][0-9]{0,4})\.xml$/, async (req, res) => {
+  try {
+    const { publicProfileSitemap } = await import('./server/services/searchDiscovery.js');
+    const xml = await publicProfileSitemap(Number(req.params[0]));
+    if (!xml) { res.setHeader('Cache-Control','no-store'); res.status(404).end(); return; }
+    res.type('application/xml').setHeader('Cache-Control','public, no-cache');
+    res.send(xml);
+  } catch { res.setHeader('Cache-Control','no-store'); res.status(503).end(); }
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Authenticated, detailed provider status for internal/admin debugging.
