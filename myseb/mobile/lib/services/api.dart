@@ -79,7 +79,7 @@ class Api {
       r = await http
           .post(Uri.parse('$base/api/verify-code'),
               headers: {'Content-Type': 'application/json', 'User-Agent': userAgent},
-              body: jsonEncode({'code': code, 'studentName': name, 'deviceId': deviceId, 'clientType': 'mobile', 'platform': platform}))
+              body: jsonEncode({'code': code, 'studentName': name, 'deviceId': deviceId, 'clientType': 'mobile', 'platform': platform, 'preparation': true}))
           .timeout(const Duration(seconds: 10));
     } catch (_) {
       throw ApiException('Cannot reach the exam server. Check your internet connection.');
@@ -95,6 +95,13 @@ class Api {
       done: ((lock['done'] as List?) ?? const []).whereType<String>().toList(),
       kind: lock['kind'] == 'form' ? 'form' : 'site',
       examKey: j['examKey'] is String ? j['examKey'] as String : null);
+  }
+
+  Future<HeartbeatResult> startExam(Session s) async {
+    final r = await http.post(Uri.parse('$base/api/start-exam'), headers: authHeaders(s.token), body: '{}').timeout(const Duration(seconds: 10));
+    final j = jsonDecode(r.body);
+    if (r.statusCode != 200) throw ApiException((j['error'] ?? 'Could not start the exam.') as String);
+    return HeartbeatResult(j['status'], j['reason'], j['remainingSeconds'] ?? 0);
   }
 
   Future<HeartbeatResult?> heartbeat(Session s) async {
