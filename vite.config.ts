@@ -12,6 +12,23 @@ import {defineConfig} from 'vite';
  */
 const browserOutput = 'dist/web';
 
+// Discover the hashed, self-hosted interface font in the final bundle rather than hardcoding asset names.
+function preloadInterfaceFont() {
+  return {
+    name: 'bwenge-preload-interface-font',
+    enforce: 'post' as const,
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string, ctx: { bundle?: Record<string, unknown>; path: string }) {
+        if (ctx.path !== '/index.html' && ctx.path !== '/') return html;
+        const font = Object.keys(ctx.bundle ?? {}).find(name => /(?:^|\/)plus-jakarta-sans-latin-wght-normal-[^/]+\.woff2$/.test(name));
+        if (!font) return html;
+        return { html, tags: [{ tag: 'link', attrs: { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: 'anonymous', href: '/' + font }, injectTo: 'head-prepend' as const }] };
+      },
+    },
+  };
+}
+
 function mediapipeWasm() {
   const dir = path.resolve(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm');
   const files = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm'];
@@ -38,7 +55,7 @@ export default defineConfig(() => {
   const build = (process.env.APP_BUILD || process.env.VERCEL_GIT_COMMIT_SHA || process.env.GIT_COMMIT || process.env.SOURCE_VERSION || (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return String(Date.now()); } })()).slice(0, 12);
   return {
     define: { __BWENGE_BUILD__: JSON.stringify(build) },
-    plugins: [react(), tailwindcss(), mediapipeWasm(), { name: 'bwenge-build', generateBundle() { this.emitFile({ type: 'asset', fileName: 'build.json', source: JSON.stringify({ build }) }); } }],
+    plugins: [react(), tailwindcss(), preloadInterfaceFont(), mediapipeWasm(), { name: 'bwenge-build', generateBundle() { this.emitFile({ type: 'asset', fileName: 'build.json', source: JSON.stringify({ build }) }); } }],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
@@ -47,7 +64,8 @@ export default defineConfig(() => {
     build: {
       outDir: browserOutput,
       manifest: true,
-      sourcemap: process.env.BWENGE_PRIVATE_SOURCEMAPS === 'true' ? 'hidden' : false,
+      // Keep browser source maps out of the publicly served build.
+      sourcemap: false,
       rollupOptions: {
         // scanner.html: the document scanner opened from the Telegram bot (Mini App).
         input: { main: path.resolve(__dirname, 'index.html'), scanner: path.resolve(__dirname, 'scanner.html') },
