@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.TEACHER_KEY = 'tkey'; process.env.PEPPER = 'testpepper'; process.env.PUBLIC_URL = 'https://myseb.example.org'; process.env.VERIFY_RATE_PER_MIN = '1000';
-const { analyzeFormUrl, cleanOrigins, cleanDone, cleanKeyParam, examKey, withKey, isDone, lockFor } = await import('../src/forms.js');
+const { analyzeFormUrl, resourceOrigins, cleanOrigins, cleanDone, cleanKeyParam, examKey, withKey, isDone, lockFor } = await import('../src/forms.js');
 const { app } = await import('../src/server.js');
 const { migrate, pool } = await import('../src/db.js');
 await migrate();
@@ -90,4 +90,20 @@ test('desktop lock: the student stays on the form\'s sites; anything else is ref
   const desktop = lockLib.lockOf({ examUrl: 'https://forms.gle/abc123', lock });
   assert.equal(lockLib.allowed('https://docs.google.com/forms/d/e/X/viewform', desktop), true);
   assert.equal(lockLib.allowed('https://example.org/', desktop), false);
+});
+
+test('resource permissions preserve automatic provider origins and reject invalid entries', () => {
+  const url = 'https://docs.google.com/forms/d/e/X/viewform';
+  const p = resourceOrigins(url, 'https://library.example.edu/document/1\nhttps://library.example.edu/other\nhttps://accounts.google.com');
+  assert.deepEqual(p.extra, ['https://library.example.edu']);
+  assert.ok(p.origins.includes('https://accounts.google.com'));
+  assert.ok(p.origins.includes('https://docs.google.com'));
+  assert.ok(resourceOrigins(url, 'http://library.example.edu').error);
+  assert.ok(resourceOrigins(url, 'https://user:password@library.example.edu').error);
+  assert.ok(resourceOrigins(url, Array.from({length:13},(_,i)=>'https://s'+i+'.example.edu')).error);
+  assert.deepEqual(resourceOrigins(url, '').extra, []);
+  const lock = lockLib.lockOf({examUrl:url,lock:{kind:'form',origins:p.origins}});
+  assert.equal(lockLib.allowed('https://library.example.edu/document/1',lock),true);
+  assert.equal(lockLib.allowed('https://library.example.edu.evil.org/document/1',lock),false);
+  assert.equal(lockLib.allowed('https://docs.google.com/forms/d/e/X/edit',lock),false);
 });
