@@ -39,3 +39,17 @@ nav{display:flex;gap:4px}
 #start{overflow-y:auto;justify-content:safe center;padding:20px 0}#start>*{flex-shrink:0}
 #updateInfo{margin-top:12px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-align:center;font-size:13px}
 #updateInfo p{margin:0 0 6px}
+
+/* Preparation workspace: no exam content is exposed until start is confirmed. */
+:root{--brand:#36d8cb;--brand-2:#71f0e3;--bg:#091522;--panel:#102235;--line:#294054;--ink:#edf5fa;--mute:#a5b8c9}
+button.primary{color:#09232b}
+#preflight{flex:1;min-height:0;overflow:auto;background:radial-gradient(ellipse at top,#162c3e,#091522 70%);padding:28px clamp(20px,5vw,72px)}
+.prep-brand{display:flex;align-items:center;gap:12px;font-size:20px}.prep-brand img{border-radius:8px}.prep-brand span{margin-left:auto;color:var(--mute);font-size:13px}
+.prep-steps{display:flex;justify-content:center;gap:clamp(12px,4vw,54px);list-style:none;padding:24px 0;margin:0;color:var(--mute);font-size:14px}.prep-steps li{display:flex;gap:9px;align-items:center}.prep-steps .done,.prep-steps [aria-current]{color:var(--brand);font-weight:650}
+.prep-main{max-width:1060px;margin:12px auto}.prep-intro{text-align:center;margin-bottom:30px}.prep-intro h1{font-size:clamp(28px,3vw,42px);line-height:1.15;margin:8px 0}.prep-intro p{color:var(--mute)}.eyebrow{font-size:11px;letter-spacing:.17em;color:var(--brand)!important;font-weight:700}
+.prep-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(240px,1fr);gap:18px}.prep-side{display:grid;gap:18px;align-content:start}.prep-card{border:1px solid var(--line);border-radius:16px;background:#102235;padding:20px}.prep-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.prep-card h2{font-size:16px;margin:0 0 10px}.prep-card-head span{font-size:13px;color:var(--mute)}
+.prep-check{display:flex;align-items:center;gap:12px;border-top:1px solid var(--line);padding:16px 0}.prep-check:first-child{border-top:0}.prep-check .check-mark{display:grid;place-items:center;flex:0 0 36px;height:36px;border:1px solid var(--line);border-radius:10px;color:var(--mute);font-size:19px}.prep-check.is-ready .check-mark{background:#163e38;color:#50e7a2;border-color:#235c4e}.check-info{flex:1;min-width:0}.check-info strong,.check-info small{display:block}.check-info small{color:var(--mute);margin-top:4px}.prep-check button{font-size:13px;padding:8px 12px}.check-ok{color:#50e7a2;font-size:13px}
+.prep-clock{text-align:center}.prep-clock p{color:var(--mute);margin:0}.prep-clock strong{font-size:48px;line-height:1.5;display:block;font-variant-numeric:tabular-nums}.prep-clock span{color:var(--brand);font-size:13px}
+progress{width:100%;height:10px;accent-color:var(--brand);border:0;border-radius:10px;background:#263d50}progress::-webkit-progress-bar{background:#263d50;border-radius:10px}progress::-webkit-progress-value{background:var(--brand);border-radius:10px}
+.prep-start{width:100%;margin-top:8px}.prep-note,.prep-footer{font-size:12px;color:var(--mute)}.prep-footer{text-align:center;margin-top:28px}.prep-card #prepStatus{font-size:13px;color:var(--mute);min-height:20px}#prepError{margin:14px 0}#bar{height:48px}#timer{font-size:16px;font-weight:650}
+@media(max-width:720px){.prep-layout{grid-template-columns:1fr}.prep-steps{gap:15px}.prep-brand span{display:none}.prep-check{flex-wrap:wrap}.prep-clock strong{font-size:38px}}

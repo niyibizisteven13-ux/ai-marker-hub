@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
+let examKind = 'site', prepSeconds = 0, prepOnline = true, prepSignature = '', setupError = '', setupBusy = false, preparing = false, pendingUrl = '', deadline = 0, tick = null, ended = false, paused = false, closing = false;
 
 function overlay(title, text, buttons = []) {
   $('oTitle').textContent = title; $('oText').textContent = text;
@@ -19,10 +19,10 @@ $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('err').textContent = ''; $('go').disabled = true; $('go').textContent = 'Checking…';
   const r = await window.myseb.verify($('code').value, $('name').value);
-  $('go').disabled = false; $('go').textContent = 'Start exam';
+  $('go').disabled = false; $('go').textContent = 'Join examination';
   if (r.error) { $('err').textContent = r.error; return; }
   $('title').textContent = r.title;
-  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl;
+  preparing = r.status === 'PREPARING'; pendingUrl = r.examUrl; examKind = r.kind; prepSeconds = r.remainingSeconds; $('preflight').hidden = !preparing; $('wv').hidden = preparing;
   deadline = Date.now() + r.remainingSeconds * 1000; showTimer(); clearInterval(tick); tick = setInterval(showTimer, 1000);
   $('start').hidden = true; $('examView').hidden = false;
   $('submitted').hidden = preparing || r.kind !== 'form';   // a form tool: the student can also tell MySEB they are done
@@ -33,24 +33,55 @@ $('form').addEventListener('submit', async (e) => {
 });
 
 function renderPreparation(){
-  const items=window.setupMonitor.items(), ready=window.setupMonitor.ready();
-  const buttons=items.filter(x=>!x[2]).map(([kind,label])=>[kind==='id'?'Show ID card and capture':'Set up '+label,'',async()=>{setupBusy=true;setupError='';try{await window.setupMonitor.setup(kind);}catch(e){setupError=e.message||'Permission failed';}finally{setupBusy=false;renderPreparation();}}]);
-  if(ready)buttons.push(['Start test','primary',async()=>{closing=true;await window.setupMonitor.report();const r=await window.myseb.startPreparedExam();closing=false;if(r.error){setupError=r.error;renderPreparation();}else onStatus(r);}]);
-  overlay(ready?"You're all set!":'Prepare for your test', (items.map(x=>(x[2]?'✓ ':'○ ')+x[1]).join(' · ')||'No additional monitoring required')+'. Timer has not started. '+setupError,buttons);
+  if (!preparing || ended || closing || setupBusy) return;
+  const items=window.setupMonitor.items(), ready=prepOnline && window.setupMonitor.ready();
+  const signature=JSON.stringify([items,ready,setupError,prepOnline,prepSeconds]);
+  if(signature===prepSignature)return; prepSignature=signature;
+  $('preflight').hidden=false; $('wv').hidden=true; hideOverlay();
+  $('prepTitle').textContent=ready?"You're all set!":'Prepare for your test';
+  $('prepDescription').textContent=ready?'All required checks are complete. Start when you are ready.':'Complete the requirements selected by your lecturer.';
+  $('stepPrepare').classList.toggle('done',ready);
+  if(ready){$('stepPrepare').removeAttribute('aria-current');$('stepReady').setAttribute('aria-current','step');}
+  else{$('stepReady').removeAttribute('aria-current');$('stepPrepare').setAttribute('aria-current','step');}
+  const count=items.filter(x=>x[2]).length,total=items.length;
+  $('prepCount').textContent=count+' / '+total;
+  $('prepProgress').max=Math.max(1,total);$('prepProgress').value=total?count:1;
+  $('prepPercent').textContent=(total?Math.round(100*count/total):100)+'%';
+  $('prepDuration').textContent=String(Math.floor(prepSeconds/60)).padStart(2,'0')+':'+String(prepSeconds%60).padStart(2,'0');
+  $('prepStatus').textContent=!prepOnline?'Connection lost. Reconnecting…':ready?'Ready to start':'Complete the remaining checks to continue.';
+  $('prepError').textContent=setupError;
+  $('prepFormNote').textContent=examKind==='form'?'The respondent form opens after Start. If the provider requires sign-in, follow its instructions.':'Your assessment opens after Start.';
+  $('prepChecks').replaceChildren(...items.map(([kind,label,ok])=>{
+    const row=document.createElement('div');row.className='prep-check'+(ok?' is-ready':'');
+    const icon=document.createElement('span');icon.className='check-mark';icon.textContent=ok?'✓':'○';icon.setAttribute('aria-hidden','true');
+    const info=document.createElement('div');info.className='check-info';const name=document.createElement('strong');name.textContent=label;const desc=document.createElement('small');desc.textContent=ok?'Confirmed':({camera:'Allow camera access',screen:'Share your entire screen',mic:'Allow microphone access',id:'Show your student card to the camera'})[kind];info.append(name,desc);row.append(icon,info);
+    if(ok){const status=document.createElement('span');status.className='check-ok';status.textContent='Ready';row.append(status);}
+    else{const button=document.createElement('button');button.textContent=kind==='id'?'Capture ID':'Set up';button.onclick=async()=>{setupBusy=true;setupError='';$('prepStart').disabled=true;for(const b of $('prepChecks').querySelectorAll('button'))b.disabled=true;button.textContent='Connecting…';try{await window.setupMonitor.setup(kind);}catch(e){setupError=e.message||'Permission failed. Try again.';}finally{setupBusy=false;prepSignature='';renderPreparation();}};row.append(button);}
+    return row;
+  }));
+  if(!total){const p=document.createElement('p');p.textContent='No additional monitoring is required for this assessment.';$('prepChecks').append(p);}
+  $('prepStart').disabled=!ready;
 }
+$('prepStart').onclick=async()=>{
+  if(!preparing||closing||setupBusy||!prepOnline||!window.setupMonitor.ready())return;
+  closing=true;$('prepStart').disabled=true;$('prepStart').textContent='Starting…';
+  try{await window.setupMonitor.report();const r=await window.myseb.startPreparedExam();closing=false;if(r.error){setupError=r.error;prepSignature='';renderPreparation();}else onStatus(r);}
+  catch(e){closing=false;setupError='Could not start. Please retry.';prepSignature='';renderPreparation();}
+  finally{$('prepStart').textContent='Start test';}
+};
 function onStatus(s) {
   if (ended) return;
   if (s.status === 'PREPARING') {
-    preparing = true; showTimer();
+    preparing = true; prepOnline=!s.offline; if(s.remainingSeconds!=null)prepSeconds=s.remainingSeconds; showTimer();
     window.setupMonitor.configure(s.requirements,s.idStatus);
     if (!closing && !setupBusy) renderPreparation();
     return;
   }
-  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('wv').src = pendingUrl; $('submitted').hidden = false; }
+  if (preparing && s.status === 'IN_EXAM') { preparing = false; $('preflight').hidden=true; $('wv').hidden=false; $('wv').src = pendingUrl; $('submitted').hidden = examKind !== 'form'; }
   if (s.remainingSeconds != null) deadline = Date.now() + s.remainingSeconds * 1000;
   $('dot').className = s.status === 'IN_EXAM' && !s.offline ? '' : 'bad';
   if (s.status === 'ENDED') {
-    ended = true; window.setupMonitor.end(); $('wv').remove(); clearInterval(tick);
+    ended = true; preparing=false; $('preflight').hidden=true; window.setupMonitor.end(); $('wv').remove(); clearInterval(tick);
     overlay(s.reason === 'submitted' ? 'Submitted' : 'Exam finished', s.reason === 'time_up' ? 'Time is up.' : s.reason === 'submitted' ? 'Your answers were sent. You can close MySEB now.' : 'Your exam has ended. You can close MySEB now.', [['Exit MySEB', 'primary', () => window.myseb.confirmExit()]]);
   } else if (s.offline) {
     closing = false;
