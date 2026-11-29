@@ -18,11 +18,12 @@ interface Student {
   preparing?: boolean; auth_pending?: boolean; aside_seconds?: number; reinstated_count?: number; id_status?: string; has_partial?: boolean;
   live: { question: { index: number | null; total: number | null; label: string } | null; camera: string; screen_state?: string; screen_stopped_at?: number; frame: string | null; frame_age: number | null; screen?: string | null; screen_age?: number | null } | null;
 }
-interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios'; automatic_origins?: string[]; extra_origins?: string[] }; counts: Record<Status, number>; students: Student[] }
+interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios'; automatic_origins?: string[]; extra_origins?: string[] }; counts: Record<Status, number> & { PREPARING?: number }; students: Student[] }
 interface AgentView { rules: { on: boolean; autoResume: boolean; afterSeconds: number; maxResumes: number; endAfterMax: boolean; level: 'watch' | 'assist' | 'run'; dryRun: boolean; maxAddMinutes: number; maxRoomPauses: number; serious: 'flag' | 'end'; seriousStrikes: number; autoClose: boolean; closeAfterMinutes: number; opensAt: string | null; closesAt: string | null; vision: boolean; maxPictures: number }; report?: { at: string; text: string }; usage: { roomPauses: number; addedMinutes: number; notices: number }; resumed: number; log: Array<{ at: string; kind: string; student?: string; text: string }> }
 interface Code { display: string; qrSvg: string; expiresAt: string; joinUrl?: string }
 
 const LABEL: Record<Status, string> = { IN_EXAM: 'In the test', PAUSED: 'Paused', LEFT: 'Left', ENDED: 'Finished' };
+const studentLabel = (s: Student) => s.status !== 'ENDED' && s.preparing ? (s.auth_pending ? 'Signing in privately' : 'Preparing') : LABEL[s.status];
 const TONE: Record<Status, string> = { IN_EXAM: 'bg-emerald-600', PAUSED: 'bg-amber-600', LEFT: 'bg-rose-600', ENDED: 'bg-slate-500' };
 const RING: Record<Status, string> = { IN_EXAM: 'border-slate-200', PAUSED: 'border-amber-400 ring-2 ring-amber-200', LEFT: 'border-rose-400 ring-2 ring-rose-200', ENDED: 'border-slate-200 opacity-70' };
 const WHY: Record<string, string> = {
@@ -444,7 +445,7 @@ function ZoomView(p: {
             <p className="truncate text-sm font-bold">{s.student_name}</p>
             <p className="truncate text-xs text-slate-400">{q ? `${q.index ? `Question ${q.index}${q.total ? ` of ${q.total}` : ''}` : ''}${q.label ? `${q.index ? ' · ' : ''}${q.label}` : ''}` : 'Not started'}</p>
           </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${TONE[s.status]}`}>{LABEL[s.status]}</span>
+          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${TONE[s.status]}`}>{studentLabel(s)}</span>
           {hd ? <span title="The picture you are getting right now" className="hidden shrink-0 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold tabular-nums sm:inline">{p.stats ? `${p.stats.width}×${p.stats.height} · ${p.stats.fps} fps${p.stats.kbps ? ` · ${p.stats.kbps >= 1000 ? `${(p.stats.kbps / 1000).toFixed(1)} Mbit/s` : `${p.stats.kbps} kbit/s`}` : ''}` : 'HD live'}</span> : <span className="hidden shrink-0 rounded-full bg-slate-700 px-2.5 py-0.5 text-[11px] font-bold sm:inline">Small picture</span>}
           {hd && p.stats && p.stats.lossPct >= 5 && <span title="Pictures lost on the way: the connection is weak" className="hidden shrink-0 rounded-full bg-amber-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 sm:inline">Weak connection</span>}
           <button type="button" onClick={p.onClose} aria-label="Close" className={`${zb} !px-4`}>Close<span className="hidden md:inline"> (Esc)</span></button>
@@ -583,7 +584,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
     setHelpId(null);
   });
   const needs = (s: Student) => s.status === 'PAUSED' || s.status === 'LEFT' || s.live?.camera === 'denied' || s.live?.camera === 'busy' || s.live?.screen_state === 'denied' || s.live?.screen_state === 'partial';
-  const shown = [...students].filter((s) => (filter === 'all' || (filter === 'attention' ? needs(s) : s.status === 'IN_EXAM')) && (!query.trim() || s.student_name.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(needs(b)) - Number(needs(a)) || a.student_name.localeCompare(b.student_name));
+  const shown = [...students].filter((s) => (filter === 'all' || (filter === 'attention' ? needs(s) : (s.status === 'IN_EXAM' && !s.preparing))) && (!query.trim() || s.student_name.toLowerCase().includes(query.trim().toLowerCase()))).sort((a, b) => Number(needs(b)) - Number(needs(a)) || a.student_name.localeCompare(b.student_name));
   const attention = students.filter(needs).length;
   const open = room?.exam?.status !== 'ended';
   const mode = room?.exam?.live_mode ?? (room?.exam?.live_faces ? 'pictures' : 'off');
@@ -1014,7 +1015,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
               {shown.map((s) => {
                 const q = s.live?.question;
                 const pct = q?.index && q.total ? Math.min(100, Math.round((q.index / q.total) * 100)) : 0;
-                const qText = s.status === 'ENDED' ? (s.end_reason === 'student_exit' ? 'Student ended it' : s.end_reason === 'time_up' ? 'Time is up' : s.end_reason === 'teacher' ? 'Ended by you' : s.end_reason && s.end_reason !== 'exam_ended' && WHY[s.end_reason] ? `Disqualified · ${WHY[s.end_reason]}` : 'Finished')
+                const qText = s.preparing && s.status !== 'ENDED' ? 'Not started' : s.status === 'ENDED' ? (s.end_reason === 'student_exit' ? 'Student ended it' : s.end_reason === 'setup_timeout' ? 'Preparation expired' : s.end_reason === 'time_up' ? 'Time is up' : s.end_reason === 'teacher' ? 'Ended by you' : s.end_reason && s.end_reason !== 'exam_ended' && WHY[s.end_reason] ? `Disqualified · ${WHY[s.end_reason]}` : 'Finished')
                   : q ? `${q.index ? `Q${q.index}${q.total ? ` of ${q.total}` : ''}` : ''}${q.label ? `${q.index ? ' · ' : ''}${q.label}` : ''}` || '…' : 'Not started';
                 const act2 = 'min-h-11 flex-1 rounded-lg px-3 text-xs font-semibold md:min-h-9 md:flex-none disabled:opacity-40 ' + FOCUS;
                 return (
@@ -1035,7 +1036,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
                           {mode === 'off' ? 'Live view is off' : s.live?.screen_state === 'partial' ? 'Shared a window, not the whole screen' : s.live?.screen_state === 'denied' ? 'Screen sharing is off' : s.live?.camera === 'busy' ? 'Another app is using the camera' : s.live?.camera === 'denied' ? 'Camera blocked' : s.live?.camera === 'ask' ? 'Waiting for the student to agree' : s.status === 'ENDED' ? 'Finished' : 'No picture yet'}
                         </div>
                       )}
-                      <span title={LABEL[s.status]} className="absolute left-1.5 top-1.5 inline-flex items-center gap-1.5 rounded-full bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur md:px-2.5 md:text-[11px]"><span className={`h-1.5 w-1.5 rounded-full ${DOT[s.status]}`} />{!dense && LABEL[s.status]}</span>
+                      <span title={studentLabel(s)} className="absolute left-1.5 top-1.5 inline-flex items-center gap-1.5 rounded-full bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur md:px-2.5 md:text-[11px]"><span className={`h-1.5 w-1.5 rounded-full ${DOT[s.status]}`} />{!dense && studentLabel(s)}</span>
                       {(streams[s.id] || screens[s.id]) && <span className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />LIVE</span>}
                       {!streams[s.id] && !screens[s.id] && pics[s.id]?.age != null && (pics[s.id].age as number) > 30 && <span className="absolute right-2 top-2 rounded bg-black/60 px-1.5 text-[10px] text-white">{pics[s.id].age}s ago</span>}
                       {mode === 'live' && !dense && !streams[s.id] && !screens[s.id] && visible.has(s.id) && (s.status === 'IN_EXAM' || s.status === 'PAUSED') && (() => {
