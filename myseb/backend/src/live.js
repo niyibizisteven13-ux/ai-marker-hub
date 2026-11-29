@@ -47,6 +47,7 @@ export function saveLive(sessionId, body, keepFrames) {
   const next = {
     question: c.question ?? prev?.question ?? null,
     camera: c.camera,
+    audioReady: body.audioReady === true,
     frame: keepFrames ? (c.frame ?? prev?.frame ?? null) : null,
     frameAt: keepFrames && c.frame ? now : (keepFrames ? prev?.frameAt ?? null : null),
     screenState: c.screenState,
