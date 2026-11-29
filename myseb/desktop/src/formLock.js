@@ -44,4 +44,21 @@ function allowed(url, lock) {
 const isDone = (url, lock) => !!lock && lock.done.some((d) => String(url).includes(d));
 /** What goes in the violation log for a blocked page: the site only, never the whole address (it can hold personal data). */
 const hostOf = (url) => { try { return new URL(url).hostname.slice(0, 80); } catch { return 'unknown'; } };
-module.exports = { lockOf, allowed, isDone, hostOf, originOf };
+// Known identity providers and teacher-approved external identity origins are usable only in preparation.
+function providerPage(url,lock){
+  try{
+    const u=new URL(url);
+    if(u.protocol!=='https:'||u.username||u.password||!lock?.origins.has(u.origin))return 'blocked';
+    const h=u.hostname;
+    if(['accounts.google.com','login.microsoftonline.com','login.live.com'].includes(h))return 'login';
+    const initial=new URL(lock.examUrl);
+    if(h==='forms.gle'||(h==='forms.office.com'&&/^\/r\//i.test(u.pathname)))return 'loading';
+    if(h==='docs.google.com')return allowed(url,lock)&&/\/viewform\/?$/i.test(u.pathname)?'respondent':'blocked';
+    if(['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(h))return allowed(url,lock)&&/\/pages\/responsepage\.aspx\/?$/i.test(u.pathname)?'respondent':'blocked';
+    if(u.origin!==initial.origin)return 'login';
+    if(/(?:^|\/)(?:login|log-in|signin|sign-in|sso|oauth|authorize|auth|saml)(?:\/|$)/i.test(u.pathname))return 'login';
+    // Unknown sites cannot be certified as authenticated from their URL alone.
+    return allowed(url,lock)?'unverified':'blocked';
+  }catch{return 'blocked';}
+}
+module.exports = { lockOf, allowed, isDone, hostOf, originOf, providerPage };
