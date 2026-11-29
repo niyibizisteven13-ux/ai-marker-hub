@@ -128,6 +128,11 @@ export function externalFormLink(raw: unknown): string {
   const h = u.hostname.toLowerCase();
   if (u.protocol !== 'https:' || u.username || u.password || u.port || !h.includes('.') || /^[\d.]+$/.test(h) || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost') || u.href.length > 1000 || /(?:^|\.)bwenge\.space$/.test(h)) throw new MySebError('Use a public HTTPS form link without credentials or a custom port.');
   if (h === 'docs.google.com' && (!u.pathname.startsWith('/forms/') || /\/(edit|copy)(\/|$)/.test(u.pathname))) throw new MySebError('Use the Google Forms respondent link, not the editing link.');
+  const path = decodeURIComponent(u.pathname).toLowerCase();
+  if (/(?:^|\/)(?:admin|dashboard|edit|copy|builder|design|results|reports|manage|analytics)(?:\/|$)/.test(path)) throw new MySebError('Use the published respondent link, not an editing or administration page.');
+  if (h === 'docs.google.com' && !/^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[^/]+\/viewform\/?$/i.test(u.pathname)) throw new MySebError('Google Forms: copy the published responder link ending in /viewform.');
+  if (['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(h) && !/^\/(?:r\/[^/]+|pages\/responsepage\.aspx)\/?$/i.test(u.pathname)) throw new MySebError('Microsoft Forms: use Collect responses and copy the response link.');
+  if (h === 'forms.gle' && !/^\/[a-z0-9_-]+\/?$/i.test(u.pathname)) throw new MySebError('Use the original Google Forms short response link.');
   return u.href;
 }
 
