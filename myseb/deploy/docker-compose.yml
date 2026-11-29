@@ -23,6 +23,9 @@ services:
       DISABLE_DASHBOARD: "1"               # bwenge is the lecturer screen
       RETENTION_DAYS: "90"
       MYSEB_DL_IOS: "${MYSEB_DL_IOS:-}"
+      MYSEB_TURN_URLS: "${MYSEB_TURN_URLS:-}"
+      MYSEB_TURN_SECRET: "${TURN_SECRET}"
+      MYSEB_STUN_URLS: "${MYSEB_STUN_URLS:-stun:stun.l.google.com:19302}"
     expose: ["4000"]
 
   caddy:                                    # HTTPS certificates are automatic
@@ -39,7 +42,7 @@ services:
     network_mode: host
     command: >
       -n --realm=${MYSEB_DOMAIN} --use-auth-secret --static-auth-secret=${TURN_SECRET}
-      --listening-port=3478 --min-port=49160 --max-port=49200 --fingerprint --no-cli --no-multicast-peers
-      --denied-peer-ip=10.0.0.0-10.255.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 --denied-peer-ip=192.168.0.0-192.168.255.255
+      --listening-port=3478 --min-port=49160 --max-port=49200 --fingerprint --no-cli --no-multicast-peers --no-loopback-peers
+      --denied-peer-ip=169.254.0.0-169.254.255.255 --denied-peer-ip=127.0.0.0-127.255.255.255 --denied-peer-ip=10.0.0.0-10.255.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 --denied-peer-ip=192.168.0.0-192.168.255.255
 
 volumes: { dbdata: {}, caddydata: {} }
