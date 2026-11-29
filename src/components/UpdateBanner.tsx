@@ -12,7 +12,10 @@ export default function UpdateBanner() {
   const [error, setError] = useState('');
   useEffect(() => {
     let stop = false;
+    let pending = false;
     const check = async () => {
+      if (stop || pending || document.visibilityState === 'hidden' || !navigator.onLine) return;
+      pending = true;
       try {
         // Same-origin build artifact: compares the installed page with the deployed frontend, including after offline startup.
         const r = await fetch(`/build.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -20,13 +23,14 @@ export default function UpdateBanner() {
         const build = typeof b?.build === 'string' ? b.build : null;
         if (!stop && build && build !== 'dev' && ownBuild.current && build !== ownBuild.current && build !== deferredBuild.current) { pendingBuild.current = build; setReady(true); }
       } catch { /* Offline: leave current work alone and retry on reconnect. */ }
+      finally { pending = false; }
     };
-    void check();
+    const initial = window.setTimeout(() => void check(), 5000);
     const timer = window.setInterval(() => void check(), CHECK_EVERY_MS);
     const visible = () => { if (document.visibilityState === 'visible') void check(); };
     window.addEventListener('online', check);
     document.addEventListener('visibilitychange', visible);
-    return () => { stop = true; window.clearInterval(timer); window.removeEventListener('online', check); document.removeEventListener('visibilitychange', visible); };
+    return () => { stop = true; window.clearTimeout(initial); window.clearInterval(timer); window.removeEventListener('online', check); document.removeEventListener('visibilitychange', visible); };
   }, []);
   const update = async () => {
     setBusy(true); setError('');
