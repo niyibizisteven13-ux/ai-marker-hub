@@ -18,7 +18,7 @@ interface Student {
   preparing?: boolean; auth_pending?: boolean; aside_seconds?: number; reinstated_count?: number; id_status?: string; has_partial?: boolean;
   live: { question: { index: number | null; total: number | null; label: string } | null; camera: string; screen_state?: string; screen_stopped_at?: number; frame: string | null; frame_age: number | null; screen?: string | null; screen_age?: number | null } | null;
 }
-interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios' }; counts: Record<Status, number>; students: Student[] }
+interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios'; automatic_origins?: string[]; extra_origins?: string[] }; counts: Record<Status, number>; students: Student[] }
 interface AgentView { rules: { on: boolean; autoResume: boolean; afterSeconds: number; maxResumes: number; endAfterMax: boolean; level: 'watch' | 'assist' | 'run'; dryRun: boolean; maxAddMinutes: number; maxRoomPauses: number; serious: 'flag' | 'end'; seriousStrikes: number; autoClose: boolean; closeAfterMinutes: number; opensAt: string | null; closesAt: string | null; vision: boolean; maxPictures: number }; report?: { at: string; text: string }; usage: { roomPauses: number; addedMinutes: number; notices: number }; resumed: number; log: Array<{ at: string; kind: string; student?: string; text: string }> }
 interface Code { display: string; qrSvg: string; expiresAt: string; joinUrl?: string }
 
@@ -488,6 +488,8 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
   const [filter, setFilter] = useState<'all' | 'attention' | 'testing'>('all');
   const [query, setQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resourceDraft, setResourceDraft] = useState<string | null>(null);
+  const [resourceMessage, setResourceMessage] = useState('');
   const [agent, setAgent] = useState<AgentView | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -656,6 +658,15 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
   /* The settings are the same on every screen: a panel under the header on a computer, a sheet from the bottom on a phone. */
   const settingsBody = (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="rounded-xl border border-white/10 bg-white/5 p-4 sm:col-span-2">
+        <h3 className="text-sm font-bold text-white">Smart URL permissions</h3>
+        <p className="mt-1 text-xs text-slate-400">Allow additional HTTPS websites required by this exam. Each entry permits the entire origin, not just a single document. Only add trusted resources.</p>
+        <div className="my-3 flex flex-wrap gap-1.5">{(room?.exam?.automatic_origins ?? []).map(origin => <span key={origin} className="break-all rounded-md bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300">{origin} · Automatic</span>)}</div>
+        <label className="block text-xs font-semibold text-slate-200" htmlFor="myseb-resource-origins">Additional approved websites (one per line)</label>
+        <textarea id="myseb-resource-origins" className="mt-2 w-full rounded-lg border border-white/15 bg-slate-900 p-3 text-sm text-white" rows={3} spellCheck={false} placeholder="https://library.example.edu" value={resourceDraft ?? (room?.exam?.extra_origins ?? []).join('\n')} disabled={busy || !open} onChange={e => {setResourceDraft(e.target.value);setResourceMessage('');}} />
+        <div className="mt-2 flex flex-wrap items-center gap-2"><button type="button" className={dPrimary} disabled={busy || !open || resourceDraft === null} onClick={() => void act(async () => {setResourceMessage('');await call('/settings','POST',{liveMode:mode,liveSound:sound,liveSource:source,leaveAction,extraOrigins:resourceDraft ?? ''});setResourceDraft(null);setResourceMessage('Saved. Students must join or reconnect to receive the updated list.');})}>Save permissions</button><button type="button" className={dBtn} disabled={resourceDraft === null || busy} onClick={()=>{setResourceDraft(null);setResourceMessage('');}}>Reset changes</button></div>
+        <p className="mt-2 text-xs text-slate-400" role="status">{resourceMessage || 'Automatic provider sites stay allowed. Limit: 12 origins including automatic sites. Save before students join.'}</p>
+      </div>
       <Setting label="Show" hint="What each student shares with you.">
         <select className={dSelect} style={{ colorScheme: 'dark' }} aria-label="Show" value={source} disabled={busy || !open} onChange={(e) => act(() => call('/settings', 'POST', { liveMode: mode === 'off' ? 'pictures' : mode, liveSound: sound, liveSource: e.target.value, leaveAction }))}>
           <option value="camera">Face</option><option value="screen">Screen</option><option value="both">Face and screen</option>

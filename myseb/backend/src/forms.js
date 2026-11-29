@@ -40,6 +40,21 @@ export function cleanOrigin(raw) {
   try { const u = new URL(String(raw).trim()); if (u.protocol !== 'https:' || u.username || u.password || !validHost(u.hostname)) return null; return u.origin; } catch { return null; }
 }
 export const cleanOrigins = (list) => [...new Set((Array.isArray(list) ? list : String(list ?? '').split(/[\s,]+/)).map(cleanOrigin).filter(Boolean))].slice(0, 12);
+/** Explicit teacher permissions: reject malformed or over-limit entries rather than silently dropping them. */
+export function resourceOrigins(examUrl, raw) {
+  const analysis = analyzeFormUrl(examUrl);
+  const automatic = analysis.ok ? analysis.origins : [];
+  const entries = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : null;
+  if (!entries || entries.length > 100) return {error:'Enter a list of HTTPS resource addresses.'};
+  const extra = [];
+  for (const entry of entries) {
+    const origin = typeof entry === 'string' && entry.length <= 2048 ? cleanOrigin(entry) : null;
+    if (!origin) return {error:'Every resource address must be a valid HTTPS URL without credentials.'};
+    if (!automatic.includes(origin) && !extra.includes(origin)) extra.push(origin);
+  }
+  if (automatic.length + extra.length > 12) return {error:'Too many resource sites (maximum 12 including automatic provider sites).'};
+  return {automatic, extra, origins:[...automatic,...extra]};
+}
 /** Substrings of the address that mean "the student has submitted" (for example /formResponse). Short, no control characters. */
 export const cleanDone = (list) => [...new Set((Array.isArray(list) ? list : String(list ?? '').split(/\n+/)).map((s) => String(s).trim().slice(0, 120)).filter((s) => s && !/[\u0000-\u001f]/.test(s)))].slice(0, 5);
 export const cleanKeyParam = (v) => { const s = String(v ?? '').trim(); return /^[A-Za-z0-9_.\-]{1,40}$/.test(s) ? s : null; };

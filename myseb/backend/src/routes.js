@@ -8,7 +8,7 @@ import { liveStats, cleanSignal, dropSignals, forgetAllLive, forgetLive, getAsid
 import { notify, roomVersion, subscribe } from './events.js';
 import { noticeFor, setNotice } from './notices.js';
 import { captureEvidence, evidenceCounts, evidenceOf } from './evidence.js';
-import { analyzeFormUrl, cleanDone, cleanKeyParam, cleanOrigins, cleanWinBlock, examKey, lockFor, withKey } from './forms.js';
+import { analyzeFormUrl, resourceOrigins, cleanDone, cleanKeyParam, cleanOrigins, cleanWinBlock, examKey, lockFor, withKey } from './forms.js';
 import { preparationMissing } from './preparation.js';
 import { assess } from './integrity.js';
 import { getControls, overview as adminOverview, retentionDays, saveControls } from './admin.js';
@@ -105,7 +105,13 @@ api.patch('/exams/:id', requireTeacher, wrap(async (req, res) => {
   if (typeof b.liveFaces === 'boolean') { add('live_faces', b.liveFaces); add('live_mode', b.liveFaces ? 'pictures' : 'off'); }
   if (['off', 'pictures', 'live'].includes(b.liveMode)) { add('live_mode', b.liveMode); add('live_faces', b.liveMode !== 'off'); }
   if (typeof b.liveSound === 'boolean') add('live_sound', b.liveSound);
-  if (b.extraOrigins !== undefined) { const cur = (await q('SELECT exam_url FROM exams WHERE id=$1', [req.params.id])).rows[0]; if (cur) { const base = analyzeFormUrl(cur.exam_url); add('allowed_origins', [...new Set([...(base.ok ? base.origins : []), ...cleanOrigins(b.extraOrigins)])].slice(0, 12)); } }
+  if (b.extraOrigins !== undefined) {
+    const cur = (await q('SELECT exam_url FROM exams WHERE id=$1', [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({error:'not found'});
+    const permissions = resourceOrigins(cur.exam_url,b.extraOrigins);
+    if (permissions.error) return res.status(400).json({error:permissions.error});
+    add('allowed_origins',permissions.origins);
+  }
   if (b.doneContains !== undefined) add('done_patterns', cleanDone(b.doneContains));
   if (b.keyParam !== undefined) add('key_param', cleanKeyParam(b.keyParam));
   if (typeof b.sendKey === 'boolean') add('send_key', b.sendKey);
@@ -174,7 +180,7 @@ api.post('/exams/:id/end', requireTeacher, wrap(async (req, res) => {
 /** One copy of the student list is built and shared by every lecturer tab looking at the same test; it is rebuilt after any change. */
 const monitorShared = new Map();
 async function buildMonitor(id, withFrames) {
-  const ex = (await q('SELECT id, title, status, live_faces, live_mode, live_sound, live_source, require_myseb, allow_web, web_strict, web_devices, multi_face, id_check, leave_action FROM exams WHERE id=$1', [id])).rows[0];
+  const ex = (await q('SELECT id, title, status, exam_url, allowed_origins, live_faces, live_mode, live_sound, live_source, require_myseb, allow_web, web_strict, web_devices, multi_face, id_check, leave_action FROM exams WHERE id=$1', [id])).rows[0];
   if (!ex) return null;
   const { rows } = await q(
     `SELECT s.id, s.student_name, s.status, s.preparing, s.auth_pending, s.client_type, s.platform, s.violation_count, s.pause_reason, s.end_reason,
@@ -195,7 +201,9 @@ async function buildMonitor(id, withFrames) {
     const l = r.status === 'ENDED' || r.auth_pending ? null : getLive(r.id);
     return { ...r, risk, aside_seconds: getAside(r.id), live: l ? { question: l.question, camera: l.camera, screen_state: l.screenState, screen_stopped_at: l.screenStoppedAt, frame: withFrames && ex.live_faces ? l.frame : null, frame_age: l.frameAt ? Math.round((Date.now() - l.frameAt) / 1000) : null, screen: withFrames && ex.live_faces ? l.screen : null, screen_age: l.screenAt ? Math.round((Date.now() - l.screenAt) / 1000) : null } : null };
   });
-  return { exam: { id: ex.id, title: ex.title, status: ex.status, live_faces: ex.live_faces, live_mode: ex.live_mode, live_sound: ex.live_sound, live_source: ex.live_source, allow_web: ex.allow_web, web_strict: ex.web_strict, web_devices: ex.web_devices, multi_face: ex.multi_face, id_check: ex.id_check, leave_action: ex.leave_action }, counts, students };
+  const automaticOrigins = analyzeFormUrl(ex.exam_url).origins ?? [];
+  const extraOrigins = (ex.allowed_origins ?? []).filter(o=>!automaticOrigins.includes(o));
+  return { exam: { id: ex.id, title: ex.title, status: ex.status, automatic_origins: automaticOrigins, extra_origins: extraOrigins, live_faces: ex.live_faces, live_mode: ex.live_mode, live_sound: ex.live_sound, live_source: ex.live_source, allow_web: ex.allow_web, web_strict: ex.web_strict, web_devices: ex.web_devices, multi_face: ex.multi_face, id_check: ex.id_check, leave_action: ex.leave_action }, counts, students };
 }
 api.get('/exams/:id/monitor', requireTeacher, wrap(async (req, res) => {
   const id = req.params.id;
