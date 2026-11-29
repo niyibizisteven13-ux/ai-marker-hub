@@ -295,7 +295,14 @@ function useLiveViewers(base: string, enabled: boolean, wanted: string[], listen
     };
     if (fresh.length) next();
     // a student whose stream never arrived (page reloaded, camera asked again) is asked again after a while (longer when many are starting)
-    const t = setTimeout(() => { for (const sid of wanted) if (!pcs.current.has(sid)) { requested.current.delete(sid); setTick((x) => x + 1); } }, 12000 + startUpMs(fresh.length));
+    const t = setTimeout(() => {
+      for (const sid of wanted) {
+        const pc = pcs.current.get(sid);
+        if (!pc || pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'new' || pc.connectionState === 'connecting') {
+          drop(sid); setTick((x) => x + 1);
+        }
+      }
+    }, 12000 + startUpMs(fresh.length));
     return () => { clearTimeout(t); if (batch) clearTimeout(batch); };
   }, [enabled, key, tick, post, drop]); // eslint-disable-line react-hooks/exhaustive-deps
 
