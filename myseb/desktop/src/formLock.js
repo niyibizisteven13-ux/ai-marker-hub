@@ -50,15 +50,15 @@ function providerPage(url,lock){
     const u=new URL(url);
     if(u.protocol!=='https:'||u.username||u.password||!lock?.origins.has(u.origin))return 'blocked';
     const h=u.hostname;
-    if(['accounts.google.com','login.microsoftonline.com','login.live.com'].includes(h))return 'login';
+    if(isAccountPage(url))return 'login';
     const initial=new URL(lock.examUrl);
-    if(h==='forms.gle'||(h==='forms.office.com'&&/^\/r\//i.test(u.pathname)))return 'loading';
+    if(h==='forms.gle'||h==='forms.google.com'||(['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(h)&&/^\/r\//i.test(u.pathname)))return 'loading';
     if(h==='docs.google.com')return allowed(url,lock)&&/\/viewform\/?$/i.test(u.pathname)?'respondent':'blocked';
     if(['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(h))return allowed(url,lock)&&/\/pages\/responsepage\.aspx\/?$/i.test(u.pathname)?'respondent':'blocked';
     if(u.origin!==initial.origin)return 'blocked';
-    if(/(?:^|\/)(?:login|log-in|signin|sign-in|sso|oauth|authorize|auth|saml)(?:\/|$)/i.test(u.pathname))return 'login';
-    // Unknown sites cannot be certified as authenticated from their URL alone.
-    return allowed(url,lock)?'unverified':'blocked';
+    // Generic public forms: accept the lecturer-selected origin and existing page policy.
+    // This is a navigation classification, not proof that the provider accepts submissions.
+    return allowed(url,lock)?'respondent':'blocked';
   }catch{return 'blocked';}
 }
 // Public respondent-only mode must not open login pages, including when

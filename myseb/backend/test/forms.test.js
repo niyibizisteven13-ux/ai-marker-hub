@@ -139,3 +139,15 @@ test('respondent-only navigation rejects account pages before and during testing
  }
  assert.equal(lockLib.respondentNavigation('https://forms.gle/abc',lock,true,true),true);
 });
+
+test('generic public respondent forms use the configured origin without account navigation',()=>{
+ for(const url of ['https://example.typeform.com/to/abc','https://form.jotform.com/123','https://tally.so/r/abc','https://ee.kobotoolbox.org/x/abc','https://enketo.org/abc','https://www.surveymonkey.com/r/abc','https://forms.zohopublic.com/example/form/test','https://example.formstack.com/forms/test','https://airtable.com/shrABC','https://university.example.edu/assessment/123']){
+  const origin=new URL(url).origin;
+  const lock=lockLib.lockOf({examUrl:url,lock:{kind:'form',sendKey:false,origins:[origin]}});
+  assert.equal(lockLib.providerPage(url,lock),'respondent',url);
+  assert.equal(lockLib.respondentNavigation(url,lock,true,true),true,url);
+  assert.equal(lockLib.respondentNavigation(origin+'/login',lock,true,true),false,url);
+  assert.equal(lockLib.respondentNavigation(origin+'/admin',lock,true,true),false,url);
+  assert.equal(lockLib.respondentNavigation('https://unapproved.example/form',lock,true,true),false,url);
+ }
+});
