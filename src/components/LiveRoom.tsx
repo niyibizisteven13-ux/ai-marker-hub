@@ -15,7 +15,7 @@ interface Alert { id: string; name: string; text: string; ended: boolean }
 interface Student {
   id: string; student_name: string; status: Status; client_type: string; platform: string | null; violation_count: number;
   last_violation: string | null; pause_reason: string | null; end_reason: string | null; seen_ago: number;
-  aside_seconds?: number; reinstated_count?: number; id_status?: string; has_partial?: boolean;
+  preparing?: boolean; auth_pending?: boolean; aside_seconds?: number; reinstated_count?: number; id_status?: string; has_partial?: boolean;
   live: { question: { index: number | null; total: number | null; label: string } | null; camera: string; screen_state?: string; screen_stopped_at?: number; frame: string | null; frame_age: number | null; screen?: string | null; screen_age?: number | null } | null;
 }
 interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios' }; counts: Record<Status, number>; students: Student[] }
@@ -592,11 +592,11 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
   // Who gets live video: the tiles on screen (needs-attention first), up to the number chosen in Settings, plus the one you listen to.
   const wanted = useMemo(() => {
     if (mode !== 'live') return [];
-    const ids = shown.filter((s) => (s.status === 'IN_EXAM' || s.status === 'PAUSED') && visible.has(s.id)).map((s) => s.id).slice(0, maxLive);
-    if (listen && !ids.includes(listen)) ids.push(listen);
-    if (focus && !ids.includes(focus)) ids.push(focus);
+    const ids = shown.filter((s) => !s.auth_pending && (s.status === 'IN_EXAM' || s.status === 'PAUSED') && visible.has(s.id)).map((s) => s.id).slice(0, maxLive);
+    if (listen && !ids.includes(listen) && students.some(s=>s.id===listen && !s.auth_pending && s.status!=='ENDED')) ids.push(listen);
+    if (focus && !ids.includes(focus) && students.some(s=>s.id===focus && !s.auth_pending && s.status!=='ENDED')) ids.push(focus);
     return ids;
-  }, [mode, shown, visible, listen, focus, maxLive]);
+  }, [mode, shown, students, visible, listen, focus, maxLive]);
   // Pictures only for the tiles on screen, so a big room does not download everyone's picture every few seconds.
   const picKey = [...new Set([...visible, ...(focus ? [focus] : [])])].slice(0, 60).sort().join(',');
   useEffect(() => {
@@ -1136,7 +1136,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
         if (!s) return null;
         return (
           <ZoomView
-            student={s} screen={screens[s.id] ?? null} camera={streams[s.id] ?? null} screenPic={pics[s.id]?.screen ?? s.live?.screen ?? null} cameraPic={pics[s.id]?.frame ?? s.live?.frame ?? null}
+            student={s} screen={s.auth_pending || s.status==='ENDED' ? null : screens[s.id] ?? null} camera={s.auth_pending || s.status==='ENDED' ? null : streams[s.id] ?? null} screenPic={s.auth_pending || s.status==='ENDED' ? null : pics[s.id]?.screen ?? s.live?.screen ?? null} cameraPic={s.auth_pending || s.status==='ENDED' ? null : pics[s.id]?.frame ?? s.live?.frame ?? null}
             live={mode === 'live'} source={source} busy={busy} listening={listen === s.id} canListen={sound && !!streams[s.id]} stats={focusStats}
             onListen={() => setListen(listen === s.id ? null : s.id)}
             onResume={() => act(() => call(`/sessions/${s.id}/resume`, 'POST'))}
