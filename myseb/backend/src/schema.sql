@@ -137,3 +137,6 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS form_provider   text;
 -- (no Task Manager, no Windows key, no lock screen, no snipping tools). win_block says which of those the lecturer wants.
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS windows_lock text NOT NULL DEFAULT 'standard';
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS win_block text[] NOT NULL DEFAULT '{taskmgr,winkey,lock,snip}';
+
+-- Opt-in preparation for updated native clients; legacy sessions retain their existing deadlines.
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS preparing boolean NOT NULL DEFAULT false;
