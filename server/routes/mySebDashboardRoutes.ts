@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { prisma } from '../db.js';
 import logger from '../utils/logger.js';
+import { externalFormLink, MySebError } from '../services/mySeb.js';
 import { accessStatus } from '../services/mySebAccess.js';
 
 /**
@@ -13,7 +14,7 @@ const db = prisma as any;
 const userOf = (req: Request) => String((req as any).user?.userId ?? '');
 
 export interface DashRoom { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; link: string; live: null | { inExam: number; paused: number; left: number; ended: number; total: number } }
-export interface DashItem { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; mySeb: boolean }
+export interface DashItem { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; mySeb: boolean; external?: boolean }
 
 /** Gives a slow room at most this long: the home screen must not wait for one MySEB room. */
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> => new Promise((resolve) => { const t = setTimeout(() => resolve(null), ms); p.then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(null); }); });
@@ -25,8 +26,8 @@ export async function buildOverview(userId: string, role?: string, now = Date.no
   const forms: DashItem[] = [];
   const rows = await db.applicationForm.findMany({ where: { userId }, select: { id: true, title: true, schema: true, updatedAt: true }, orderBy: { updatedAt: 'desc' }, take: 100 });
   for (const f of rows) {
-    let on = false; try { on = !!normalizeExam(JSON.parse(f.schema || '{}').exam).requireMyseb; } catch { on = false; }
-    forms.push({ kind: 'form', id: f.id, title: String(f.title || 'Untitled'), updatedAt: new Date(f.updatedAt).toISOString(), mySeb: on });
+    let on = false; let external = false; try { const schema = JSON.parse(f.schema || '{}'); on = !!normalizeExam(schema.exam).requireMyseb; external = !!schema.mysebExternal?.url; } catch { on = false; }
+    forms.push({ kind: 'form', id: f.id, title: String(f.title || 'Untitled'), updatedAt: new Date(f.updatedAt).toISOString(), mySeb: on, external });
   }
   const tasks: DashItem[] = [];
   try {
@@ -60,6 +61,24 @@ router.get('/', (req: Request, res: Response) => {
     if (!me) return res.status(401).json({ success: false, error: 'Sign in again.' });
     res.json({ success: true, data: { name: String(me.name ?? '').split(' ')[0] || '', ...(await buildOverview(me.id, me.role)) } });
   })().catch((e) => { logger.warn('[myseb-dashboard]', { err: String(e?.message ?? e).slice(0, 200) }); if (!res.headersSent) res.status(500).json({ success: false, error: 'The dashboard could not load. Please try again.' }); });
+});
+
+router.post('/external-room', (req: Request, res: Response) => {
+  void (async () => {
+    const userId = userOf(req);
+    if (!userId) return res.status(401).json({ error: 'Sign in again.' });
+    const url = externalFormLink(req.body?.url);
+    const title = String(req.body?.title ?? '').trim().slice(0, 200);
+    const minutes = Number(req.body?.minutes ?? 60);
+    const keyParam = String(req.body?.keyParam ?? '').trim();
+    if (!title || !Number.isInteger(minutes) || minutes < 5 || minutes > 600 || (keyParam && !/^[A-Za-z0-9_.-]{1,40}$/.test(keyParam))) return res.status(400).json({ error: 'Enter a title, duration from 5 to 600 minutes, and a valid optional key field.' });
+    const row = await db.applicationForm.create({ data: { userId, title, schema: JSON.stringify({ title, questions: [], mysebExternal: { url, ...(keyParam ? { keyParam } : {}) }, exam: { enabled: true, minutes, requireMyseb: true, leaveAction: 'pause' } }) } });
+    return res.status(201).json({ success: true, id: row.id, roomLink: roomLink('form', row.id) });
+  })().catch((e) => {
+    if (e instanceof MySebError) return res.status(e.status).json({ error: e.message });
+    logger.warn('[myseb-external-room]', { err: String(e?.message ?? e).slice(0, 200) });
+    return res.status(500).json({ error: 'Could not create the room. Try again.' });
+  });
 });
 
 export default router;

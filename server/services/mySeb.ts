@@ -108,6 +108,7 @@ export interface MySebTarget {
   ownerId: string;
   kind: MySebKind; ref: string; title: string; url: string; mysebExamId: string | null;
   leaveAction: 'record' | 'pause' | 'end'; minutes: number;
+  externalForm?: { url: string; keyParam?: string };
   saveExamId(id: string): Promise<void>;
 }
 export type TargetLoader = () => Promise<MySebTarget>;
@@ -120,14 +121,25 @@ const appUrl = () => {
   return (e.APP_URL || e.APP_BASE_URL || e.RENDER_EXTERNAL_URL || vercel || 'https://www.bwenge.space').replace(/\/$/, '');
 };
 
+/** External links are opened only by the student client, never fetched by Bwenge. */
+export function externalFormLink(raw: unknown): string {
+  let u: URL;
+  try { u = new URL(String(raw ?? '').trim()); } catch { throw new MySebError('Enter a valid respondent link.'); }
+  const h = u.hostname.toLowerCase();
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || !h.includes('.') || /^[\d.]+$/.test(h) || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost') || u.href.length > 1000 || /(?:^|\.)bwenge\.space$/.test(h)) throw new MySebError('Use a public HTTPS form link without credentials or a custom port.');
+  if (h === 'docs.google.com' && (!u.pathname.startsWith('/forms/') || /\/(edit|copy)(\/|$)/.test(u.pathname))) throw new MySebError('Use the Google Forms respondent link, not the editing link.');
+  return u.href;
+}
+
 export const formTarget = (userId: string, formId: string): TargetLoader => async () => {
   const row = await prisma.applicationForm.findFirst({ where: { id: formId, userId } });
   if (!row) throw new MySebError('Form not found (or it belongs to someone else).', 404, 'NOT_FOUND');
   let schema: any = {};
   try { schema = JSON.parse(row.schema || '{}'); } catch { schema = {}; }
   const exam = normalizeExam(schema.exam);
+  const externalForm = schema.mysebExternal?.url ? { url: externalFormLink(schema.mysebExternal.url), keyParam: typeof schema.mysebExternal.keyParam === 'string' ? schema.mysebExternal.keyParam : undefined } : undefined;
   return {
-    ownerId: userId, kind: 'form', ref: formId, title: row.title, url: `${appUrl()}/forms/${formId}`, mysebExamId: exam.mysebExamId ?? null,
+    ownerId: userId, kind: 'form', ref: formId, title: row.title, url: externalForm?.url ?? `${appUrl()}/forms/${formId}`, externalForm, mysebExamId: exam.mysebExamId ?? null,
     leaveAction: LEAVE_MAP[exam.leaveAction], minutes: exam.enabled ? exam.minutes : 180,
     async saveExamId(id) {
       schema.exam = { ...normalizeExam(schema.exam), requireMyseb: true, mysebExamId: id };
@@ -154,7 +166,7 @@ async function ensureMysebExam(t: MySebTarget): Promise<string> {
   if (t.mysebExamId) return t.mysebExamId;
   const created = await mysebFetch('/exams', {
     method: 'POST',
-    body: { title: t.title, examUrl: t.url, requireMyseb: true, allowExtension: true, leaveAction: t.leaveAction, durationMinutes: t.minutes },
+    body: { title: t.title, examUrl: t.url, requireMyseb: true, allowExtension: !t.externalForm, leaveAction: t.leaveAction, durationMinutes: t.minutes, ...(t.externalForm ? { sendKey: false, keyParam: t.externalForm.keyParam } : {}) },
   });
   await t.saveExamId(created.id);
   forgetCache(t.kind, t.ref);
