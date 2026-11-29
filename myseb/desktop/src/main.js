@@ -53,10 +53,14 @@ const reportedOnce = new Set();   // a VM or remote session does not change mid-
 async function checkEnvironment() {
   if (!exam || exam.status === 'ENDED' || exam.status === 'PREPARING') return;
   if (screen.getAllDisplays().length > 1) sendViolation('extra_display', { displays: screen.getAllDisplays().length });
+  const currentExam = exam;
   const running = await runningPrograms();
+  if (exam !== currentExam || exam.status === 'PREPARING' || exam.status === 'ENDED') return;
   const extra = winLock.extraBlockedPrograms(exam.lock.windows.level, exam.lock.windows.block);
   const bad = running.filter((n) => cfg.blockedProcesses.includes(n) || extra.includes(n));
-  if (bad.length) sendViolation('forbidden_app', { apps: [...new Set(bad)].slice(0, 5) });
+  const badKey = [...new Set(bad)].sort().join(',');
+  if (badKey && !reportedOnce.has('apps:'+badKey)) { reportedOnce.add('apps:'+badKey); sendViolation('forbidden_app', { apps: [...new Set(bad)].slice(0,5) }); }
+  if (!badKey) for (const key of reportedOnce) if (key.startsWith('apps:')) reportedOnce.delete(key);
   if (!reportedOnce.has('vm') && running.some((n) => VM_PROCESSES.includes(n))) { reportedOnce.add('vm'); sendViolation('virtual_machine', { how: 'guest tools running' }); }
   // Windows: a remote desktop session sets SESSIONNAME to RDP-Tcp#n. The exam would be on someone else's screen.
   if (!reportedOnce.has('rdp') && process.platform === 'win32' && /^RDP-/i.test(process.env.SESSIONNAME || '')) { reportedOnce.add('rdp'); sendViolation('remote_session', { how: 'remote desktop' }); }
@@ -134,7 +138,9 @@ let lastNoticeId = '';
 async function heartbeat() {
   if (!exam) return;
   try {
+    const before = exam;
     const r = await post('/api/heartbeat');
+    if (exam !== before || (r.json.status === 'PREPARING' && exam.status !== 'PREPARING')) return;
     if (!r.ok) throw new Error('hb ' + r.status);
     hbFails = 0;
     applyStatus(r.json);
@@ -345,9 +351,11 @@ ipcMain.handle('start-prepared-exam', async (event) => {
     if(exam.authPending) return {error:'Complete private sign-in first.'};
     const r = await post('/api/start-exam');
     if (!r.ok) return {error:r.json.error || 'Could not start.'};
+    clearTimeout(blurTimer); lastSent.clear(); reportedOnce.clear();
+    applyStatus(r.json);
     void engageWindowsLock(exam.lock);
     if (!DEV) { win.setFullScreen(true); win.setKiosk(true); win.setAlwaysOnTop(true,'screen-saver'); }
-    applyStatus(r.json);
+    void checkEnvironment();
     return r.json;
   } catch { return {error:'Connection lost. Try again.'}; }
 });
