@@ -117,8 +117,20 @@ async function post(pathname, body, { auth = true } = {}) {
 }
 
 function applyStatus(s) {
-  if (!exam) return;
+  if (!exam || !s.status) return;
+  // A heartbeat may be the first confirmation if the Start response was lost.
+  const activating = exam.status === 'PREPARING' && ['IN_EXAM','PAUSED','LEFT'].includes(s.status);
   exam.status = s.status;
+  if (activating) {
+    clearTimeout(blurTimer); lastSent.clear(); reportedOnce.clear(); clipboard.clear();
+    if(exam.guest&&!exam.guest.isDestroyed()){
+      void exam.guest.executeJavaScript(HOOK).catch(()=>{});
+      void exam.guest.insertCSS(CSS).catch(()=>{});
+    }
+    void engageWindowsLock(exam.lock);
+    if(!DEV){win.setFullScreen(true);win.setKiosk(true);win.setAlwaysOnTop(true,'screen-saver');}
+    void checkEnvironment();
+  }
   toRenderer('status', { status: s.status, reason: s.reason ?? null, remainingSeconds: s.remainingSeconds ?? null, requirements: s.requirements, idStatus: s.idStatus, offline: false });
   if (s.status === 'ENDED') stopExam();
 }
@@ -128,17 +140,18 @@ async function sendViolation(type, detail = {}) {
   const now = Date.now();
   if (now - (lastSent.get(type) || 0) < 1000) return;      // one per second per kind: key-repeat must not flood the log
   lastSent.set(type, now);
+  const current=exam;
   try {
     const r = await post('/api/violation', { type, detail });
-    if (r.ok) applyStatus({ status: r.json.status, reason: r.json.reason });
+    if (r.ok && exam===current && r.json.status!=='PREPARING') applyStatus({ status: r.json.status, reason: r.json.reason });
   } catch { /* the heartbeat will report us missing if we are really offline */ }
 }
 
-let lastNoticeId = '';
+let lastNoticeId = '', heartbeatBusy = false;
 async function heartbeat() {
-  if (!exam) return;
+  if (!exam || heartbeatBusy) return;
+  const before=exam; heartbeatBusy=true;
   try {
-    const before = exam;
     const r = await post('/api/heartbeat');
     if (exam !== before || (r.json.status === 'PREPARING' && exam.status !== 'PREPARING')) return;
     if (!r.ok) throw new Error('hb ' + r.status);
@@ -147,8 +160,8 @@ async function heartbeat() {
     const note = pickNotice(r.json, lastNoticeId);          // a message from the teacher, shown once until the student taps OK
     if (note) { lastNoticeId = note.id; toRenderer('notice', { title: note.title, text: note.text }); }
   } catch {
-    if (++hbFails >= 2) toRenderer('status', { status: exam?.status, offline: true });
-  }
+    if (exam===before && ++hbFails >= 2) toRenderer('status', { status: exam?.status, offline: true });
+  } finally {heartbeatBusy=false;}
 }
 
 /* ------------------------------------------------------------------ strict Windows lock (see winLock.js) */
@@ -173,7 +186,7 @@ function startExam(data) {
   const lock = lockOf(data);
   if (data.status !== 'PREPARING') void engageWindowsLock(lock);
   exam = { authPending: !!data.authPending, providerReady: false, token: data.token, sessionId: data.sessionId, title: data.title, status: data.status, examOrigin: lock.examOrigin, lock };
-  clipboard.clear();                                       // nothing copied before the exam can be pasted into it
+  if (data.status !== 'PREPARING') clipboard.clear();
   hbFails = 0; lastNoticeId = '';
   clearInterval(hbTimer);
   hbTimer = setInterval(heartbeat, (data.heartbeatSeconds || 5) * 1000);
@@ -181,7 +194,7 @@ function startExam(data) {
 }
 /** The student has sent the form (the address said so, or they pressed "I have submitted" and confirmed): tell the server and end the exam. */
 async function finishSubmitted() {
-  if (!exam || exam.status === 'ENDED') return;
+  if (!exam || exam.status === 'ENDED' || exam.status === 'PREPARING') return;
   try { await post('/api/finish', { reason: 'submitted' }); } catch { /* the heartbeat still sees the end */ }
   applyStatus({ status: 'ENDED', reason: 'submitted' });
 }
@@ -205,7 +218,7 @@ function blockedKey(input) {
 }
 function guardInput(contents) {
   contents.on('before-input-event', (event, input) => {
-    if (exam?.status === 'PREPARING') return;
+    if (!exam || exam.status === 'ENDED' || exam.status === 'PREPARING') return;
     const why = blockedKey(input);
     if (!why) return;
     event.preventDefault();
@@ -224,7 +237,11 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)log('visibi
 const CSS = '*{-webkit-user-select:none!important;user-select:none!important}input,textarea,[contenteditable="true"]{-webkit-user-select:text!important;user-select:text!important}';
 
 function lockGuest(wc) {
-  const allowed = (url) => pageAllowed(url, exam && exam.lock) || (exam?.status==='PREPARING' && exam.authPending && providerPage(url,exam.lock)==='login');
+  const allowed = (url) => {
+    if(exam?.status==='PREPARING' && !exam.authPending && exam.lock.kind==='form')
+      return providerPage(url,exam.lock)==='respondent' || url==='about:blank';
+    return pageAllowed(url,exam && exam.lock) || (exam?.status==='PREPARING' && exam.authPending && providerPage(url,exam.lock)==='login');
+  };
   const blocked = (url) => { if (exam) sendViolation('blocked_navigation', { host: hostOf(url) }); };    // recorded, never pauses: the page simply does not open
   wc.setWindowOpenHandler(({ url }) => {
     if(exam?.status==='PREPARING' && exam.authPending && providerPage(url,exam.lock)==='login'){
@@ -360,12 +377,7 @@ ipcMain.handle('start-prepared-exam', async (event) => {
     if(exam.lock.kind==='form' && (!exam.guest || exam.guest.isDestroyed() || providerPage(exam.guest.getURL(),exam.lock)!=='respondent'))return {error:'Reconnect the respondent form before starting.'};
     const r = await post('/api/start-exam');
     if (!r.ok) return {error:r.json.error || 'Could not start.'};
-    clearTimeout(blurTimer); lastSent.clear(); reportedOnce.clear();
     applyStatus(r.json);
-    if(exam.guest&&!exam.guest.isDestroyed()){await exam.guest.executeJavaScript(HOOK).catch(()=>{});await exam.guest.insertCSS(CSS).catch(()=>{});}
-    void engageWindowsLock(exam.lock);
-    if (!DEV) { win.setFullScreen(true); win.setKiosk(true); win.setAlwaysOnTop(true,'screen-saver'); }
-    void checkEnvironment();
     return r.json;
   } catch { return {error:'Connection lost. Try again.'}; }
 });
