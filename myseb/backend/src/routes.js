@@ -483,7 +483,7 @@ api.post('/verify-code',
       if (other) return res.status(409).json({ error: 'This browser has already taken this test. Ask your lecturer.' });
     }
     if (row.send_key === false && row.live_mode !== 'off' && (clientType !== 'desktop' || b.preparation !== true)) return res.status(409).json({error:'This external assessment requires monitoring. Use an updated compatible MySEB client.'});
-    const prepare = b.preparation === true && (clientType === 'desktop' || (clientType === 'mobile' && row.send_key === false));
+    const prepare = b.preparation === true && (clientType === 'desktop' || (clientType === 'mobile' && row.send_key !== false && row.live_mode === 'off' && !row.id_check));
     const authPending = prepare && row.send_key === false && clientType === 'desktop' && b.privateAuth === true;
     const token = newToken();
     let session;
