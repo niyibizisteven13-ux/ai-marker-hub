@@ -196,10 +196,10 @@ function useLiveViewers(base: string, enabled: boolean, wanted: string[], listen
   const askedAt = useRef(new Map<string, number>());   // when each student was asked to go live (for "Connecting…" and "Showing a picture")
   const [turn, setTurn] = useState<boolean | null>(null);   // does the server have a relay for students behind strict networks?
   const [focusStats, setFocusStats] = useState<FocusStats | null>(null);
-  const prevBytes = useRef<{ at: number; bytes: number } | null>(null);
+  const prevBytes = useRef<{ at: number; bytes: number; packets: number; lost: number; track: string; pc: RTCPeerConnection } | null>(null);
   const pending = useRef(new Map<string, RTCIceCandidateInit[]>());
   const wantedRef = useRef(new Set<string>());
-  const iceRef = useRef<RTCIceServer[] | null>(null);
+  const iceRef = useRef<{ servers: RTCIceServer[]; expires: number } | null>(null);
   const listening = useRef<string | null>(null);
   const focused = useRef<string | null>(null);   // the student being zoomed in on gets the full-quality picture
   wantedRef.current = new Set(wanted);
@@ -218,13 +218,30 @@ function useLiveViewers(base: string, enabled: boolean, wanted: string[], listen
   useEffect(() => {
     if (!enabled) return;
     let stopped = false; const ac = new AbortController();
-    const ice = async () => { if (!iceRef.current) { try { const j = await (await authFetch(`${base}/ice`)).json(); iceRef.current = j.iceServers ?? []; setTurn(!!j.turn); } catch { iceRef.current = []; } } return iceRef.current!; };
+    const ice = async () => {
+      if (iceRef.current && iceRef.current.expires > Date.now()) return iceRef.current.servers;
+      try {
+        const response = await authFetch(`${base}/ice`);
+        if (!response.ok) throw Error('ICE configuration unavailable');
+        const j = await response.json();
+        if (!Array.isArray(j.iceServers)) throw Error('Invalid ICE configuration');
+        iceRef.current = { servers: j.iceServers, expires: Date.now() + 60 * 60_000 };
+        setTurn(!!j.turn);
+        return iceRef.current.servers;
+      } catch {
+        iceRef.current = null;
+        setTurn(null);
+        throw Error('ICE configuration unavailable; retrying connection');
+      }
+    };
     const onMsg = async (m: any) => {
       if (m.viewer && m.viewer !== viewer.current) return;
       const sid = String(m.sid);
       if (m.type === 'offer' && wantedRef.current.has(sid)) {
-        pcs.current.get(sid)?.close();
-        const pc = new RTCPeerConnection({ iceServers: await ice() });
+        const servers = await ice();
+        if (stopped || !wantedRef.current.has(sid)) return;
+        const old = pcs.current.get(sid); pcs.current.delete(sid); old?.close();
+        const pc = new RTCPeerConnection({ iceServers: servers });
         pcs.current.set(sid, pc);
         if (m.screenStream) screenIds.current.set(sid, String(m.screenStream)); else screenIds.current.delete(sid);
         pc.ontrack = (e) => { const st = e.streams[0]; if (!st) return; if (screenIds.current.get(sid) === st.id) setScreens((s) => ({ ...s, [sid]: st })); else setStreams((s) => ({ ...s, [sid]: st })); };
@@ -307,16 +324,28 @@ function useLiveViewers(base: string, enabled: boolean, wanted: string[], listen
     if (!focus) return;
     let stop = false;
     const read = async () => {
-      const pc = pcs.current.get(focus); if (!pc || stop) return;
-      let w = 0, h = 0, fps = 0, bytes = 0, lost = 0, packets = 0;
+      const pc = pcs.current.get(focus); if (stop) return; if (!pc) { prevBytes.current = null; setFocusStats(null); return; }
+      let w = 0, h = 0, fps = 0, bytes = 0, lost = 0, packets = 0, track = '', rttMs: number | null = null, relayed = false;
       try {
-        (await pc.getStats()).forEach((r) => {
-          if (r.type === 'inbound-rtp' && r.kind === 'video' && (r.frameWidth ?? 0) > w) { w = r.frameWidth; h = r.frameHeight ?? 0; fps = r.framesPerSecond ?? 0; bytes = r.bytesReceived ?? 0; lost = r.packetsLost ?? 0; packets = r.packetsReceived ?? 0; }
+        const reports = await pc.getStats();
+        reports.forEach((r) => {
+          if (r.type === 'inbound-rtp' && r.kind === 'video' && (r.frameWidth ?? 0) > w) { w = r.frameWidth; h = r.frameHeight ?? 0; fps = r.framesPerSecond ?? 0; bytes = r.bytesReceived ?? 0; lost = Math.max(0,r.packetsLost ?? 0); packets = r.packetsReceived ?? 0; track = r.id; }
+          if (r.type === 'transport' && r.selectedCandidatePairId) {
+            const pair = reports.get(r.selectedCandidatePairId);
+            if (pair) {
+              if (typeof pair.currentRoundTripTime === 'number') rttMs = Math.round(pair.currentRoundTripTime * 1000);
+              relayed = reports.get(pair.localCandidateId)?.candidateType === 'relay' || reports.get(pair.remoteCandidateId)?.candidateType === 'relay';
+            }
+          }
         });
       } catch { return; }
-      if (!w || stop) return;
-      const now = Date.now(); const prev = prevBytes.current; prevBytes.current = { at: now, bytes };
-      setFocusStats({ width: w, height: h, fps: Math.round(fps), kbps: prev && now > prev.at ? Math.round(((bytes - prev.bytes) * 8) / (now - prev.at)) : 0, lossPct: packets + lost > 0 ? Math.round((lost / (packets + lost)) * 100) : 0 });
+      if (stop || pcs.current.get(focus) !== pc) return;
+      if (!w) { prevBytes.current = null; setFocusStats(null); return; }
+      const now = Date.now(); const prev = prevBytes.current; prevBytes.current = { at: now, bytes, packets, lost, track, pc };
+      const comparable = prev && prev.pc === pc && prev.track === track && now > prev.at && bytes >= prev.bytes && packets >= prev.packets;
+      const deltaPackets = comparable ? packets - prev.packets : 0;
+      const deltaLost = comparable ? Math.max(0,lost-prev.lost) : 0;
+      setFocusStats({ width: w, height: h, fps: Math.round(fps), kbps: comparable ? Math.round(((bytes - prev.bytes) * 8) / (now - prev.at)) : 0, lossPct: deltaPackets + deltaLost > 0 ? Math.round(deltaLost / (deltaPackets + deltaLost) * 100) : 0, rttMs, relayed });
     };
     const t = window.setInterval(read, 2000); void read();
     return () => { stop = true; window.clearInterval(t); };
@@ -365,7 +394,7 @@ function useRoomEvents(base: string, onChange: () => void, roomSize: number): bo
   return connected;
 }
 
-export interface FocusStats { width: number; height: number; fps: number; kbps: number; lossPct: number }
+export interface FocusStats { width: number; height: number; fps: number; kbps: number; lossPct: number; rttMs?: number | null; relayed?: boolean }
 
 /** How loud the student's sound is right now (0 to 1), so the lecturer can see that the student is heard while listening. */
 function useAudioLevel(stream: MediaStream | null | undefined, on: boolean): number {
@@ -446,7 +475,8 @@ function ZoomView(p: {
             <p className="truncate text-xs text-slate-400">{q ? `${q.index ? `Question ${q.index}${q.total ? ` of ${q.total}` : ''}` : ''}${q.label ? `${q.index ? ' · ' : ''}${q.label}` : ''}` : 'Not started'}</p>
           </div>
           <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${TONE[s.status]}`}>{studentLabel(s)}</span>
-          {hd ? <span title="The picture you are getting right now" className="hidden shrink-0 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold tabular-nums sm:inline">{p.stats ? `${p.stats.width}×${p.stats.height} · ${p.stats.fps} fps${p.stats.kbps ? ` · ${p.stats.kbps >= 1000 ? `${(p.stats.kbps / 1000).toFixed(1)} Mbit/s` : `${p.stats.kbps} kbit/s`}` : ''}` : 'HD live'}</span> : <span className="hidden shrink-0 rounded-full bg-slate-700 px-2.5 py-0.5 text-[11px] font-bold sm:inline">Small picture</span>}
+          {hd ? <span title="The picture you are getting right now" className="hidden shrink-0 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold tabular-nums sm:inline">{p.stats ? `${p.stats.width}×${p.stats.height} · ${p.stats.fps} fps${p.stats.kbps ? ` · ${p.stats.kbps >= 1000 ? `${(p.stats.kbps / 1000).toFixed(1)} Mbit/s` : `${p.stats.kbps} kbit/s`}` : ''}` : 'Live video'}</span> : <span className="hidden shrink-0 rounded-full bg-slate-700 px-2.5 py-0.5 text-[11px] font-bold sm:inline">Small picture</span>}
+          {hd && p.stats && <span title="WebRTC connection route and measured round-trip time" className="hidden shrink-0 rounded-full bg-slate-700 px-2.5 py-0.5 text-[11px] font-bold sm:inline">{p.stats.relayed ? 'TURN relay' : 'Direct / unknown'}{p.stats.rttMs != null ? ` · ${p.stats.rttMs} ms` : ''}</span>}
           {hd && p.stats && p.stats.lossPct >= 5 && <span title="Pictures lost on the way: the connection is weak" className="hidden shrink-0 rounded-full bg-amber-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 sm:inline">Weak connection</span>}
           <button type="button" onClick={p.onClose} aria-label="Close" className={`${zb} !px-4`}>Close<span className="hidden md:inline"> (Esc)</span></button>
         </div>
