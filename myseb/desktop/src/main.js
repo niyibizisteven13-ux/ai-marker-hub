@@ -277,7 +277,7 @@ function lockGuest(wc) {
     if(kind==='blocked'&&url!=='about:blank')toRenderer('provider-page',{error:'This is not the permitted respondent or sign-in page.'});
   });
   wc.on('did-start-navigation',(_event,url,_inPlace,mainFrame)=>{
-    if(exam?.authPending&&mainFrame){exam.providerReady=false;toRenderer('provider-page',{loading:true});}
+    if(exam?.authPending&&(typeof _event.isMainFrame==='boolean'?_event.isMainFrame:mainFrame)){exam.providerReady=false;toRenderer('provider-page',{loading:true});}
   });
   wc.on('did-fail-load',(_event,code,_desc,_url,mainFrame)=>{
     if(exam?.authPending&&mainFrame&&code!==-3)toRenderer('provider-page',{error:'Could not load the provider. Retry or ask your lecturer.'});
@@ -366,7 +366,7 @@ for (const [channel, endpoint] of [['monitor-ice','/api/desktop-ice'],['monitor-
   });
 }
 ipcMain.handle('provider-ready',async(event)=>{
-  if(event.sender!==win.webContents||!exam||!exam.authPending||!exam.providerReady)return {error:'The respondent form has not loaded yet.'};
+  if(event.sender!==win.webContents||!exam||!exam.authPending||!exam.providerReady||!exam.guest||exam.guest.isDestroyed()||providerPage(exam.guest.getURL(),exam.lock)!=='respondent')return {error:'The respondent form has not loaded yet.'};
   try {const r=await post('/api/provider-ready');if(!r.ok)return {error:r.json.error||'Could not confirm access'};exam.authPending=false;return {ok:true};}
   catch{return {error:'Connection lost. Retry.'};}
 });
