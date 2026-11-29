@@ -26,7 +26,7 @@ export function renderShell(html: string, b: PublicBusiness, origin: string): st
   const entity = { name, url, ...(img ? { image } : {}),
     ...(b.about ? { description: b.about } : {}) };
   const data = isProfile
-    ? { '@context': 'https://schema.org', '@type': 'ProfilePage', url, mainEntity: { '@type': 'Person', ...entity, alternateName: b.slug, description: desc } }
+    ? { '@context': 'https://schema.org', '@type': 'ProfilePage', url, mainEntity: { '@type': 'Person', ...entity, '@id': url + '#person', alternateName: b.slug, description: desc, ...(profile?.headline ? { jobTitle: profile.headline } : {}), ...(profile?.skills.length ? { knowsAbout: profile.skills } : {}) } }
     : {
         '@context': 'https://schema.org',
         '@type': b.category === 'restaurant' ? 'Restaurant' : address ? 'LocalBusiness' : 'Organization',
@@ -44,6 +44,7 @@ export function renderShell(html: string, b: PublicBusiness, origin: string): st
     `<meta property="og:type" content="${isProfile ? 'profile' : 'website'}" />`, `<meta property="og:site_name" content="${isProfile ? 'Bwenge4Profile' : 'Bwenge4Biz'}" />`, `<meta property="og:title" content="${esc(profile?.title ?? b.name)}" />`,
     `<meta property="og:description" content="${esc(desc)}" />`, `<meta property="og:url" content="${esc(url)}" />`, `<meta property="og:image" content="${esc(image)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${esc(title)}" />`, `<meta name="twitter:description" content="${esc(desc)}" />`, `<meta name="twitter:image" content="${esc(image)}" />`,
     `<script type="application/ld+json">${structured}</script>`,
   ].join('\n    ');
   let out = clearPageMetadata(html);
@@ -63,6 +64,7 @@ export function renderShell(html: string, b: PublicBusiness, origin: string): st
       `<li>${weekdays[hour.day]}: ${hour.closed ? 'Closed' : `${esc(hour.open)}–${esc(hour.close)}`}</li>`).join('')}</ul></section>`
     : '';
   const businessCategory = isProfile ? '' : `<p>${esc(category)}</p>`;
-  const preview = `<main><h1>${esc(name)}</h1>${tagline}${about}${details}${businessCategory}${location}${schedule}</main>`;
+  const skills = profile?.skills.length ? `<section><h2>Skills</h2><ul>${profile.skills.map(skill => `<li>${esc(skill)}</li>`).join('')}</ul></section>` : '';
+  const preview = `<main><h1>${esc(name)}</h1>${tagline}${about}${details}${skills}${businessCategory}${location}${schedule}</main>`;
   return shell.replace('<div id="root"></div>', () => `<div id="root">${preview}</div>`);
 }
