@@ -87,6 +87,25 @@ function ItemRow({ it, ask }: { it: Item; ask: (q: string) => void }) {
 export default function MySebDashboardPage({ onBack, standalone = false, onSignOut }: { onBack: () => void; standalone?: boolean; onSignOut?: () => void }) {
   const [view, setView] = useState<View>(() => { const v = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '').get('view'); return (['rooms', 'tests', 'tasks', 'marking', 'app', 'access'] as string[]).includes(v ?? '') ? (v as View) : 'overview'; });
   const [data, setData] = useState<Overview | null>(null); const [error, setError] = useState('');
+  const [externalOpen, setExternalOpen] = useState(false);
+  const [externalUrl, setExternalUrl] = useState('');
+  const [externalTitle, setExternalTitle] = useState('');
+  const [externalMinutes, setExternalMinutes] = useState(60);
+  const [externalKey, setExternalKey] = useState('');
+  const [externalBusy, setExternalBusy] = useState(false);
+  const [externalError, setExternalError] = useState('');
+  const createExternal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (externalBusy) return;
+    setExternalBusy(true); setExternalError('');
+    try {
+      const r = await authFetch('/api/myseb-dashboard/external-room', { method: 'POST', body: JSON.stringify({ url: externalUrl, title: externalTitle, minutes: externalMinutes, keyParam: externalKey }) });
+      const j = await r.json();
+      if (!r.ok || !j.success || typeof j.roomLink !== 'string' || !/^\/live\/form\/[a-z0-9-]+$/i.test(j.roomLink)) throw new Error(j.error || 'Could not create the room.');
+      window.location.assign(j.roomLink);
+    } catch (e) { setExternalError(e instanceof Error ? e.message : 'Could not create the room.'); }
+    finally { setExternalBusy(false); }
+  };
   const [nav, setNav] = useState(false);
   const [agent, setAgent] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches);
   const [pay, setPay] = useState<{ status: Overview['access']; payment: Payment; pendingRequest: { plan: string } | null } | null>(null);
@@ -153,13 +172,27 @@ export default function MySebDashboardPage({ onBack, standalone = false, onSignO
         <header className="flex items-center gap-2 border-b border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
           <button type="button" onClick={() => setNav(true)} aria-label="Open menu" className="flex h-10 w-10 items-center justify-center rounded-xl hover:bg-[var(--app-panel-hover)] lg:hidden"><Menu size={19} /></button>
           <div className="min-w-0 flex-1"><h1 className="truncate font-display text-[17px] font-semibold">{title}</h1><p className="hidden text-xs text-[var(--app-muted)] sm:block">{view === 'overview' ? `${hello()}${data?.name ? `, ${data.name}` : ''}` : 'MySEB · secure exams'}</p></div>
-          <a href="/forms" className={`${btnGhost} !min-h-10 !px-3.5`}><Plus size={16} /><span className="hidden sm:inline">New secure test</span></a>
+          <button type="button" onClick={() => setExternalOpen(true)} className={`${btnGhost} !min-h-10 !px-3.5`}><Link2 size={16} /><span>Use form link</span></button>
+          <a href="/forms" className={`${btnGhost} !min-h-10 !px-3.5`}><Plus size={16} /><span className="hidden sm:inline">New test</span></a>
           <button type="button" onClick={() => setAgent((v) => !v)} aria-pressed={agent} className={`${btnPrimary} !min-h-10 !px-3.5`}><Sparkles size={16} /><span className="hidden sm:inline">{standalone ? 'Assistant' : 'Ask Bwenge'}</span></button>
         </header>
 
         <div className="flex min-h-0 flex-1">
           <main id="dash-main" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-28 pt-5 sm:px-6 lg:pb-10">
             <div className="mx-auto w-full max-w-5xl space-y-5">
+              {externalOpen && <section className={card} aria-label="Create a live room from a form link">
+                <div className="flex items-center justify-between gap-3"><h2 className="font-display text-xl font-semibold">Create from a form link</h2><button type="button" aria-label="Close form setup" className={btnGhost} disabled={externalBusy} onClick={() => setExternalOpen(false)}><X size={18}/></button></div>
+                <p className="mt-2 text-sm text-[var(--app-muted)]">Google Forms, Microsoft Forms, Typeform, KoBoToolbox or another public HTTPS form.</p>
+                <form onSubmit={createExternal} className="mt-4 space-y-4">
+                  <label className="block text-sm font-medium">Respondent link<input type="url" required maxLength={1000} value={externalUrl} onChange={e => setExternalUrl(e.target.value)} placeholder="https://forms.gle/..." className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/></label>
+                  <label className="block text-sm font-medium">Exam title<input required maxLength={200} value={externalTitle} onChange={e => setExternalTitle(e.target.value)} placeholder="e.g. Economics CAT" className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/></label>
+                  <label className="block text-sm font-medium">Duration (minutes)<input type="number" min={5} max={600} required value={externalMinutes} onChange={e => setExternalMinutes(Number(e.target.value))} className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/></label>
+                  <label className="block text-sm font-medium">MySEB key field (optional)<input value={externalKey} maxLength={40} onChange={e => setExternalKey(e.target.value)} placeholder="entry.123456789" className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/><span className="mt-1 block text-xs text-[var(--app-muted)]">Add a required key question to your external form to help reconcile submissions.</span></label>
+                  <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">External forms can still be opened outside MySEB if students have the original link. Share only the MySEB invitation. Camera and screen monitoring depend on the student client; external form answers remain with the original provider.</p>
+                  {externalError && <p role="alert" className="text-sm text-rose-600">{externalError}</p>}
+                  <button type="submit" disabled={externalBusy} className={btnPrimary}>{externalBusy ? 'Creating…' : 'Create live room'}</button>
+                </form>
+              </section>}
               {error && <p role="alert" className="rounded-xl bg-rose-500/10 px-4 py-3 text-sm text-rose-600">{error} <button type="button" className="ml-2 font-semibold underline" onClick={() => void load()}>Try again</button></p>}
               {!data && !error && <div className="grid place-items-center py-24"><Loader2 className="animate-spin text-[var(--brand)]" aria-label="Loading" /></div>}
 
