@@ -34,18 +34,20 @@ import {
 } from './data/sampleExams';
 import { TopNavbar } from './components/TopNavbar';
 import { LeftSidebar } from './components/LeftSidebar';
-import { CenterWorkspace } from './components/CenterWorkspace';
+const CenterWorkspaceLazy = React.lazy(() => import('./components/CenterWorkspace').then(m => ({ default: m.CenterWorkspace })));
+const CenterWorkspace = (props: React.ComponentProps<typeof CenterWorkspaceLazy>) => <Suspense fallback={<div aria-busy="true" className="flex-1 min-h-0" />}><CenterWorkspaceLazy {...props} /></Suspense>;
 import type { ScanBatch, MarkingContext } from './components/ScanMarkWorkspace';
 import UpgradeSheet from './components/UpgradeSheet';
-import RightChatSidebar from './components/RightChatSidebar';
-import { SidebarResultsPanel } from './components/SidebarResultsPanel';
-import { FloatingSmartToolbar } from './components/FloatingSmartToolbar';
-import { HardwareToast } from './components/HardwareToast';
+const RightChatSidebarLazy = React.lazy(() => import('./components/RightChatSidebar'));
+const RightChatSidebar = (props: React.ComponentProps<typeof RightChatSidebarLazy>) => <Suspense fallback={<div aria-busy="true" className="flex-1 min-h-0" />}><RightChatSidebarLazy {...props} /></Suspense>;
+const SidebarResultsPanelLazy = React.lazy(() => import('./components/SidebarResultsPanel').then(m => ({ default: m.SidebarResultsPanel })));
+const SidebarResultsPanel = (props: React.ComponentProps<typeof SidebarResultsPanelLazy>) => <Suspense fallback={<div aria-busy="true" className="flex-1 min-h-0" />}><SidebarResultsPanelLazy {...props} /></Suspense>;
 import { authFetch } from './utils/authFetch';
 import { copyToClipboard } from './utils/copyToClipboard';
 import { buildExamPaperContext } from './utils/contentAwarePrompt';
 import { classifyIntent, localGreetingReply } from './utils/messageIntent';
-import CreateStudio from './components/CreateStudio';
+const CreateStudioLazy = React.lazy(() => import('./components/CreateStudio'));
+const CreateStudio = (props: React.ComponentProps<typeof CreateStudioLazy>) => <Suspense fallback={<div aria-busy="true" className="flex-1 min-h-0" />}><CreateStudioLazy {...props} /></Suspense>;
 import { BwengeLoader } from './components/BwengeLoader';
 import { MobileSheet } from './components/MobileSheet';
 import { useIsMobile } from './hooks/useIsMobile';
@@ -1500,12 +1502,12 @@ export default function App() {
 
   if (authStatus === 'loading') {
     return (
-      <div className="h-[var(--app-h,100dvh)] w-full flex items-center justify-center bg-[#0B1420] text-[var(--app-text)]">
+      <main aria-busy="true" className="h-[var(--app-h,100dvh)] w-full flex items-center justify-center bg-[#0B1420] text-[var(--app-text)]">
         <div className="flex min-w-64 flex-col items-center gap-4 rounded-3xl border border-white/[0.07] bg-white/[0.025] px-10 py-9 shadow-2xl">
           <BwengeLoader variant="banner" message="Preparing your workspace" />
           <span className="text-[11px] font-medium tracking-wide text-neutral-500">This usually takes just a moment</span>
         </div>
-      </div>
+      </main>
     );
   }
 
