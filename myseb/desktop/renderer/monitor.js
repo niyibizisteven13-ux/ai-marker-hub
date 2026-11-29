@@ -24,9 +24,10 @@ window.setupMonitor = (() => {
     for(const sender of pc.getSenders()){
       const t=sender.track;if(!t||t.kind!=='video')continue;
       const isScreen=screen?.getVideoTracks().includes(t);
-      const [bitrate,fps,scale]=isScreen?({high:[2500000,10,1],mid:[900000,5,2],low:[160000,3,4],tiny:[60000,2,8]}[level]||[160000,3,4]):({high:[1000000,24,1],mid:[350000,12,1],low:[120000,8,2],tiny:[40000,4,4]}[level]||[120000,8,2]);
+      const [bitrate,fps,scale]=({high:[1000000,24,1],mid:[350000,12,1],low:[120000,8,2],tiny:[40000,4,4]}[level]||[120000,8,2]);
       const p=sender.getParameters();if(!p.encodings?.length)continue;
-      Object.assign(p.encodings[0],{maxBitrate:bitrate,maxFramerate:fps,scaleResolutionDownBy:scale});
+      const settings=t.getSettings();
+      Object.assign(p.encodings[0],isScreen?window.mysebScreenEncoding(level,settings.width,settings.height):{maxBitrate:bitrate,maxFramerate:fps,scaleResolutionDownBy:scale});
       if(isScreen)p.degradationPreference='maintain-resolution';
       await sender.setParameters(p).catch(()=>{});
     }
@@ -63,7 +64,7 @@ window.setupMonitor = (() => {
   }
   async function setup(kind){
     if(kind==='camera'){stop(camera);camera=await navigator.mediaDevices.getUserMedia({video:true});}
-    if(kind==='screen'){stop(screen);screen=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:10,max:15}},audio:false});const t=screen.getVideoTracks()[0];t.contentHint='detail';if(t.getSettings().displaySurface&&t.getSettings().displaySurface!=='monitor'){stop(screen);screen=null;throw Error('Share the entire screen.');}}
+    if(kind==='screen'){stop(screen);screen=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:15,max:15}},audio:false});const t=screen.getVideoTracks()[0];t.contentHint='detail';if(t.getSettings().displaySurface&&t.getSettings().displaySurface!=='monitor'){stop(screen);screen=null;throw Error('Share the entire screen.');}}
     if(kind==='mic'){stop(mic);mic=await navigator.mediaDevices.getUserMedia({audio:true});mic.getAudioTracks().forEach(t=>t.enabled=false);}
     if(kind==='id'){const own=!live(camera,'video');const source=own?await navigator.mediaDevices.getUserMedia({video:true}):camera;try{const image=await picture(source,640,480,.6);if(!image)throw Error('Camera not ready. Try again.');const r=await window.myseb.monitorId({image});if(r.error)throw Error(r.error);idStatus=r.idStatus;}finally{if(own)stop(source);}}
     await report();
