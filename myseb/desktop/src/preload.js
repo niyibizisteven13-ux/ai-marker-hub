@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('myseb', {
   openLinkRoom: view => ipcRenderer.invoke('open-link-room', view),
   info: () => ipcRenderer.invoke('info'),
   monitorReport: body => ipcRenderer.invoke('monitor-report',body),
+  monitorIce: () => ipcRenderer.invoke('monitor-ice'),
   monitorSignal: body => ipcRenderer.invoke('monitor-signal',body),
   monitorId: body => ipcRenderer.invoke('monitor-id',body),
   providerReady: () => ipcRenderer.invoke('provider-ready'),
