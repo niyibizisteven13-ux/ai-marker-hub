@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { newBusiness, publicView } from '../server/services/biz/model.js';
 import { renderShell } from '../server/services/biz/shell.js';
-import { renderSearchPage, renderSitemap, SITE_ORIGIN, profileSitemapIndex, renderProfileSitemap } from '../server/services/searchDiscovery.js';
+import { renderSearchPage, renderSitemap, SITE_ORIGIN, profileSitemapIndex, renderProfileSitemap, peopleDirectoryBody } from '../server/services/searchDiscovery.js';
 
 const base = readFileSync('index.html', 'utf8');
 const id = '12345678-1234-5678-9123-123456789abc';
@@ -76,4 +76,11 @@ test('uniform SEO uses each public profile name and skills without hardcoded cla
   assert.match(html, /name="twitter:title"/);
   const other = publicView(newBusiness('id2','owner','Another Person','niyibizisteven','profile',updated.toISOString()));
   assert.ok(!renderShell(base,other,SITE_ORIGIN).includes('Founder of Bwenge.space'));
+});
+
+test('people directory provides crawlable, escaped profile and pagination links',()=>{
+ const html=peopleDirectoryBody([{slug:'demo-person',name:'Demo <Person>',headline:'Researcher',school:'University',field:null,location:null}],'','demo-person');
+ assert.ok(html.includes('href="/p/demo-person"'));
+ assert.ok(html.includes('Demo &lt;Person&gt;'));
+ assert.ok(html.includes('/people?after=demo-person'));
 });
