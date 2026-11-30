@@ -35,6 +35,7 @@ export function renderSearchPage(html: string, page: { title: string; descriptio
 }
 
 export const publicPages = {
+  '/people': { title: 'People and Professional Profiles | Bwenge4Profile', description: 'Discover public Bwenge4Profile members by name, skills, education and professional interests.' },
   '/discover': { title: 'Discover Businesses, People and Research | Bwenge.space', description: 'Find public businesses, professional profiles, published research and MySEB on Bwenge.space.' },
   '/about': { title: 'About Bwenge.space', description: 'Learn about Bwenge.space and its connected tools for education, research and business.' },
   '/our-story': { title: 'Our Story | Bwenge.space', description: 'Read how Bwenge.space began and why it builds tools for education, research and business.' },
@@ -170,4 +171,33 @@ export async function publicProfileSitemap(page: number) {
     ORDER BY key LIMIT ${PROFILE_SITEMAP_PAGE_SIZE} OFFSET ${(page - 1) * PROFILE_SITEMAP_PAGE_SIZE}`;
   if (!rows.length && page !== 1) return null;
   return renderProfileSitemap(rows);
+}
+
+export type PeopleEntry = {slug:string; name:string; headline:string|null; school:string|null; field:string|null; location:string|null};
+export async function publicPeople(search: string, after: string) {
+  const { prisma } = await import('../db.js');
+  const rows = await prisma.$queryRaw<PeopleEntry[]>`
+    SELECT value->>'slug' AS slug, value->>'name' AS name,
+      COALESCE(value->'profile'->>'headline', value->>'tagline') AS headline,
+      value->'profile'->>'school' AS school, value->'profile'->>'field' AS field,
+      value->'profile'->>'location' AS location
+    FROM "AppSetting" WHERE key LIKE 'biz:%'
+      AND value->>'category' = 'profile' AND value->'published' = 'true'::jsonb
+      AND value->>'suspended' IS NULL AND value->>'slug' ~ '^[a-z0-9][a-z0-9-]{0,63}$'
+      AND value->>'slug' > ${after}
+      AND NOT EXISTS (
+        SELECT 1 FROM regexp_split_to_table(lower(${search}::text), '[[:space:]]+') AS term(word)
+        WHERE strpos(lower(concat_ws(' ',value->>'name',value->>'slug',value->>'tagline',
+          value->'profile'->>'headline',value->'profile'->>'school',value->'profile'->>'field',
+          value->'profile'->>'location',value->'profile'->>'skills')),term.word)=0)
+    ORDER BY value->>'slug' LIMIT 51`;
+  const entries = rows.slice(0,50);
+  return {entries,next:rows.length>50?entries.at(-1)?.slug:undefined};
+}
+export function peopleDirectoryBody(entries: PeopleEntry[], search: string, next?: string) {
+  const esc = escapeMarkup;
+  const links = entries.map(p => '<li><a href="/p/' + esc(p.slug) + '">' + esc(p.name || p.slug) + '</a>' +
+    [p.headline,p.school,p.field,p.location].filter(Boolean).map(x=>' · '+esc(x!)).join('')+'</li>').join('');
+  return '<main><h1>Discover people</h1><p>Explore public professional profiles on Bwenge4Profile.</p><nav><a href="/discover">Discover Bwenge</a> · <a href="/people">All people</a></nav><form method="get" action="/people"><label>Search names, universities or skills <input name="q" maxlength="100" value="'+esc(search)+'"></label> <button>Search</button></form>' +
+    (links?'<ul>'+links+'</ul>':'<p>No matching public profiles.</p>')+(next?'<p><a href="/people?'+esc(new URLSearchParams({...search?{q:search}:{},after:next}).toString())+'">More people</a></p>':'')+'</main>';
 }
