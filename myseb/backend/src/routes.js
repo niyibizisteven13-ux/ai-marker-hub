@@ -482,6 +482,10 @@ api.post('/verify-code',
       const other = (await q(`SELECT 1 FROM exam_sessions WHERE exam_id=$1 AND device_id=$2 AND client_type='web' LIMIT 1`, [row.id, deviceId])).rows[0];
       if (other) return res.status(409).json({ error: 'This browser has already taken this test. Ask your lecturer.' });
     }
+    // External desktop exams must never enter the timed session through a legacy client.
+    // Require both capabilities before creating or rotating a session, even without live monitoring.
+    if (row.send_key === false && clientType === 'desktop' && (b.preparation !== true || b.privateAuth !== true))
+      return res.status(409).json({error:'Update MySEB before joining this external assessment. The exam has not started.'});
     if (row.send_key === false && row.live_mode !== 'off' && (clientType !== 'desktop' || b.preparation !== true)) return res.status(409).json({error:'This external assessment requires monitoring. Use an updated compatible MySEB client.'});
     const prepare = b.preparation === true && (clientType === 'desktop' || (clientType === 'mobile' && row.send_key !== false && row.live_mode === 'off' && !row.id_check));
     const authPending = prepare && row.send_key === false && clientType === 'desktop' && b.privateAuth === true;
