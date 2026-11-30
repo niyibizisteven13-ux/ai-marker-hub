@@ -65,6 +65,6 @@ export function renderShell(html: string, b: PublicBusiness, origin: string): st
     : '';
   const businessCategory = isProfile ? '' : `<p>${esc(category)}</p>`;
   const skills = profile?.skills.length ? `<section><h2>Skills</h2><ul>${profile.skills.map(skill => `<li>${esc(skill)}</li>`).join('')}</ul></section>` : '';
-  const preview = `<main><h1>${esc(name)}</h1>${tagline}${about}${details}${skills}${businessCategory}${location}${schedule}</main>`;
+  const preview = `<main><h1>${esc(name)}</h1>${tagline}${about}${details}${skills}${businessCategory}${location}${schedule}${isProfile ? '<nav><a href="/people">Discover more people on Bwenge4Profile</a></nav>' : ''}</main>`;
   return shell.replace('<div id="root"></div>', () => `<div id="root">${preview}</div>`);
 }
