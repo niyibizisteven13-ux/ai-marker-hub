@@ -13,7 +13,7 @@ const router = Router();
 const db = prisma as any;
 const userOf = (req: Request) => String((req as any).user?.userId ?? '');
 
-export interface DashRoom { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; link: string; live: null | { inExam: number; paused: number; left: number; ended: number; total: number } }
+export interface DashRoom { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; link: string; live: null | { preparing: number; inExam: number; paused: number; left: number; ended: number; total: number } }
 export interface DashItem { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; mySeb: boolean; external?: boolean }
 
 /** Gives a slow room at most this long: the home screen must not wait for one MySEB room. */
@@ -42,10 +42,10 @@ export async function buildOverview(userId: string, role?: string, now = Date.no
   const rooms: DashRoom[] = await Promise.all(withRoom.slice(0, 12).map(async (r) => {
     const m: any = await withTimeout(my.monitor(r.kind === 'form' ? my.formTarget(userId, r.id) : my.assignmentTarget(userId, r.id), { frames: false }), 3500);
     const c = (m?.counts ?? null) as Record<string, number> | null;
-    const live = c ? { inExam: c.IN_EXAM ?? 0, paused: c.PAUSED ?? 0, left: c.LEFT ?? 0, ended: c.ENDED ?? 0, total: (c.IN_EXAM ?? 0) + (c.PAUSED ?? 0) + (c.LEFT ?? 0) + (c.ENDED ?? 0) } : null;
+    const live = c ? { preparing: c.PREPARING ?? 0, inExam: c.IN_EXAM ?? 0, paused: c.PAUSED ?? 0, left: c.LEFT ?? 0, ended: c.ENDED ?? 0, total: (c.PREPARING ?? 0) + (c.IN_EXAM ?? 0) + (c.PAUSED ?? 0) + (c.LEFT ?? 0) + (c.ENDED ?? 0) } : null;
     return { kind: r.kind, id: r.id, title: r.title, updatedAt: r.updatedAt, link: roomLink(r.kind, r.id), live };
   }));
-  const liveNow = rooms.filter((r) => r.live && (r.live.inExam > 0 || r.live.paused > 0));
+  const liveNow = rooms.filter((r) => r.live && (r.live.preparing > 0 || r.live.left > 0 || r.live.inExam > 0 || r.live.paused > 0));
   return {
     access: await accessStatus(userId, role),
     totals: { forms: forms.length, tasks: tasks.length, rooms: withRoom.length, liveRooms: liveNow.length, studentsIn: liveNow.reduce((a, r) => a + (r.live?.inExam ?? 0), 0), needAttention: liveNow.reduce((a, r) => a + (r.live?.paused ?? 0) + (r.live?.left ?? 0), 0) },

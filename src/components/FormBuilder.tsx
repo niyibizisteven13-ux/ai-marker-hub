@@ -1294,10 +1294,11 @@ export default function FormBuilder({ initialSchema, onChange, onPublish, onUpda
                       <Field label="Pass mark (%)"><input type="number" min={1} max={100} className={inp} value={state.assessment.passPercent} onChange={e => setField('assessment', { ...state.assessment, passPercent: Number(e.target.value) || 50 })} /></Field>
                     </div>
                     <Field label="Marking method" hint="Choice and numeric questions use answer keys. With AI on, paragraphs and selected short answers are marked at submission.">
-                      <select className={inp} value={state.assessment.aiMarking ? 'ai' : state.assessment.manualWritten ? 'manual' : 'key'} onChange={e => setField('assessment', { ...state.assessment, aiMarking: e.target.value === 'ai', manualWritten: e.target.value === 'manual' })}>
+                      <select className={inp} value={state.assessment.aiMarking ? (state.assessment.reviewAiMarks ? 'review-ai' : 'ai') : state.assessment.manualWritten ? 'manual' : 'key'} onChange={e => setField('assessment', { ...state.assessment, aiMarking: ['ai', 'review-ai'].includes(e.target.value), reviewAiMarks: e.target.value === 'review-ai', manualWritten: e.target.value === 'manual' })}>
                         {!state.assessment.aiMarking && !state.assessment.manualWritten && <option value="key">Answer key only</option>}
                         <option value="manual">Answer key and teacher review for paragraphs</option>
                         <option value="ai">AI for written answers</option>
+                        <option value="review-ai">AI suggestions with lecturer approval before release</option>
                       </select>
                     </Field>
                   </div>

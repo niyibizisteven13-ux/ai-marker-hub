@@ -1,3 +1,4 @@
+import { inspectFormLink } from '../../shared/mysebFormLink';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BarChart3, Check, ClipboardList, CreditCard, ExternalLink, FileText, LayoutDashboard, Link2, Loader2, Menu, PenLine, Plus, Radio, Smartphone, Sparkles, ShieldCheck, Users, X } from 'lucide-react';
 import { authFetch } from '../utils/authFetch';
@@ -12,7 +13,7 @@ import logoUrl from '../assets/myseb-logo.svg';
  * and the Bwenge assistant beside it (a sheet on a phone) that knows it is on this page and can run a whole exam from a message.
  */
 type View = 'overview' | 'rooms' | 'tests' | 'tasks' | 'marking' | 'app' | 'access';
-interface Live { inExam: number; paused: number; left: number; ended: number; total: number }
+interface Live { preparing: number; inExam: number; paused: number; left: number; ended: number; total: number }
 interface Room { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; link: string; live: Live | null }
 interface Item { kind: 'form' | 'task'; id: string; title: string; updatedAt: string; mySeb: boolean }
 interface Overview {
@@ -46,7 +47,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: string | num
 
 function RoomRow({ r }: { r: Room }) {
   const [copied, setCopied] = useState(false);
-  const live = r.live; const busy = !!live && (live.inExam > 0 || live.paused > 0);
+  const live = r.live; const busy = !!live && (live.preparing > 0 || live.left > 0 || live.inExam > 0 || live.paused > 0);
   const copy = async () => { try { await navigator.clipboard.writeText(absolute(r.link)); setCopied(true); window.setTimeout(() => setCopied(false), 1600); } catch { /* the link is on the button */ } };
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 py-3 sm:flex sm:flex-wrap">
@@ -56,7 +57,7 @@ function RoomRow({ r }: { r: Room }) {
         <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-muted)]">
           {!live ? <span>Status not available right now</span> : busy ? <>
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />Live</span>
-            <span>{live.inExam} in the exam</span>{live.paused > 0 && <span className="font-medium text-amber-700">{live.paused} paused</span>}{live.left > 0 && <span className="font-medium text-amber-700">{live.left} left</span>}{live.ended > 0 && <span>{live.ended} finished</span>}
+            {live.preparing > 0 && <span>{live.preparing} preparing</span>}<span>{live.inExam} in the exam</span>{live.paused > 0 && <span className="font-medium text-amber-700">{live.paused} paused</span>}{live.left > 0 && <span className="font-medium text-amber-700">{live.left} left</span>}{live.ended > 0 && <span>{live.ended} finished</span>}
           </> : <span>{live.total ? `${live.total} took it, none in the exam now` : 'No students yet'} · changed {ago(r.updatedAt)}</span>}
         </p>
       </div>
@@ -89,6 +90,7 @@ export default function MySebDashboardPage({ onBack, standalone = false, onSignO
   const [data, setData] = useState<Overview | null>(null); const [error, setError] = useState('');
   const [externalOpen, setExternalOpen] = useState(false);
   const [externalUrl, setExternalUrl] = useState('');
+  const preview = inspectFormLink(externalUrl);
   const [externalTitle, setExternalTitle] = useState('');
   const [externalMinutes, setExternalMinutes] = useState(60);
   const [externalKey, setExternalKey] = useState('');
@@ -96,7 +98,7 @@ export default function MySebDashboardPage({ onBack, standalone = false, onSignO
   const [externalError, setExternalError] = useState('');
   const createExternal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (externalBusy) return;
+    if (externalBusy || !preview.url) return;
     setExternalBusy(true); setExternalError('');
     try {
       const r = await authFetch('/api/myseb-dashboard/external-room', { method: 'POST', body: JSON.stringify({ url: externalUrl, title: externalTitle, minutes: externalMinutes, keyParam: externalKey }) });
@@ -185,12 +187,16 @@ export default function MySebDashboardPage({ onBack, standalone = false, onSignO
                 <p className="mt-2 text-sm text-[var(--app-muted)]">Google Forms, Microsoft Forms, Typeform, KoBoToolbox or another public HTTPS form.</p>
                 <form onSubmit={createExternal} className="mt-4 space-y-4">
                   <label className="block text-sm font-medium">Respondent link<input type="url" required maxLength={1000} value={externalUrl} onChange={e => setExternalUrl(e.target.value)} placeholder="https://forms.gle/..." className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/></label>
+                  {externalUrl.trim() && (preview.url ? <div className="space-y-1 text-sm">
+                    <a className={btnGhost} href={preview.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={15}/>Preview respondent form</a>
+                    <p className="text-xs text-[var(--app-muted)]">The preview uses your current account. Open the link with a student account to check access before sharing the room.</p>
+                  </div> : <p role="status" className="text-sm text-rose-600">{preview.error}</p>)}
                   <label className="block text-sm font-medium">Exam title<input required maxLength={200} value={externalTitle} onChange={e => setExternalTitle(e.target.value)} placeholder="e.g. Economics CAT" className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/></label>
                   <label className="block text-sm font-medium">Duration (minutes)<input type="number" min={5} max={600} required value={externalMinutes} onChange={e => setExternalMinutes(Number(e.target.value))} className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/></label>
                   <label className="block text-sm font-medium">MySEB key field (optional)<input value={externalKey} maxLength={40} onChange={e => setExternalKey(e.target.value)} placeholder="entry.123456789" className="mt-1 block w-full rounded-xl border border-[var(--app-line)] bg-[var(--app-panel)] px-3 py-3"/><span className="mt-1 block text-xs text-[var(--app-muted)]">Add a required key question to your external form to help reconcile submissions.</span></label>
                   <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">External forms can still be opened outside MySEB if students have the original link. Share only the MySEB invitation. Camera and screen monitoring depend on the student client; external form answers remain with the original provider.</p>
                   {externalError && <p role="alert" className="text-sm text-rose-600">{externalError}</p>}
-                  <button type="submit" disabled={externalBusy} className={btnPrimary}>{externalBusy ? 'Creating…' : 'Create live room'}</button>
+                  <button type="submit" disabled={externalBusy || !preview.url} className={btnPrimary}>{externalBusy ? 'Creating…' : 'Create live room'}</button>
                 </form>
               </section>}
               {error && <p role="alert" className="rounded-xl bg-rose-500/10 px-4 py-3 text-sm text-rose-600">{error} <button type="button" className="ml-2 font-semibold underline" onClick={() => void load()}>Try again</button></p>}
