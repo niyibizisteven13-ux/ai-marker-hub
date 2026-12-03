@@ -45,7 +45,7 @@ export function buildPrompt(material: string, o: QuizOptions): { system: string;
     multi: '"multi": two or more right options among 4 to 6; "answer" is an array of the exact right options',
     truefalse: '"truefalse": a statement; "answer" is "True" or "False"',
     short: '"short": a short written answer (a word, number or phrase); "answer" is the accepted answer, alternatives separated by |',
-    long: '"long": a question needing a paragraph; no "answer" (the lecturer marks these)',
+    long: '"long": a question needing a paragraph; "answer" is a concise model answer or marking guide grounded in the supplied material',
   };
   return {
     system: `You write exam questions for a lecturer, ONLY from the material the lecturer gives you.
@@ -132,7 +132,8 @@ export function validateDraft(raw: any, material: string, o: QuizOptions, meta: 
       if (a) q.correctAnswer = a; else my.push({ questionId: id, level: 'check', message: 'No accepted answer was given. Add it before you publish.' });
     } else {
       q.type = 'long_text';
-      my.push({ questionId: id, level: 'info', message: 'Long answer: you mark this one yourself.' });
+      const guide = asArray(item.answer).join(' ').trim();
+      if (guide) q.correctAnswer = guide;
     }
 
     const why = String(item.explanation ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
@@ -147,7 +148,7 @@ export function validateDraft(raw: any, material: string, o: QuizOptions, meta: 
   const title = (o.title || String(raw?.title || '').trim() || meta.fileName.replace(/\.[^.]+$/, '') || 'Quiz').slice(0, 120);
   const schema = {
     title, description: String(raw?.description || '').slice(0, 500),
-    isQuiz: true, showScore: true, quizShowAnswers: true,
+    isQuiz: true, showScore: true, quizShowAnswers: false,
     acceptingResponses: false,                     // closed until the lecturer has reviewed and published it
     fields,
   };

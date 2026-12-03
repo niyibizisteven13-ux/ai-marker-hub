@@ -216,7 +216,7 @@ export const blankState = (): BuilderState => ({
   blockCopy: false,
   poolPicks: {},
   exam: { ...DEFAULT_EXAM },
-  quizShowAnswers: true,
+  quizShowAnswers: false,
   branding: { ...DEFAULT_BRANDING },
   items: [],
 });
@@ -296,7 +296,7 @@ export function fromSchema(input: any): BuilderState {
     blockCopy: !!s.blockCopy,
     poolPicks: s.poolPicks && typeof s.poolPicks === 'object' ? s.poolPicks : {},
     exam: normalizeExam(s.exam),
-    quizShowAnswers: s.quizShowAnswers !== false,
+    quizShowAnswers: s.quizShowAnswers === true,
     branding: normalizeBranding(s.branding ?? { mode: 'dark' }),
     items,
   };
@@ -1281,7 +1281,7 @@ export default function FormBuilder({ initialSchema, onChange, onPublish, onUpda
               <div className="space-y-1 border-t border-[#E0E0E0] px-5 py-4 sm:px-6">
                 <FormAccess exam={state.exam} set={patch => setField('exam', normalizeExam({ ...state.exam, ...patch }))}
                   publishedFormId={publishedJson === schemaJson ? /\/forms\/([^/?#]+)/.exec(publishedUrl ?? '')?.[1] : undefined} />
-                <Toggle label="Will this be marked (a quiz, CAT or exam)?" checked={state.isQuiz} onChange={isQuiz => setState(s => ({ ...s, isQuiz, ...(!s.isQuiz && isQuiz ? { showScore: true, quizShowAnswers: false, assessment: { ...s.assessment, manualWritten: true } } : {}) }))} hint="Use a quiz to score answers. Choose what students see under After submission." />
+                <Toggle label="Will this be marked (a quiz, CAT or exam)?" checked={state.isQuiz} onChange={isQuiz => setState(s => ({ ...s, isQuiz, ...(!s.isQuiz && isQuiz ? { showScore: true, quizShowAnswers: false, assessment: { ...s.assessment, aiMarking: true, manualWritten: false } } : {}) }))} hint="Use a quiz to score answers. Choose what students see under After submission." />
                 {state.isQuiz && (
                   <div className="space-y-3 rounded-xl border border-[#E0E0E0] bg-white px-3 py-3" aria-label="Scoring">
                     <p className="text-xs font-bold uppercase tracking-wider text-[#5F6368]">Scoring and result</p>

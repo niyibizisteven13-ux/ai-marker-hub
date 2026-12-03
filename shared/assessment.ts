@@ -25,7 +25,7 @@ export interface Assessment {
   manualWritten?: boolean;
   reviewAiMarks?: boolean;
 }
-export const DEFAULT_ASSESSMENT: Assessment = { kind: 'QUIZ', title: '', outOf: null, passPercent: 50, aiMarking: false };
+export const DEFAULT_ASSESSMENT: Assessment = { kind: 'QUIZ', title: '', outOf: null, passPercent: 50, aiMarking: true };
 const KINDS: AssessmentKind[] = ['QUIZ', 'CAT', 'TEST', 'EXAM'];
 
 export function normalizeAssessment(input: unknown): Assessment {
@@ -38,7 +38,7 @@ export function normalizeAssessment(input: unknown): Assessment {
     title: typeof o.title === 'string' ? o.title.replace(/\s+/g, ' ').trim().slice(0, 60) : '',
     outOf: Number.isFinite(outOfN) && outOfN >= 1 && outOfN <= 1000 && o.outOf !== null && o.outOf !== '' ? Math.round(outOfN * 100) / 100 : null,
     passPercent: Number.isFinite(passN) && passN >= 1 && passN <= 100 ? Math.round(passN) : DEFAULT_ASSESSMENT.passPercent,
-    aiMarking: o.aiMarking === true,
+    aiMarking: o.aiMarking === true || (o.aiMarking === undefined && o.manualWritten !== true),
     ...(o.aiMarking === true && o.reviewAiMarks === true ? { reviewAiMarks: true } : {}),
     ...(o.manualWritten === true ? { manualWritten: true } : {}),
   };

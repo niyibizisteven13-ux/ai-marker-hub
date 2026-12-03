@@ -31,7 +31,7 @@ test('with AI marking the written answers count in the score; until marked they 
   const item = marked.items.find((i) => i.id === 'q2')!; assert.deepEqual([item.written, item.by, item.feedback], [true, 'ai', 'Good, missing membrane.']);
   const rec = quizRecord(marked, s.assessment); assert.deepEqual([rec.mark, rec.outOf, rec.grade, rec.passed, rec.pending], [13, 20, 'C', true, 0]);
   // the lecturer's own mark works even if AI marking is off
-  const manual = gradeQuiz(schema(), { q1: 'Nucleus', q2: 'x', _written: { q2: { marks: 6, by: 'lecturer' } } })!;
+  const manual = gradeQuiz(schema({ aiMarking: false }), { q1: 'Nucleus', q2: 'x', _written: { q2: { marks: 6, by: 'lecturer' } } })!;
   assert.deepEqual([manual.score, manual.maxScore], [6, 8]);
 });
 
@@ -157,4 +157,15 @@ test('answer review uses the matching authored feedback and a score-only respons
     assert.equal(review[0].feedback, expected);
     assert.equal('results' in quizCompletion(quizRecord(quiz), undefined, true), false);
   }
+});
+
+test('mixed quizzes without marking settings include written points and wait for AI', async () => {
+  const quiz = schema();
+  const response = { q1: 'Mitochondria', q2: 'Water moves.' };
+  const pending = gradeQuiz(quiz, response)!;
+  assert.equal(pending.pending, 1);
+  const marks = await aiMarksFor(quiz, response, { json: async () => ({ marks: 4, feedback: 'Partially correct.', confidence: 'high' }) });
+  const graded = gradeQuiz(quiz, { ...response, _written: marks })!;
+  assert.deepEqual([graded.score, graded.maxScore, graded.pending], [6, 10, 0]);
+  assert.equal('results' in quizCompletion(quizRecord(graded), undefined, true), false);
 });

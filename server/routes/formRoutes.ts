@@ -64,7 +64,7 @@ router.post('/', requireAuth, async (req, res) => {
       trackIntegrity = false,
       exam,
       oneAtATime, noGoingBack, perQuestionSeconds, blockCopy, poolPicks,
-      quizShowAnswers = true,
+      quizShowAnswers = false,
       branding,
     } = req.body || {};
     if (typeof title !== 'string' || !title.trim() || !Array.isArray(questions) || questions.length === 0) {
@@ -95,7 +95,7 @@ router.post('/', requireAuth, async (req, res) => {
       blockPaste: blockPaste === true, shuffleQuestions: shuffleQuestions === true, shuffleAllOptions: shuffleAllOptions === true, trackIntegrity: trackIntegrity === true,
       ...(exam ? { exam: normalizeExam(exam) } : {}),
       ...designSettings({ oneAtATime, noGoingBack, perQuestionSeconds, blockCopy, poolPicks }, questions),
-      quizShowAnswers: quizShowAnswers !== false,
+      quizShowAnswers: quizShowAnswers === true,
       ...(branding ? { branding: normalizeBranding(branding) } : {}),
       ...(req.body.requirements ? { requirements: String(req.body.requirements).slice(0, 12000) } : {}),
     };
@@ -155,7 +155,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       exam = prevSchema.exam,
       oneAtATime = prevSchema.oneAtATime, noGoingBack = prevSchema.noGoingBack, perQuestionSeconds = prevSchema.perQuestionSeconds, blockCopy = prevSchema.blockCopy, poolPicks = prevSchema.poolPicks,
       requirements = prevSchema.requirements || '',
-      quizShowAnswers = prevSchema.quizShowAnswers ?? true,
+      quizShowAnswers = prevSchema.quizShowAnswers ?? false,
       branding = prevSchema.branding,
     } = req.body || {};
 
@@ -185,7 +185,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(exam ? { exam: keepMysebLink(exam, prevSchema.exam) } : {}),
       ...designSettings({ oneAtATime, noGoingBack, perQuestionSeconds, blockCopy, poolPicks }, questions),
       requirements: String(requirements || '').slice(0, 12000),
-      quizShowAnswers: quizShowAnswers !== false,
+      quizShowAnswers: quizShowAnswers === true,
       ...(branding ? { branding: normalizeBranding(branding) } : {}),
     };
 

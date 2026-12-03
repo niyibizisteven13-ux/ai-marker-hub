@@ -161,9 +161,9 @@ test('planner: form work goes to the form tools', () => {
 // ── Chat tools with a scripted model ─────────────────────────────────────────
 const queue: string[] = [];
 const adapter: ProviderAdapter = { name: 'scripted', async *stream() { yield { type: 'text', text: queue.shift() ?? '{}' } as any; yield { type: 'usage', input: 300, output: 900 } as any; } };
-const q = (id: string, type: string, label: string, extra: Record<string, unknown> = {}) => ({ id, type, label, description: null, required: true, options: [], allowOther: false, min: null, max: null, unit: null, scaleMin: null, scaleMax: null, scaleMinLabel: null, scaleMaxLabel: null, rows: [], columns: [], showIf: null, variable: label.toLowerCase().replace(/[^a-z]+/g, '_').slice(0, 20), measurement: 'nominal', ...extra });
+const q = (id: string, type: string, label: string, extra: Record<string, unknown> = {}) => ({ id, type, label, points: null, answerKey: [], description: null, required: true, options: [], allowOther: false, min: null, max: null, unit: null, scaleMin: null, scaleMax: null, scaleMinLabel: null, scaleMaxLabel: null, rows: [], columns: [], showIf: null, variable: label.toLowerCase().replace(/[^a-z]+/g, '_').slice(0, 20), measurement: 'nominal', ...extra });
 const generated = (extra: unknown[] = []) => JSON.stringify({
-  title: 'Course evaluation', description: 'Your answers are anonymous and voluntary.', confirmationMessage: 'Thank you!',
+  isQuiz: false, title: 'Course evaluation', description: 'Your answers are anonymous and voluntary.', confirmationMessage: 'Thank you!',
   sections: [{ title: 'Course', questions: [q('q1', 'radio', 'Which course did you take', { options: ['Micro', 'Macro'] }), q('q2', 'linear_scale', 'Overall satisfaction', { scaleMin: 1, scaleMax: 5, scaleMinLabel: 'Low', scaleMaxLabel: 'High', measurement: 'ordinal' }), ...extra]}],
   notes: ['Satisfaction is an ordinal scale.'],
 });
@@ -242,4 +242,18 @@ test('file answers keep the file (stored link or small data URL) instead of turn
   assert.equal(((small as any).values.q1 as any).name, 'a.png');
   const bad = validateSubmission(schema, { q1: { name: 'x', url: 'https://evil.example/x.exe' } });
   assert.equal(bad.ok, false, 'only stored copies or data URLs are accepted');
+});
+
+test('chat quiz generation saves scorable questions and private marking guides', async () => {
+  const draft = JSON.parse(generated());
+  draft.isQuiz = true;
+  draft.sections[0].questions = [
+    q('q1', 'radio', 'Which is a tax?', { options: ['VAT', 'GDP'], points: 2, answerKey: ['VAT'] }),
+    q('q2', 'long_text', 'Explain VAT', { points: 5, answerKey: ['Tax on value added.'] }),
+  ];
+  queue.push(JSON.stringify(draft));
+  const { generateForm } = await import('../server/services/forms/generate.js');
+  const { schema } = await generateForm({ adapter, model: 'test' }, 'Build a quiz');
+  assert.equal(schema.isQuiz, true);
+  assert.deepEqual(schema.fields.map((f: any) => [f.points, f.correctAnswer]), [[2, 'VAT'], [5, 'Tax on value added.']]);
 });

@@ -31,10 +31,13 @@ export class FormOrchestrator extends AgentPillarBase {
     const intent = `${userIntent}\n\nREQUIREMENT: Return a complete respondent schema with a title, description, and questions (each question has id, type, title, required; choice questions include options). Preserve any rubric criteria and selection settings in the final form schema.`;
     const systemPrompt = `You are a World-Class Form UI and Admissions Architect.
 Convert the user's intent into a structured JSON form schema.
+For a quiz, test, CAT or exam set isQuiz true. Give each assessed question positive numeric points, using the requested weights. Put correctAnswer in a private field: exact option label for single choice, array of labels for checkbox, a model answer or guide for LONG_TEXT. Use LONG_TEXT for open-ended reasoning. Use plain string options. Identity fields have zero points. Never include solutions in student-facing text. The confirmation acknowledges submission; the platform shows the score when grading finishes. Set quizShowAnswers true only if the lecturer requests answers or detailed feedback.
 ALSO extract scoring rubric criteria (weights, max marks) and selection settings (e.g., "select top 20") from the description.
 
 OUTPUT JSON:
 {
+  "isQuiz": false,
+  "quizShowAnswers": false,
   "thought": "Planning field structure and scoring logic...",
   "title": "String",
   "description": "String",
@@ -65,6 +68,15 @@ OUTPUT JSON:
         (result.questions || result.fields).some((question: any) => typeof question?.title !== 'string' || !question.title.trim())
       ) {
         throw new Error('AI form generation returned an incomplete schema.');
+      }
+      if (result.isQuiz === true) {
+        const questions = result.fields ?? result.questions;
+        const graded = questions.filter((q: any) => Number(q.points) > 0);
+        if (!graded.length || graded.some((q: any) => !q.correctAnswer && q.correctAnswer !== 0)) {
+          throw new Error('Generated quiz is missing scoring information.');
+        }
+        result.showScore = result.showScore !== false;
+        result.quizShowAnswers = result.quizShowAnswers === true;
       }
       return result;
     } catch (err: any) {

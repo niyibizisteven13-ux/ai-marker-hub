@@ -27,10 +27,10 @@ test('a good draft becomes a closed quiz in the builder shape, with name and reg
   assert.deepEqual(schema.fields.slice(0, 2).map((f: any) => [f.id, f.label, f.required]), [['name', 'Full name', true], ['reg', 'Registration number', true]]);
   assert.equal(review.made, 5); assert.deepEqual(review.dropped, []);
   assert.deepEqual(schema.fields.map((f: any) => f.type), ['text', 'text', 'radio', 'radio', 'text', 'checkbox', 'long_text']);
-  assert.deepEqual(review.flags.map((f) => [f.questionId, f.level]), [['q5', 'info']], 'only the long answer needs a note');
+  assert.deepEqual(review.flags, []);
   // the same grading every quiz uses: a right answer scores, a wrong one does not
   const right = gradeQuiz(schema, { q1: 'Carbon dioxide', q2: 'True', q3: 'Chlorophyll', q4: ['Temperature', 'Light intensity', 'Carbon dioxide concentration'], q5: 'x' })!;
-  assert.deepEqual([right.score, right.maxScore], [1 + 1 + 1 + 2, 5], 'the long answer is not auto-marked');
+  assert.deepEqual([right.score, right.maxScore, right.pending], [5, 11, 1], 'the written response counts toward the total while AI marks it');
   const wrong = gradeQuiz(schema, { q1: 'Oxygen', q2: 'False', q3: 'melanin', q4: ['Soil colour'] })!;
   assert.equal(wrong.score, 0);
   // the form passes the publish checks and is read by the form model
