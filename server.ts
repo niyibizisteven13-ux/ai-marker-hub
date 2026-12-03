@@ -2136,7 +2136,7 @@ app.post('/api/forms/:id/submit', publicFormSubmitLimiter, async (req, res) => {
     }
     const score = quiz ? quizRecord(quiz, schema.assessment) : undefined;
     const showScore = schema.showScore !== false;
-    const review = quiz && schema.quizShowAnswers !== false ? quizReview(quiz, schema) : undefined;
+    const review = quiz && schema.quizShowAnswers === true ? quizReview(quiz, schema) : undefined;
     const receipt = score && score.pending > 0 && (showScore || review) ? newQuizReceipt() : undefined;
     if (score) normalized._quiz = score;
     if (receipt) normalized._quizReceipt = { digest: receipt.digest, showScore, review, assessment: normalizeAssessment(schema.assessment) };
@@ -2206,7 +2206,7 @@ app.post('/api/forms/:id/quiz-result', studentLiveLimiter, async (req, res) => {
     if (!data._quiz || !matchesQuizReceipt(token, receipt?.digest)) return res.status(404).json({ error: 'Quiz result unavailable.' });
     const schema = JSON.parse(row.form.schema || '{}');
     const showScore = schema.isQuiz && schema.showScore !== false && receipt.showScore;
-    const review = schema.isQuiz && schema.quizShowAnswers !== false && Array.isArray(receipt.review)
+    const review = schema.isQuiz && schema.quizShowAnswers === true && Array.isArray(receipt.review)
       ? completeWrittenReview(receipt.review, data._written) : undefined;
     if (!showScore && !review) return res.status(404).json({ error: 'Quiz result unavailable.' });
     if (awaitingMarkApproval(receipt.assessment, data._written) || awaitingMarkApproval(schema.assessment, data._written)) {

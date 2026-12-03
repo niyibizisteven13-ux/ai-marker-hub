@@ -32,7 +32,7 @@ const TEMPLATES: Array<{ id: string; icon: React.ReactNode; name: string; text: 
     { id: 'q2', type: 'checkbox', title: 'What helped you most?', options: ['Explanations in class', 'Practice questions', 'Group work', 'Notes and handouts'] },
     { id: 'q3', type: 'paragraph', title: 'What should we change?' },
   ] } },
-  { id: 'quiz', icon: <ListChecks size={16} />, name: 'Quick quiz', text: 'A short self-marking quiz for a lesson', form: { title: 'Quick quiz', description: 'Answer every question. You will see your score at the end.', isQuiz: true, acceptingResponses: false, quizShowAnswers: false, assessment: { aiMarking: false, manualWritten: true }, questions: [
+  { id: 'quiz', icon: <ListChecks size={16} />, name: 'Quick quiz', text: 'A short self-marking quiz for a lesson', form: { title: 'Quick quiz', description: 'Answer every question. You will see your score at the end.', isQuiz: true, acceptingResponses: false, quizShowAnswers: false, assessment: { aiMarking: true, manualWritten: false }, questions: [
     { id: 'q1', type: 'short_text', title: 'Your name', required: true },
     { id: 'q2', type: 'multiple_choice', title: 'Question 1', points: 1, required: true, options: ['Option A', 'Option B', 'Option C', 'Option D'] },
     { id: 'q3', type: 'multiple_choice', title: 'Question 2', points: 1, required: true, options: ['Option A', 'Option B', 'Option C', 'Option D'] },
@@ -102,7 +102,7 @@ export default function FormsPage({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const setup = useRef<HTMLDialogElement>(null);
   const [kind, setKind] = useState<'form' | 'quiz' | null>(null);
-  const [aiMarking, setAiMarking] = useState(false);
+  const [aiMarking, setAiMarking] = useState(true);
   const [copied, setCopied] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -154,7 +154,7 @@ export default function FormsPage({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 z-[70] overflow-y-auto bg-[var(--ws-bg)]">
       <PageShell icon={<ClipboardCheck size={20} />} title="Forms" onBack={onClose} wide
         subtitle="Surveys, registrations, consent slips and quizzes. Share one link; answers arrive here with charts, and download to Excel."
-        actions={<button type="button" disabled={!!busy} onClick={() => { setKind(null); setAiMarking(false); setError(null); setup.current?.showModal(); }} className={ghostBtn}>{busy === 'blank' ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Blank form</button>}>
+        actions={<button type="button" disabled={!!busy} onClick={() => { setKind(null); setAiMarking(true); setError(null); setup.current?.showModal(); }} className={ghostBtn}>{busy === 'blank' ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Blank form</button>}>
 
         <dialog ref={setup} aria-labelledby="blank-form-title" onCancel={e => { if (busy) e.preventDefault(); }}
           className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-[var(--ws-card)] p-5 text-white shadow-2xl backdrop:bg-black/65 sm:p-6">
