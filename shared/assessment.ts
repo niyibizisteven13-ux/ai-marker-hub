@@ -23,6 +23,7 @@ export interface Assessment {
   aiMarking: boolean;
   /** Count written questions toward the total while the teacher reviews them. */
   manualWritten?: boolean;
+  reviewAiMarks?: boolean;
 }
 export const DEFAULT_ASSESSMENT: Assessment = { kind: 'QUIZ', title: '', outOf: null, passPercent: 50, aiMarking: false };
 const KINDS: AssessmentKind[] = ['QUIZ', 'CAT', 'TEST', 'EXAM'];
@@ -38,6 +39,7 @@ export function normalizeAssessment(input: unknown): Assessment {
     outOf: Number.isFinite(outOfN) && outOfN >= 1 && outOfN <= 1000 && o.outOf !== null && o.outOf !== '' ? Math.round(outOfN * 100) / 100 : null,
     passPercent: Number.isFinite(passN) && passN >= 1 && passN <= 100 ? Math.round(passN) : DEFAULT_ASSESSMENT.passPercent,
     aiMarking: o.aiMarking === true,
+    ...(o.aiMarking === true && o.reviewAiMarks === true ? { reviewAiMarks: true } : {}),
     ...(o.manualWritten === true ? { manualWritten: true } : {}),
   };
 }
@@ -64,4 +66,9 @@ export function report(score: number, maxScore: number, a: Assessment): Reported
   const percent = maxScore > 0 ? Math.round((score / maxScore) * 1000) / 10 : 0;
   const g = gradeOf(percent);
   return { score, maxScore, percent, outOf: a.outOf, mark: scaledMark(score, maxScore, a.outOf), grade: g.grade, remark: g.remark, passed: percent >= a.passPercent };
+}
+
+export function awaitingMarkApproval(assessment: unknown, marks: unknown): boolean {
+  return normalizeAssessment(assessment).reviewAiMarks === true && !!marks && typeof marks === 'object'
+    && Object.values(marks).some(mark => mark?.by === 'ai');
 }

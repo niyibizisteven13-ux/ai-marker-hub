@@ -1,3 +1,4 @@
+import { inspectFormLink } from '../../shared/mysebFormLink.js';
 import type { Request, RequestHandler } from 'express';
 import jwt from 'jsonwebtoken';
 import { createHmac } from 'node:crypto';
@@ -123,17 +124,9 @@ const appUrl = () => {
 
 /** External links are opened only by the student client, never fetched by Bwenge. */
 export function externalFormLink(raw: unknown): string {
-  let u: URL;
-  try { u = new URL(String(raw ?? '').trim()); } catch { throw new MySebError('Enter a valid respondent link.'); }
-  const h = u.hostname.toLowerCase();
-  if (u.protocol !== 'https:' || u.username || u.password || u.port || !h.includes('.') || /^[\d.]+$/.test(h) || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost') || u.href.length > 1000 || /(?:^|\.)bwenge\.space$/.test(h)) throw new MySebError('Use a public HTTPS form link without credentials or a custom port.');
-  if (h === 'docs.google.com' && (!u.pathname.startsWith('/forms/') || /\/(edit|copy)(\/|$)/.test(u.pathname))) throw new MySebError('Use the Google Forms respondent link, not the editing link.');
-  const path = decodeURIComponent(u.pathname).toLowerCase();
-  if (/(?:^|\/)(?:admin|dashboard|edit|copy|builder|design|results|reports|manage|analytics)(?:\/|$)/.test(path)) throw new MySebError('Use the published respondent link, not an editing or administration page.');
-  if (h === 'docs.google.com' && !/^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[^/]+\/viewform\/?$/i.test(u.pathname)) throw new MySebError('Google Forms: copy the published responder link ending in /viewform.');
-  if (['forms.office.com','forms.microsoft.com','forms.cloud.microsoft'].includes(h) && !/^\/(?:r\/[^/]+|pages\/responsepage\.aspx)\/?$/i.test(u.pathname)) throw new MySebError('Microsoft Forms: use Collect responses and copy the response link.');
-  if (h === 'forms.gle' && !/^\/[a-z0-9_-]+\/?$/i.test(u.pathname)) throw new MySebError('Use the original Google Forms short response link.');
-  return u.href;
+  const result = inspectFormLink(raw);
+  if (result.url === undefined) throw new MySebError(result.error);
+  return result.url;
 }
 
 export const formTarget = (userId: string, formId: string): TargetLoader => async () => {

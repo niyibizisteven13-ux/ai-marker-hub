@@ -1,3 +1,4 @@
+import { awaitingMarkApproval } from '../../shared/assessment.js';
 import ExcelJS from 'exceljs';
 import { prisma } from '../db.js';
 import { OwnedRecordStore, type OwnedRecord } from './storage/ownedRecordStore.js';
@@ -112,7 +113,7 @@ export async function buildGradebook(ownerId: string, classId: string): Promise<
         const sid = idField ? String(data[String(idField.id)] ?? '').trim().slice(0, 40) || null : null;
         // The latest attempt counts (responses are in time order).
         // A quiz that hides scores from students (showScore off) is never released to a transcript either.
-        row(name, sid).cells[key] = q.pending > 0
+        row(name, sid).cells[key] = q.pending > 0 || awaitingMarkApproval(data._quizReceipt?.assessment, data._written) || awaitingMarkApproval(hit.s.assessment, data._written)
           ? { percent: null, label: 'Marking pending', state: 'submitted' }
           : { percent: round1(q.percent), label: `${q.score}/${q.maxScore}`, state: 'marked', released: hit.s.showScore !== false };
       }

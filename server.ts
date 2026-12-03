@@ -66,7 +66,7 @@ import { sanitizePublicFormSchema } from './server/services/forms/publicSchema.j
 import { completeWrittenReview, matchesQuizReceipt, newQuizReceipt, quizCompletion, quizReview } from './server/services/forms/quizReceipt.js';
 import { allowAi, chargeAi, AI_PRICE } from './server/services/billing/aiMeter.js';
 import { checkUsage as checkPlanUsage } from './server/services/billing/usage.js';
-import { normalizeAssessment } from './shared/assessment.js';
+import { awaitingMarkApproval, normalizeAssessment } from './shared/assessment.js';
 import { uploadLimitBytes, uploadTooLargeMessage, type PlanId } from './server/services/billing/plans.js';
 import { outputsRouter, sharedOutputsRouter } from './server/routes/outputRoutes.js';
 import { curationViewRouter, knowledgeAdminRouter, knowledgeSourcesRouter } from './server/routes/knowledgeRepositoryRoutes.js';
@@ -2209,6 +2209,9 @@ app.post('/api/forms/:id/quiz-result', studentLiveLimiter, async (req, res) => {
     const review = schema.isQuiz && schema.quizShowAnswers !== false && Array.isArray(receipt.review)
       ? completeWrittenReview(receipt.review, data._written) : undefined;
     if (!showScore && !review) return res.status(404).json({ error: 'Quiz result unavailable.' });
+    if (awaitingMarkApproval(receipt.assessment, data._written) || awaitingMarkApproval(schema.assessment, data._written)) {
+      return res.json({ pending: true, markingWithAi: false, pendingNote: 'Your response is saved. Your lecturer is reviewing the written marks.' });
+    }
     const completion = quizCompletion(data._quiz, receipt.assessment, showScore, review, receipt.aiFinished === true);
     const usedAi = Object.values(data._written ?? {}).some(mark => (mark as { by?: string })?.by === 'ai');
     return res.json({ ...completion, ...(!('pending' in completion) && usedAi && showScore ? { feedback: 'AI marks can be reviewed by your teacher.' } : {}) });
