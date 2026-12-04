@@ -77,6 +77,7 @@ const TermsPage = lazyPage(() => import('./pages/TermsPage'));
 const LabPage = lazyPage(() => import('./pages/LabPage'));
 const FeatureBuilderPage = lazyPage(() => import('./pages/FeatureBuilderPage'));
 const ResearchPage = lazyPage(() => import('./pages/ResearchPage'));
+const IfaStudioPage = lazyPage(() => import('./pages/IfaStudioPage'));
 const OurStoryPage = lazyPage(() => import('./pages/OurStoryPage'));
 const AboutPage = lazyPage(() => import('./pages/AboutPage'));
 const GetAppPage = lazyPage(() => import('./pages/GetAppPage'));
@@ -1438,6 +1439,13 @@ export default function App() {
     handleClearStagedAttachments();
   };
 
+  if (/^\/ifa\/studio\/?$/.test(window.location.pathname)) {
+    if (authStatus === 'loading') return <div aria-busy="true" className="min-h-screen bg-slate-50" />;
+    if (authStatus !== 'authenticated' || authenticatedUser?.role !== 'ADMIN') {
+      return <main className="min-h-screen bg-slate-50 p-8 text-slate-900"><h1 className="text-xl font-semibold">IFA Studio — restricted access</h1><p className="mt-3">Sign in to Bwenge with an administrator account to open this workspace.</p><a className="mt-4 inline-block text-blue-700 underline" href="/">Back to Bwenge</a></main>;
+    }
+    return <IfaStudioPage />;
+  }
   if (/^\/3d-labs\/?$/.test(window.location.pathname)) {
     return <Suspense fallback={<div className="p-6">Opening 3D Labs…</div>}><LabPage /></Suspense>;
   }
