@@ -1,3 +1,4 @@
+import IfaVoiceConversation from './IfaVoiceConversation';
 import React,{useEffect,useRef,useState} from 'react';
 import {Activity,AudioLines,Brain,Download,ExternalLink,Image,Mic,Square} from 'lucide-react';
 type Mode='Text'|'Speech recognition'|'Image classification'|'Voice synthesis';
@@ -65,6 +66,7 @@ export default function IfaPlayground(){
  const a=left?.score?.[metric],b=right?.score?.[metric];
  return <section className="min-w-0 space-y-4">
  <div className="rounded-2xl bg-gradient-to-r from-slate-900 to-teal-800 p-5 text-white sm:p-7"><p className="text-xs font-semibold tracking-widest text-teal-200">IFA / MODEL LAB</p><h2 className="mt-2 text-2xl font-semibold sm:text-3xl">Playground & evaluation</h2><p className="mt-2 max-w-2xl text-sm text-slate-200">Test actual model weights, compare identical held-out inputs and listen to Mugisha or Gasaro. No external AI fallback.</p><div className="mt-4 flex flex-wrap gap-2"><span className="rounded-full bg-white/10 px-3 py-1 text-xs">Colab checkpoint testing</span><span className="rounded-full bg-white/10 px-3 py-1 text-xs">Private test export</span></div></div>
+ <IfaVoiceConversation/>
  <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
  <div className="min-w-0 rounded-2xl border bg-white p-4 sm:p-5">
  <h3 className="font-semibold">Create a test</h3>
