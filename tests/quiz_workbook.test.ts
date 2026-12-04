@@ -10,7 +10,7 @@ import { getJwtSecret } from '../server/auth/secrets.js';
 import formRoutes from '../server/routes/formRoutes.js';
 
 const schema = (over: any = {}) => ({
-  title: 'Cells quiz', isQuiz: true,
+  title: 'Cells quiz', isQuiz: true, assessment: { aiMarking: false },
   fields: [
     { id: 'n', type: 'text', label: 'Full name' }, { id: 'r', type: 'text', label: 'Registration number' },
     { id: 'q1', type: 'radio', label: 'Powerhouse of the cell?', options: ['Nucleus', 'Mitochondria', 'Ribosome'], points: 2, correctAnswer: 'Mitochondria' },
