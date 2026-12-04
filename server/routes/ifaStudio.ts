@@ -193,7 +193,7 @@ export function validateExternalRun(body:unknown){
   const b=body as {name?:unknown;recipe?:unknown;profile?:unknown}|null;
   if(!b||typeof b.name!=='string'||!b.name.trim()||b.name.trim().length>80)throw new Error('Enter a run name of 1–80 characters');
   if(b.recipe!=='text'&&b.recipe!=='speech'&&b.recipe!=='vision')throw new Error('Invalid training modality');
-  if(typeof b.profile!=='string'||!['120k','5m','25m','100m','custom','1.5b-qlora'].includes(b.profile))throw new Error('Invalid profile');
+  if(typeof b.profile!=='string'||!['120k','5m','25m','100m','custom','1.5b-qlora','4b-qlora'].includes(b.profile))throw new Error('Invalid profile');
   return {name:b.name.trim(),recipe:b.recipe,profile:b.profile};
 }
 ifaStudioRouter.post('/external-runs',async(req,res)=>{

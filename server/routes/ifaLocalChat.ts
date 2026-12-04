@@ -6,6 +6,15 @@ import { IfaSseParser } from '../../shared/ifaSse.js';
 const origin = 'http://127.0.0.1:18080';
 // The baseline ID is a server-admin setting, not supplied by the browser.
 const expectedModel = () => process.env.IFA_LOCAL_MODEL_ID || 'ifa-mini-qwen-baseline';
+export function ifaProfile(id:string){
+ const afrique=id==='ifa-afrique-4b'||/^ifa-afrique-4b-[a-z0-9-]{1,48}$/.test(id);
+ return {id,name:afrique?'IFA Afrique 4B':id==='ifa-mini-qwen-baseline'?'IFA Mini 1.5B':'IFA local model',foundation:afrique?'McGill-NLP/AfriqueQwen3.5-4B-50Langs-Instruct-v1':id==='ifa-mini-qwen-baseline'?'Qwen/Qwen2.5-1.5B-Instruct':'Configured local foundation',attribution:afrique?'McGill NLP / AfriqueLLM · CC BY 4.0':'Original model license applies'};
+}
+export function ifaSystemPrompt(id:string){
+ const p=ifaProfile(id);
+ return 'Uri IFA, umufasha w’ubwenge buhangano wakozwe na Bwenge. Witwa IFA. You are IFA, a Kinyarwanda-first AI assistant developed by Bwenge, adapted from '+p.foundation+'. Reply naturally in the language the user uses. For Kinyarwanda, use clear correct Kinyarwanda. Never invent personal identity, sources or facts. If uncertain, acknowledge uncertainty. Do not pretend to have browsed or seen files that were not provided.';
+}
+const activeProfile=()=>ifaProfile(expectedModel());
 const verifyModel = async () => {
  const r=await fetch(origin+'/v1/models',{redirect:'error',signal:AbortSignal.timeout(4000)});
  if(!r.ok)return false;
@@ -30,7 +39,7 @@ ifaLocalChatRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');nex
 const enabled=()=>process.env.IFA_LOCAL_CHAT_ENABLED==='1';
 let generating=false;
 ifaLocalChatRouter.get('/status',async(_req,res)=>{
- if(!enabled()){res.json({state:'disabled',trained:false});return;}
+ if(!enabled()){res.json({state:'disabled',trained:false,profile:activeProfile()});return;}
  let ready=false;let mismatch=false;let contextSize:number|undefined;
  try{
   const r=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(4000)});
@@ -44,7 +53,7 @@ ifaLocalChatRouter.get('/status',async(_req,res)=>{
    if(p.ok){const n=(await p.json()).default_generation_settings?.n_ctx;if(Number.isSafeInteger(n)&&n>0)contextSize=n;}
   }
  }catch{ready=false;/* missing health or identity is not a synthetic result */}
- res.json({state:ready?'baseline_ready':mismatch?'model_mismatch':'baseline_offline',trained:false,run:'qwen-base',device:'CPU / GGUF',model_id:expectedModel(),context_size:contextSize});
+ res.json({state:ready?'baseline_ready':mismatch?'model_mismatch':'baseline_offline',trained:false,run:expectedModel(),profile:activeProfile(),device:'CPU / GGUF',model_id:expectedModel(),context_size:contextSize});
 });
 ifaLocalChatRouter.post('/chat',async(req,res)=>{
  if(!enabled()){res.status(503).json({error:'Private IFA inference is not enabled.'});return;}
@@ -52,7 +61,7 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
  if(typeof question!=='string'||!question.trim()||Buffer.byteLength(question)>1400){res.status(400).json({error:'Enter a question of at most 1,400 UTF-8 bytes.'});return;}
  if(generating){res.status(429).json({error:'The local model is busy. Try again when the current reply finishes.'});return;}
  const history=boundedIfaHistory(req.body?.history);
- const system={role:'system',content:'You are IFA Mini, an experimental assistant developed by Bwenge, based on Qwen2.5-1.5B. Answer in the user’s language. Be accurate and acknowledge uncertainty.'};
+ const system={role:'system',content:ifaSystemPrompt(expectedModel())};
  const user={role:'user',content:question.trim()};
  generating=true;
  try{
@@ -64,7 +73,7 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
    if(!r.ok){const err=typeof data.error==='string'?data.error:data.error?.message||'';if((r.status===400||r.status===413)&&/context|token|prompt.*(long|large)/i.test(err))continue;throw Error('Inference unavailable');}
    const answer=data.choices?.[0]?.message?.content;
    if(typeof answer!=='string'||!answer.trim())throw Error('No generated response');
-   res.json({response:answer,run:'qwen-base',trained:false,context_trimmed:attempt.trimmed,usage:data.usage,finish_reason:data.choices?.[0]?.finish_reason});return;
+   res.json({response:answer,run:expectedModel(),trained:false,context_trimmed:attempt.trimmed,usage:data.usage,finish_reason:data.choices?.[0]?.finish_reason});return;
   }
   res.status(400).json({error:'The context window is full. Start a new chat or shorten the question.'});
  }catch{res.status(502).json({error:'Local IFA server is unavailable. Check the inference service or private tunnel. No external provider was used.'});}
@@ -91,7 +100,7 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
  if(generating){res.status(429).json({error:'IFA is answering another request. Try again shortly.'});return;}
  let history=streamIfaHistory(req.body?.history);
  const originalCount=Array.isArray(req.body?.history)?req.body.history.length:0;
- const system={role:'system',content:'You are IFA Mini, an experimental Kinyarwanda-first assistant developed by Bwenge, adapted from Qwen2.5-1.5B. Answer in the user’s language. Be accurate and acknowledge uncertainty.'};
+ const system={role:'system',content:ifaSystemPrompt(expectedModel())};
  const user={role:'user',content:question.trim()};
  const controller=new AbortController();
  const stop=()=>controller.abort();
@@ -119,11 +128,11 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
   if(!upstream.body||!upstream.headers.get('content-type')?.includes('text/event-stream'))throw Error('Worker did not return a stream');
   res.set({'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'});
   res.flushHeaders();
-  send({type:'meta',context_trimmed:history.length!==originalCount,model:expectedModel()});
+  send({type:'meta',context_trimmed:history.length!==originalCount,model:expectedModel(),profile:activeProfile()});
   heartbeat=setInterval(()=>{if(!res.destroyed&&!res.writableEnded)res.write(': heartbeat\n\n');},15000);
   reader=upstream.body.getReader();
   const decoder=new TextDecoder(),parser=new IfaSseParser();
-  let finish:string|null=null,usage:unknown;
+  let finish:string|null=null,usage:unknown,timings:unknown;
   while(!controller.signal.aborted){
    const {done,value}=await reader.read();
    if(done)break;
@@ -132,6 +141,7 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
     const chunk=JSON.parse(event);
     if(chunk.error)throw Error('Model generation failed');
     if(chunk.usage)usage=chunk.usage;
+    if(chunk.timings)timings=chunk.timings;
     const choice=chunk.choices?.[0];
     if(typeof choice?.delta?.content==='string'&&choice.delta.content)send({type:'delta',text:choice.delta.content});
     if(typeof choice?.finish_reason==='string')finish=choice.finish_reason;
@@ -139,7 +149,7 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
    if(ended)break;
   }
   if(!ended&&!finish)throw Error('Incomplete model stream');
-  send({type:'done',finish_reason:finish,usage});
+  send({type:'done',finish_reason:finish,usage,timings});
   res.end();
  }catch{
   if(!res.destroyed&&!res.writableEnded){
