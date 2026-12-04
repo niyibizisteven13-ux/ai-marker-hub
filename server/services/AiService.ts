@@ -20,7 +20,7 @@ import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
 import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
 import { IfaAdapter } from './ai/providers/ifaAdapter.js';
 import { ifaArithmeticExpression } from './ai/router/ifaPerformance.js';
-import { ifaRoutingEnabled,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
+import { ifaRoutingEnabled,ifaRoutingForUser,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
 import { extractJsonFragment, stripThinkingTags } from '../utils/textSanitizers.js';
@@ -221,11 +221,11 @@ export function readingTarget() {
   return { ...agentTarget(), adapter: readingAdapter, model: claudeConfig?.readingModel ?? claudeModel };
 }
 
-type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean };
+type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean };
 
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
   const route = chatRouter.route({ prompt, ...options });
-  const decision=selectIfaRoute(plan,route.taskClass,{...options,promptLength:prompt.length},!options.preserveLegacy&&ifaRoutingEnabled());
+  const decision=selectIfaRoute(plan,route.taskClass,{...options,promptLength:prompt.length},!options.preserveLegacy&&ifaRoutingForUser(options.userId));
   if(decision==='premium_required') {
     const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
     e.category='INVALID_REQUEST';e.exhausted=true;throw Object.assign(e,{code:'IFA_PREMIUM_REQUIRED'});
@@ -784,7 +784,7 @@ export class AiService {
   }) {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
-    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting });
+    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId });
     const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
@@ -1105,7 +1105,7 @@ export class AiService {
     const memoryService = MemoryService.getInstance();
     const currentQuery = extractPlainText(options.messages[options.messages.length - 1]?.content || '');
     const dataTurnP = options.extractSchema ? Promise.resolve(false)
-      : assignmentTurn || needsPlatformTools(userText) || needsResearch(userText) ? Promise.resolve(true) : asksAboutDatasets(userText, ifaRoutingEnabled()&&planId==='FREE'&&!options.unattended&&!options.extractSchema?undefined:options.userId).catch(() => false);
+      : assignmentTurn || needsPlatformTools(userText) || needsResearch(userText) ? Promise.resolve(true) : asksAboutDatasets(userText, ifaRoutingForUser(options.userId)&&planId==='FREE'&&!options.unattended&&!options.extractSchema?undefined:options.userId).catch(() => false);
     // Memory across chats (PRO): save what the user states or asks to keep (facts and the episode trace are saved
     // in the background), then recall what is relevant.
     const memoryP = (async () => {
@@ -1124,7 +1124,7 @@ export class AiService {
     const arithmeticRequest=ifaArithmeticExpression(userText)!==null;
     const localTools=localToolNames(textFileRequest,undefined,arithmeticRequest);
     const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||dataTurn||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
-    const route = userChatTarget(planId,userText,{hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema)});
+    const route = userChatTarget(planId,userText,{userId:options.userId,hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema)});
     const local=route.provider==='ifa';
     const vision = !local;
     // The compact local system does not use platform context; do not build and discard it.
