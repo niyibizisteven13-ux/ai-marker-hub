@@ -42,3 +42,14 @@ test('every generated notebook code cell parses as Python, including recovery an
     assert.ok(JSON.stringify(n).includes('training_complete'));
   }
 });
+
+test('small authorized bundle is embedded safely without a second upload prompt',()=>{
+ const data={kind:'text',samples:[{consent:true,text:"Muraho. Iyi ni inyandiko."}]};
+ const n=makeIfaNotebook({recipe:'text',source:'bundle',bundle:data},id);
+ const s=JSON.stringify(n);
+ assert.ok(s.includes('base64.b64decode'));
+ assert.ok(s.includes(Buffer.from(JSON.stringify(data)).toString('base64')));
+ assert.ok(!s.includes('uploaded = files.upload()'));
+ assert.throws(()=>makeIfaNotebook({recipe:'text',source:'bundle',bundle:{kind:'text',samples:[{consent:false}]}},id));
+ assert.throws(()=>makeIfaNotebook({recipe:'text',source:'wiki',bundle:data},id));
+});
