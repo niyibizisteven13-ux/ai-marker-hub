@@ -329,7 +329,7 @@ ifaStudioRouter.get('/dataset-storage',async(req,res)=>{
 });
 ifaStudioRouter.get('/dataset-storage/:kind',async(req,res)=>{
  const uid=owner(req),kind=req.params.kind;
- if(!uid||!datasetKind(kind)){res.sendStatus(400);return;}
+ if(!uid||!datasetKind(kind)||req.get('X-IFA-Dataset-Scope')!==hash(uid)){res.sendStatus(403);return;}
  try{
   const rows=await prisma.appSetting.findMany({where:{key:{startsWith:datasetPrefix(uid)+kind+':'},updatedBy:uid},orderBy:{key:'asc'}});
   const samples=rows.map(r=>r.value as any).filter(v=>v&&!v.deleted&&v.sample).map(v=>v.sample);
@@ -373,7 +373,8 @@ ifaStudioRouter.delete('/dataset-storage/:kind/:id',async(req,res)=>{
    await tx.appSetting.upsert({where:{key:quota},create:{key:quota,updatedBy:uid,value:{count:0,bytes:0}},update:{updatedBy:uid}});
    const q=await tx.appSetting.findUniqueOrThrow({where:{key:quota}}),totals=q.value as any;
    const old=(await tx.appSetting.findUnique({where:{key}}))?.value as any;
-   if(!old?.sample)return;
+   if(old?.deleted)return;
+   if(!old?.sample){await tx.appSetting.create({data:{key,updatedBy:uid,value:{deleted:true}}});return;}
    await tx.appSetting.update({where:{key},data:{value:{deleted:true}}});
    await tx.appSetting.update({where:{key:quota},data:{value:{count:Math.max(0,Number(totals.count)-1),bytes:Math.max(0,Number(totals.bytes)-(old.bytes??0))}}});
   },{timeout:20000});
