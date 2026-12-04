@@ -3,13 +3,29 @@ import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypt
 import { prisma } from '../db.js';
 
 export const IFA_COMMIT = '4c76c41771e9359f0231f0bc879bd24c2c71f937';
+export const IFA_KAGGLE_COMMIT='7e0a7364dd4aa413f6acbf75ccc2ac378b536baa';
+export function validateKaggleManifest(input:unknown){
+ const b=input as any;
+ if(!b||b.kind!=='kaggle-vision'||b.rights_confirmed!==true||typeof b.dataset!=='string'||! /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/versions\/[1-9][0-9]*$/.test(b.dataset)||b.dataset.length>240||typeof b.license_note!=='string'||!b.license_note.trim()||b.license_note.length>500)throw Error('Use a version-pinned Kaggle dataset and confirm reviewed rights.');
+ if(!b.classes||typeof b.classes!=='object'||Array.isArray(b.classes))throw Error('Provide a class folder to Kinyarwanda label mapping.');
+ const entries=Object.entries(b.classes);
+ const cap=b.max_per_class??500;
+ if(entries.length<2||entries.length>50||!Number.isInteger(cap)||cap<5||cap>2000||cap*entries.length>20000)throw Error('Choose 2–50 classes, 5–2000 images per class, at most 20,000 images total.');
+ const classes:Record<string,string>=Object.create(null);
+ for(const [folder,label] of entries){
+  if(!folder||folder.length>240||folder.includes('\\')||folder.split('/').some(p=>!p||p==='.'||p==='..'||p==='__proto__'||p==='constructor'||p==='prototype')||typeof label!=='string'||!label.trim()||label.length>80)throw Error('Invalid relative folder or class label.');
+  classes[folder]=label.normalize('NFC').trim();
+ }
+ if(new Set(Object.values(classes)).size<2)throw Error('At least two different class labels are needed.');
+ return {kind:'kaggle-vision',dataset:b.dataset,rights_confirmed:true,license_note:b.license_note.trim(),classes,max_per_class:cap};
+}
 const repo = 'https://github.com/niyibizisteven13-ux/Bwenge.IFA.git';
 type Recipe = 'text' | 'speech' | 'vision';
 type Report = { token: string };
 const cell = (source: string) => ({ cell_type: 'code', metadata: {}, execution_count: null, outputs: [], source: source.split('\n').map(s => s + '\n') });
 
 export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), report?: Report) {
-  const b = body as { recipe?: Recipe; steps?: number; articles?: number; epochs?: number; profile?: string; source?: string; batch?: number; accum?: number; name?: string; bundle?: unknown } | null;
+  const b = body as { recipe?: Recipe; steps?: number; articles?: number; epochs?: number; profile?: string; source?: string; batch?: number; accum?: number; name?: string; bundle?: unknown; kaggle?:unknown } | null;
   if (!b || !['text','speech','vision'].includes(b.recipe ?? '')) throw new Error('Choose text, speech recognition or vision');
   const recipe = b.recipe;
   const steps = b.steps ?? 300;
@@ -19,7 +35,9 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
   if (!/^[a-f0-9-]{36}$/.test(runId)) throw new Error('Invalid run ID');
   const profile=b.profile ?? '5m', source=b.source ?? (recipe==='text'?'wiki':recipe==='speech'?'drive':'bundle');
   const batch=b.batch ?? 4, accum=b.accum ?? 8;
-  if (!['5m','25m','100m'].includes(profile) || !['wiki','drive','bundle'].includes(source) || (recipe==='text' && source==='drive') || (recipe==='vision' && source!=='bundle') || (recipe==='speech' && source==='wiki') || !Number.isInteger(batch) || batch<1 || batch>8 || !Number.isInteger(accum) || accum<1 || accum>32) throw new Error('Invalid architecture or dataset settings');
+  if (!['5m','25m','100m'].includes(profile) || !['wiki','drive','bundle','kaggle'].includes(source) || (recipe==='text' && source==='drive') || (recipe==='vision' && !['bundle','kaggle'].includes(source)) || (source==='kaggle'&&recipe!=='vision') || (recipe==='speech' && source==='wiki') || !Number.isInteger(batch) || batch<1 || batch>8 || !Number.isInteger(accum) || accum<1 || accum>32) throw new Error('Invalid architecture or dataset settings');
+  const kaggle=source==='kaggle'?validateKaggleManifest(b.kaggle):null;
+  const revision=kaggle?IFA_KAGGLE_COMMIT:IFA_COMMIT;
   let embedded='';
   if(b.bundle!==undefined){
     const bundle=b.bundle as {kind?:unknown;samples?:unknown[]};
@@ -45,7 +63,7 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     'probe.write_text("IFA Studio storage test")',
     'assert probe.read_text()=="IFA Studio storage test"',
     'probe.unlink()',
-    'REPO = Path("/content/ifa-pinned-' + IFA_COMMIT.slice(0,12) + '")',
+    'REPO = Path("/content/ifa-pinned-' + revision.slice(0,12) + '")',
     'REPORT_URL = ' + JSON.stringify(report ? 'https://bwenge.space/api/ifa-report/'+runId : ''),
     'REPORT_TOKEN = ' + JSON.stringify(report?.token ?? ''),
     'def report_state(status, **kw):',
@@ -82,7 +100,7 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     '        raise',
     'if not REPO.exists():',
     '    run("git", "clone", ' + JSON.stringify(repo) + ', REPO)',
-    'run("git", "-C", REPO, "checkout", "--detach", ' + JSON.stringify(IFA_COMMIT) + ')',
+    'run("git", "-C", REPO, "checkout", "--detach", ' + JSON.stringify(revision) + ')',
     'report_state("preparing",message="GPU detected, Drive write verified, pinned GitHub revision checked out")',
     'run(sys.executable, "-m", "pip", "install", "-q", "datasets>=3,<5", "transformers>=4.46,<5", "tokenizers", "accelerate", "soundfile", "pillow")',
   ].join('\n');
@@ -96,6 +114,14 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
 
     '    run(sys.executable, "-u", REPO/"scripts/studio_dataset_import.py", "--bundle",bundle,"--out",DATA,"--kind",'+JSON.stringify(recipe)+')',
     '    (DATA/".ready").touch()',
+  ] : kaggle ? [
+    'DATA = OUT/"kaggle_dataset"',
+    'if not DATA.exists():',
+    '    run(sys.executable,"-m","pip","install","-q","kagglehub")',
+    '    config = OUT/"kaggle_manifest.json"',
+    '    config.write_bytes(base64.b64decode('+JSON.stringify(Buffer.from(JSON.stringify(kaggle)).toString('base64'))+'))',
+    '    run(sys.executable,"-u",REPO/"scripts/kaggle_vision_import.py","--manifest",config,"--out",DATA)',
+    'assert (DATA/"manifest.jsonl").is_file(), "Dataset preparation incomplete"',
   ] : [];
   const training = [...prepare,...(recipe==='text' ? [
     ...(source==='wiki'?['CORPUS = OUT / "corpus"',
@@ -111,8 +137,9 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     'train(sys.executable, "-u", REPO/"scripts/studio_vision_train.py", "--root", DATA, "--out", OUT/"model", "--epochs", '+epochs+')',
   ])].join('\n');
   return { nbformat: 4, nbformat_minor: 0, metadata: { kernelspec: { name:'python3', display_name:'Python 3', language:'python' }, accelerator:'GPU', colab:{ provenance:[] } }, cells:[
-    {cell_type:'markdown', metadata:{}, source:['# Bwenge IFA Studio — Kinyarwanda training\n','Run this notebook in Colab with a GPU. Authorize Drive when prompted. Training and evaluation are real; this notebook does not expose a remote-control service.\n','Run ID: '+runId+'\n','Code commit: '+IFA_COMMIT+'\n','Private notebook: do not share; may include authorized dataset samples and a scoped reporting token.\n']},
+    {cell_type:'markdown', metadata:{}, source:['# Bwenge IFA Studio — Kinyarwanda training\n','Run this notebook in Colab with a GPU. Authorize Drive when prompted. Training and evaluation are real; this notebook does not expose a remote-control service.\n','Run ID: '+runId+'\n','Code commit: '+revision+'\n','Private notebook: do not share; may include authorized dataset samples and a scoped reporting token.\n']},
     cell(setup), cell(training), cell('from google.colab import files\nmetrics = OUT/"model"/"metrics.json"\nassert (OUT/"training_complete").exists() and metrics.is_file(), "Training has not completed successfully"\nprint(metrics.read_text())\nraw = json.loads(metrics.read_text())\nlast = raw[-1] if isinstance(raw,list) else raw\nreport_state("succeeded",message="Evaluation saved to Drive",metrics={k:float(v) for k,v in last.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity","global_step","max_steps","parameters","checkpoint_step","learning_rate") and isinstance(v,(int,float)) and __import__("math").isfinite(v)})\nfiles.download(str(metrics))\nprint("Artifacts are saved in", OUT)')
+    ,...(recipe==='vision'?[cell("# Test the actual trained image classifier on a new image.\nfrom google.colab import files\nfrom PIL import Image, ImageOps\nfrom torch import nn\nimport io, numpy as np\ncheckpoint = torch.load(OUT/\"model\"/\"best.pt\",map_location=\"cpu\",weights_only=True)\nlabels = checkpoint[\"labels\"]\nmodel = nn.Sequential(nn.Conv2d(3,32,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),nn.Conv2d(32,64,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),nn.Conv2d(64,128,3,padding=1),nn.ReLU(),nn.AdaptiveAvgPool2d((1,1)),nn.Flatten(),nn.Linear(128,len(labels)))\nmodel.load_state_dict(checkpoint[\"model\"])\nmodel.eval()\nmanifest={\"kind\":\"vision\",\"architecture\":\"ifa-cnn-v1\",\"labels\":labels,\"checkpoint\":\"best.pt\",\"epoch\":checkpoint[\"epoch\"],\"parameters\":sum(p.numel() for p in model.parameters())}\n(OUT/\"model\"/\"manifest.json\").write_text(json.dumps(manifest,ensure_ascii=False,indent=2))\nprint(\"Model manifest saved. To classify a new image, run the next cell.\")\n"),cell("# Optional interactive inference; this does not change weights.\nuploaded=files.upload()\nassert len(uploaded)==1,\"Upload one test image\"\nim=ImageOps.exif_transpose(Image.open(io.BytesIO(next(iter(uploaded.values()))))).convert(\"RGB\").resize((96,96))\nx=torch.from_numpy(np.asarray(im,dtype=np.float32)/255).permute(2,0,1).unsqueeze(0)\nwith torch.inference_mode():\n    probs=model(x).softmax(-1)[0]\n    score,idx=probs.max(0)\nprint(\"IFA prediction:\",{v:k for k,v in labels.items()}[int(idx)],\"model score:\",float(score))\n")]:[])
   ]};
 }
 const prefix='ifa-studio-run:';
@@ -133,7 +160,7 @@ ifaStudioRouter.post('/notebook', async(req,res)=>{
     const notebook=makeIfaNotebook(req.body,id,{token});
     const name=String(req.body?.name??'').trim().slice(0,80)||'IFA '+req.body.recipe;
     const uid=owner(req);if(!uid){res.status(403).json({error:'Missing account'});return;}
-    await prisma.appSetting.create({data:{key:prefix+id,updatedBy:uid,value:{id,name,recipe:req.body.recipe,profile:req.body.profile??'5m',config:{recipe:req.body.recipe,profile:req.body.profile??'5m',source:req.body.source??(req.body.recipe==='text'?'wiki':req.body.recipe==='speech'?'drive':'bundle'),steps:req.body.steps??300,articles:req.body.articles??1000,epochs:req.body.epochs??10,batch:req.body.batch??4,accum:req.body.accum??8},status:'awaiting_compute',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000,history:[],codeCommit:IFA_COMMIT,drivePath:'IFA-native/bwenge-runs/'+id}}});
+    await prisma.appSetting.create({data:{key:prefix+id,updatedBy:uid,value:{id,name,recipe:req.body.recipe,profile:req.body.profile??'5m',config:{recipe:req.body.recipe,profile:req.body.profile??'5m',source:req.body.source??(req.body.recipe==='text'?'wiki':req.body.recipe==='speech'?'drive':'bundle'),steps:req.body.steps??300,articles:req.body.articles??1000,epochs:req.body.epochs??10,batch:req.body.batch??4,accum:req.body.accum??8},status:'awaiting_compute',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000,history:[],codeCommit:req.body.source==='kaggle'?IFA_KAGGLE_COMMIT:IFA_COMMIT,drivePath:'IFA-native/bwenge-runs/'+id}}});
     res.set('Cache-Control','no-store').set('X-IFA-Run',id);
     res.attachment('IFA_Kinyarwanda_Training.ipynb').type('application/json').send(JSON.stringify(notebook,null,2));
   } catch (e) {
