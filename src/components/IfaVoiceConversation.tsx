@@ -35,19 +35,19 @@ export default function IfaVoiceConversation(){
    const turn=data as Turn;setTurns(old=>[...old,turn].slice(-20));setNotice(turn.spoken_text&&turn.spoken_text!==turn.reply?'Audio contains the first part of the response.':'');play(turn,id);
   }catch(e){if(generation.current===id){setPhase('ready');setNotice(e instanceof Error?e.message:'Voice turn failed');}}finally{if(abort.current===controller)abort.current=null;}
  }
- async function listen(){
+ async function listen(history=turns){
   if(!configured||pending.current||phase==='thinking'||phase==='speaking')return;
   if(rec.current?.state==='recording'){rec.current.stop();return;}
-  pending.current=true;setNotice('');const id=generation.current;
+  pending.current=true;setNotice('');setPhase('listening');const id=generation.current;
   try{
    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
    if(generation.current!==id){s.getTracks().forEach(t=>t.stop());return;}
    stream.current=s;const r=new MediaRecorder(s);rec.current=r;const chunks:Blob[]=[];
    r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
    r.onerror=()=>{if(generation.current===id){releaseMic();rec.current=null;setPhase('ready');setNotice('Recording failed.');}};
-   r.onstop=()=>{releaseMic();rec.current=null;void send(new Blob(chunks,{type:r.mimeType||'audio/webm'}),id,voice,turns);};
+   r.onstop=()=>{releaseMic();rec.current=null;void send(new Blob(chunks,{type:r.mimeType||'audio/webm'}),id,voice,history);};
    r.start();setPhase('listening');timer.current=setTimeout(()=>{if(r.state==='recording')r.stop();},20000);
-  }catch{if(generation.current===id){releaseMic();setPhase('ready');setNotice('Microphone unavailable. Allow microphone access and try again.');}}finally{pending.current=false;}
+  }catch{if(generation.current===id){releaseMic();setPhase('ready');setNotice('Microphone unavailable. Allow microphone access and try again.');}}finally{if(generation.current===id)pending.current=false;}
  }
  const labels:Record<Phase,string>={idle:'Talk to IFA',ready:'Ready to listen',listening:'Listening…',thinking:'IFA is thinking…',speaking:(voice==='mugisha'?'Mugisha':'Gasaro')+' is speaking…'};
  const active=phase!=='idle';
@@ -56,7 +56,7 @@ export default function IfaVoiceConversation(){
  <p className="mt-2 text-sm text-slate-600">Talk to the actual IFA checkpoints. Speech is transcribed, answered by IFA and synthesized with the chosen voice. No outside AI or browser voice fallback.</p>
  <div className="mt-5 grid grid-cols-2 gap-2">{(['mugisha','gasaro'] as const).map(v=><button key={v} disabled={phase==='listening'||phase==='thinking'||phase==='speaking'} className={btn+(voice===v?' border-teal-600 bg-teal-50':'')} onClick={()=>setVoice(v)}>{v==='mugisha'?'Mugisha · male':'Gasaro · female'}</button>)}</div>
  <div className="flex flex-col items-center py-8"><div className={'flex h-28 w-28 items-center justify-center rounded-full bg-teal-700 text-white ring-8 ring-teal-100 '+(['listening','thinking','speaking'].includes(phase)?'animate-pulse':'')}><AudioLines size={49}/></div><p className="mt-5 text-xl font-semibold" aria-live="polite">{labels[phase]}</p><p className="mt-1 text-center text-xs text-slate-500">Turn-based voice · tap to speak, tap again to send</p></div>
- <div className="flex flex-wrap justify-center gap-2">{!active?<button disabled={!configured} className={btn+' bg-teal-700 text-white'} onClick={()=>{setTurns([]);setPhase('ready');setNotice('');void listen();}}><Mic size={18}/>Start voice</button>:<><button disabled={phase==='thinking'||phase==='speaking'} className={btn+' bg-teal-700 text-white'} onClick={()=>void listen()}>{phase==='listening'?<Square size={18}/>:<Mic size={18}/>} {phase==='listening'?'Stop & send':'Speak'}</button><button className={btn+' bg-red-600 text-white'} onClick={end}><PhoneOff size={18}/>End</button></>}</div>
+ <div className="flex flex-wrap justify-center gap-2">{!active?<button disabled={!configured} className={btn+' bg-teal-700 text-white'} onClick={()=>{setTurns([]);setPhase('ready');setNotice('');void listen([]);}}><Mic size={18}/>Start voice</button>:<><button disabled={phase==='thinking'||phase==='speaking'} className={btn+' bg-teal-700 text-white'} onClick={()=>void listen()}>{phase==='listening'?<Square size={18}/>:<Mic size={18}/>} {phase==='listening'?'Stop & send':'Speak'}</button><button className={btn+' bg-red-600 text-white'} onClick={end}><PhoneOff size={18}/>End</button></>}</div>
  {!configured&&<div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">A dedicated inference runtime and compatible ASR, text and TTS checkpoints must be configured. Free Colab training alone does not connect a live microphone session. <button className="underline" onClick={()=>void refresh()}>Check connection</button></div>}
  {notice&&<p role="status" className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">{notice}</p>}
  {turns.length>0&&<div className="mt-5 max-h-96 space-y-3 overflow-auto" aria-live="polite">{turns.map((t,i)=><div key={i} className="rounded-xl bg-slate-50 p-3 text-sm"><p className="font-medium">You</p><p className="whitespace-pre-wrap break-words">{t.transcript}</p><p className="mt-3 font-medium capitalize">{t.voice}</p><p className="whitespace-pre-wrap break-words">{t.reply}</p>{t.voice_error&&<p className="mt-2 text-amber-800">{t.voice_error}</p>}{t.audio_wav&&<button className={btn+' mt-2'} disabled={phase!=='ready'} onClick={()=>play(t,generation.current)}><Volume2 size={16}/>Replay</button>}<p className="mt-2 text-xs text-slate-500">{t.latency_ms??'—'} ms · {Object.values(t.models??{}).join(' / ')}</p></div>)}</div>}
