@@ -1,0 +1,6 @@
+# Connected IFA training loop
+In /ifa/studio → Voice Lab, save consented recordings and click Connect speech recognition or Connect Mugisha & Gasaro. Download one private JSON containing dataset and scoped report-only credential. Open the linked pinned notebook, select GPU, upload the JSON and run the cells. Artifacts and candidate.json go to MyDrive/IFA/connected/<runId>. ASR requires 30 clips / 3 speakers for smoke testing; TTS requires 10 unique utterances per designated consenting voice. These thresholds do not establish quality.
+
+For Qwen use Connect Qwen 1.5B and provide separately reviewed train/eval JSONL. The notebook uses Drive-only QLoRA and reports real status. Reporting credentials expire after seven days and cannot activate a model.
+
+Live /IFA remains on its configured model. Review candidate hashes, language answers and held-out metrics; merge an approved Qwen adapter into the original base and convert to GGUF before updating the persistent service. Speech models need their own evaluated runtime. Automatic promotion and Drive-to-VPS transfer are not implemented. Free Colab cannot guarantee availability or be launched remotely by the website. Deploy only after CI and capacity checks.
