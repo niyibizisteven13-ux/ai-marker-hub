@@ -4,7 +4,22 @@ import {isAbsolute} from 'node:path';
 const maxAudio=3*1024*1024;
 const envKeys=['IFA_VOICE_SCRIPT','IFA_VOICE_ASR_CHECKPOINT','IFA_VOICE_TEXT_CHECKPOINT','IFA_VOICE_TTS_CHECKPOINT'] as const;
 let running=false;
-export function voiceConfigured(){return envKeys.every(k=>!!process.env[k]&&isAbsolute(process.env[k]!));}
+function runtimePort(){
+ const p=Number(process.env.IFA_RUNTIME_PORT||8765);if(!Number.isInteger(p)||p<1024||p>65535)throw Error('Invalid runtime port');return p;
+}
+function persistentConfigured(){return typeof process.env.IFA_RUNTIME_TOKEN==='string'&&process.env.IFA_RUNTIME_TOKEN.length>=32;}
+export function voiceConfigured(){return persistentConfigured()||envKeys.every(k=>!!process.env[k]&&isAbsolute(process.env[k]!));}
+export async function runtimeRequest(path:'/health'|'/text'|'/image'|'/voice',body?:unknown){
+ if(!persistentConfigured())throw Error('Persistent IFA runtime not configured');
+ const r=await fetch('http://127.0.0.1:'+runtimePort()+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+process.env.IFA_RUNTIME_TOKEN,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(90000),redirect:'error'});
+ if(!r.ok)throw Error('Native IFA runtime unavailable or request failed ('+r.status+')');
+ const raw=await r.text();if(raw.length>5*1024*1024)throw Error('Runtime response too large');
+ return JSON.parse(raw);
+}
+export async function runtimeStatus(){
+ if(!persistentConfigured())return {configured:voiceConfigured(),ready:false,mode:'legacy-turn-based'};
+ try{const health=await runtimeRequest('/health');return {configured:true,ready:health.ready===true,mode:'persistent-native',version:health.version,device:health.device,vqa:health.vqa===true};}catch{return {configured:false,ready:false,mode:'persistent-native'};}
+}
 export function validateVoiceTurn(body:unknown){
  const b=body as any;
  if(!b||!['mugisha','gasaro'].includes(b.voice)||typeof b.audio!=='string'||b.audio.length>Math.ceil(maxAudio/3)*4||!b.audio.length||b.audio.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.audio))throw Error('Invalid voice or audio');
@@ -15,6 +30,7 @@ export function validateVoiceTurn(body:unknown){
  return {voice:b.voice,audio:b.audio,history:history.map(t=>({user:t.user,assistant:t.assistant}))};
 }
 export async function runVoiceTurn(request:ReturnType<typeof validateVoiceTurn>):Promise<unknown>{
+ if(persistentConfigured())return runtimeRequest('/voice',request);
  if(!voiceConfigured())throw Error('Voice inference not configured');
  if(running)throw Error('Voice inference is busy');
  running=true;
