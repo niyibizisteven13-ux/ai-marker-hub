@@ -140,6 +140,36 @@ ifaStudioRouter.post('/notebook', async(req,res)=>{
     res.status(400).json({error: e instanceof Error ? e.message : 'Invalid training settings'});
   }
 });
+// Existing notebook connections are report-only; they cannot enumerate or launch jobs.
+export function validateExternalRun(body:unknown){
+  const b=body as {name?:unknown;recipe?:unknown;profile?:unknown}|null;
+  if(!b||typeof b.name!=='string'||!b.name.trim()||b.name.trim().length>80)throw new Error('Enter a run name of 1–80 characters');
+  if(b.recipe!=='text'&&b.recipe!=='speech'&&b.recipe!=='vision')throw new Error('Invalid training modality');
+  if(typeof b.profile!=='string'||!['120k','5m','25m','100m','custom'].includes(b.profile))throw new Error('Invalid profile');
+  return {name:b.name.trim(),recipe:b.recipe,profile:b.profile};
+}
+ifaStudioRouter.post('/external-runs',async(req,res)=>{
+  let config:ReturnType<typeof validateExternalRun>;
+  try{config=validateExternalRun(req.body);}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Invalid run'});return;}
+  try{
+    const uid=owner(req);
+    if(!uid){res.sendStatus(403);return;}
+    const id=randomUUID(),token=randomBytes(32).toString('hex'),now=new Date().toISOString(),expiresAt=Date.now()+7*86400000;
+    await prisma.appSetting.create({data:{key:prefix+id,updatedBy:uid,value:{id,...config,external:true,status:'awaiting_compute',createdAt:now,updatedAt:now,tokenHash:hash(token),expiresAt,history:[],codeCommit:'external',drivePath:'Not verified — existing notebook'}}});
+    res.set('Cache-Control','no-store').json({runId:id,reportUrl:'https://bwenge.space/api/ifa-report/'+id,token,expiresAt:new Date(expiresAt).toISOString(),scope:'report-only'});
+  }catch{res.status(500).json({error:'Could not create notebook connection'});}
+});
+ifaStudioRouter.post('/runs/:id/revoke-reporting',async(req,res)=>{
+  try{
+    const id=req.params.id;
+    if(!/^[a-f0-9-]{36}$/.test(id)){res.sendStatus(404);return;}
+    const row=await prisma.appSetting.findUnique({where:{key:prefix+id}}),v=row?.value as any;
+    if(!row||row.updatedBy!==owner(req)){res.sendStatus(404);return;}
+    const now=new Date().toISOString();
+    const updated=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,expiresAt:0,reportingRevoked:true,status:v.status==='succeeded'||v.status==='failed'?v.status:'disconnected',updatedAt:now}}});
+    res.sendStatus(updated.count===1?204:409);
+  }catch{res.sendStatus(500);}
+});
 // Reissue only the same text training configuration, path and code revision.
 ifaStudioRouter.post('/runs/:id/resume',async(req,res)=>{
   try {
@@ -152,7 +182,7 @@ ifaStudioRouter.post('/runs/:id/resume',async(req,res)=>{
     }
     if(['running','preparing'].includes(v.status)&&Date.now()-Date.parse(v.updatedAt)<180000){res.status(409).json({error:'Stop the active notebook before requesting recovery.'});return;}
     const token=randomBytes(32).toString('hex'),notebook=makeIfaNotebook(v.config,id,{token});
-    const updated=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,status:'awaiting_compute',updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000}}});
+    const updated=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,status:'awaiting_compute',updatedAt:new Date().toISOString(),tokenHash:hash(token),reportingRevoked:false,expiresAt:Date.now()+7*86400000}}});
     if(updated.count!==1){res.sendStatus(409);return;}
     res.set('Cache-Control','no-store').set('X-IFA-Run',id);
     res.attachment('IFA_Resume.ipynb').type('application/json').send(JSON.stringify(notebook,null,2));
@@ -166,7 +196,7 @@ ifaReportRouter.post('/:id',async(req,res)=>{
     if(!row||!v||typeof v.tokenHash!=='string'||v.tokenHash.length!==64||v.expiresAt<Date.now()||!timingSafeEqual(Buffer.from(hash(token),'hex'),Buffer.from(v.tokenHash,'hex'))){res.sendStatus(401);return;}
     const b=req.body;
     if(!b||!['preparing','running','succeeded','failed'].includes(b.status)||Buffer.byteLength(JSON.stringify(b))>8192){res.sendStatus(400);return;}
-    if(v.status==='succeeded'){res.sendStatus(409);return;}
+    if(v.status==='succeeded'||v.reportingRevoked){res.sendStatus(409);return;}
     const metrics:Record<string,number>={};
     for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
     const gpu=b.gpu&&typeof b.gpu.name==='string'&&Number.isFinite(b.gpu.memoryUsed)&&Number.isFinite(b.gpu.memoryTotal)&&b.gpu.memoryTotal>0&&b.gpu.memoryUsed>=0&&b.gpu.memoryUsed<=b.gpu.memoryTotal?{name:b.gpu.name.slice(0,80),memoryUsed:b.gpu.memoryUsed,memoryTotal:b.gpu.memoryTotal}:null;
