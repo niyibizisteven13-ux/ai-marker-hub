@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Activity,AudioLines,Brain,Download,ExternalLink,Image,Mic,Square,Upload} from 'lucide-react';
+import {Activity,AudioLines,Brain,Download,ExternalLink,Image,Mic,Square} from 'lucide-react';
 type Mode='Text'|'Speech recognition'|'Image classification'|'Voice synthesis';
 type Result={role:'baseline'|'candidate';status:'ok'|'error';answer?:string;error?:string;checkpoint?:string;weight_sha256?:string;latency_ms?:number;score?:Record<string,number>|null;predictions?:{label:string;score:number}[];audio_wav?:string};
 type TestReport={schema:1;id:string;mode:Mode;results:Result[]};
@@ -50,6 +50,9 @@ export default function IfaPlayground(){
     if(!r||!['baseline','candidate'].includes(r.role)||roles.has(r.role)||!['ok','error'].includes(r.status))throw Error('Invalid result entries');
     roles.add(r.role);
     if(r.status==='ok'&&(typeof r.answer!=='string'||!r.weight_sha256||!/^[a-f0-9]{64}$/.test(r.weight_sha256)))throw Error('Missing checkpoint fingerprint or answer.');
+    if(r.status==='error'&&typeof r.error!=='string')throw Error('Invalid error result.');
+    if(r.latency_ms!==undefined&&(typeof r.latency_ms!=='number'||!Number.isFinite(r.latency_ms)||r.latency_ms<0))throw Error('Invalid latency.');
+    if(r.predictions!==undefined&&(!Array.isArray(r.predictions)||r.predictions.some(p=>!p||typeof p.label!=='string'||typeof p.score!=='number'||!Number.isFinite(p.score)||p.score<0||p.score>1)))throw Error('Invalid image predictions.');
     if(r.audio_wav!==undefined&&(typeof r.audio_wav!=='string'||!/^UklGR[A-Za-z0-9+/=]+$/.test(r.audio_wav)))throw Error('Expected a WAV audio result.');
     if(r.score&&Object.values(r.score).some(v=>typeof v!=='number'||!Number.isFinite(v)||v<0))throw Error('Invalid score.');
    }
@@ -81,6 +84,7 @@ export default function IfaPlayground(){
  <div className="min-w-0 rounded-2xl border bg-white p-4 sm:p-5"><div className="flex items-center gap-2"><Activity size={19}/><h3 className="font-semibold">Measured comparison</h3></div><p className="mt-1 text-xs text-slate-500">Identical input • checkpoint hash • measured latency</p>
  <div className="mt-4 grid gap-3 sm:grid-cols-2">{(['baseline','candidate'] as const).map(role=>{const r=role==='baseline'?left:right;return <div key={role} className="min-w-0 rounded-xl border bg-slate-50 p-3"><p className="font-semibold capitalize">{role}</p>{!r?<p className="mt-4 text-sm text-slate-500">No test result</p>:r.status==='error'?<p className="mt-3 break-words text-sm text-red-700">{r.error}</p>:<><p className="mt-3 whitespace-pre-wrap break-words text-sm">{r.answer||'(Empty model response)'}</p><p className="mt-3 text-xs text-slate-500">Weights: {r.weight_sha256?.slice(0,12)}… · {r.latency_ms??'—'} ms</p>{r.score&&Object.entries(r.score).map(([k,v])=><p key={k} className="mt-1 text-sm">{k}: {(v*100).toFixed(1)}%</p>)}{Array.isArray(r.predictions)&&r.predictions.slice(0,5).map((p,i)=><div key={i} className="mt-2 text-xs"><p>{p.label} · {(p.score*100).toFixed(1)}%</p><div className="h-1 rounded bg-slate-200"><div className="h-1 rounded bg-teal-600" style={{width:Math.min(100,Math.max(0,p.score*100))+'%'}}/></div></div>)}{r.audio_wav&&<audio className="mt-3 w-full" controls src={'data:audio/wav;base64,'+r.audio_wav}/>}</>}</div>;})}</div>
  {typeof a==='number'&&typeof b==='number'&&<div className="mt-4 rounded-xl border p-3 text-sm"><p className="font-medium">Change on this test</p><p className="mt-1">{(metric==='wer'?a-b:b-a)>0?'Candidate improved':a===b?'No change':'Candidate regressed'} · {(Math.abs(a-b)*100).toFixed(1)} percentage points</p></div>}
+ {report&&<button className={btn+' mt-4'} onClick={()=>download(report,'IFA-evaluation-'+report.id+'.json')}><Download size={15}/>Save result JSON</button>}
  <p className="mt-4 text-xs text-slate-500">One test is not a general intelligence score. Compare many unseen examples. Imported reports are local evidence, not server-verified live inference. Free Colab cannot serve this dashboard directly.</p>
  </div></div>
  <div className="rounded-2xl border bg-white p-4 sm:p-5"><h3 className="font-semibold">Multimodal training notebook</h3><p className="mt-2 text-sm text-slate-600">Use authorized public datasets, Studio JSON bundles or prepared Drive datasets. Train text, speech recognition, image classification and experimental two-voice synthesis. Save artifacts to Drive and optionally register metadata in GitHub.</p><a className={btn+' mt-3'} href={notebook('IFA_Multimodal_Training')} target="_blank" rel="noreferrer">Open training notebook <ExternalLink size={15}/></a></div>
