@@ -1,5 +1,6 @@
 import type { Tool, ToolServices } from '../types.js';
 import { ToolRegistry } from './registry.js';
+import { calculateArithmetic } from './ifaArithmetic.js';
 import { createArchive, createDocument, createPresentation, createSpreadsheet, createTextFile } from './fileTools.js';
 import { createChart, createDiagram, createDrawing, generateImage } from './drawingTools.js';
 import { pythonTool, readAttachment, searchKnowledgeTool, webTools } from './dataTools.js';
@@ -21,6 +22,7 @@ export function buildToolkit(services: ToolServices = {}): ToolRegistry {
   const enabled = (name: string) => process.env[name] === 'true';
   const tools: Array<Tool | null> = [
     createDocument, createSpreadsheet, createPresentation, createTextFile, createArchive,
+    ...(process.env.AI_IFA_TOOL_CALLS==='on'?[calculateArithmetic]:[]),
     createDrawing, createChart, createDiagram,
     ...(process.env.ENABLE_3D_TOOLS === 'false' ? [] : sceneTools),
     ...(process.env.ENABLE_FORM_TOOLS === 'false' ? [] : formTools(services)),

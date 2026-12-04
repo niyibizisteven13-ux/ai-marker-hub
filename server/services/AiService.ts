@@ -17,7 +17,9 @@ import { retrieveKnowledgeChunks } from './KnowledgeRetrievalService.js';
 import { ExecutionSandbox } from './ExecutionSandbox.js';
 import { createAiAgent, FileStore, OpenAICompatibleAdapter, AnthropicAdapter, loadClaudeAgentConfig, ReliableProviderAdapter, ModelDispatchAdapter, ModelPolicyManager, TaskClassifier, loadComplexProvider, TaskRouter, FileJobQueue, NisrIngestionPipeline, isStatisticsQuery, BudgetManager, DocumentPipeline, DeterministicTools } from './ai/index.js';
 import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
-import type { ProviderAdapter } from './ai/providers/types.js';
+import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
+import { IfaAdapter } from './ai/providers/ifaAdapter.js';
+import { ifaRoutingEnabled,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
 import { extractJsonFragment, stripThinkingTags } from '../utils/textSanitizers.js';
@@ -176,6 +178,7 @@ export const complexAdapter = complexProvider.config
   })
   : null;
 
+const ifaAdapter = new IfaAdapter();
 const chatPolicies = new ModelPolicyManager();
 const chatRouter = new TaskRouter(chatPolicies);
 export const taskRouter = new TaskRouter(
@@ -202,7 +205,7 @@ const markingAdapter = specializedClaudeAdapter('Claude (marking)', claudeConfig
 const readingAdapter = specializedClaudeAdapter('Claude (reading)', claudeConfig?.readingEffort ?? 'medium');
 
 export function userChatAvailable(): boolean {
-  return Boolean(claudeConfig);
+  return Boolean(claudeConfig) || ifaRoutingEnabled();
 }
 
 export function agentTarget() {
@@ -217,11 +220,17 @@ export function readingTarget() {
   return { ...agentTarget(), adapter: readingAdapter, model: claudeConfig?.readingModel ?? claudeModel };
 }
 
-type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean };
+type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean };
 
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
-  if (!userChatAvailable()) throw claudeUnavailable();
   const route = chatRouter.route({ prompt, ...options });
+  const decision=selectIfaRoute(plan,route.taskClass,{...options,promptLength:prompt.length},!options.preserveLegacy&&ifaRoutingEnabled());
+  if(decision==='premium_required') {
+    const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
+    e.category='INVALID_REQUEST';e.exhausted=true;throw Object.assign(e,{code:'IFA_PREMIUM_REQUIRED'});
+  }
+  if(decision==='local')return {...route,adapter:ifaAdapter,provider:'ifa' as const,model:ifaModelId(),fallbackModel:null,maxOutputTokens:512};
+  if (!claudeConfig) throw claudeUnavailable();
   return {
     ...route, adapter: claudeAdapter, provider: 'anthropic' as const,
     maxOutputTokens: plan === 'FREE' ? route.maxOutputTokens : chatPolicies.getPolicy('COMPLEX').maxOutputTokens,
@@ -229,7 +238,8 @@ export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOpti
 }
 
 export async function userAgentTarget(userId: string, prompt: string, options: UserAiOptions = {}) {
-  return userChatTarget((await planFor(userId)).id, prompt, options);
+  // Existing form/education/feature-builder services have their own entitlements and output schemas.
+  return userChatTarget((await planFor(userId)).id, prompt, {...options,preserveLegacy:true});
 }
 
 /** Picks model and fallback for a chat request and logs the decision (never the prompt). */
@@ -244,7 +254,7 @@ function routeChat(prompt: string, opts: { hasImages?: boolean; hasTools?: boole
  * marking model when DOCUMENT_MODEL=marking (the larger model), otherwise on the agent model; usage is charged.
  */
 async function completeForTools(req: { system: string; prompt: string; maxTokens?: number; userId: string; signal?: AbortSignal }): Promise<string> {
-  const t = await userAgentTarget(req.userId, req.prompt);
+  const t = await userAgentTarget(req.userId, req.prompt, {requiresPremium:true});
   let text = '';
   let input = 0;
   let output = 0;
@@ -560,7 +570,7 @@ export class AiService {
     if (name === 'openai') return Boolean(process.env.OPENAI_API_KEY);
     if (name === 'deepseek') return Boolean(process.env.DEEPSEEK_API_KEY);
     if (name === 'openrouter') return Boolean(process.env.OPENROUTER_API_KEY);
-    if (name === 'anthropic') return userChatAvailable();
+    if (name === 'anthropic') return Boolean(claudeConfig);
     if (name === 'nvidianim') return Boolean(process.env.NVIDIA_NIM_API_KEY);
     if (name === 'ollama') {
       try {
@@ -728,7 +738,7 @@ export class AiService {
     model?: string;
     signal?: AbortSignal;
   } = {}) {
-    if (!userChatAvailable()) throw claudeUnavailable();
+    if (!claudeConfig) throw claudeUnavailable();
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const r = await bwengeAgent.run({
       userId: 'system',
@@ -751,7 +761,7 @@ export class AiService {
     images: Array<{ base64: string; mediaType: string }>;
     maxTokens?: number;
   }) {
-    const route = userChatTarget(planId, prompt, { hasImages: true, hasFiles: true });
+    const route = chatRouter.route({prompt,hasImages:true,hasFiles:true});
     const target = readingTarget();
     const r = await bwengeAgent.run({
       userId, system: options.system, prompt,
@@ -769,16 +779,16 @@ export class AiService {
     onToken: (token: string) => void; onReset?: () => void; tools?: any[];
     temperature?: number; max_tokens?: number;
     signal?: AbortSignal;
-    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId;
+    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean;
   }) {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
-    const plan = options.planId ?? 'FREE';
-    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length, hasImages: !!uploads?.length });
-    const model = options.model ?? route.model;
+    const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
+    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting });
+    const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
       provider: route.adapter,
-      system: options.system || BWENGE_GENERAL_SYSTEM_PROMPT,
+      system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
       history: options.history,
       prompt,
       uploads,
@@ -789,7 +799,7 @@ export class AiService {
       model,
       fallbackModel: options.model ? null : route.fallbackModel,
       requestId: options.requestId,
-      vision: true,
+      vision: route.provider!=='ifa',
       signal: options.signal,
       onEvent: (e) => {
         if (e.type === 'text') {
@@ -1090,10 +1100,11 @@ export class AiService {
     // Assignments (set a task, who handed in, mark the class) are tool work too.
     const assignmentTurn = /\b(assignments?|homework|hand[- ]?ins?|handed in|submissions?|devoirs?|umukoro|imikoro)\b/i.test(userText);
     // The checks before the model starts run side by side (each may wait on the database or an embedding).
+    const planId = options.planId ?? (await planFor(options.userId)).id;
     const memoryService = MemoryService.getInstance();
     const currentQuery = extractPlainText(options.messages[options.messages.length - 1]?.content || '');
     const dataTurnP = options.extractSchema ? Promise.resolve(false)
-      : assignmentTurn || needsPlatformTools(userText) || needsResearch(userText) ? Promise.resolve(true) : asksAboutDatasets(userText, options.userId).catch(() => false);
+      : assignmentTurn || needsPlatformTools(userText) || needsResearch(userText) ? Promise.resolve(true) : asksAboutDatasets(userText, ifaRoutingEnabled()&&planId==='FREE'&&!options.unattended&&!options.extractSchema?undefined:options.userId).catch(() => false);
     // Memory across chats (PRO): save what the user states or asks to keep (facts and the episode trace are saved
     // in the background), then recall what is relevant.
     const memoryP = (async () => {
@@ -1109,9 +1120,13 @@ export class AiService {
     const toolTurn = !!plan && (plan.artifact || plan.needsComputation) || dataTurn;
     const visualUpload = (options.files ?? []).some(f => f.type === 'image' || /^image\/|application\/pdf/.test(f.mediaType));
     const earlierFiles = (options.contextFiles ?? []).slice(-5);
-    const planId = options.planId ?? (await planFor(options.userId)).id;
-    const route = userChatTarget(planId, userText, { hasFiles: !!options.files?.length });
-    const vision = true;
+    const textFileRequest=/\b(create|write|generate|make)\b.{0,50}\b(text file|markdown file|csv file|json file)\b/i.test(userText);
+    const arithmeticRequest=/^(?:(?:calculate|compute|solve|bara|calculez?|combien font)\s+)?[0-9.()+*/\s-]{3,120}\s*=?\??$/i.test(userText.trim())&&/[+*/-]/.test(userText);
+    const localTools=localToolNames(textFileRequest,undefined,arithmeticRequest);
+    const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
+    const route = userChatTarget(planId,userText,{hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema)});
+    const local=route.provider==='ifa';
+    const vision = !local;
 
     let memoryContext = '';
     try {
@@ -1165,11 +1180,12 @@ export class AiService {
       return { ...this.parseModelJson(r.text), _usage: r.usage };
     }
 
+    if(local)systemPrompt=IFA_SYSTEM+memoryContext+(options.learning?'\n'+learningModePrompt(options.learning):'')+(localTools.includes('create_text_file')?'\nUse create_text_file only for the user’s explicitly requested downloadable text file.':'')+(localTools.includes('calculate_arithmetic')?'\nUse calculate_arithmetic for the exact arithmetic expression. Report its result; do not calculate independently.':'');
     if (options.unattended) systemPrompt += `\n\n${options.unattended.system}`;
     const run = (correction?: { previousText: string; note: string }) => bwengeAgent.run({
       userId: options.userId,
       system: systemPrompt,
-      ...(options.unattended ? { toolNames: options.unattended.toolNames, maxTurns: 12 } : {}),
+      ...(local ? {toolNames:localTools,maxTurns:localTools.length?2:1} : options.unattended ? { toolNames: options.unattended.toolNames, maxTurns: 12 } : {}),
       history: correction ? [...history, { role: 'user', text: prompt }, { role: 'assistant', text: correction.previousText || '(no reply)' }] : history,
       prompt: correction ? correction.note : prompt,
       uploads: correction ? [] : uploads,
@@ -1180,8 +1196,9 @@ export class AiService {
       maxTokens: route.maxOutputTokens,
     });
     // A requested file only counts when a tool created it; otherwise one corrective turn, then an honest note.
-    const checked = plan?.artifact ? await runDeliverableTurn({ plan, run, onEvent: options.onEvent }) : null;
+    const checked = plan?.artifact && !local ? await runDeliverableTurn({ plan, run, onEvent: options.onEvent }) : null;
     const r = checked ?? await run();
+    if(local&&textFileRequest&&!r.attachments.length){const note='\n\nNo downloadable file was created. Please try a shorter text-file request.';r.text+=note;options.onEvent?.({type:'text',data:{text:note}});}
     const usedModel = route.model;
     const credits = await recordUsage(options.userId, {
       kind: visualUpload ? 'vision' : plan?.artifact ? 'artifact' : toolTurn ? 'tool' : 'chat',

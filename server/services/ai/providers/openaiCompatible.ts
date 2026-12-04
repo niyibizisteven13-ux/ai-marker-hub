@@ -16,6 +16,7 @@ export interface OpenAICompatibleOptions {
   /** Full chat-completions URL or a base URL ending in /v1 (the path is added automatically). */
   baseUrl: string;
   apiKey?: string;
+  redirect?: RequestRedirect;
   headers?: Record<string, string>;
   /** Time allowed to receive response headers. */
   connectTimeoutMs?: number;
@@ -82,6 +83,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       try {
         res = await fetch(this.url, {
           method: 'POST',
+          ...(this.opts.redirect?{redirect:this.opts.redirect}:{}),
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream, application/json',

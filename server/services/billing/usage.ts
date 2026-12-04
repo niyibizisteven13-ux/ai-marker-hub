@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { storageSummary } from './storage.js';
 import { prisma } from '../../db.js';
 import { PLANS, currentGoPacks, planFor, walletBalance, type PlanId, type PlanInfo, type UsageKind } from './plans.js';
+import { isIfaModel } from '../ai/router/ifaPolicy.js';
 import { BATCH_PRICE_FACTOR } from '../ai/batchMode.js';
 import { guardFor } from './aiGuard.js';
 import { markingEntitled } from './entitlements.js';
@@ -37,6 +38,8 @@ function pricePerMTok(model?: string | null): [number, number] {
 }
 
 export function costUsd(model: string | null | undefined, inputTokens: number, outputTokens: number): number {
+  // Reserved loopback model IDs have no external token invoice; plan action credits still apply.
+  if(isIfaModel(model))return 0;
   const [i, o] = pricePerMTok(model);
   return ((Math.max(0, inputTokens) * i + Math.max(0, outputTokens) * o) / 1_000_000) * calibration().multiplier;
 }

@@ -79,7 +79,7 @@ export class AgentRuntime {
       }
 
       history.push({ role: 'assistant', content: text || null, tool_calls: calls, ...(providerState ? { providerState } : {}) });
-      const results = await this.runTools(calls, opts.ctx, emit);
+      const results = await this.runTools(calls, opts.ctx, emit, new Set(defs.map(d=>d.name)));
       const shown: ContentPart[] = [];
       for (const r of results) {
         history.push({ role: 'tool', tool_call_id: r.id, name: r.name, content: r.text });
@@ -168,21 +168,21 @@ export class AgentRuntime {
     }
   }
 
-  private async runTools(calls: ToolCall[], ctx: ToolContext, emit: (e: AgentEvent) => void) {
+  private async runTools(calls: ToolCall[], ctx: ToolContext, emit: (e: AgentEvent) => void, allowed:Set<string>) {
     type R = { id: string; name: string; text: string; attachments: AttachmentRef[]; sources: KnowledgePassage[]; images: NonNullable<ToolOutput['images']> };
     const results: R[] = new Array(calls.length);
     let next = 0;
     const worker = async () => {
       while (next < calls.length) {
         const i = next++;
-        results[i] = await this.runOne(calls[i], ctx, emit);
+        results[i] = await this.runOne(calls[i], ctx, emit, allowed);
       }
     };
     await Promise.all(Array.from({ length: Math.min(this.cfg.maxParallelTools, calls.length) }, worker));
     return results;
   }
 
-  private async runOne(call: ToolCall, ctx: ToolContext, emit: (e: AgentEvent) => void) {
+  private async runOne(call: ToolCall, ctx: ToolContext, emit: (e: AgentEvent) => void, allowed:Set<string>) {
     const name = call.function.name;
     const id = call.id;
     const finish = (text: string, isError = false, attachments: AttachmentRef[] = [], sources: KnowledgePassage[] = [], images: NonNullable<ToolOutput['images']> = []) => {
@@ -200,6 +200,7 @@ export class AgentRuntime {
     }
     emit({ type: 'tool_call', data: { id, name, input } });
 
+    if(!allowed.has(name))return finish('ERROR: tool is not permitted for this request.',true);
     const tool = this.tools.get(name);
     if (!tool) return finish(`ERROR: unknown tool "${name}". Available tools: ${this.tools.names().join(', ')}.`, true);
     const problem = this.tools.validate(name, input);

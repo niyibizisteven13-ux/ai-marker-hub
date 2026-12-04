@@ -41,6 +41,7 @@ function envHosts(): string[] {
 export function isAiRequest(url: string): boolean {
   let u: URL;
   try { u = new URL(url); } catch { return false; }
+  if(u.origin==='http://127.0.0.1:18080'&&u.pathname==='/v1/chat/completions')return true;
   if (KNOWN_HOSTS.includes(u.host) || envHosts().includes(u.host)) return true;
   const own = (() => { try { return new URL(process.env.APP_BASE_URL || 'http://localhost').host; } catch { return ''; } })();
   return u.host !== own && !/^(localhost|127\.0\.0\.1)(:|$)/.test(u.host) && MODEL_PATH.test(u.pathname + (u.search || ''));
