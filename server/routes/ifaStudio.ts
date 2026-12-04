@@ -9,7 +9,7 @@ type Report = { token: string };
 const cell = (source: string) => ({ cell_type: 'code', metadata: {}, execution_count: null, outputs: [], source: source.split('\n').map(s => s + '\n') });
 
 export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), report?: Report) {
-  const b = body as { recipe?: Recipe; steps?: number; articles?: number; epochs?: number; profile?: string; source?: string; batch?: number; accum?: number; name?: string } | null;
+  const b = body as { recipe?: Recipe; steps?: number; articles?: number; epochs?: number; profile?: string; source?: string; batch?: number; accum?: number; name?: string; bundle?: unknown } | null;
   if (!b || !['text','speech','vision'].includes(b.recipe ?? '')) throw new Error('Choose text, speech recognition or vision');
   const recipe = b.recipe;
   const steps = b.steps ?? 300;
@@ -20,18 +20,31 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
   const profile=b.profile ?? '5m', source=b.source ?? (recipe==='text'?'wiki':recipe==='speech'?'drive':'bundle');
   const batch=b.batch ?? 4, accum=b.accum ?? 8;
   if (!['5m','25m','100m'].includes(profile) || !['wiki','drive','bundle'].includes(source) || (recipe==='text' && source==='drive') || (recipe==='vision' && source!=='bundle') || (recipe==='speech' && source==='wiki') || !Number.isInteger(batch) || batch<1 || batch>8 || !Number.isInteger(accum) || accum<1 || accum>32) throw new Error('Invalid architecture or dataset settings');
+  let embedded='';
+  if(b.bundle!==undefined){
+    const bundle=b.bundle as {kind?:unknown;samples?:unknown[]};
+    if(source!=='bundle'||!bundle||bundle.kind!==recipe||!Array.isArray(bundle.samples)||bundle.samples.length<1||bundle.samples.length>1000)throw new Error('Invalid dataset bundle');
+    const raw=JSON.stringify(bundle);
+    if(Buffer.byteLength(raw)>4*1024*1024)throw new Error('Embedded bundle exceeds 4 MiB');
+    if(bundle.samples.some((sample:any)=>!sample||sample.consent!==true))throw new Error('Every sample requires permission');
+    embedded=Buffer.from(raw,'utf8').toString('base64');
+  }
   const root = '/content/drive/MyDrive/IFA-native';
   const out = root + '/bwenge-runs/' + runId;
   const setup = [
     'from google.colab import drive',
     'from pathlib import Path',
-    'import subprocess, sys, torch, json, ast, time, requests, re',
+    'import subprocess, sys, torch, json, ast, time, requests, re, base64',
     'drive.mount("/content/drive")',
     'assert torch.cuda.is_available(), "Select Runtime > Change runtime type > GPU"',
     'print("GPU:", torch.cuda.get_device_name(0))',
     'ROOT = Path(' + JSON.stringify(root) + ')',
     'OUT = Path(' + JSON.stringify(out) + ')',
     'OUT.mkdir(parents=True, exist_ok=True)',
+    'probe=OUT/".drive_write_probe"',
+    'probe.write_text("IFA Studio storage test")',
+    'assert probe.read_text()=="IFA Studio storage test"',
+    'probe.unlink()',
     'REPO = Path("/content/ifa-pinned-' + IFA_COMMIT.slice(0,12) + '")',
     'REPORT_URL = ' + JSON.stringify(report ? 'https://bwenge.space/api/ifa-report/'+runId : ''),
     'REPORT_TOKEN = ' + JSON.stringify(report?.token ?? ''),
@@ -70,6 +83,7 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     'if not REPO.exists():',
     '    run("git", "clone", ' + JSON.stringify(repo) + ', REPO)',
     'run("git", "-C", REPO, "checkout", "--detach", ' + JSON.stringify(IFA_COMMIT) + ')',
+    'report_state("preparing",message="GPU detected, Drive write verified, pinned GitHub revision checked out")',
     'run(sys.executable, "-m", "pip", "install", "-q", "datasets>=3,<5", "transformers>=4.46,<5", "tokenizers", "accelerate", "soundfile", "pillow")',
   ].join('\n');
   const prepare = source==='bundle' ? [
@@ -77,10 +91,9 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     'DATA = OUT/"uploaded_dataset"',
     'if not (DATA/".ready").exists():',
     '    assert not DATA.exists(), "Incomplete prior dataset import; export a new run"',
-    '    uploaded = files.upload()',
-    '    assert len(uploaded)==1, "Upload one IFA dataset bundle JSON"',
     '    bundle = OUT/"dataset_bundle.json"',
-    '    bundle.write_bytes(next(iter(uploaded.values())))',
+    ...(embedded?['    bundle.write_bytes(base64.b64decode('+JSON.stringify(embedded)+'))']:['    if not bundle.exists():','        uploaded = files.upload()','        assert len(uploaded)==1, "Upload one IFA dataset bundle JSON"','        bundle.write_bytes(next(iter(uploaded.values())))']),
+
     '    run(sys.executable, "-u", REPO/"scripts/studio_dataset_import.py", "--bundle",bundle,"--out",DATA,"--kind",'+JSON.stringify(recipe)+')',
     '    (DATA/".ready").touch()',
   ] : [];
@@ -98,7 +111,7 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     'train(sys.executable, "-u", REPO/"scripts/studio_vision_train.py", "--root", DATA, "--out", OUT/"model", "--epochs", '+epochs+')',
   ])].join('\n');
   return { nbformat: 4, nbformat_minor: 0, metadata: { kernelspec: { name:'python3', display_name:'Python 3', language:'python' }, accelerator:'GPU', colab:{ provenance:[] } }, cells:[
-    {cell_type:'markdown', metadata:{}, source:['# Bwenge IFA Studio — Kinyarwanda training\n','Run this notebook in Colab with a GPU. Authorize Drive when prompted. Training and evaluation are real; this notebook does not expose a remote-control service.\n','Run ID: '+runId+'\n','Code commit: '+IFA_COMMIT+'\n']},
+    {cell_type:'markdown', metadata:{}, source:['# Bwenge IFA Studio — Kinyarwanda training\n','Run this notebook in Colab with a GPU. Authorize Drive when prompted. Training and evaluation are real; this notebook does not expose a remote-control service.\n','Run ID: '+runId+'\n','Code commit: '+IFA_COMMIT+'\n','Private notebook: do not share; may include authorized dataset samples and a scoped reporting token.\n']},
     cell(setup), cell(training), cell('from google.colab import files\nmetrics = OUT/"model"/"metrics.json"\nassert (OUT/"training_complete").exists() and metrics.is_file(), "Training has not completed successfully"\nprint(metrics.read_text())\nraw = json.loads(metrics.read_text())\nlast = raw[-1] if isinstance(raw,list) else raw\nreport_state("succeeded",message="Evaluation saved to Drive",metrics={k:float(v) for k,v in last.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity","global_step","max_steps","parameters","checkpoint_step","learning_rate") and isinstance(v,(int,float)) and __import__("math").isfinite(v)})\nfiles.download(str(metrics))\nprint("Artifacts are saved in", OUT)')
   ]};
 }
@@ -137,7 +150,7 @@ ifaStudioRouter.post('/runs/:id/resume',async(req,res)=>{
     if(!v.config||v.recipe!=='text'||v.codeCommit!==IFA_COMMIT||v.status==='succeeded'){
       res.status(409).json({error:'Only unfinished text runs with a saved matching configuration can resume.'});return;
     }
-    if(v.status==='running'&&Date.now()-Date.parse(v.updatedAt)<180000){res.status(409).json({error:'Stop the active notebook before requesting recovery.'});return;}
+    if(['running','preparing'].includes(v.status)&&Date.now()-Date.parse(v.updatedAt)<180000){res.status(409).json({error:'Stop the active notebook before requesting recovery.'});return;}
     const token=randomBytes(32).toString('hex'),notebook=makeIfaNotebook(v.config,id,{token});
     const updated=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,status:'awaiting_compute',updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000}}});
     if(updated.count!==1){res.sendStatus(409);return;}
@@ -152,7 +165,7 @@ ifaReportRouter.post('/:id',async(req,res)=>{
     const row=await prisma.appSetting.findUnique({where:{key:prefix+id}}), v=row?.value as any;
     if(!row||!v||typeof v.tokenHash!=='string'||v.tokenHash.length!==64||v.expiresAt<Date.now()||!timingSafeEqual(Buffer.from(hash(token),'hex'),Buffer.from(v.tokenHash,'hex'))){res.sendStatus(401);return;}
     const b=req.body;
-    if(!b||!['running','succeeded','failed'].includes(b.status)||Buffer.byteLength(JSON.stringify(b))>8192){res.sendStatus(400);return;}
+    if(!b||!['preparing','running','succeeded','failed'].includes(b.status)||Buffer.byteLength(JSON.stringify(b))>8192){res.sendStatus(400);return;}
     if(v.status==='succeeded'){res.sendStatus(409);return;}
     const metrics:Record<string,number>={};
     for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
