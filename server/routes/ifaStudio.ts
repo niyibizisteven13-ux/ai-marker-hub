@@ -297,3 +297,86 @@ ifaReportRouter.post('/worker/:id/poll',async(req,res)=>{
     res.set('Cache-Control','no-store').json({job:{runId:j.id,config:j.config,codeCommit:j.codeCommit,report:{runId:j.id,reportUrl:'https://bwenge.space/api/ifa-report/'+j.id,token:reportToken,expiresAt:new Date(expiresAt).toISOString(),scope:'report-only'}}});
   }catch{res.sendStatus(500);}
 });
+
+// Private, account-scoped durable samples. Never expose these through public reporting APIs.
+const datasetPrefix=(uid:string)=>'ifa-dataset:'+hash(uid)+':';
+const datasetKinds=['text','speech','vision'] as const;
+type DatasetKind=typeof datasetKinds[number];
+export function validateDatasetSample(input:unknown,kind:DatasetKind,id:string){
+ const b=input as any;
+ if(!uuidPattern.test(id)||!datasetKinds.includes(kind)||!b||b.id!==id||b.consent!==true||typeof b.name!=='string'||!b.name.trim()||b.name.length>255)throw Error('Invalid sample or missing permission');
+ const base={id,name:b.name.trim(),consent:true as const};
+ if(kind==='text'){
+  if(typeof b.text!=='string'||b.text.trim().length<80||b.text.length>200000)throw Error('Text must contain 80–200,000 characters');
+  return {...base,text:b.text};
+ }
+ if(typeof b.data!=='string'||b.data.length>Math.ceil(8*1024*1024/3)*4||!b.data.length||b.data.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(b.data))throw Error('Invalid media payload');
+ const bytes=Buffer.from(b.data,'base64');
+ if(!bytes.length||bytes.length>8*1024*1024||bytes.toString('base64')!==b.data)throw Error('Invalid media payload');
+ if(kind==='speech'){
+  if(typeof b.text!=='string'||!b.text.trim()||b.text.length>500||typeof b.speaker!=='string'||!/^[A-Za-z0-9_-]{3,40}$/.test(b.speaker))throw Error('Invalid transcript or anonymous speaker code');
+  return {...base,data:b.data,text:b.text.trim(),speaker:b.speaker};
+ }
+ if(typeof b.label!=='string'||!b.label.trim()||b.label.length>80)throw Error('Invalid image class label');
+ // Vision Lab exports normalized JPEGs. Reject other data disguised as images.
+ if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255)throw Error('Expected a normalized JPEG');
+ return {...base,data:b.data,label:b.label.normalize('NFC').trim(),...(typeof b.sourcePath==='string'?{sourcePath:b.sourcePath.slice(0,500)}:{})};
+}
+function datasetKind(value:string):value is DatasetKind{return (datasetKinds as readonly string[]).includes(value);}
+ifaStudioRouter.get('/dataset-storage',async(req,res)=>{
+ const uid=owner(req);if(!uid){res.sendStatus(403);return;}
+ res.set('Cache-Control','no-store').json({scope:hash(uid),maxSamples:1000,maxBytes:30*1024*1024});
+});
+ifaStudioRouter.get('/dataset-storage/:kind',async(req,res)=>{
+ const uid=owner(req),kind=req.params.kind;
+ if(!uid||!datasetKind(kind)){res.sendStatus(400);return;}
+ try{
+  const rows=await prisma.appSetting.findMany({where:{key:{startsWith:datasetPrefix(uid)+kind+':'},updatedBy:uid},orderBy:{key:'asc'}});
+  const samples=rows.map(r=>r.value as any).filter(v=>v&&!v.deleted&&v.sample).map(v=>v.sample);
+  res.set('Cache-Control','no-store').json({samples});
+ }catch{res.status(500).json({error:'Dataset storage unavailable'});}
+});
+// Each transaction serializes edits for this account and modality using a durable quota row.
+// Retries of the same sample ID are idempotent; deleted IDs cannot be resurrected.
+ifaStudioRouter.put('/dataset-storage/:kind/:id',async(req,res)=>{
+ const uid=owner(req),kind=req.params.kind,id=req.params.id;
+ if(!uid||!datasetKind(kind)||!uuidPattern.test(id)||req.get('X-IFA-Dataset-Scope')!==hash(uid)){res.sendStatus(403);return;}
+ let sample:ReturnType<typeof validateDatasetSample>;
+ try{sample=validateDatasetSample(req.body,kind,id);}catch(e){res.status(400).json({error:(e as Error).message});return;}
+ const prefix=datasetPrefix(uid)+kind+':',key=prefix+id,quota=datasetPrefix(uid)+'quota:'+kind;
+ try{
+  const result=await prisma.$transaction(async tx=>{
+   // Upsert plus update obtains a per-kind database row lock before reading totals.
+   await tx.appSetting.upsert({where:{key:quota},create:{key:quota,updatedBy:uid,value:{count:0,bytes:0}},update:{updatedBy:uid}});
+   const q=await tx.appSetting.findUniqueOrThrow({where:{key:quota}});
+   const totals=q.value as any;
+   const row=await tx.appSetting.findUnique({where:{key}}),old=row?.value as any;
+   if(old?.deleted)return 'deleted';
+   const bytes=Buffer.byteLength(JSON.stringify(sample));
+   const count=Number(totals.count)+(old?.sample?0:1),size=Number(totals.bytes)-(old?.bytes??0)+bytes;
+   if(count>1000||size>30*1024*1024)return 'limit';
+   await tx.appSetting.upsert({where:{key},create:{key,updatedBy:uid,value:{sample,bytes}},update:{value:{sample,bytes}}});
+   await tx.appSetting.update({where:{key:quota},data:{value:{count,bytes:size}}});
+   return 'saved';
+  },{timeout:20000});
+  if(result==='deleted'){res.status(410).json({error:'This sample was deleted. Export your local copy before discarding it.'});return;}
+  if(result==='limit'){res.status(413).json({error:'Dataset limit reached (1,000 samples or 30 MiB per modality). Export and remove unneeded samples before adding more.'});return;}
+  res.sendStatus(204);
+ }catch{res.status(503).json({error:'Could not persist sample; retry safely'});}
+});
+ifaStudioRouter.delete('/dataset-storage/:kind/:id',async(req,res)=>{
+ const uid=owner(req),kind=req.params.kind,id=req.params.id;
+ if(!uid||!datasetKind(kind)||!uuidPattern.test(id)||req.get('X-IFA-Dataset-Scope')!==hash(uid)){res.sendStatus(403);return;}
+ const key=datasetPrefix(uid)+kind+':'+id,quota=datasetPrefix(uid)+'quota:'+kind;
+ try{
+  await prisma.$transaction(async tx=>{
+   await tx.appSetting.upsert({where:{key:quota},create:{key:quota,updatedBy:uid,value:{count:0,bytes:0}},update:{updatedBy:uid}});
+   const q=await tx.appSetting.findUniqueOrThrow({where:{key:quota}}),totals=q.value as any;
+   const old=(await tx.appSetting.findUnique({where:{key}}))?.value as any;
+   if(!old?.sample)return;
+   await tx.appSetting.update({where:{key},data:{value:{deleted:true}}});
+   await tx.appSetting.update({where:{key:quota},data:{value:{count:Math.max(0,Number(totals.count)-1),bytes:Math.max(0,Number(totals.bytes)-(old.bytes??0))}}});
+  },{timeout:20000});
+  res.sendStatus(204);
+ }catch{res.status(503).json({error:'Could not delete sample; retry safely'});}
+});
