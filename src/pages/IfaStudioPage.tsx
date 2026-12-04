@@ -4,7 +4,7 @@ import {Brain,Cpu,Mic,Image,Database,Github,Download,ExternalLink,ShieldCheck,Fi
 
 
 type Kind='text'|'speech'|'vision';
-type Sample={id:string;name:string;consent:true;text?:string;speaker?:string;label?:string;data?:string};
+type Sample={id:string;name:string;sourcePath?:string;consent:true;text?:string;speaker?:string;label?:string;data?:string};
 type Point={at:string;message:string;metrics:Record<string,number>};
 type Run={external?:boolean;reportingRevoked?:boolean;id:string;name:string;recipe:Kind;profile:string;status:string;createdAt:string;updatedAt:string;history:Point[];codeCommit:string;drivePath:string;config?:Record<string,unknown>;gpu?:{name:string;memoryUsed:number;memoryTotal:number}|null};
 const kinds=[{id:'text' as const,title:'Language',sub:'Native language model',icon:FileText},{id:'speech' as const,title:'Voice',sub:'Speech recognition',icon:Mic},{id:'vision' as const,title:'Vision',sub:'Image classifier',icon:Image}];
@@ -14,6 +14,16 @@ const input='mt-1.5 block min-h-11 w-full min-w-0 rounded-lg border border-slate
 const secondary='inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-40';
 const primary='inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40';
 function saveFile(value:unknown,name:string){const u=URL.createObjectURL(new Blob([JSON.stringify(value)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
+type ImageLabelMode='manual'|'folder'|'filename';
+function imageFile(f:File){return /^image\/(jpeg|png|webp|gif|bmp|avif|heic|heif)$/i.test(f.type)||/\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(f.name);}
+function imageLabel(f:File,mode:ImageLabelMode,manual:string){
+ const path=(f.webkitRelativePath||'').split('/').filter(Boolean);
+ const stem=f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim();
+ const raw=mode==='manual'?manual:mode==='folder'?(path.length>1?path[path.length-2]:manual):stem;
+ const result=raw.normalize('NFC').trim();
+ if(!result||result.length>80)throw Error('Enter a valid Kinyarwanda label (1–80 characters) for '+f.name+'.');
+ return result;
+}
 function data64(file:Blob){return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('Could not read file'));r.readAsDataURL(file);});}
 // Decode locally and resize before bundling; camera photos otherwise quickly hit the bundle limit.
 async function normalizeImage(file:File):Promise<Blob>{
@@ -59,6 +69,7 @@ export default function IfaStudioPage(){
  const [runs,setRuns]=useState<Run[]>([]),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[fetchError,setFetchError]=useState(''),[report,setReport]=useState<unknown>(null);
  const [samples,setSamples]=useState<Record<Kind,Sample[]>>({text:[],speech:[],vision:[]}),[kind,setKind]=useState<Kind>('text'),[transcript,setTranscript]=useState(words[0]),[speaker,setSpeaker]=useState(''),[label,setLabel]=useState(''),[consent,setConsent]=useState(false),[recording,setRecording]=useState(false),[preview,setPreview]=useState('');
  const [requestingMic,setRequestingMic]=useState(false),[adding,setAdding]=useState(false),[elapsed,setElapsed]=useState(0),[pendingAudio,setPendingAudio]=useState<File|null>(null);
+ const [imageLabelMode,setImageLabelMode]=useState<ImageLabelMode>('folder'),[imageProgress,setImageProgress]=useState('');
  const [promptMode,setPromptMode]=useState<PromptMode>('words'),[quickCapture,setQuickCapture]=useState(false);
  const recordedWords=new Set(samples.speech.filter(s=>s.speaker===speaker.trim()).map(s=>s.text??''));
  const bank=promptBank(promptMode),doneCount=bank.filter(t=>recordedWords.has(t)).length;
@@ -84,11 +95,11 @@ export default function IfaStudioPage(){
  const points=(active?.history??[]).filter(p=>Object.keys(p.metrics).length).map((p,i)=>({index:p.metrics.global_step??p.metrics.epoch??i+1,...p.metrics}));
  const latest=Object.assign({},...points) as Record<string,number>;
  function pick(k:Kind){setRecipe(k);setSource(k==='text'?'wiki':k==='speech'?'drive':'bundle');}
- function changeTab(t:string){if(speechLocked){setNotice('Finish or discard the recording before switching tabs.');return;}setTab(t);if(t==='Voice Lab')setKind('speech');if(t==='Vision Lab')setKind('vision');if(t==='Datasets')setKind('text');}
+ function changeTab(t:string){if(speechLocked){setNotice('Finish the current import or save/discard the recording before switching tabs.');return;}setTab(t);if(t==='Voice Lab')setKind('speech');if(t==='Vision Lab')setKind('vision');if(t==='Datasets')setKind('text');}
  async function exportNotebook(){
   setBusy(true);setNotice('');
   try{
-   const staged=source==='bundle'&&samples[recipe].length?{kind:recipe,samples:samples[recipe].map(({id,name,...sample})=>sample)}:undefined;
+   const staged=source==='bundle'&&samples[recipe].length?{kind:recipe,samples:samples[recipe].map(({id,name,sourcePath,...sample})=>sample)}:undefined;
    const embedded=staged&&new Blob([JSON.stringify(staged)]).size<=4*1024*1024?staged:undefined;
    if(embedded&&!window.confirm('This private notebook will contain the staged training samples. Keep it private in your Google account. Continue?'))return;
    if(staged&&!embedded)downloadBundle(recipe);
@@ -133,32 +144,62 @@ export default function IfaStudioPage(){
    setNotice('Recovery notebook exported. Use the same Google Drive account and Run all in Colab. The previous reporting token is revoked. If a compatible checkpoint exists, the trainer will resume it; otherwise it starts from initialization.');
   }catch(e){setNotice(e instanceof Error?e.message:'Recovery failed');}finally{setBusy(false);}
  }
- function downloadBundle(k:Kind){saveFile({kind:k,samples:samples[k].map(({id,name,...s})=>s)},'IFA-'+k+'-dataset.json');}
- async function addFiles(files:FileList|File[],k:Kind){
+ function downloadBundle(k:Kind){saveFile({kind:k,samples:samples[k].map(({id,name,sourcePath,...s})=>s)},'IFA-'+k+'-dataset.json');}
+ async function addFiles(files:FileList|File[],k:Kind,mode:ImageLabelMode='manual'){
   if(!consent){setNotice('Confirm rights and contributor permission before adding data.');return false;}
   if(addingRef.current)return false;addingRef.current=true;setAdding(true);
   try{
    if(k==='speech'&&(!transcript.trim()||transcript.length>500||!/^[A-Za-z0-9_-]{3,40}$/.test(speaker.trim())))throw Error('Enter the exact transcript and an anonymous speaker code.');
-   if(k==='vision'&&(!label.trim()||label.length>80))throw Error('Enter an image class label.');
-   const list=Array.from(files);
+   const incoming=Array.from(files);
+   const list=k==='vision'?incoming.filter(imageFile):incoming;
+   if(!list.length)throw Error('No supported files found. Choose JPEG, PNG or WebP images for Vision Lab.');
    if(k==='speech'&&list.length!==1)throw Error('Add one recording at a time, with its exact transcript.');
-   if(list.length>100||list.reduce((n,f)=>n+f.size,0)>16*1024*1024)throw Error('Add at most 100 files / 16 MB at once.');
+   const totalBytes=list.reduce((n,f)=>n+f.size,0);
+   if(k==='vision'){
+    if(list.length>1000||totalBytes>256*1024*1024)throw Error('Select at most 1,000 images / 256 MB at once. Import larger datasets in smaller bundles.');
+    if(samples.vision.length+list.length>1000)throw Error('This bundle holds at most 1,000 images. Export it before creating another bundle.');
+   }else if(list.length>100||totalBytes>16*1024*1024)throw Error('Add at most 100 files / 16 MB at once.');
    const next:Sample[]=[];
-   for(const f of list){
-    if(!f.size||f.size>(k==='vision'?16:8)*1024*1024)throw Error('File is empty or too large (images 16 MB, other files 8 MB).');
+   const existingImages=new Map(samples.vision.filter(s=>s.data).map(s=>[s.data!,s.label]));
+   let duplicates=0,skipped=incoming.length-list.length;
+   let approximateSize=new Blob([JSON.stringify(samples[k])]).size;
+   for(const [i,f] of list.entries()){
+    if(!mounted.current)return false;
+    if(k==='vision')setImageProgress('Processing '+(i+1)+' / '+list.length+' images…');
+    if(!f.size||f.size>(k==='vision'?16:8)*1024*1024)throw Error('File is empty or too large: '+f.name+' (images 16 MB, other files 8 MB).');
     if(k==='text'){
      const raw=await f.text();const docs=f.name.endsWith('.jsonl')?raw.split(/\r?\n/).filter(Boolean).map(l=>{const x=JSON.parse(l);if(typeof x.text!=='string')throw Error('JSONL rows need a text field');return x.text;}):[raw];
      for(const text of docs){if(text.trim().length<80||text.length>200000)throw Error('Each document must contain 80–200,000 characters.');next.push({id:crypto.randomUUID(),name:f.name,text,consent:true});}
+    }else if(k==='vision'){
+     const assigned=imageLabel(f,mode,label);
+     let data:string;
+     try{data=await data64(await normalizeImage(f));}catch{throw Error('Cannot decode '+f.name+'. Convert it to JPEG or PNG, or remove it and retry.');}
+     if(existingImages.has(data)){if(existingImages.get(data)!==assigned)throw Error('The same image has conflicting labels: '+f.name+'. Review your folders.');duplicates++;continue;}
+     existingImages.set(data,assigned);
+     const sample:Sample={id:crypto.randomUUID(),name:f.name,sourcePath:f.webkitRelativePath||undefined,consent:true,data,label:assigned};
+     approximateSize+=new Blob([JSON.stringify(sample)]).size+1;
+     if(approximateSize>30*1024*1024)throw Error('The compressed bundle exceeds 30 MB. Select a smaller folder or export the existing bundle first. No partial import was saved.');
+     next.push(sample);
     }else{
-     if(k==='vision'&&!f.type.startsWith('image/'))throw Error('Select images.');
-     if(k==='speech'&&!f.type.startsWith('audio/')&&!f.type.startsWith('video/webm'))throw Error('Select audio recordings.');
-     next.push({id:crypto.randomUUID(),name:f.name,consent:true,data:await data64(k==='vision'?await normalizeImage(f):f),...(k==='speech'?{text:transcript.trim(),speaker:speaker.trim()}:{label:label.trim()})});
+     if(!f.type.startsWith('audio/')&&!f.type.startsWith('video/webm'))throw Error('Select audio recordings.');
+     next.push({id:crypto.randomUUID(),name:f.name,consent:true,data:await data64(f),text:transcript.trim(),speaker:speaker.trim()});
     }
    }
    const merged=[...samples[k],...next];
    if(merged.length>1000||new Blob([JSON.stringify(merged)]).size>30*1024*1024)throw Error('This bundle is limited to 1,000 samples / 30 MB.');
-   setSamples(old=>({...old,[k]:merged}));setNotice(next.length+' sample(s) added. Export the bundle to retain them after closing this page.');return true;
-  }catch(e){setNotice(e instanceof Error?e.message:'Dataset import failed');return false;}finally{addingRef.current=false;setAdding(false);}
+   if(!mounted.current)return false;
+   setSamples(old=>({...old,[k]:merged}));setNotice(next.length+' sample(s) added.'+(duplicates?' '+duplicates+' duplicate images skipped.':'')+(skipped?' '+skipped+' non-image files skipped.':'')+' Export the bundle to retain them after closing this page.');return true;
+  }catch(e){setNotice(e instanceof Error?e.message:'Dataset import failed');return false;}finally{addingRef.current=false;setAdding(false);setImageProgress('');}
+ }
+ function editImageLabel(sample:Sample){
+  const entered=window.prompt('Correct the Kinyarwanda class label for '+sample.name,sample.label??'');
+  if(entered===null)return;
+  const value=entered.normalize('NFC').trim();
+  if(!value||value.length>80){setNotice('A class label must contain 1–80 characters.');return;}
+  setSamples(old=>({...old,vision:old.vision.map(s=>s.id===sample.id?{...s,label:value}:s)}));
+ }
+ function clearImages(){
+  if(window.confirm('Remove all staged images? Export a bundle first if you want to keep them.'))setSamples(old=>({...old,vision:[]}));
  }
  function clearRecordingTimers(){if(recordTimer.current)clearInterval(recordTimer.current);if(recordLimit.current)clearTimeout(recordLimit.current);recordTimer.current=null;recordLimit.current=null;}
  function discardRecording(){if(previewRef.current)URL.revokeObjectURL(previewRef.current);previewRef.current='';setPreview('');setPendingAudio(null);setElapsed(0);}
@@ -220,11 +261,11 @@ export default function IfaStudioPage(){
  <div className="my-4 flex flex-wrap gap-2">{kinds.map(k=><button key={k.id} disabled={speechLocked} onClick={()=>setKind(k.id)} className={secondary+(kind===k.id?' !border-teal-600 !bg-teal-50':'')}>{k.title} · {samples[k.id].length}</button>)}</div>
  {kind==='speech'&&<><div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Anonymous speaker code<input className={input} disabled={speechLocked} value={speaker} onChange={e=>changeSpeaker(e.target.value)} placeholder="speaker-001"/></label><label className="text-sm">Recording mode<select className={input} disabled={speechLocked} value={promptMode} onChange={e=>changePromptMode(e.target.value as PromptMode)}><option value="words">Guided Kinyarwanda words</option><option value="sentences">Guided Kinyarwanda sentences</option><option value="custom">Custom transcript</option></select></label></div>
  {promptMode==='custom'?<label className="mt-3 block text-sm">Exact transcript<textarea className={input} disabled={recording||requestingMic||adding} value={transcript} onChange={e=>setTranscript(e.target.value)} rows={2}/></label>:<div className="mt-4 rounded-2xl border border-teal-100 bg-teal-50 p-4 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-teal-800"><span>IFA · Kinyarwanda voice collection</span><span>{doneCount} / {bank.length} recorded</span></div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-teal-100"><div className="h-full rounded-full bg-teal-600" style={{width:100*doneCount/Math.max(1,bank.length)+'%'}}/></div><div aria-live="polite" className="my-5 text-center"><p className="text-sm text-teal-800">{transcript?'Soma iri jambo cyangwa iyi nteruro':'Byarangiye!'}</p><p lang="rw" className="mt-2 break-words text-3xl font-bold text-slate-900 sm:text-4xl">{transcript||'All prompts recorded'}</p><p className="mt-2 text-xs text-slate-600">Read exactly what is shown. The transcript is assigned automatically.</p></div><div className="flex flex-wrap items-center justify-between gap-2"><button className={secondary} disabled={speechLocked||!transcript} onClick={()=>advancePrompt()}>Skip prompt <ChevronRight size={16}/></button><label className="flex items-center gap-2 text-sm text-teal-900"><input type="checkbox" disabled={speechLocked} checked={quickCapture} onChange={e=>setQuickCapture(e.target.checked)}/>Quick save & next</label></div><p className="mt-2 text-xs text-slate-600">Quick mode saves when you stop a valid recording; otherwise review playback and save before continuing. Skip does not count as recorded.</p></div>}</>}
- {kind==='vision'&&<><label className="block text-sm">Class label in Kinyarwanda<input className={input} value={label} onChange={e=>setLabel(e.target.value)} placeholder="e.g. igitabo"/></label><p className="mt-2 text-xs text-slate-500">Upload multiple pictures of the same class, then change the label for the next group. Images are resized locally to 512 px before export.</p><div className="mt-3 flex flex-wrap gap-2">{Array.from(new Set(samples.vision.map(s=>s.label))).map(l=><button key={l} className={secondary} onClick={()=>setLabel(l??'')}>{l} · {samples.vision.filter(s=>s.label===l).length}</button>)}</div></>}
- <label className="my-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} disabled={kind==='speech'&&speechLocked} onChange={e=>setConsent(e.target.checked)} className="mt-1"/>I have the rights and speaker permission to use these samples for model training.</label>
- <div className="rounded-xl border border-dashed border-slate-300 p-5"><label className="block text-sm font-semibold">{kind==='text'?'Upload .txt or JSONL documents':kind==='speech'?'Upload audio with its transcript':'Upload labeled images'}<input className="mt-3 block w-full min-w-0 max-w-full text-sm" type="file" disabled={recording||requestingMic||adding||(kind==='speech'&&!!pendingAudio)} multiple={kind!=='speech'} accept={kind==='text'?'.txt,.jsonl':kind==='speech'?'audio/*,video/webm':'image/*'} onChange={e=>{if(e.target.files){const selected=Array.from(e.target.files);void addFiles(selected,kind).then(ok=>{if(ok&&kind==='speech')advancePrompt(transcript.trim());});}e.target.value='';}}/></label>{kind==='speech'&&<><p className="mt-3 text-xs text-slate-600">Allow browser microphone access. Record 1–24 seconds, then preview and save.</p><button className={primary+' mt-4'} disabled={requestingMic||adding||!!pendingAudio||!transcript.trim()||!consent||!/^[A-Za-z0-9_-]{3,40}$/.test(speaker.trim())} onClick={()=>void record()}>{recording?<Square size={16}/>:<Mic size={16}/>} {requestingMic?'Waiting for microphone…':recording?(quickCapture&&promptMode!=='custom'?'Stop & save · ':'Stop recording · ')+elapsed+'s':'Record voice'}</button>{preview&&<><audio className="mt-3 w-full" controls src={preview}/><div className="mt-3 flex flex-wrap gap-2"><button className={primary} disabled={adding||!consent} onClick={()=>void saveRecording()}>{promptMode==='custom'?'Add recording to dataset':'Save & next'}</button><button className={secondary} disabled={adding} onClick={discardRecording}>Discard / record again</button></div></>}</>}</div>
+ {kind==='vision'&&<><div className="rounded-xl border border-teal-100 bg-teal-50 p-4"><h3 className="font-semibold text-teal-900">Import labeled images</h3><p className="mt-1 text-xs text-teal-800">Select a whole folder or individual images. Folder and file names are used as proposed class labels, not AI translations.</p><label className="mt-3 block text-sm">Label source<select className={input} disabled={adding} value={imageLabelMode} onChange={e=>setImageLabelMode(e.target.value as ImageLabelMode)}><option value="folder">Parent folder name (recommended)</option><option value="filename">Image filename without extension</option><option value="manual">One class label for all selected images</option></select></label><label className="mt-3 block text-sm">Class label in Kinyarwanda {imageLabelMode==='folder'?'(fallback for individual files)':imageLabelMode==='filename'?'(not used in filename mode)':''}<input className={input} disabled={adding||imageLabelMode==='filename'} value={label} onChange={e=>setLabel(e.target.value)} placeholder="e.g. igitabo"/></label><p className="mt-2 text-xs text-slate-600">Example: dataset/inka/cow-01.jpg → inka. dataset/igitabo/book-01.jpg → igitabo. For a flat folder, the selected folder name becomes the class. Review all labels before training.</p></div><div className="mt-3 flex flex-wrap gap-2">{Array.from(new Set(samples.vision.map(s=>s.label))).map(l=><button key={l} disabled={adding} className={secondary} onClick={()=>{setLabel(l??'');setImageLabelMode('manual');}}>{l} · {samples.vision.filter(s=>s.label===l).length}</button>)}</div></>}
+ <label className="my-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} disabled={adding||(kind==='speech'&&speechLocked)} onChange={e=>setConsent(e.target.checked)} className="mt-1"/>I have the rights and speaker permission to use these samples for model training.</label>
+ <div className="rounded-xl border border-dashed border-slate-300 p-5"><label className="block text-sm font-semibold">{kind==='text'?'Upload .txt or JSONL documents':kind==='speech'?'Upload audio with its transcript':'Upload labeled images'}<input className="mt-3 block w-full min-w-0 max-w-full text-sm" type="file" disabled={recording||requestingMic||adding||(kind==='speech'&&!!pendingAudio)} multiple={kind!=='speech'} accept={kind==='text'?'.txt,.jsonl':kind==='speech'?'audio/*,video/webm':'image/*'} onChange={e=>{if(e.target.files){const selected=Array.from(e.target.files);void addFiles(selected,kind,kind==='vision'?imageLabelMode:'manual').then(ok=>{if(ok&&kind==='speech')advancePrompt(transcript.trim());});}e.target.value='';}}/></label>{kind==='vision'&&<><div className="mt-4 border-t border-slate-200 pt-4"><label className="block text-sm font-semibold">Upload an entire image folder<input type="file" multiple ref={node=>{if(node)node.setAttribute('webkitdirectory','');}} className="mt-3 block w-full min-w-0 max-w-full text-sm" disabled={adding||!consent} onChange={e=>{const selected=Array.from(e.target.files??[]);e.target.value='';if(selected.length)void addFiles(selected,'vision',imageLabelMode);}}/></label><p className="mt-2 text-xs text-slate-500">Includes subfolders; non-image files are skipped. If your browser does not offer folder selection, use the individual image picker above. Images are resized to 512 px locally.</p></div>{imageProgress&&<p role="status" className="mt-3 text-sm font-medium text-teal-800">{imageProgress}</p>}</>}{kind==='speech'&&<><p className="mt-3 text-xs text-slate-600">Allow browser microphone access. Record 1–24 seconds, then preview and save.</p><button className={primary+' mt-4'} disabled={requestingMic||adding||!!pendingAudio||!transcript.trim()||!consent||!/^[A-Za-z0-9_-]{3,40}$/.test(speaker.trim())} onClick={()=>void record()}>{recording?<Square size={16}/>:<Mic size={16}/>} {requestingMic?'Waiting for microphone…':recording?(quickCapture&&promptMode!=='custom'?'Stop & save · ':'Stop recording · ')+elapsed+'s':'Record voice'}</button>{preview&&<><audio className="mt-3 w-full" controls src={preview}/><div className="mt-3 flex flex-wrap gap-2"><button className={primary} disabled={adding||!consent} onClick={()=>void saveRecording()}>{promptMode==='custom'?'Add recording to dataset':'Save & next'}</button><button className={secondary} disabled={adding} onClick={discardRecording}>Discard / record again</button></div></>}</>}</div>
  <p className="mt-3 text-xs text-slate-500">{kind==='text'?'Minimum 20 distinct documents, each at least 80 characters.':kind==='speech'?'Smoke test: 30 unique recordings from at least 3 speakers; 1–25 seconds each.':'Smoke test: at least 2 labels, 5 distinct images each. This trains a classifier, not a general multimodal model.'}</p>
- <div className="mt-4 max-h-56 overflow-auto">{samples[kind].map(s=><div className="flex items-center justify-between gap-3 border-b border-slate-100 py-2" key={s.id}>{kind==='vision'&&s.data&&<img className="h-14 w-14 shrink-0 rounded-md object-cover" alt={s.label??'Staged image'} src={'data:image/jpeg;base64,'+s.data}/>}<div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{s.name}</p><p className="truncate text-xs text-slate-500">{s.label??s.text}</p></div><button aria-label={'Remove '+s.name} disabled={speechLocked} className="min-h-11 min-w-11 shrink-0 p-2 text-slate-500 hover:text-red-600" onClick={()=>setSamples(old=>({...old,[kind]:old[kind].filter(x=>x.id!==s.id)}))}><Trash2 size={16}/></button></div>)}</div>
+ {kind==='vision'&&samples.vision.length>0&&<div className="mt-4 flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Review {samples.vision.length} images · {new Set(samples.vision.map(s=>s.label)).size} classes</h3><button className={secondary} disabled={adding} onClick={clearImages}>Clear staged images</button></div>}<div className="mt-4 max-h-96 overflow-auto">{samples[kind].map(s=><div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-2" key={s.id}>{kind==='vision'&&s.data&&<img className="h-14 w-14 shrink-0 rounded-md object-cover" alt={s.label??'Staged image'} src={'data:image/jpeg;base64,'+s.data}/>}<div className="min-w-0 flex-1"><p className="truncate text-sm font-medium" title={s.sourcePath??s.name}>{s.name}</p><p className="truncate text-xs text-slate-500">{s.label??s.text}</p>{kind==='vision'&&s.sourcePath&&<p className="truncate text-xs text-slate-400" title={s.sourcePath}>{s.sourcePath}</p>}</div>{kind==='vision'&&<button className={secondary} disabled={adding} onClick={()=>editImageLabel(s)}>Edit label</button>}<button aria-label={'Remove '+s.name} disabled={speechLocked} className="min-h-11 min-w-11 shrink-0 p-2 text-slate-500 hover:text-red-600" onClick={()=>setSamples(old=>({...old,[kind]:old[kind].filter(x=>x.id!==s.id)}))}><Trash2 size={16}/></button></div>)}</div>
  <button className={secondary+' mt-3'} disabled={adding||recording||requestingMic||!!pendingAudio} onClick={()=>{pick(kind);setSource('bundle');setTab('Training');}}>Use in training <ChevronRight size={16}/></button></section>;
  return <main className="flex h-[var(--app-h,100dvh)] min-h-0 w-full flex-col overflow-hidden bg-[#f4f7fb] text-slate-900 lg:flex-row"><aside className="shrink-0 bg-[#101c31] text-slate-200 lg:h-full lg:w-60 lg:overflow-y-auto"><div className="flex min-w-0 items-center gap-2 px-3 py-2 sm:gap-3 sm:px-5 lg:py-5"><div className="shrink-0 rounded-xl bg-teal-600 p-2 text-white"><Brain size={23}/></div><div className="min-w-0 flex-1"><p className="font-semibold text-white">IFA Studio</p><p className="hidden text-xs text-slate-400 sm:block">Bwenge · AI research</p></div><label className="min-w-0 max-w-[55%] lg:hidden"><span className="sr-only">Navigate IFA Studio</span><select aria-label="Navigate IFA Studio" className="min-h-11 w-full min-w-0 rounded-lg border border-slate-500 bg-[#101c31] px-2 text-sm text-white" value={tab} onChange={e=>changeTab(e.target.value)}>{nav.map(n=><option key={n.id} value={n.id}>{n.id}</option>)}</select></label></div><nav aria-label="IFA Studio navigation" className="hidden px-3 pb-3 lg:block lg:space-y-1">{nav.map(n=><button key={n.id} aria-current={tab===n.id?'page':undefined} onClick={()=>changeTab(n.id)} className={'flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm lg:w-full '+(tab===n.id?'bg-teal-700 text-white':'hover:bg-white/10')}><n.icon size={18}/>{n.id}</button>)}</nav><div className="hidden px-5 py-8 text-xs text-slate-400 lg:block"><p className="font-semibold text-slate-200">IFA / Rwanda</p><p className="mt-2">Kinyarwanda-first research</p><a className="mt-4 block underline" href="/">Back to Bwenge.space</a></div></aside>
  <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:px-5 sm:py-3"><div className="min-w-0"><p className="hidden text-xs text-slate-500 sm:block">Research workspace / {tab}</p><h1 className="text-lg font-semibold sm:text-xl">{tab}</h1></div><div className="flex min-w-0 flex-wrap items-center gap-2"><button className={secondary} aria-label="Connect existing Colab notebook" title="Connect existing Colab notebook" disabled={busy} onClick={()=>void connectExisting()}><Cpu size={16} className="shrink-0"/><span className="sm:hidden">Connect</span><span className="hidden sm:inline">Connect existing Colab notebook</span></button><span title="Administrator" aria-label="Administrator" className="flex shrink-0 items-center gap-2 rounded-full bg-teal-50 p-2 text-xs font-semibold text-teal-800 sm:px-3"><ShieldCheck size={16}/><span className="hidden sm:inline">Administrator</span></span></div></header>
