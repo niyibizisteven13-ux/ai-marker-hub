@@ -3,6 +3,14 @@ import { Router } from 'express';
 // The worker must be on this host or reached through a loopback-only SSH tunnel.
 // No user-provided URL, external inference fallback, or production GPU allocation.
 const origin = 'http://127.0.0.1:18080';
+// The baseline ID is a server-admin setting, not supplied by the browser.
+const expectedModel = () => process.env.IFA_LOCAL_MODEL_ID || 'ifa-mini-qwen-baseline';
+const verifyModel = async () => {
+ const r=await fetch(origin+'/v1/models',{redirect:'error',signal:AbortSignal.timeout(4000)});
+ if(!r.ok)return false;
+ const body=await r.json();
+ return Array.isArray(body.data)&&body.data.some((x:unknown)=>x!==null&&typeof x==='object'&&'id' in x&&x.id===expectedModel());
+};
 type Turn = {role:'user'|'assistant';content:string};
 export function boundedIfaHistory(value:unknown):Turn[] {
  if(!Array.isArray(value))return [];
@@ -22,16 +30,20 @@ const enabled=()=>process.env.IFA_LOCAL_CHAT_ENABLED==='1';
 let generating=false;
 ifaLocalChatRouter.get('/status',async(_req,res)=>{
  if(!enabled()){res.json({state:'disabled',trained:false});return;}
- let ready=false;let contextSize:number|undefined;
+ let ready=false;let mismatch=false;let contextSize:number|undefined;
  try{
   const r=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(4000)});
   ready=r.ok&&(await r.json()).status==='ok';
   if(ready){
+   const valid=await verifyModel();
+   if(!valid){ready=false;mismatch=true;}
+  }
+  if(ready){
    const p=await fetch(origin+'/props',{redirect:'error',signal:AbortSignal.timeout(3000)});
    if(p.ok){const n=(await p.json()).default_generation_settings?.n_ctx;if(Number.isSafeInteger(n)&&n>0)contextSize=n;}
   }
- }catch{/* missing health/context is not a synthetic result */}
- res.json({state:ready?'baseline_ready':'baseline_offline',trained:false,run:'qwen-base',device:'CPU / GGUF',context_size:contextSize});
+ }catch{ready=false;/* missing health or identity is not a synthetic result */}
+ res.json({state:ready?'baseline_ready':mismatch?'model_mismatch':'baseline_offline',trained:false,run:'qwen-base',device:'CPU / GGUF',model_id:expectedModel(),context_size:contextSize});
 });
 ifaLocalChatRouter.post('/chat',async(req,res)=>{
  if(!enabled()){res.status(503).json({error:'Private IFA inference is not enabled.'});return;}
@@ -43,9 +55,10 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
  const user={role:'user',content:question.trim()};
  generating=true;
  try{
+  if(!await verifyModel()){res.status(503).json({error:'The expected IFA baseline is not loaded. No alternate model will be used.'});return;}
   const attempts=[{messages:[system,...history,user],max_tokens:256,trimmed:history.length!==(Array.isArray(req.body?.history)?req.body.history.length:0)},{messages:[system,user],max_tokens:128,trimmed:true}];
   for(const attempt of attempts){
-   const r=await fetch(origin+'/v1/chat/completions',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:attempt.messages,max_tokens:attempt.max_tokens,temperature:0.2,stream:false}),signal:AbortSignal.timeout(95000)});
+   const r=await fetch(origin+'/v1/chat/completions',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:expectedModel(),messages:attempt.messages,max_tokens:attempt.max_tokens,temperature:0.2,stream:false}),signal:AbortSignal.timeout(95000)});
    const data=await r.json();
    if(!r.ok){const err=typeof data.error==='string'?data.error:data.error?.message||'';if((r.status===400||r.status===413)&&/context|token|prompt.*(long|large)/i.test(err))continue;throw Error('Inference unavailable');}
    const answer=data.choices?.[0]?.message?.content;
@@ -53,6 +66,6 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
    res.json({response:answer,run:'qwen-base',trained:false,context_trimmed:attempt.trimmed,usage:data.usage,finish_reason:data.choices?.[0]?.finish_reason});return;
   }
   res.status(400).json({error:'The context window is full. Start a new chat or shorten the question.'});
- }catch{res.status(502).json({error:'Local IFA server is unavailable. Check the private inference tunnel. No external provider was used.'});}
+ }catch{res.status(502).json({error:'Local IFA server is unavailable. Check the inference service or private tunnel. No external provider was used.'});}
  finally{generating=false;}
 });
