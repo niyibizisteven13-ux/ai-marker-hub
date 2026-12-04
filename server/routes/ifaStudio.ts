@@ -55,7 +55,7 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     '            value = None',
     '            try: value = ast.literal_eval(line.strip())',
     '            except (ValueError,SyntaxError): pass',
-    '            if isinstance(value,dict) and (time.monotonic()-last>3 or 'checkpoint_step' in value):',
+    '            if isinstance(value,dict) and (time.monotonic()-last>3 or "checkpoint_step" in value):',
     '                metrics = {k:float(v) for k,v in value.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity","global_step","max_steps","parameters","checkpoint_step","learning_rate") and isinstance(v,(float,int)) and __import__("math").isfinite(v)}',
     '                report_state("running",message=line.strip()[:500],metrics=metrics)',
     '                last=time.monotonic()',
