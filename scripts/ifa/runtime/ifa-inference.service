@@ -1,0 +1,35 @@
+[Unit]
+Description=Bwenge IFA Mini private CPU inference
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+ConditionPathIsExecutable=/opt/ifa/llama/bin/llama-server
+ConditionPathExists=/opt/ifa/models/active.gguf
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/opt/ifa/llama/bin/llama-server -m /opt/ifa/models/active.gguf --alias ifa-mini-qwen-baseline --host 127.0.0.1 --port 18080 -t 2 -c 2048 -np 1 -ngl 0
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+CPUQuota=150%
+CPUWeight=25
+MemoryHigh=2304M
+MemoryMax=3G
+OOMScoreAdjust=500
+TasksMax=96
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
