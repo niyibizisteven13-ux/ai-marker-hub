@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { IfaSseParser } from '../../shared/ifaSse.js';
 
 // The worker must be on this host or reached through a loopback-only SSH tunnel.
 // No user-provided URL, external inference fallback, or production GPU allocation.
@@ -68,4 +69,86 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
   res.status(400).json({error:'The context window is full. Start a new chat or shorten the question.'});
  }catch{res.status(502).json({error:'Local IFA server is unavailable. Check the inference service or private tunnel. No external provider was used.'});}
  finally{generating=false;}
+});
+
+/** Streaming UI path. The previous JSON endpoint remains for older clients. */
+export function streamIfaHistory(value:unknown):Turn[]{
+ if(!Array.isArray(value))return [];
+ const result:Turn[]=[];
+ for(let i=value.length-2;i>=0;i-=2){
+  const a=value[i],b=value[i+1];
+  if(a?.role!=='user'||b?.role!=='assistant'||typeof a.content!=='string'||typeof b.content!=='string')break;
+  result.unshift({role:'user',content:a.content},{role:'assistant',content:b.content});
+ }
+ return result;
+}
+ifaLocalChatRouter.post('/stream',async(req,res)=>{
+ if(!enabled()){res.status(503).json({error:'IFA inference is not enabled on the VPS.'});return;}
+ const question=req.body?.question;
+ if(typeof question!=='string'||!question.trim()){res.status(400).json({error:'Enter a message.'});return;}
+ // Transport guard only, not a model token quota. Model context is enforced upstream.
+ if(Buffer.byteLength(JSON.stringify(req.body))>256*1024){res.status(413).json({error:'Request exceeds the server transport budget. Split large documents.'});return;}
+ if(generating){res.status(429).json({error:'IFA is answering another request. Try again shortly.'});return;}
+ let history=streamIfaHistory(req.body?.history);
+ const originalCount=Array.isArray(req.body?.history)?req.body.history.length:0;
+ const system={role:'system',content:'You are IFA Mini, an experimental Kinyarwanda-first assistant developed by Bwenge, adapted from Qwen2.5-1.5B. Answer in the user’s language. Be accurate and acknowledge uncertainty.'};
+ const user={role:'user',content:question.trim()};
+ const controller=new AbortController();
+ const stop=()=>controller.abort();
+ res.once('close',stop);
+ const deadline=setTimeout(stop,10*60*1000);
+ let heartbeat:ReturnType<typeof setInterval>|undefined;
+ let reader:ReadableStreamDefaultReader<Uint8Array>|undefined;
+ let ended=false;
+ const send=(data:unknown)=>{if(!res.destroyed&&!res.writableEnded)res.write('data: '+JSON.stringify(data)+'\n\n');};
+ generating=true;
+ try{
+  if(!await verifyModel()){res.status(503).json({error:'Expected IFA model is not loaded.'});return;}
+  let upstream:Response;
+  while(true){
+   upstream=await fetch(origin+'/v1/chat/completions',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:expectedModel(),messages:[system,...history,user],temperature:0.3,stream:true,stream_options:{include_usage:true}}),signal:controller.signal});
+   if(upstream.ok)break;
+   const data=await upstream.json().catch(()=>({}));
+   const err=typeof data.error==='string'?data.error:data.error?.message||'';
+   if((upstream.status===400||upstream.status===413)&&/context|token|prompt.*(long|large)/i.test(err)){
+    if(!history.length){res.status(400).json({error:'This message alone exceeds the model context. Split it into smaller parts.'});return;}
+    history=history.slice(Math.max(2,Math.ceil(history.length/4)*2));continue;
+   }
+   throw Error('Local inference unavailable');
+  }
+  if(!upstream.body||!upstream.headers.get('content-type')?.includes('text/event-stream'))throw Error('Worker did not return a stream');
+  res.set({'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'});
+  res.flushHeaders();
+  send({type:'meta',context_trimmed:history.length!==originalCount,model:expectedModel()});
+  heartbeat=setInterval(()=>{if(!res.destroyed&&!res.writableEnded)res.write(': heartbeat\n\n');},15000);
+  reader=upstream.body.getReader();
+  const decoder=new TextDecoder(),parser=new IfaSseParser();
+  let finish:string|null=null,usage:unknown;
+  while(!controller.signal.aborted){
+   const {done,value}=await reader.read();
+   if(done)break;
+   for(const event of parser.push(decoder.decode(value,{stream:true}))){
+    if(event==='[DONE]'){ended=true;break;}
+    const chunk=JSON.parse(event);
+    if(chunk.error)throw Error('Model generation failed');
+    if(chunk.usage)usage=chunk.usage;
+    const choice=chunk.choices?.[0];
+    if(typeof choice?.delta?.content==='string'&&choice.delta.content)send({type:'delta',text:choice.delta.content});
+    if(typeof choice?.finish_reason==='string')finish=choice.finish_reason;
+   }
+   if(ended)break;
+  }
+  if(!ended&&!finish)throw Error('Incomplete model stream');
+  send({type:'done',finish_reason:finish,usage});
+  res.end();
+ }catch{
+  if(!res.destroyed&&!res.writableEnded){
+   if(res.headersSent){send({type:'error',error:'Generation interrupted. Try again; no external model was used.'});res.end();}
+   else res.status(502).json({error:'Local IFA inference unavailable. Check the service or private tunnel.'});
+  }
+ }finally{
+  clearTimeout(deadline);if(heartbeat)clearInterval(heartbeat);
+  controller.abort();if(reader)await reader.cancel().catch(()=>{});
+  res.removeListener('close',stop);generating=false;
+ }
 });
