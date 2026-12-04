@@ -7,8 +7,8 @@ import {IfaSseParser} from "../../shared/ifaSse";
 
 type Turn = {role:"user"|"assistant";content:string};
 type Usage = {prompt_tokens?:number;completion_tokens?:number;total_tokens?:number};
-type Chat = {id:string;title:string;turns:Turn[];usage?:Usage;notice?:string};
-type Status = {state:string;trained?:boolean;run?:string;device?:string;context_size?:number};
+type Chat = {id:string;title:string;turns:Turn[];usage?:Usage;notice?:string;speed?:number};
+type Status = {state:string;trained?:boolean;run?:string;device?:string;context_size?:number;profile?:{id:string;name:string;foundation:string;attribution:string}};
 type Glyph = "panel"|"plus"|"search"|"settings"|"arrow"|"copy"|"refresh"|"edit"|"trash"|"close"|"sun"|"moon"|"back"|"download"|"file"|"chevron"|"lock";
 const glyphs:Record<Glyph,React.ReactNode> = {
  panel:<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></>,
@@ -60,6 +60,7 @@ export default function PrivateIFA(){
   const inFlight=useRef(false);
   const chat=chats.find(c=>c.id===active)||chats[0];
   const ready=status?.state==="baseline_ready";
+  const modelName=status?.profile?.name??"IFA";
   const total=chat.usage?.total_tokens ?? (typeof chat.usage?.prompt_tokens==="number"&&typeof chat.usage?.completion_tokens==="number"?chat.usage.prompt_tokens+chat.usage.completion_tokens:undefined);
   const limit=status?.context_size;
   const fraction=typeof total==="number"&&typeof limit==="number"&&limit>0?Math.min(100,Math.round(total/limit*100)):null;
@@ -103,7 +104,7 @@ export default function PrivateIFA(){
     const controller=new AbortController();abortRef.current=controller;
     inFlight.current=true;setBusy(true);setPending(q);setStreamText("");setError("");setDraft("");setEditIndex(null);
     const id=chat.id;
-    let answer="",usage:Usage|undefined,finished=false,finishReason:string|null=null,trimmed=recent.length!==history.length;
+    let answer="",usage:Usage|undefined,finished=false,finishReason:string|null=null,speed:number|undefined,trimmed=recent.length!==history.length;
     let failure="";
     try{
       const response=await authFetch("/api/ifa/local/stream",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,history:recent}),signal:controller.signal});
@@ -117,7 +118,7 @@ export default function PrivateIFA(){
          const event=JSON.parse(raw);
          if(event.type==="meta")trimmed=trimmed||event.context_trimmed===true;
          if(event.type==="delta"&&typeof event.text==="string"){answer+=event.text;setStreamText(answer);}
-         if(event.type==="done"){finished=true;usage=event.usage;finishReason=event.finish_reason;}
+         if(event.type==="done"){finished=true;usage=event.usage;finishReason=event.finish_reason;const n=event.timings?.predicted_per_second;if(typeof n==="number"&&Number.isFinite(n)&&n>0)speed=n;}
          if(event.type==="error")throw Error(event.error||"Generation interrupted");
         }
         if(finished)break;
@@ -129,7 +130,7 @@ export default function PrivateIFA(){
     finally{
       if(answer.trim()){
        const notices=[trimmed?"Older messages omitted from model context; chat history is preserved.":"",finishReason==="length"?"Model reached its configured generation/context limit.": "",failure].filter(Boolean);
-       update(id,c=>({...c,title:history.length?c.title:titleFor(q),turns:[...history,{role:"user",content:q},{role:"assistant",content:answer}],usage,notice:notices.join(" ")}));
+       update(id,c=>({...c,title:history.length?c.title:titleFor(q),turns:[...history,{role:"user",content:q},{role:"assistant",content:answer}],usage,speed,notice:notices.join(" ")}));
       }else setDraft(q);
       abortRef.current=null;inFlight.current=false;setBusy(false);setPending("");setStreamText("");input.current?.focus();
     }
@@ -153,9 +154,9 @@ export default function PrivateIFA(){
       <div className="ifa-side-footer"><a className="ifa-side-item" href="/ifa/studio"><Icon name="back"/> Studio</a><button className="ifa-side-item" onClick={()=>setSettings(true)}><Icon name="settings"/> Settings</button><div className="ifa-side-caption"><Icon name="lock" size={13}/> Private · self-hosted server</div></div>
     </aside></>}
     <main className="ifa-main">
-      <header className="ifa-top"><div>{!sidebar&&<button className="ifa-icon" title="Open sidebar" aria-label="Open sidebar" onClick={()=>setSidebar(true)}><Icon name="panel" size={20}/></button>}<button className="ifa-icon" title="New chat" aria-label="New chat" disabled={busy} onClick={create}><Icon name="edit" size={19}/></button></div><button className="ifa-model-top" onClick={()=>setSettings(true)}>IFA Mini <Icon name="chevron" size={15}/></button><div><button className="ifa-icon" title="Settings" aria-label="Settings" onClick={()=>setSettings(true)}><Icon name="settings"/></button></div></header>
+      <header className="ifa-top"><div>{!sidebar&&<button className="ifa-icon" title="Open sidebar" aria-label="Open sidebar" onClick={()=>setSidebar(true)}><Icon name="panel" size={20}/></button>}<button className="ifa-icon" title="New chat" aria-label="New chat" disabled={busy} onClick={create}><Icon name="edit" size={19}/></button></div><button className="ifa-model-top" onClick={()=>setSettings(true)}>{modelName} <Icon name="chevron" size={15}/></button><div><button className="ifa-icon" title="Settings" aria-label="Settings" onClick={()=>setSettings(true)}><Icon name="settings"/></button></div></header>
       <div className="ifa-thread">
-        {!chat.turns.length&&!pending?<div className="ifa-welcome"><Mark size={46}/><h1>How can I help you?</h1><p>IFA Mini</p></div>:<div className="ifa-messages" aria-live="polite">
+        {!chat.turns.length&&!pending?<div className="ifa-welcome"><Mark size={46}/><h1>How can I help you?</h1><p>{modelName}</p></div>:<div className="ifa-messages" aria-live="polite">
           {chat.turns.map((turn,i)=><article key={i} className={"ifa-message "+turn.role}>
             {turn.role==="assistant"&&<div className="ifa-avatar"><Mark size={20}/></div>}
             <div className="ifa-message-body"><div className="ifa-text">{turn.role==="assistant"?<ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:({alt})=><span>{alt||"[Image omitted]"}</span>,a:({children})=><span>{children}</span>}}>{turn.content}</ReactMarkdown>:turn.content}</div>
@@ -175,17 +176,17 @@ export default function PrivateIFA(){
         <div className="ifa-composer">
           <textarea ref={input} value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)} rows={1} placeholder="Type a message..." aria-label="Message" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
           <div className="ifa-composer-bar"><div className="ifa-composer-left"><button className="ifa-icon ifa-round" disabled={busy} title="Attach small text file" aria-label="Attach small text file" onClick={()=>file.current?.click()}><Icon name="plus"/></button><input ref={file} type="file" accept=".txt,.md,.csv,.json" hidden onChange={attach}/></div>
-            <div className="ifa-composer-right"><button className="ifa-context" title={typeof total==="number"?"Tokens from the last completed request, not an estimate of all chat history":"Context usage appears after the first response"} onClick={()=>setSettings(true)}><span className="ifa-ring" style={{background:"conic-gradient("+ (fraction!==null&&fraction>=90?"#e6a23c":"#999")+" "+(fraction??0)+"%, var(--ifa-line) 0)"}}/>{typeof total==="number"&&typeof limit==="number"?total.toLocaleString()+" / "+limit.toLocaleString():null}</button><button className="ifa-model-pill" onClick={()=>setSettings(true)}><span className={"ifa-dot"+(ready?" online":"")}/> Qwen2.5 1.5B <Icon name="chevron" size={14}/></button>{busy?<button className="ifa-send" title="Stop generation" aria-label="Stop generation" onClick={()=>abortRef.current?.abort()}><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>:<button className="ifa-send" title="Send message" aria-label="Send message" disabled={!ready||!draft.trim()} onClick={submit}><Icon name="arrow" size={20}/></button>}</div>
+            <div className="ifa-composer-right"><button className="ifa-context" title={typeof total==="number"?"Tokens from the last completed request, not an estimate of all chat history":"Context usage appears after the first response"} onClick={()=>setSettings(true)}><span className="ifa-ring" style={{background:"conic-gradient("+ (fraction!==null&&fraction>=90?"#e6a23c":"#999")+" "+(fraction??0)+"%, var(--ifa-line) 0)"}}/>{typeof total==="number"&&typeof limit==="number"?total.toLocaleString()+" / "+limit.toLocaleString():null}</button><button className="ifa-model-pill" onClick={()=>setSettings(true)}><span className={"ifa-dot"+(ready?" online":"")}/> {modelName} <Icon name="chevron" size={14}/></button>{busy?<button className="ifa-send" title="Stop generation" aria-label="Stop generation" onClick={()=>abortRef.current?.abort()}><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>:<button className="ifa-send" title="Send message" aria-label="Send message" disabled={!ready||!draft.trim()} onClick={submit}><Icon name="arrow" size={20}/></button>}</div>
           </div>
         </div>
-        <div className="ifa-foot"><span>{ready?"Local inference · untrained baseline":statusError||(status?.state==="baseline_offline"?"Local model offline — check the inference service":status?.state==="model_mismatch"?"Expected IFA model is not loaded":status?.state==="disabled"?"Inference is not enabled on the VPS":"Checking local model…")}</span><span>IFA can make mistakes.</span></div>
+        <div className="ifa-foot"><span>{ready?"Local inference · "+modelName:statusError||(status?.state==="baseline_offline"?"Local model offline — check the inference service":status?.state==="model_mismatch"?"Expected IFA model is not loaded":status?.state==="disabled"?"Inference is not enabled on the VPS":"Checking local model…")}</span><span>IFA can make mistakes.</span></div>
       </div>
     </main>
     {settings&&<div className="ifa-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setSettings(false)}}><section className="ifa-dialog" role="dialog" aria-modal="true" aria-label="Model settings">
       <header><div><Mark size={28}/><h2>Settings</h2></div>{<button className="ifa-icon" aria-label="Close settings" onClick={()=>setSettings(false)}><Icon name="close"/></button>}</header>
       <div className="ifa-settings">
-        <div><span>Model</span><strong>Qwen2.5-1.5B Instruct</strong></div><div><span>Runtime</span><strong>{status?.device||"Local llama.cpp"}</strong></div><div><span>Connection</span><strong>{ready?"Ready":statusError||status?.state||"Checking"}</strong></div><div><span>Context window</span><strong>{limit?.toLocaleString()||"Not reported"}</strong></div><div><span>Last request tokens</span><strong>{typeof total==="number"?total.toLocaleString():"—"}</strong></div><div><span>External AI inference</span><strong>Disabled in this workspace</strong></div>
-        <p>Recent conversation turns are sent to the local model. Chats are kept in memory for this page session and are not automatically used for training. The model is currently an untrained Qwen baseline.</p>
+        <div><span>Model</span><strong>{status?.profile?.foundation??"Awaiting model status"}</strong></div><div><span>Runtime</span><strong>{status?.device||"Local llama.cpp"}</strong></div><div><span>Connection</span><strong>{ready?"Ready":statusError||status?.state||"Checking"}</strong></div><div><span>Context window</span><strong>{limit?.toLocaleString()||"Not reported"}</strong></div><div><span>Last request tokens</span><strong>{typeof total==="number"?total.toLocaleString():"—"}</strong></div><div><span>Last generation speed</span><strong>{chat.speed?chat.speed.toFixed(2)+" tokens/s":"—"}</strong></div><div><span>Attribution</span><strong>{status?.profile?.attribution??"—"}</strong></div><div><span>External AI inference</span><strong>Disabled in this workspace</strong></div>
+        <p>Recent conversation turns are sent to the local model. Chats are kept in memory for this page session and are not automatically used for training. The configured foundation is attributed to its original developers. IFA fine-tuning is evaluated separately.</p>
         <button className="ifa-side-item" onClick={()=>setLight(v=>!v)}><Icon name={light?"moon":"sun"}/>{light?"Dark appearance":"Light appearance"}</button>
         <button className="ifa-side-item" disabled={!chat.turns.length} onClick={download}><Icon name="download"/> Export conversation</button>
         <button className="ifa-side-item" disabled={busy} onClick={clearAll}><Icon name="lock"/> Clear chats</button>

@@ -8,7 +8,8 @@ function runtimePort(){
  const p=Number(process.env.IFA_RUNTIME_PORT||8765);if(!Number.isInteger(p)||p<1024||p>65535)throw Error('Invalid runtime port');return p;
 }
 function persistentConfigured(){return typeof process.env.IFA_RUNTIME_TOKEN==='string'&&process.env.IFA_RUNTIME_TOKEN.length>=32;}
-export function voiceConfigured(){return persistentConfigured()||envKeys.every(k=>!!process.env[k]&&isAbsolute(process.env[k]!));}
+const ggufBridgeConfigured=()=>process.env.IFA_VOICE_GGUF_BRIDGE==='1'&&['IFA_VOICE_SCRIPT','IFA_VOICE_ASR_CHECKPOINT','IFA_VOICE_TTS_CHECKPOINT','IFA_VOICE_CODE_DIR'].every(k=>!!process.env[k]&&isAbsolute(process.env[k]!));
+export function voiceConfigured(){return ggufBridgeConfigured()||persistentConfigured()||envKeys.every(k=>!!process.env[k]&&isAbsolute(process.env[k]!));}
 export async function runtimeRequest(path:'/health'|'/text'|'/image'|'/voice',body?:unknown){
  if(!persistentConfigured())throw Error('Persistent IFA runtime not configured');
  const r=await fetch('http://127.0.0.1:'+runtimePort()+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+process.env.IFA_RUNTIME_TOKEN,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(90000),redirect:'error'});
@@ -30,7 +31,7 @@ export function validateVoiceTurn(body:unknown){
  return {voice:b.voice,audio:b.audio,history:history.map(t=>({user:t.user,assistant:t.assistant}))};
 }
 export async function runVoiceTurn(request:ReturnType<typeof validateVoiceTurn>):Promise<unknown>{
- if(persistentConfigured())return runtimeRequest('/voice',request);
+ if(!ggufBridgeConfigured()&&persistentConfigured())return runtimeRequest('/voice',request);
  if(!voiceConfigured())throw Error('Voice inference not configured');
  if(running)throw Error('Voice inference is busy');
  running=true;
