@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "./private-ifa.css";
 import {authFetch} from "../utils/authFetch";
+import {IfaSseParser} from "../../shared/ifaSse";
 
 type Turn = {role:"user"|"assistant";content:string};
 type Usage = {prompt_tokens?:number;completion_tokens?:number;total_tokens?:number};
@@ -46,6 +47,9 @@ export default function PrivateIFA(){
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const [pending,setPending]=useState("");
+  const [streamText,setStreamText]=useState("");
+  const abortRef=useRef<AbortController|null>(null);
+  useEffect(()=>()=>abortRef.current?.abort(),[]);
   const [copied,setCopied]=useState<number|null>(null);
   const [renaming,setRenaming]=useState<string|null>(null);
   const [renameValue,setRenameValue]=useState("");
@@ -73,7 +77,7 @@ export default function PrivateIFA(){
     const timer=window.setInterval(refresh,15000);
     return()=>{mounted=false;window.clearInterval(timer)};
   },[]);
-  useEffect(()=>{bottom.current?.scrollIntoView({block:"end",behavior:"smooth"})},[chat.id,chat.turns.length,pending,busy]);
+  useEffect(()=>{bottom.current?.scrollIntoView({block:"end",behavior:"smooth"})},[chat.id,chat.turns.length,pending,busy,streamText]);
   useEffect(()=>{if(input.current){input.current.style.height="auto";input.current.style.height=Math.min(input.current.scrollHeight,180)+"px"}},[draft]);
   useEffect(()=>{
     const handler=(e:KeyboardEvent)=>{
@@ -91,25 +95,49 @@ export default function PrivateIFA(){
   async function send(question:string,history:Turn[]){
     const q=question.trim();
     if(!q||inFlight.current||!ready)return;
-    if(new TextEncoder().encode(q).length>1400){setError("Message exceeds the current 1,400-byte local input limit.");return;}
-    inFlight.current=true;setBusy(true);setPending(q);setError("");setDraft("");setEditIndex(null);
+    // Keep full chat in the UI. Only transport-sized recent complete pairs are sent.
+    const encoder=new TextEncoder();
+    let recent=history.slice();
+    while(recent.length&&encoder.encode(JSON.stringify({question:q,history:recent})).length>240*1024)recent=recent.slice(Math.max(2,Math.ceil(recent.length/4)*2));
+    if(encoder.encode(JSON.stringify({question:q,history:recent})).length>240*1024){setError("Split this large message into smaller parts.");return;}
+    const controller=new AbortController();abortRef.current=controller;
+    inFlight.current=true;setBusy(true);setPending(q);setStreamText("");setError("");setDraft("");setEditIndex(null);
     const id=chat.id;
+    let answer="",usage:Usage|undefined,finished=false,finishReason:string|null=null,trimmed=recent.length!==history.length;
+    let failure="";
     try{
-      const response=await authFetch("/api/ifa/local/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,history:history.slice(-20)})});
-      const data=await response.json();
-      if(!response.ok)throw new Error(data.error||"Local model request failed");
-      if(typeof data.response!=="string"||!data.response.trim())throw new Error("No response returned");
-      const notices=[];
-      if(data.context_trimmed)notices.push("Older messages omitted to fit the context.");
-      if(data.finish_reason==="length")notices.push("Reply reached the output limit.");
-      update(id,c=>({...c,title:history.length?c.title:titleFor(q),turns:[...history,{role:"user",content:q},{role:"assistant",content:data.response}],usage:data.usage,notice:notices.join(" ")}));
-    }catch(e){setError(e instanceof Error?e.message:"Local server unavailable");setDraft(q);}
-    finally{inFlight.current=false;setBusy(false);setPending("");input.current?.focus();}
+      const response=await authFetch("/api/ifa/local/stream",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,history:recent}),signal:controller.signal});
+      if(!response.ok){const data=await response.json().catch(()=>({}));throw Error(data.error||"Local model request failed");}
+      if(!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))throw Error("Streaming response unavailable");
+      const reader=response.body.getReader(),decoder=new TextDecoder(),parser=new IfaSseParser();
+      try{
+       while(true){
+        const {done,value}=await reader.read();if(done)break;
+        for(const raw of parser.push(decoder.decode(value,{stream:true}))){
+         const event=JSON.parse(raw);
+         if(event.type==="meta")trimmed=trimmed||event.context_trimmed===true;
+         if(event.type==="delta"&&typeof event.text==="string"){answer+=event.text;setStreamText(answer);}
+         if(event.type==="done"){finished=true;usage=event.usage;finishReason=event.finish_reason;}
+         if(event.type==="error")throw Error(event.error||"Generation interrupted");
+        }
+        if(finished)break;
+       }
+      }finally{await reader.cancel().catch(()=>{});}
+      if(!finished)throw Error("Connection ended before the model finished.");
+      if(!answer.trim())throw Error("No response returned");
+    }catch(e){failure=controller.signal.aborted?"Generation stopped.":e instanceof Error?e.message:"Local server unavailable";if(!controller.signal.aborted)setError(failure);}
+    finally{
+      if(answer.trim()){
+       const notices=[trimmed?"Older messages omitted from model context; chat history is preserved.":"",finishReason==="length"?"Model reached its configured generation/context limit.": "",failure].filter(Boolean);
+       update(id,c=>({...c,title:history.length?c.title:titleFor(q),turns:[...history,{role:"user",content:q},{role:"assistant",content:answer}],usage,notice:notices.join(" ")}));
+      }else setDraft(q);
+      abortRef.current=null;inFlight.current=false;setBusy(false);setPending("");setStreamText("");input.current?.focus();
+    }
   }
   function submit(){void send(draft,editIndex===null?chat.turns:chat.turns.slice(0,editIndex))}
   async function copy(text:string,i:number){try{await navigator.clipboard.writeText(text);setCopied(i);window.setTimeout(()=>setCopied(null),1400)}catch{setError("Clipboard access was denied.")}}
   function download(){const blob=new Blob([chat.turns.map(t=>(t.role==="user"?"You":"IFA")+"\n"+t.content).join("\n\n")],{type:"text/plain"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="ifa-conversation.txt";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-  async function attach(e:React.ChangeEvent<HTMLInputElement>){const f=e.target.files?.[0];e.target.value="";if(!f)return;if(f.size>1200){setError("Only small text files up to 1,200 bytes fit this baseline.");return;}try{const text=await f.text();setDraft(d=>d+(d?"\n\n":"")+f.name+"\n"+text);input.current?.focus()}catch{setError("Could not read that text file.")}}
+  async function attach(e:React.ChangeEvent<HTMLInputElement>){const f=e.target.files?.[0];e.target.value="";if(!f)return;if(f.size>240*1024){setError("Split large text files before attaching them.");return;}try{const text=await f.text();setDraft(d=>d+(d?"\n\n":"")+f.name+"\n"+text);input.current?.focus()}catch{setError("Could not read that text file.")}}
   function clearAll(){if(busy)return;setChats([newChat()]);setActive("");setDraft("");setError("");setSettings(false);setEditIndex(null)}
   return <div className={"ifa-workspace"+(light?" ifa-light":"")}>
     {sidebar&&<><button className="ifa-mobile-scrim" aria-label="Close sidebar" onClick={()=>setSidebar(false)}/><aside className="ifa-sidebar">
@@ -136,7 +164,7 @@ export default function PrivateIFA(){
               {turn.role==="assistant"&&i===chat.turns.length-1&&<button className="ifa-icon" disabled={busy||!ready} title="Regenerate" aria-label="Regenerate response" onClick={()=>void send(chat.turns[i-1].content,chat.turns.slice(0,i-1))}><Icon name="refresh" size={16}/></button>}
             </div></div>
           </article>)}
-          {pending&&<><article className="ifa-message user"><div className="ifa-message-body"><div className="ifa-text">{pending}</div></div></article><article className="ifa-message assistant"><div className="ifa-avatar"><Mark size={20}/></div><div className="ifa-generating" role="status">Generating<span>…</span></div></article></>}
+          {pending&&<><article className="ifa-message user"><div className="ifa-message-body"><div className="ifa-text">{pending}</div></div></article><article className="ifa-message assistant"><div className="ifa-avatar"><Mark size={20}/></div>{streamText?<div className="ifa-message-body"><div className="ifa-text" style={{whiteSpace:"pre-wrap"}}>{streamText}<span aria-hidden="true"> ▍</span></div></div>:<div className="ifa-generating" role="status">Generating<span>…</span></div>}</article></>}
           <div ref={bottom}/>
         </div>}
       </div>
@@ -145,9 +173,9 @@ export default function PrivateIFA(){
         {chat.notice&&<p className="ifa-notice">{chat.notice}</p>}
         {editIndex!==null&&<div className="ifa-notice">Editing earlier message; sending replaces later turns. <button onClick={()=>{setEditIndex(null);setDraft("")}}>Cancel</button></div>}
         <div className="ifa-composer">
-          <textarea ref={input} value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)} rows={1} maxLength={1400} placeholder="Type a message..." aria-label="Message" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
+          <textarea ref={input} value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)} rows={1} placeholder="Type a message..." aria-label="Message" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
           <div className="ifa-composer-bar"><div className="ifa-composer-left"><button className="ifa-icon ifa-round" disabled={busy} title="Attach small text file" aria-label="Attach small text file" onClick={()=>file.current?.click()}><Icon name="plus"/></button><input ref={file} type="file" accept=".txt,.md,.csv,.json" hidden onChange={attach}/></div>
-            <div className="ifa-composer-right"><button className="ifa-context" title={typeof total==="number"?"Tokens from the last completed request, not an estimate of all chat history":"Context usage appears after the first response"} onClick={()=>setSettings(true)}><span className="ifa-ring" style={{background:"conic-gradient("+ (fraction!==null&&fraction>=90?"#e6a23c":"#999")+" "+(fraction??0)+"%, var(--ifa-line) 0)"}}/>{typeof total==="number"&&typeof limit==="number"?total.toLocaleString()+" / "+limit.toLocaleString():null}</button><button className="ifa-model-pill" onClick={()=>setSettings(true)}><span className={"ifa-dot"+(ready?" online":"")}/> Qwen2.5 1.5B <Icon name="chevron" size={14}/></button><button className="ifa-send" title="Send message" aria-label="Send message" disabled={busy||!ready||!draft.trim()} onClick={submit}><Icon name="arrow" size={20}/></button></div>
+            <div className="ifa-composer-right"><button className="ifa-context" title={typeof total==="number"?"Tokens from the last completed request, not an estimate of all chat history":"Context usage appears after the first response"} onClick={()=>setSettings(true)}><span className="ifa-ring" style={{background:"conic-gradient("+ (fraction!==null&&fraction>=90?"#e6a23c":"#999")+" "+(fraction??0)+"%, var(--ifa-line) 0)"}}/>{typeof total==="number"&&typeof limit==="number"?total.toLocaleString()+" / "+limit.toLocaleString():null}</button><button className="ifa-model-pill" onClick={()=>setSettings(true)}><span className={"ifa-dot"+(ready?" online":"")}/> Qwen2.5 1.5B <Icon name="chevron" size={14}/></button>{busy?<button className="ifa-send" title="Stop generation" aria-label="Stop generation" onClick={()=>abortRef.current?.abort()}><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>:<button className="ifa-send" title="Send message" aria-label="Send message" disabled={!ready||!draft.trim()} onClick={submit}><Icon name="arrow" size={20}/></button>}</div>
           </div>
         </div>
         <div className="ifa-foot"><span>{ready?"Local inference · untrained baseline":statusError||(status?.state==="baseline_offline"?"Local model offline — check the inference service":status?.state==="model_mismatch"?"Expected IFA model is not loaded":status?.state==="disabled"?"Inference is not enabled on the VPS":"Checking local model…")}</span><span>IFA can make mistakes.</span></div>
