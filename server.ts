@@ -4,6 +4,7 @@ import './server/services/billing/aiKillSwitch.js';
 import 'dotenv/config';
 import express from 'express';
 import { ifaStudioRouter, ifaReportRouter } from './server/routes/ifaStudio.js';
+import { ifaLocalChatRouter } from './server/routes/ifaLocalChat.js';
 import { execFile } from 'node:child_process';
 import { litronEnrollLimiter } from './production/rateLimiter.js';
 import { createServer } from 'node:http';
@@ -462,6 +463,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/user', requireAuth, userRoutes);
 app.use('/api/studio/projects', requireAuth, studioRoutes);
 app.use('/api/ifa-report', ifaReportRouter); // Scoped, expiring notebook reporting token; no remote execution.
+app.use('/api/ifa/local', requireAuth, requireRole('ADMIN'), ifaLocalChatRouter);
 app.use('/api/ifa', requireAuth, requireRole('ADMIN'), ifaStudioRouter);
 // Re-enabled: this route was fully unreachable before (import present,
 // mount commented out) — dead code that nothing outside this file could

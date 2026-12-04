@@ -78,6 +78,7 @@ const LabPage = lazyPage(() => import('./pages/LabPage'));
 const FeatureBuilderPage = lazyPage(() => import('./pages/FeatureBuilderPage'));
 const ResearchPage = lazyPage(() => import('./pages/ResearchPage'));
 const IfaStudioPage = lazyPage(() => import('./pages/IfaStudioPage'));
+const IfaChatPage = lazyPage(() => import('./pages/IfaChatPage'));
 const OurStoryPage = lazyPage(() => import('./pages/OurStoryPage'));
 const AboutPage = lazyPage(() => import('./pages/AboutPage'));
 const GetAppPage = lazyPage(() => import('./pages/GetAppPage'));
@@ -1439,7 +1440,14 @@ export default function App() {
     handleClearStagedAttachments();
   };
 
-  if (/^\/ifa\/studio\/?$/.test(window.location.pathname)) {
+  if (/^\/ifa\/?$/i.test(window.location.pathname)) {
+    if (authStatus === 'loading') return <div aria-busy="true" className="min-h-screen bg-neutral-950" />;
+    if (authStatus !== 'authenticated' || authenticatedUser?.role !== 'ADMIN') {
+      return <main className="min-h-screen bg-neutral-950 p-8 text-white"><h1 className="text-xl font-semibold">IFA Mini — private preview</h1><p className="mt-3">Sign in with your Bwenge administrator account to use the self-hosted model.</p><a className="mt-4 inline-block underline" href="/">Sign in to Bwenge</a></main>;
+    }
+    return <Suspense fallback={<div className="min-h-screen bg-neutral-950" aria-busy="true" />}><IfaChatPage key={authenticatedUser.id}/></Suspense>;
+  }
+  if (/^\/ifa\/studio\/?$/i.test(window.location.pathname)) {
     if (authStatus === 'loading') return <div aria-busy="true" className="min-h-screen bg-slate-50" />;
     if (authStatus !== 'authenticated' || authenticatedUser?.role !== 'ADMIN') {
       return <main className="min-h-screen bg-slate-50 p-8 text-slate-900"><h1 className="text-xl font-semibold">IFA Studio — restricted access</h1><p className="mt-3">Sign in to Bwenge with an administrator account to open this workspace.</p><a className="mt-4 inline-block text-blue-700 underline" href="/">Back to Bwenge</a></main>;
