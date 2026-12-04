@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { makeIfaNotebook, IFA_COMMIT, validateExternalRun, validateWorkerJob } from '../server/routes/ifaStudio.js';
+import { makeIfaNotebook, IFA_COMMIT, validateExternalRun, validateWorkerJob, validateDatasetSample } from '../server/routes/ifaStudio.js';
 const id='12345678-1234-1234-1234-123456789abc';
 test('IFA text notebook pins source, checks GPU, mounts Drive and uses Kinyarwanda only',()=>{
   const n=makeIfaNotebook({recipe:'text',steps:300,articles:1000},id);
@@ -63,4 +63,20 @@ test('dedicated worker accepts only bounded native text jobs',()=>{
  const valid={name:'IFA 5M',recipe:'text',source:'wiki',profile:'5m',steps:300,articles:1000,batch:4,accum:8};
  assert.deepEqual(validateWorkerJob({...valid,command:'echo forbidden',url:'https://bad.example'}),valid);
  for(const b of [{...valid,recipe:'speech'},{...valid,source:'bundle'},{...valid,profile:'1b'},{...valid,steps:3001},{...valid,batch:'4'},{...valid,accum:0},{...valid,name:''}])assert.throws(()=>validateWorkerJob(b));
+});
+
+test('durable IFA sample validation preserves authorized text and strips arbitrary fields',()=>{
+ const sample={id,name:'document.txt',consent:true,text:'Muraho. '.repeat(20),owner:'someone else',token:'private'};
+ assert.deepEqual(validateDatasetSample(sample,'text',id),{id,name:sample.name,consent:true,text:sample.text});
+ for(const bad of [{...sample,consent:false},{...sample,id:'bad'},{...sample,text:'short'},{...sample,name:''}])assert.throws(()=>validateDatasetSample(bad,'text',id));
+});
+test('durable IFA media validation rejects invalid base64, labels and speaker metadata',()=>{
+ const audio={id,name:'voice.webm',consent:true,data:Buffer.from('sample bytes').toString('base64'),text:'amahoro',speaker:'speaker-001'};
+ assert.equal((validateDatasetSample(audio,'speech',id) as any).speaker,'speaker-001');
+ assert.throws(()=>validateDatasetSample({...audio,speaker:'Full Name'},'speech',id));
+ assert.throws(()=>validateDatasetSample({...audio,data:'!!'},'speech',id));
+ const image={id,name:'image.jpg',consent:true,data:Buffer.from([255,216,255,217]).toString('base64'),label:'inka'};
+ assert.equal((validateDatasetSample(image,'vision',id) as any).label,'inka');
+ assert.throws(()=>validateDatasetSample({...image,label:''},'vision',id));
+ assert.throws(()=>validateDatasetSample({...image,data:audio.data},'vision',id));
 });
