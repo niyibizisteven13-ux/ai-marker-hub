@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { tryAcquireIfa } from '../services/ai/providers/ifaCapacity.js';
 import { IfaSseParser } from '../../shared/ifaSse.js';
 
 // The worker must be on this host or reached through a loopback-only SSH tunnel.
@@ -37,7 +38,7 @@ export function boundedIfaHistory(value:unknown):Turn[] {
 export const ifaLocalChatRouter=Router();
 ifaLocalChatRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 const enabled=()=>process.env.IFA_LOCAL_CHAT_ENABLED==='1';
-let generating=false;
+
 ifaLocalChatRouter.get('/status',async(_req,res)=>{
  if(!enabled()){res.json({state:'disabled',trained:false,profile:activeProfile()});return;}
  let ready=false;let mismatch=false;let contextSize:number|undefined;
@@ -59,11 +60,11 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
  if(!enabled()){res.status(503).json({error:'Private IFA inference is not enabled.'});return;}
  const question=req.body?.question;
  if(typeof question!=='string'||!question.trim()||Buffer.byteLength(question)>1400){res.status(400).json({error:'Enter a question of at most 1,400 UTF-8 bytes.'});return;}
- if(generating){res.status(429).json({error:'The local model is busy. Try again when the current reply finishes.'});return;}
+
  const history=boundedIfaHistory(req.body?.history);
  const system={role:'system',content:ifaSystemPrompt(expectedModel())};
  const user={role:'user',content:question.trim()};
- generating=true;
+ const release=tryAcquireIfa();if(!release){res.status(429).json({error:'The local model is busy. Try again shortly.'});return;}
  try{
   if(!await verifyModel()){res.status(503).json({error:'The expected IFA baseline is not loaded. No alternate model will be used.'});return;}
   const attempts=[{messages:[system,...history,user],max_tokens:256,trimmed:history.length!==(Array.isArray(req.body?.history)?req.body.history.length:0)},{messages:[system,user],max_tokens:128,trimmed:true}];
@@ -77,7 +78,7 @@ ifaLocalChatRouter.post('/chat',async(req,res)=>{
   }
   res.status(400).json({error:'The context window is full. Start a new chat or shorten the question.'});
  }catch{res.status(502).json({error:'Local IFA server is unavailable. Check the inference service or private tunnel. No external provider was used.'});}
- finally{generating=false;}
+ finally{release();}
 });
 
 /** Streaming UI path. The previous JSON endpoint remains for older clients. */
@@ -97,7 +98,7 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
  if(typeof question!=='string'||!question.trim()){res.status(400).json({error:'Enter a message.'});return;}
  // Transport guard only, not a model token quota. Model context is enforced upstream.
  if(Buffer.byteLength(JSON.stringify(req.body))>256*1024){res.status(413).json({error:'Request exceeds the server transport budget. Split large documents.'});return;}
- if(generating){res.status(429).json({error:'IFA is answering another request. Try again shortly.'});return;}
+ const release=tryAcquireIfa();if(!release){res.status(429).json({error:'IFA is answering another request. Try again shortly.'});return;}
  let history=streamIfaHistory(req.body?.history);
  const originalCount=Array.isArray(req.body?.history)?req.body.history.length:0;
  const system={role:'system',content:ifaSystemPrompt(expectedModel())};
@@ -110,7 +111,6 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
  let reader:ReadableStreamDefaultReader<Uint8Array>|undefined;
  let ended=false;
  const send=(data:unknown)=>{if(!res.destroyed&&!res.writableEnded)res.write('data: '+JSON.stringify(data)+'\n\n');};
- generating=true;
  try{
   if(!await verifyModel()){res.status(503).json({error:'Expected IFA model is not loaded.'});return;}
   let upstream:Response;
@@ -159,6 +159,6 @@ ifaLocalChatRouter.post('/stream',async(req,res)=>{
  }finally{
   clearTimeout(deadline);if(heartbeat)clearInterval(heartbeat);
   controller.abort();if(reader)await reader.cancel().catch(()=>{});
-  res.removeListener('close',stop);generating=false;
+  res.removeListener('close',stop);release();
  }
 });

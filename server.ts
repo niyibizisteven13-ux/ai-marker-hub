@@ -1898,7 +1898,8 @@ ${augmentedQuery}`;
 
     let finalStreamedText = '';
     const recordUsageAndPostProcess = async ({ model, provider, usage }: Awaited<ReturnType<AiService['streamUserChat']>>) => {
-      await executeBackendAgentPostProcess(userId, query || '', finalStreamedText, (delta) => {
+      // Local chat must not trigger the legacy paid form generator or implicit writes.
+      if(provider!=='ifa')await executeBackendAgentPostProcess(userId, query || '', finalStreamedText, (delta) => {
         finalStreamedText += delta;
         if (!requireVerifiedCitations) {
           emitter.send('text', { text: delta });

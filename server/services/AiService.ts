@@ -17,7 +17,9 @@ import { retrieveKnowledgeChunks } from './KnowledgeRetrievalService.js';
 import { ExecutionSandbox } from './ExecutionSandbox.js';
 import { createAiAgent, FileStore, OpenAICompatibleAdapter, AnthropicAdapter, loadClaudeAgentConfig, ReliableProviderAdapter, ModelDispatchAdapter, ModelPolicyManager, TaskClassifier, loadComplexProvider, TaskRouter, FileJobQueue, NisrIngestionPipeline, isStatisticsQuery, BudgetManager, DocumentPipeline, DeterministicTools } from './ai/index.js';
 import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
-import type { ProviderAdapter } from './ai/providers/types.js';
+import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
+import { IfaAdapter } from './ai/providers/ifaAdapter.js';
+import { ifaRoutingEnabled,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
 import { extractJsonFragment, stripThinkingTags } from '../utils/textSanitizers.js';
@@ -176,6 +178,7 @@ export const complexAdapter = complexProvider.config
   })
   : null;
 
+const ifaAdapter = new IfaAdapter();
 const chatPolicies = new ModelPolicyManager();
 const chatRouter = new TaskRouter(chatPolicies);
 export const taskRouter = new TaskRouter(
@@ -202,7 +205,7 @@ const markingAdapter = specializedClaudeAdapter('Claude (marking)', claudeConfig
 const readingAdapter = specializedClaudeAdapter('Claude (reading)', claudeConfig?.readingEffort ?? 'medium');
 
 export function userChatAvailable(): boolean {
-  return Boolean(claudeConfig);
+  return Boolean(claudeConfig) || ifaRoutingEnabled();
 }
 
 export function agentTarget() {
@@ -217,11 +220,17 @@ export function readingTarget() {
   return { ...agentTarget(), adapter: readingAdapter, model: claudeConfig?.readingModel ?? claudeModel };
 }
 
-type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean };
+type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean };
 
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
-  if (!userChatAvailable()) throw claudeUnavailable();
   const route = chatRouter.route({ prompt, ...options });
+  const decision=selectIfaRoute(plan,route.taskClass,{...options,promptLength:prompt.length});
+  if(decision==='premium_required') {
+    const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
+    e.category='INVALID_REQUEST';e.exhausted=true;throw e;
+  }
+  if(decision==='local')return {...route,adapter:ifaAdapter,provider:'ifa' as const,model:ifaModelId(),fallbackModel:null,maxOutputTokens:512};
+  if (!claudeConfig) throw claudeUnavailable();
   return {
     ...route, adapter: claudeAdapter, provider: 'anthropic' as const,
     maxOutputTokens: plan === 'FREE' ? route.maxOutputTokens : chatPolicies.getPolicy('COMPLEX').maxOutputTokens,
@@ -244,7 +253,7 @@ function routeChat(prompt: string, opts: { hasImages?: boolean; hasTools?: boole
  * marking model when DOCUMENT_MODEL=marking (the larger model), otherwise on the agent model; usage is charged.
  */
 async function completeForTools(req: { system: string; prompt: string; maxTokens?: number; userId: string; signal?: AbortSignal }): Promise<string> {
-  const t = await userAgentTarget(req.userId, req.prompt);
+  const t = await userAgentTarget(req.userId, req.prompt, {requiresPremium:true});
   let text = '';
   let input = 0;
   let output = 0;
@@ -728,7 +737,7 @@ export class AiService {
     model?: string;
     signal?: AbortSignal;
   } = {}) {
-    if (!userChatAvailable()) throw claudeUnavailable();
+    if (!claudeConfig) throw claudeUnavailable();
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const r = await bwengeAgent.run({
       userId: 'system',
@@ -751,7 +760,7 @@ export class AiService {
     images: Array<{ base64: string; mediaType: string }>;
     maxTokens?: number;
   }) {
-    const route = userChatTarget(planId, prompt, { hasImages: true, hasFiles: true });
+    const route = chatRouter.route({prompt,hasImages:true,hasFiles:true});
     const target = readingTarget();
     const r = await bwengeAgent.run({
       userId, system: options.system, prompt,
@@ -774,11 +783,11 @@ export class AiService {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const plan = options.planId ?? 'FREE';
     const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length, hasImages: !!uploads?.length });
-    const model = options.model ?? route.model;
+    const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
       provider: route.adapter,
-      system: options.system || BWENGE_GENERAL_SYSTEM_PROMPT,
+      system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.system||''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
       history: options.history,
       prompt,
       uploads,
@@ -789,7 +798,7 @@ export class AiService {
       model,
       fallbackModel: options.model ? null : route.fallbackModel,
       requestId: options.requestId,
-      vision: true,
+      vision: route.provider!=='ifa',
       signal: options.signal,
       onEvent: (e) => {
         if (e.type === 'text') {
@@ -1110,8 +1119,12 @@ export class AiService {
     const visualUpload = (options.files ?? []).some(f => f.type === 'image' || /^image\/|application\/pdf/.test(f.mediaType));
     const earlierFiles = (options.contextFiles ?? []).slice(-5);
     const planId = options.planId ?? (await planFor(options.userId)).id;
-    const route = userChatTarget(planId, userText, { hasFiles: !!options.files?.length });
-    const vision = true;
+    const textFileRequest=/\b(create|write|generate|make)\b.{0,50}\b(text file|markdown file|csv file|json file)\b/i.test(userText);
+    const localTools=localToolNames(textFileRequest);
+    const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||((toolTurn||textFileRequest)&&!localTools.length));
+    const route = userChatTarget(planId,userText,{hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest});
+    const local=route.provider==='ifa';
+    const vision = !local;
 
     let memoryContext = '';
     try {
@@ -1165,11 +1178,12 @@ export class AiService {
       return { ...this.parseModelJson(r.text), _usage: r.usage };
     }
 
+    if(local)systemPrompt=IFA_SYSTEM+(options.learning?'\n'+learningModePrompt(options.learning):'')+(localTools.length?'\nUse create_text_file only for the user’s explicitly requested downloadable text file.':'');
     if (options.unattended) systemPrompt += `\n\n${options.unattended.system}`;
     const run = (correction?: { previousText: string; note: string }) => bwengeAgent.run({
       userId: options.userId,
       system: systemPrompt,
-      ...(options.unattended ? { toolNames: options.unattended.toolNames, maxTurns: 12 } : {}),
+      ...(local ? {toolNames:localTools,maxTurns:localTools.length?2:1} : options.unattended ? { toolNames: options.unattended.toolNames, maxTurns: 12 } : {}),
       history: correction ? [...history, { role: 'user', text: prompt }, { role: 'assistant', text: correction.previousText || '(no reply)' }] : history,
       prompt: correction ? correction.note : prompt,
       uploads: correction ? [] : uploads,
@@ -1180,7 +1194,7 @@ export class AiService {
       maxTokens: route.maxOutputTokens,
     });
     // A requested file only counts when a tool created it; otherwise one corrective turn, then an honest note.
-    const checked = plan?.artifact ? await runDeliverableTurn({ plan, run, onEvent: options.onEvent }) : null;
+    const checked = plan?.artifact && !local ? await runDeliverableTurn({ plan, run, onEvent: options.onEvent }) : null;
     const r = checked ?? await run();
     const usedModel = route.model;
     const credits = await recordUsage(options.userId, {
