@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db.js';
+import {voiceConfigured,validateVoiceTurn,runVoiceTurn} from '../services/ifaVoiceTurn.js';
 
 export const IFA_COMMIT = '4c76c41771e9359f0231f0bc879bd24c2c71f937';
 export const IFA_KAGGLE_COMMIT='7e0a7364dd4aa413f6acbf75ccc2ac378b536baa';
@@ -148,6 +149,18 @@ const owner=(req:any)=>String(req.user?.userId ?? '');
 const publicRun=(value:any)=>{const {tokenHash,expiresAt,...rest}=value;return rest;};
 export const ifaStudioRouter = Router();
 export const ifaReportRouter = Router();
+ifaStudioRouter.get('/voice/status',(req,res)=>{
+ if(!owner(req)){res.sendStatus(403);return;}
+ res.set('Cache-Control','no-store').json({configured:voiceConfigured(),mode:'native-turn-based'});
+});
+ifaStudioRouter.post('/voice/turn',async(req,res)=>{
+ if(!owner(req)){res.sendStatus(403);return;}
+ res.set('Cache-Control','no-store');
+ if(!voiceConfigured()){res.status(503).json({error:'Native voice inference is not configured on this server.'});return;}
+ let body:ReturnType<typeof validateVoiceTurn>;
+ try{body=validateVoiceTurn(req.body);}catch{res.status(400).json({error:'Invalid voice recording or conversation history.'});return;}
+ try{res.json(await runVoiceTurn(body));}catch(e){res.status(503).json({error:e instanceof Error?e.message:'Voice inference unavailable'});}
+});
 ifaStudioRouter.get('/runs',async(req,res)=>{
   try{
     const rows=await prisma.appSetting.findMany({where:{key:{startsWith:prefix},updatedBy:owner(req)},orderBy:{updatedAt:'desc'},take:50});
@@ -342,6 +355,7 @@ export function validateDatasetSample(input:unknown,kind:DatasetKind,id:string){
  if(!bytes.length||bytes.length>8*1024*1024||bytes.toString('base64')!==b.data)throw Error('Invalid media payload');
  if(kind==='speech'){
   if(typeof b.text!=='string'||!b.text.trim()||b.text.length>500||typeof b.speaker!=='string'||!/^[A-Za-z0-9_-]{3,40}$/.test(b.speaker))throw Error('Invalid transcript or anonymous speaker code');
+  if(b.tts_consent!==undefined||b.voice_id!==undefined){if(b.tts_consent!==true||!['mugisha','gasaro'].includes(b.voice_id))throw Error('Explicit synthesis permission and valid voice identity required');return {...base,data:b.data,text:b.text.trim(),speaker:b.speaker,voice_id:b.voice_id,tts_consent:true};}
   return {...base,data:b.data,text:b.text.trim(),speaker:b.speaker};
  }
  if(typeof b.label!=='string'||!b.label.trim()||b.label.length>80)throw Error('Invalid image class label');

@@ -1,7 +1,7 @@
 import {authFetch} from './authFetch';
 
 export type DatasetKind='text'|'speech'|'vision';
-export type DatasetSample={id:string;name:string;sourcePath?:string;consent:true;text?:string;speaker?:string;label?:string;data?:string};
+export type DatasetSample={id:string;name:string;sourcePath?:string;consent:true;text?:string;speaker?:string;voice_id?:'mugisha'|'gasaro';tts_consent?:true;label?:string;data?:string};
 export type DatasetState=Record<DatasetKind,DatasetSample[]>;
 export type DatasetChange={kind:DatasetKind;id:string;sample:DatasetSample|null};
 type Pending=DatasetChange&{key:string;scope:string;revision:string;created:number};

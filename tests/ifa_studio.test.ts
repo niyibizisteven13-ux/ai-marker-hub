@@ -96,3 +96,11 @@ test('Kaggle vision manifest pins dataset version, requires rights and rejects u
   assert.equal(result.status,0,result.stderr||String(result.error??''));
  }
 });
+
+
+test('voice synthesis metadata requires explicit consent and a designated voice',()=>{
+ const sample={id,name:'recording.wav',consent:true,data:Buffer.from('audio').toString('base64'),text:'Muraho',speaker:'speaker-001'};
+ const accepted=validateDatasetSample({...sample,voice_id:'mugisha',tts_consent:true},'speech',id) as any;
+ assert.equal(accepted.voice_id,'mugisha');assert.equal(accepted.tts_consent,true);
+ for(const extra of [{voice_id:'gasaro'},{tts_consent:true},{voice_id:'invalid',tts_consent:true},{voice_id:'gasaro',tts_consent:false}])assert.throws(()=>validateDatasetSample({...sample,...extra},'speech',id));
+});
