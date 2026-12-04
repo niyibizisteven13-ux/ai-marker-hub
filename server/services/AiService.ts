@@ -220,7 +220,7 @@ export function readingTarget() {
   return { ...agentTarget(), adapter: readingAdapter, model: claudeConfig?.readingModel ?? claudeModel };
 }
 
-type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; preserveLegacy?:boolean };
+type UserAiOptions = { hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean };
 
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
   const route = chatRouter.route({ prompt, ...options });
@@ -779,16 +779,16 @@ export class AiService {
     onToken: (token: string) => void; onReset?: () => void; tools?: any[];
     temperature?: number; max_tokens?: number;
     signal?: AbortSignal;
-    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean;
+    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean;
   }) {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
-    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting });
+    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting });
     const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
       provider: route.adapter,
-      system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.system||''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
+      system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
       history: options.history,
       prompt,
       uploads,
@@ -1121,9 +1121,10 @@ export class AiService {
     const visualUpload = (options.files ?? []).some(f => f.type === 'image' || /^image\/|application\/pdf/.test(f.mediaType));
     const earlierFiles = (options.contextFiles ?? []).slice(-5);
     const textFileRequest=/\b(create|write|generate|make)\b.{0,50}\b(text file|markdown file|csv file|json file)\b/i.test(userText);
-    const localTools=localToolNames(textFileRequest);
-    const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||((toolTurn||textFileRequest)&&!localTools.length));
-    const route = userChatTarget(planId,userText,{hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest,preserveLegacy:!!(options.unattended||options.extractSchema)});
+    const arithmeticRequest=/^(?:(?:calculate|compute|solve|bara|calculez?|combien font)\s+)?[0-9.()+*/\s-]{3,120}\s*=?\??$/i.test(userText.trim())&&/[+*/-]/.test(userText);
+    const localTools=localToolNames(textFileRequest,undefined,arithmeticRequest);
+    const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
+    const route = userChatTarget(planId,userText,{hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema)});
     const local=route.provider==='ifa';
     const vision = !local;
 
@@ -1179,7 +1180,7 @@ export class AiService {
       return { ...this.parseModelJson(r.text), _usage: r.usage };
     }
 
-    if(local)systemPrompt=IFA_SYSTEM+memoryContext+(options.learning?'\n'+learningModePrompt(options.learning):'')+(localTools.length?'\nUse create_text_file only for the user’s explicitly requested downloadable text file.':'');
+    if(local)systemPrompt=IFA_SYSTEM+memoryContext+(options.learning?'\n'+learningModePrompt(options.learning):'')+(localTools.includes('create_text_file')?'\nUse create_text_file only for the user’s explicitly requested downloadable text file.':'')+(localTools.includes('calculate_arithmetic')?'\nUse calculate_arithmetic for the exact arithmetic expression. Report its result; do not calculate independently.':'');
     if (options.unattended) systemPrompt += `\n\n${options.unattended.system}`;
     const run = (correction?: { previousText: string; note: string }) => bwengeAgent.run({
       userId: options.userId,
@@ -1197,6 +1198,7 @@ export class AiService {
     // A requested file only counts when a tool created it; otherwise one corrective turn, then an honest note.
     const checked = plan?.artifact && !local ? await runDeliverableTurn({ plan, run, onEvent: options.onEvent }) : null;
     const r = checked ?? await run();
+    if(local&&textFileRequest&&!r.attachments.length){const note='\n\nNo downloadable file was created. Please try a shorter text-file request.';r.text+=note;options.onEvent?.({type:'text',data:{text:note}});}
     const usedModel = route.model;
     const credits = await recordUsage(options.userId, {
       kind: visualUpload ? 'vision' : plan?.artifact ? 'artifact' : toolTurn ? 'tool' : 'chat',

@@ -1949,7 +1949,9 @@ ${augmentedQuery}`;
     let visibleText = '';
     const generationStartedAt = Date.now();
     const completion = await aiService.streamUserChat(prompt, {
-      tierRouting:true,
+      tierRouting:isSmallTalk||(intent==='general_assist'&&service==='general'),
+      localSystem:`${languageDirective}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
+      hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
       system: systemWithContext,
       history: parsedHistory,
