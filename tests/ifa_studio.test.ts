@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { makeIfaNotebook, IFA_COMMIT, validateExternalRun, validateWorkerJob, validateDatasetSample } from '../server/routes/ifaStudio.js';
+import { makeIfaNotebook, IFA_COMMIT, validateExternalRun, validateWorkerJob, validateDatasetSample, validateKaggleManifest, IFA_KAGGLE_COMMIT } from '../server/routes/ifaStudio.js';
 const id='12345678-1234-1234-1234-123456789abc';
 test('IFA text notebook pins source, checks GPU, mounts Drive and uses Kinyarwanda only',()=>{
   const n=makeIfaNotebook({recipe:'text',steps:300,articles:1000},id);
@@ -79,4 +79,20 @@ test('durable IFA media validation rejects invalid base64, labels and speaker me
  assert.equal((validateDatasetSample(image,'vision',id) as any).label,'inka');
  assert.throws(()=>validateDatasetSample({...image,label:''},'vision',id));
  assert.throws(()=>validateDatasetSample({...image,data:audio.data},'vision',id));
+});
+
+test('Kaggle vision manifest pins dataset version, requires rights and rejects unsafe paths',()=>{
+ const manifest={kind:'kaggle-vision',dataset:'owner/dataset/versions/1',rights_confirmed:true,license_note:'Reviewed for this test',classes:{'train/cows':'inka','train/books':'igitabo'},max_per_class:50};
+ assert.equal(validateKaggleManifest(manifest).dataset,manifest.dataset);
+ for(const bad of [{...manifest,dataset:'owner/dataset'},{...manifest,rights_confirmed:false},{...manifest,classes:{'../bad':'inka','good':'igitabo'}},{...manifest,max_per_class:2001}])assert.throws(()=>validateKaggleManifest(bad));
+ const notebook=makeIfaNotebook({recipe:'vision',source:'kaggle',kaggle:manifest},id);
+ const raw=JSON.stringify(notebook);
+ for(const token of [IFA_KAGGLE_COMMIT,'kaggle_vision_import.py','best.pt','load_state_dict','inference_mode','manifest.json'])assert.ok(raw.includes(token));
+ assert.throws(()=>makeIfaNotebook({recipe:'text',source:'kaggle',kaggle:manifest},id));
+ const probe=spawnSync('python3',['--version']);
+ if(probe.error&&(probe.error as NodeJS.ErrnoException).code==='ENOENT')return;
+ for(const c of notebook.cells.filter(c=>c.cell_type==='code')){
+  const result=spawnSync('python3',['-c','import ast,sys; ast.parse(sys.stdin.read())'],{input:c.source.join(''),encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr||String(result.error??''));
+ }
 });
