@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { makeIfaNotebook, IFA_COMMIT } from '../server/routes/ifaStudio.js';
+import { makeIfaNotebook, IFA_COMMIT, validateExternalRun } from '../server/routes/ifaStudio.js';
 const id='12345678-1234-1234-1234-123456789abc';
 test('IFA text notebook pins source, checks GPU, mounts Drive and uses Kinyarwanda only',()=>{
   const n=makeIfaNotebook({recipe:'text',steps:300,articles:1000},id);
@@ -52,4 +52,9 @@ test('small authorized bundle is embedded safely without a second upload prompt'
  assert.ok(!s.includes('uploaded = files.upload()'));
  assert.throws(()=>makeIfaNotebook({recipe:'text',source:'bundle',bundle:{kind:'text',samples:[{consent:false}]}},id));
  assert.throws(()=>makeIfaNotebook({recipe:'text',source:'wiki',bundle:data},id));
+});
+
+test('external report-only registration distinguishes the actual 120k model and rejects invalid metadata',()=>{
+ assert.deepEqual(validateExternalRun({name:' IFA 120K ',recipe:'text',profile:'120k',role:'ADMIN',token:'not accepted'}),{name:'IFA 120K',recipe:'text',profile:'120k'});
+ for(const input of [null,{name:'',recipe:'text',profile:'120k'},{name:'x',recipe:'shell',profile:'120k'},{name:'x',recipe:'text',profile:'../../bad'}])assert.throws(()=>validateExternalRun(input));
 });
