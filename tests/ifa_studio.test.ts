@@ -16,6 +16,14 @@ test('IFA voice notebook uses consented speech dataset, not text pretraining',()
   assert.ok(!s.includes('native_scale_pretrain.py'));
 });
 test('IFA notebook rejects invalid recipes, shell-like input and invalid numeric settings',()=>{
-  for(const input of [null,{recipe:'vision'},{recipe:'text',steps:0},{recipe:'text',steps:'300; echo hi'},{recipe:'speech',epochs:51},{recipe:'text',articles:1.5}])assert.throws(()=>makeIfaNotebook(input,id));
+  for(const input of [null,{recipe:'invalid'},{recipe:'text',steps:0},{recipe:'text',steps:'300; echo hi'},{recipe:'speech',epochs:51},{recipe:'text',articles:1.5}])assert.throws(()=>makeIfaNotebook(input,id));
   assert.throws(()=>makeIfaNotebook({recipe:'text'},'../bad'));
+});
+
+test('vision and uploaded text notebooks use real bundle import',()=>{
+  const vision=JSON.stringify(makeIfaNotebook({recipe:'vision',source:'bundle'},id));
+  assert.ok(vision.includes('studio_dataset_import.py'));assert.ok(vision.includes('studio_vision_train.py'));
+  const text=JSON.stringify(makeIfaNotebook({recipe:'text',source:'bundle',profile:'25m'},id));
+  assert.ok(text.includes('25m'));assert.ok(!text.includes('kinyarwanda_corpus.py'));
+  assert.throws(()=>makeIfaNotebook({recipe:'text',profile:'1b'},id));
 });
