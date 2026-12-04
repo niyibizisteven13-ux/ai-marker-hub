@@ -74,7 +74,8 @@ import { outputsRouter, sharedOutputsRouter } from './server/routes/outputRoutes
 import { curationViewRouter, knowledgeAdminRouter, knowledgeSourcesRouter } from './server/routes/knowledgeRepositoryRoutes.js';
 import { shutdownOcr } from './server/services/documents/ocr.js';
 import { userChatAvailable, fileJobQueue } from './server/services/AiService.js';
-import { ifaRoutingEnabled } from './server/services/ai/router/ifaPolicy.js';
+import { ifaRoutingEnabled, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
+import { ifaArithmeticExpression } from './server/services/ai/router/ifaPerformance.js';
 import { planOutput } from './server/services/outputs/planner.js';
 import { asksAboutDatasets } from './server/services/knowledge/published.js';
 import { checkUsage, recordUsage } from './server/services/billing/usage.js';
@@ -1500,7 +1501,8 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const hasVisualFiles = serverVisualFiles.length > 0 || contextFiles.length > 0 || Boolean(req.file && /^image\/|application\/pdf/.test(req.file.mimetype));
   const usePaidAgent = chatPlan !== 'FREE' && intent === 'general_assist' && service === 'general' &&
     (Boolean(extractSchema) || planQuery.trim().length >= 6000);
-  if (usePaidAgent || useToolAgent({
+  const useLocalArithmetic = ifaRoutingEnabled() && ifaToolsEnabled() && agentReadsFiles && intent === 'general_assist' && service === 'general' && !hasFile && !hasVisualFiles && !surfaceNote && !extractSchema && !pinnedSyllabus && ifaArithmeticExpression(planQuery) !== null;
+  if (useLocalArithmetic || usePaidAgent || useToolAgent({
     intent, service, isSmallTalk, requestedProvider: null, hasClaudeKey: false, aiProvider: 'anthropic',
     agentAvailable: agentReadsFiles, plan: turnPlan, hasVisualFiles,
     asksAboutDatasets: intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', ifaRoutingEnabled()&&chatPlan==='FREE'?undefined:userId).catch(() => false)),

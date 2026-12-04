@@ -1,6 +1,9 @@
 import { AgentRuntime, type RuntimeConfig } from './AgentRuntime.js';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { buildCapabilitiesPrompt } from './capabilitiesPrompt.js';
+import { ifaArithmeticExpression, ifaCapabilitiesPrompt } from './router/ifaPerformance.js';
+import { isIfaModel, ifaToolsEnabled } from './router/ifaPolicy.js';
+import { isAiPaused, AiPausedError } from '../billing/aiKillSwitch.js';
 import type { FileStore } from './files/FileStore.js';
 import { ingestUploads, type IngestOptions, type UploadedFile } from './ingest.js';
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './providers/openaiCompatible.js';
@@ -72,7 +75,9 @@ export function createAiAgent(cfg: AiAgentConfig) {
     services: cfg.services ?? {},
     async run(input: AgentRunInput): Promise<AgentResult & { fileIds: string[]; warnings: string[] }> {
       const runAdapter = input.provider ?? adapter;
-      const runRuntime = runAdapter === adapter ? runtime : new AgentRuntime(runAdapter, tools, cfg.runtime);
+      const local = runAdapter.name === 'IFA' && isIfaModel(input.model ?? cfg.model);
+      // Do not replay slow CPU generations automatically after an upstream failure.
+      const runRuntime = local ? new AgentRuntime(runAdapter, tools, { ...cfg.runtime, maxRetries: 0 }) : runAdapter === adapter ? runtime : new AgentRuntime(runAdapter, tools, cfg.runtime);
       const requestStartedAt = performance.now();
       const ctx = { userId: input.userId, chatId: input.chatId, locale: input.locale, signal: input.signal, files: cfg.files, services: cfg.services ?? {} };
       let ingested: Awaited<ReturnType<typeof ingestUploads>>;
@@ -115,7 +120,9 @@ export function createAiAgent(cfg: AiAgentConfig) {
       const available = (input.toolNames ? tools.names().filter((n) => input.toolNames!.includes(n)) : tools.names()).filter((n) => !off.has(n));
       // Claude's own web search runs on tool turns of web-research models (see AnthropicAdapter webTools).
       const web = available.length > 0 && !available.includes('web_search') && !!cfg.webResearch?.(input.model ?? cfg.model);
-      const system = `${input.system}\n\n${buildCapabilitiesPrompt({ tools: web ? [...available, 'web_search'] : available, locale: input.locale })}`;
+      const system = `${input.system}\n\n${local ? ifaCapabilitiesPrompt(available, input.locale) : buildCapabilitiesPrompt({ tools: web ? [...available, 'web_search'] : available, locale: input.locale })}`;
+      const directArithmetic = local && ifaToolsEnabled() && available.includes('calculate_arithmetic') && !input.uploads?.length
+        ? ifaArithmeticExpression(input.prompt) : null;
       const startedAt = requestStartedAt;
       const toolCalls: AgentTraceRecord['toolCalls'] = [];
       const activeTools = new Map<string, { startedAt: number; trace: AgentTraceRecord['toolCalls'][number] }>();
@@ -207,11 +214,14 @@ export function createAiAgent(cfg: AiAgentConfig) {
       };
 
       try {
+        if (local && isAiPaused()) throw new AiPausedError();
+        if (input.signal?.aborted) throw input.signal.reason;
         const result = await runRuntime.run({
           system, messages, ctx, model: input.model ?? cfg.model, onEvent: emit,
           temperature: input.temperature ?? cfg.temperature,
           maxTokens: input.maxTokens ?? cfg.maxTokens,
           maxTurns: input.maxTurns,
+          directArithmetic: directArithmetic ?? undefined,
           toolNames: off.size || input.toolNames ? available : undefined,
           requestId: input.requestId,
           fallbackModel: input.fallbackModel,

@@ -19,6 +19,7 @@ import { createAiAgent, FileStore, OpenAICompatibleAdapter, AnthropicAdapter, lo
 import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
 import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
 import { IfaAdapter } from './ai/providers/ifaAdapter.js';
+import { ifaArithmeticExpression } from './ai/router/ifaPerformance.js';
 import { ifaRoutingEnabled,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
@@ -1115,18 +1116,19 @@ export class AiService {
       logger.warn('generalAssist: memory unavailable, continuing without memory context', err);
       return { captured: { saved: [] as Array<{ source: string; content: string }>, forgotten: 0 }, recalled: '' };
     });
-    const platformP = options.extractSchema ? Promise.resolve('') : platformContext(options.userId, options.channel === 'telegram' ? 'telegram' : 'web').catch(() => '');
     const dataTurn = await dataTurnP;
     const toolTurn = !!plan && (plan.artifact || plan.needsComputation) || dataTurn;
     const visualUpload = (options.files ?? []).some(f => f.type === 'image' || /^image\/|application\/pdf/.test(f.mediaType));
     const earlierFiles = (options.contextFiles ?? []).slice(-5);
     const textFileRequest=/\b(create|write|generate|make)\b.{0,50}\b(text file|markdown file|csv file|json file)\b/i.test(userText);
-    const arithmeticRequest=/^(?:(?:calculate|compute|solve|bara|calculez?|combien font)\s+)?[0-9.()+*/\s-]{3,120}\s*=?\??$/i.test(userText.trim())&&/[+*/-]/.test(userText);
+    const arithmeticRequest=ifaArithmeticExpression(userText)!==null;
     const localTools=localToolNames(textFileRequest,undefined,arithmeticRequest);
-    const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
+    const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||dataTurn||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
     const route = userChatTarget(planId,userText,{hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema)});
     const local=route.provider==='ifa';
     const vision = !local;
+    // The compact local system does not use platform context; do not build and discard it.
+    const platformP = local || options.extractSchema ? Promise.resolve('') : platformContext(options.userId, options.channel === 'telegram' ? 'telegram' : 'web').catch(() => '');
 
     let memoryContext = '';
     try {

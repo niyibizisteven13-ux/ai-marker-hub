@@ -39,6 +39,8 @@ export class IfaAdapter implements ProviderAdapter {
    const prepared=prepareIfaRequest(req,context);
    let finished=false;
    for await(const chunk of this.upstream.stream(prepared)){
+    // A no-tool turn must never trigger a second generation via a hallucinated tool call.
+    if(chunk.type==='tool_call'&&!prepared.tools?.length)throw fail('IFA returned an unexpected tool call',503);
     if(chunk.type==='finish')finished=true;
     yield chunk;
    }
