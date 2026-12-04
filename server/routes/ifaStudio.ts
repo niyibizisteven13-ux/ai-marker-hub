@@ -342,6 +342,7 @@ export function validateDatasetSample(input:unknown,kind:DatasetKind,id:string){
  if(!bytes.length||bytes.length>8*1024*1024||bytes.toString('base64')!==b.data)throw Error('Invalid media payload');
  if(kind==='speech'){
   if(typeof b.text!=='string'||!b.text.trim()||b.text.length>500||typeof b.speaker!=='string'||!/^[A-Za-z0-9_-]{3,40}$/.test(b.speaker))throw Error('Invalid transcript or anonymous speaker code');
+  if(b.tts_consent!==undefined||b.voice_id!==undefined){if(b.tts_consent!==true||!['mugisha','gasaro'].includes(b.voice_id))throw Error('Explicit synthesis permission and valid voice identity required');return {...base,data:b.data,text:b.text.trim(),speaker:b.speaker,voice_id:b.voice_id,tts_consent:true};}
   return {...base,data:b.data,text:b.text.trim(),speaker:b.speaker};
  }
  if(typeof b.label!=='string'||!b.label.trim()||b.label.length>80)throw Error('Invalid image class label');
