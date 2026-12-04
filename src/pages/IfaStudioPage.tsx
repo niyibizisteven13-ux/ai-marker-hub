@@ -1,62 +1,119 @@
-import React, {useState} from 'react';
-import { authFetch } from '../utils/authFetch';
-import { Brain, Cpu, Mic, Image, Database, Github, Download, ExternalLink, ShieldCheck, FileText } from 'lucide-react';
+import React,{useState,useEffect,useRef} from 'react';
+import {authFetch} from '../utils/authFetch';
+import {Brain,Cpu,Mic,Image,Database,Github,Download,ExternalLink,ShieldCheck,FileText,LayoutDashboard,Play,Box,Activity,RefreshCw,Plus,Trash2,Square,ChevronRight} from 'lucide-react';
+import {ResponsiveContainer,LineChart,Line,XAxis,YAxis,CartesianGrid,Tooltip} from 'recharts';
 
-const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
-const field = 'w-full rounded-lg border border-slate-300 bg-white p-2.5 text-slate-900';
-export default function IfaStudioPage() {
-  const [recipe,setRecipe]=useState<'text'|'speech'>('text');
-  const [steps,setSteps]=useState(300);
-  const [articles,setArticles]=useState(1000);
-  const [epochs,setEpochs]=useState(10);
-  const [busy,setBusy]=useState(false);
-  const [status,setStatus]=useState('');
-  const [metrics,setMetrics]=useState<unknown>(null);
-  async function exportNotebook() {
-    setBusy(true);setStatus('');
-    try {
-      const res=await authFetch('/api/ifa/notebook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipe,steps,articles,epochs})});
-      if(!res.ok)throw new Error('Notebook export failed. An administrator session and valid settings are required.');
-      const url=URL.createObjectURL(await res.blob());
-      const a=document.createElement('a');a.href=url;a.download='IFA_Kinyarwanda_Training.ipynb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      setStatus('Notebook exported. Upload it to Colab, select GPU and run all cells. Authorize Google Drive when prompted.');
-    } catch(e){setStatus(e instanceof Error?e.message:'Export failed');}finally{setBusy(false);}
-  }
-  async function importMetrics(file?:File){
-    if(!file)return;
-    try{
-      if(file.size>1024*1024)throw new Error('Metrics file must be under 1 MB.');
-      const data:unknown=JSON.parse(await file.text());
-      if(!data||typeof data!=='object')throw new Error('Expected a JSON object or array.');
-      setMetrics(data);setStatus('Report loaded locally. This is an imported report, not verified live telemetry.');
-    }catch(e){setStatus(e instanceof Error?e.message:'Invalid report');}
-  }
-  return <main className="min-h-screen overflow-y-auto bg-slate-50 text-slate-900">
-    <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
-      <div className="flex items-center gap-3"><div className="rounded-xl bg-slate-900 p-3 text-white"><Brain size={24}/></div><div><h1 className="text-xl font-semibold">IFA Studio</h1><p className="text-xs text-slate-500">Bwenge · Native AI development</p></div></div>
-      <a href="/" className="text-sm text-slate-600 hover:underline">Back to Bwenge</a>
-    </div></header>
-    <div className="mx-auto max-w-6xl space-y-6 px-5 py-8">
-      <div><p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-teal-700"><ShieldCheck size={15}/> Administrator workspace</p><h2 className="mt-2 text-3xl font-semibold tracking-tight">Build intelligence in Kinyarwanda.</h2><p className="mt-2 text-slate-600">Configure real training runs, execute on Colab and retain results in your Google Drive.</p></div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className={card}><Github size={20}/><h3 className="mt-3 font-semibold">Source code</h3><a className="text-sm text-blue-700 underline" href="https://github.com/niyibizisteven13-ux/Bwenge.IFA" target="_blank" rel="noreferrer">Bwenge.IFA repository</a><p className="mt-2 text-xs text-slate-500">Pinned revision per notebook</p></div>
-        <div className={card}><Cpu size={20}/><h3 className="mt-3 font-semibold">Google Colab</h3><p className="text-sm text-slate-600">Notebook handoff</p><p className="mt-2 text-xs text-slate-500">GPU status is checked in Colab, not live here.</p></div>
-        <div className={card}><Database size={20}/><h3 className="mt-3 font-semibold">Google Drive</h3><p className="text-sm text-slate-600">User-authorized storage</p><p className="mt-2 text-xs text-slate-500">Mounted in the notebook after consent.</p></div>
-      </div>
-      <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
-        <section className={card}><h3 className="text-lg font-semibold">Create training run</h3><p className="text-sm text-slate-500">Kinyarwanda · random-initialized native models</p>
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            <button onClick={()=>setRecipe('text')} className={'rounded-xl border p-3 text-left '+(recipe==='text'?'border-teal-600 bg-teal-50':'border-slate-200')}><FileText size={20}/><span className="mt-2 block font-medium">Language</span><span className="text-xs text-slate-500">Pretraining</span></button>
-            <button onClick={()=>setRecipe('speech')} className={'rounded-xl border p-3 text-left '+(recipe==='speech'?'border-teal-600 bg-teal-50':'border-slate-200')}><Mic size={20}/><span className="mt-2 block font-medium">Voice</span><span className="text-xs text-slate-500">Recognition</span></button>
-            <div className="rounded-xl border border-dashed border-slate-200 p-3 text-slate-500"><Image size={20}/><span className="mt-2 block font-medium">Vision</span><span className="text-xs">Not implemented</span></div>
-          </div>
-          {recipe==='text'?<div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium">Wikipedia article target<input className={field} type="number" min={100} max={5000} value={articles} onChange={e=>setArticles(Number(e.target.value))}/></label><label className="text-sm font-medium">Optimizer steps<input className={field} type="number" min={100} max={3000} value={steps} onChange={e=>setSteps(Number(e.target.value))}/></label><p className="text-sm text-slate-500 sm:col-span-2">Uses the 5m profile and a Kinyarwanda-only corpus. Larger profiles remain separate research experiments.</p></div>:<div className="mt-5 space-y-3"><label className="block text-sm font-medium">Epochs<input className={field} type="number" min={1} max={50} value={epochs} onChange={e=>setEpochs(Number(e.target.value))}/></label><p className="text-sm text-slate-600">Requires consented 16 kHz recordings and transcripts previously collected in Drive at IFA-native/studio/voice_rw. Speech synthesis is not included.</p></div>}
-          <button disabled={busy} onClick={()=>void exportNotebook()} className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"><Download size={18}/>{busy?'Exporting…':'Export GPU notebook'}</button>
-        </section>
-        <aside className={card}><h3 className="font-semibold">Compute workflow</h3><ol className="mt-4 list-decimal space-y-3 pl-5 text-sm text-slate-600"><li>Export a notebook.</li><li>Open Colab and upload it.</li><li>Select GPU and run all cells.</li><li>Authorize Drive access.</li><li>Download the evaluation report and import it below.</li></ol><a href="https://colab.research.google.com/" target="_blank" rel="noreferrer" className="mt-5 flex items-center justify-center gap-2 rounded-xl border border-slate-300 p-3 text-sm font-medium">Open Colab <ExternalLink size={15}/></a><p className="mt-3 text-xs text-slate-500">Free Colab requires active notebook use. No remote GPU worker is connected.</p></aside>
-      </div>
-      {status&&<p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm">{status}</p>}
-      <section className={card}><h3 className="font-semibold">Evaluation reports</h3><p className="mt-1 text-sm text-slate-500">Import metrics.json from your completed run. Private, browser-only preview.</p><input className="mt-4 block max-w-full text-sm" type="file" accept=".json,application/json" onChange={e=>void importMetrics(e.target.files?.[0])}/>{metrics!==null&&<pre className="mt-4 max-h-96 overflow-auto rounded-xl bg-slate-950 p-4 text-xs text-slate-100">{JSON.stringify(metrics,null,2)}</pre>}</section>
-    </div>
-  </main>;
+type Kind='text'|'speech'|'vision';
+type Sample={id:string;name:string;consent:true;text?:string;speaker?:string;label?:string;data?:string};
+type Point={at:string;message:string;metrics:Record<string,number>};
+type Run={id:string;name:string;recipe:Kind;profile:string;status:string;createdAt:string;updatedAt:string;history:Point[];codeCommit:string;drivePath:string;gpu?:{name:string;memoryUsed:number;memoryTotal:number}|null};
+const kinds=[{id:'text' as const,title:'Language',sub:'Native language model',icon:FileText},{id:'speech' as const,title:'Voice',sub:'Speech recognition',icon:Mic},{id:'vision' as const,title:'Vision',sub:'Image classifier',icon:Image}];
+const nav=[{id:'Overview',icon:LayoutDashboard},{id:'Training',icon:Play},{id:'Datasets',icon:Database},{id:'Voice Lab',icon:Mic},{id:'Vision Lab',icon:Image},{id:'Models',icon:Box},{id:'Compute',icon:Cpu},{id:'Integrations',icon:Github}];
+const panel='rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm';
+const input='mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500';
+const secondary='inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-40';
+const primary='inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40';
+function saveFile(value:unknown,name:string){const u=URL.createObjectURL(new Blob([JSON.stringify(value)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
+function data64(file:Blob){return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('Could not read file'));r.readAsDataURL(file);});}
+const prompts=['Muraho, amakuru yawe?','Uyu munsi ni umunsi mwiza.','Niga ku ishuri.','Ubuhinzi bufite akamaro mu bukungu.','Twubake igihugu cyacu dufatanyije.'];
+function RunStatus({run}:{run:Run}){const stale=run.status==='running'&&Date.now()-Date.parse(run.updatedAt)>120000;return <span className={'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold '+(run.status==='succeeded'?'bg-emerald-100 text-emerald-800':run.status==='failed'?'bg-red-100 text-red-800':run.status==='running'&&!stale?'bg-teal-100 text-teal-800':'bg-slate-100 text-slate-600')}>{stale?'No recent report':run.status.replace(/_/g,' ')}</span>;}
+export default function IfaStudioPage(){
+ const [tab,setTab]=useState('Overview'),[recipe,setRecipe]=useState<Kind>('text'),[source,setSource]=useState('wiki'),[profile,setProfile]=useState('5m'),[name,setName]=useState('IFA-rw-experiment'),[steps,setSteps]=useState(300),[articles,setArticles]=useState(1000),[epochs,setEpochs]=useState(10),[batch,setBatch]=useState(4),[accum,setAccum]=useState(8);
+ const [runs,setRuns]=useState<Run[]>([]),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[fetchError,setFetchError]=useState(''),[report,setReport]=useState<unknown>(null);
+ const [samples,setSamples]=useState<Record<Kind,Sample[]>>({text:[],speech:[],vision:[]}),[kind,setKind]=useState<Kind>('text'),[transcript,setTranscript]=useState(prompts[0]),[speaker,setSpeaker]=useState(''),[label,setLabel]=useState(''),[consent,setConsent]=useState(false),[recording,setRecording]=useState(false),[preview,setPreview]=useState('');
+ const recorder=useRef<MediaRecorder|null>(null),streamRef=useRef<MediaStream|null>(null),previewRef=useRef('');
+ useEffect(()=>{let alive=true;let loading=false;const poll=async()=>{if(loading)return;loading=true;try{const r=await authFetch('/api/ifa/runs');if(!r.ok)throw Error('Run registry unavailable');const data=await r.json();if(alive){setRuns(data);setFetchError('');}}catch(e){if(alive)setFetchError(e instanceof Error?e.message:'Connection unavailable');}finally{loading=false;}};void poll();const timer=setInterval(poll,10000);return()=>{alive=false;clearInterval(timer);};},[]);
+ useEffect(()=>()=>{if(recorder.current){recorder.current.onstop=null;if(recorder.current.state!=='inactive')recorder.current.stop();}streamRef.current?.getTracks().forEach(t=>t.stop());if(previewRef.current)URL.revokeObjectURL(previewRef.current);},[]);
+ const active=runs.find(r=>r.id===selected)??runs[0];
+ const completed=runs.filter(r=>r.status==='succeeded'),running=runs.filter(r=>r.status==='running'&&Date.now()-Date.parse(r.updatedAt)<120000);
+ const points=(active?.history??[]).filter(p=>Object.keys(p.metrics).length).map((p,i)=>({index:i+1,...p.metrics}));
+ const latest=Object.assign({},...points) as Record<string,number>;
+ function pick(k:Kind){setRecipe(k);setSource(k==='text'?'wiki':k==='speech'?'drive':'bundle');}
+ function changeTab(t:string){setTab(t);if(t==='Voice Lab')setKind('speech');if(t==='Vision Lab')setKind('vision');if(t==='Datasets')setKind('text');}
+ async function exportNotebook(){
+  setBusy(true);setNotice('');
+  try{
+   if(source==='bundle'&&samples[recipe].length)downloadBundle(recipe);
+   const r=await authFetch('/api/ifa/notebook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipe,source,profile,name,steps,articles,epochs,batch,accum})});
+   if(!r.ok){const b=await r.json().catch(()=>({}));throw Error(b.error??'Notebook export failed');}
+   const id=r.headers.get('X-IFA-Run');if(id)setSelected(id);
+   const u=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=u;a.download='IFA-'+(id??'training')+'.ipynb';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
+   setNotice('Training run registered. Open the notebook in Colab, select GPU and Run all. Keep this dashboard open for actual reports. If using a bundle, upload it when the notebook asks. Do not share the notebook: it contains a scoped reporting token.');
+   setTab('Training');
+  }catch(e){setNotice(e instanceof Error?e.message:'Export failed');}finally{setBusy(false);}
+ }
+ function downloadBundle(k:Kind){saveFile({kind:k,samples:samples[k].map(({id,name,...s})=>s)},'IFA-'+k+'-dataset.json');}
+ async function addFiles(files:FileList|File[],k:Kind){
+  if(!consent){setNotice('Confirm rights and contributor permission before adding data.');return;}
+  try{
+   if(k==='speech'&&(!transcript.trim()||transcript.length>500||!/^[A-Za-z0-9_-]{3,40}$/.test(speaker.trim())))throw Error('Enter the exact transcript and an anonymous speaker code.');
+   if(k==='vision'&&(!label.trim()||label.length>80))throw Error('Enter an image class label.');
+   const list=Array.from(files);
+   if(k==='speech'&&list.length!==1)throw Error('Add one recording at a time, with its exact transcript.');
+   if(list.length>100||list.reduce((n,f)=>n+f.size,0)>16*1024*1024)throw Error('Add at most 100 files / 16 MB at once.');
+   const next:Sample[]=[];
+   for(const f of list){
+    if(!f.size||f.size>8*1024*1024)throw Error('Each file must be 1 byte–8 MB.');
+    if(k==='text'){
+     const raw=await f.text();const docs=f.name.endsWith('.jsonl')?raw.split(/\r?\n/).filter(Boolean).map(l=>{const x=JSON.parse(l);if(typeof x.text!=='string')throw Error('JSONL rows need a text field');return x.text;}):[raw];
+     for(const text of docs){if(text.trim().length<80||text.length>200000)throw Error('Each document must contain 80–200,000 characters.');next.push({id:crypto.randomUUID(),name:f.name,text,consent:true});}
+    }else{
+     if(k==='vision'&&!f.type.startsWith('image/'))throw Error('Select images.');
+     if(k==='speech'&&!f.type.startsWith('audio/')&&!f.type.startsWith('video/webm'))throw Error('Select audio recordings.');
+     next.push({id:crypto.randomUUID(),name:f.name,consent:true,data:await data64(f),...(k==='speech'?{text:transcript.trim(),speaker:speaker.trim()}:{label:label.trim()})});
+    }
+   }
+   const merged=[...samples[k],...next];
+   if(merged.length>1000||new Blob([JSON.stringify(merged)]).size>30*1024*1024)throw Error('This bundle is limited to 1,000 samples / 30 MB.');
+   setSamples(old=>({...old,[k]:merged}));setNotice(next.length+' sample(s) added. Export the bundle to retain them after closing this page.');
+  }catch(e){setNotice(e instanceof Error?e.message:'Dataset import failed');}
+ }
+ async function record(){
+  if(recording){recorder.current?.stop();return;}
+  if(!consent||!transcript.trim()||!/^[A-Za-z0-9_-]{3,40}$/.test(speaker.trim())){setNotice('Enter speaker code and transcript and confirm consent first.');return;}
+  try{
+   const stream=await navigator.mediaDevices.getUserMedia({audio:true});streamRef.current=stream;
+   const rec=new MediaRecorder(stream);recorder.current=rec;const chunks:Blob[]=[];
+   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+   rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());setRecording(false);const f=new File(chunks,'recording-'+Date.now()+'.webm',{type:rec.mimeType||'audio/webm'});if(previewRef.current)URL.revokeObjectURL(previewRef.current);previewRef.current=URL.createObjectURL(f);setPreview(previewRef.current);void addFiles([f],'speech');};
+   rec.start();setRecording(true);setTimeout(()=>{if(rec.state==='recording')rec.stop();},25000);
+  }catch(e){streamRef.current?.getTracks().forEach(t=>t.stop());setNotice('Microphone unavailable or permission denied. You can upload audio instead.');}
+ }
+ async function importMetrics(f?:File){if(!f)return;try{if(f.size>1024*1024)throw Error('Report exceeds 1 MB');const x=JSON.parse(await f.text());if(!x||typeof x!=='object')throw Error('Expected a JSON report');setReport(x);setNotice('Imported report is displayed locally, not verified live telemetry.');}catch(e){setNotice(e instanceof Error?e.message:'Invalid report');}}
+ const connections=[{name:'Bwenge account',icon:ShieldCheck,state:'Admin workspace',detail:'Authenticated access',link:'/'},{name:'GitHub',icon:Github,state:'Pinned training source',detail:'Bwenge.IFA / main',link:'https://github.com/niyibizisteven13-ux/Bwenge.IFA'},{name:'Google Colab',icon:Cpu,state:running.length?'Notebook reporting':'Awaiting notebook',detail:running[0]?.gpu?.name??'GPU is verified inside Colab',link:'https://colab.research.google.com/'},{name:'Google Drive',icon:Database,state:running.length?'Notebook reported GPU':'Authorize in notebook',detail:'IFA-native/bwenge-runs',link:'https://drive.google.com/'}];
+ const training=<section className={panel}><div className="flex items-center justify-between"><h2 className="font-semibold">Create training run</h2><span className="text-xs text-slate-500">Kinyarwanda · RW</span></div>
+ <div className="mt-4 grid grid-cols-3 gap-2">{kinds.map(k=><button key={k.id} onClick={()=>pick(k.id)} className={'rounded-xl border p-3 text-left '+(recipe===k.id?'border-teal-600 bg-teal-50':'border-slate-200 hover:bg-slate-50')}><k.icon size={19}/><span className="mt-2 block text-sm font-semibold">{k.title}</span><span className="text-xs text-slate-500">{k.sub}</span></button>)}</div>
+ <label className="mt-4 block text-sm font-medium">Run name<input className={input} value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label>
+ <label className="mt-3 block text-sm font-medium">Dataset<select className={input} value={source} onChange={e=>setSource(e.target.value)}>{recipe==='text'&&<option value="wiki">Collect Kinyarwanda Wikipedia</option>}{recipe==='speech'&&<option value="drive">Existing Drive Voice Studio corpus</option>}<option value="bundle">Upload Studio dataset bundle</option></select></label>
+ {recipe==='text'?<><label className="mt-3 block text-sm font-medium">Architecture<select className={input} value={profile} onChange={e=>setProfile(e.target.value)}><option value="5m">Native Transformer ~5M</option><option value="25m">Native Transformer ~25M</option><option value="100m">Native Transformer ~100M (memory intensive)</option></select></label><div className="mt-3 grid grid-cols-2 gap-3"><label className="text-sm">Optimizer steps<input className={input} type="number" min={100} max={3000} value={steps} onChange={e=>setSteps(Number(e.target.value))}/></label>{source==='wiki'&&<label className="text-sm">Article target<input className={input} type="number" min={100} max={5000} value={articles} onChange={e=>setArticles(Number(e.target.value))}/></label>}<label className="text-sm">Batch size<input className={input} type="number" min={1} max={8} value={batch} onChange={e=>setBatch(Number(e.target.value))}/></label><label className="text-sm">Gradient accumulation<input className={input} type="number" min={1} max={32} value={accum} onChange={e=>setAccum(Number(e.target.value))}/></label></div></>:<label className="mt-3 block text-sm">Epochs<input className={input} type="number" min={1} max={50} value={epochs} onChange={e=>setEpochs(Number(e.target.value))}/></label>}
+ {source==='bundle'&&<p className="mt-3 text-xs text-slate-500">{samples[recipe].length} staged samples. Notebook asks for a saved JSON bundle.</p>}
+ <button className={primary+' mt-5 w-full'} disabled={busy} onClick={()=>void exportNotebook()}><Play size={17}/>{busy?'Preparing run…':'Create GPU training run'}</button>
+ <a className={secondary+' mt-2 w-full'} href="https://colab.research.google.com/" target="_blank" rel="noreferrer">Open Colab <ExternalLink size={15}/></a><p className="mt-3 text-xs text-slate-500">Run the generated notebook to start compute. Pause/stop in Colab. No simulated remote controls.</p></section>;
+ const monitor=<section className={panel}><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">Training monitor</h2><p className="text-xs text-slate-500">Notebook reports · refresh every 10 seconds</p></div>{active&&<RunStatus run={active}/>}</div>
+ {active?<><select className={input} value={active.id} onChange={e=>setSelected(e.target.value)}>{runs.map(r=><option key={r.id} value={r.id}>{r.name} · {r.id.slice(0,8)}</option>)}</select><div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">{[['Train loss',latest.loss??latest.train_loss],['Validation loss',latest.eval_loss],['Perplexity',latest.perplexity],['Epoch',latest.epoch],['Word error rate',latest.wer],['Character error rate',latest.cer],['Image accuracy',latest.accuracy]].filter(([k,v])=>v!==undefined||k==='Train loss'||k==='Validation loss').map(([k,v])=><div key={String(k)} className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{k}</p><p className="mt-1 text-lg font-semibold tabular-nums">{typeof v==='number'?(String(k).includes('rate')||k==='Image accuracy'?(v*100).toFixed(1)+'%':v.toFixed(3)):'—'}</p></div>)}</div>
+ <div className="mt-4 h-56">{points.length?<ResponsiveContainer width="100%" height="100%"><LineChart data={points}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="index" tick={{fontSize:10}}/><YAxis tick={{fontSize:10}}/><Tooltip/><Line type="monotone" dataKey="loss" stroke="#2563eb" dot={false} connectNulls/><Line type="monotone" dataKey="train_loss" stroke="#2563eb" dot={false} connectNulls/><Line type="monotone" dataKey="eval_loss" stroke="#0d9488" dot={false} connectNulls/><Line dataKey="wer" stroke="#a855f7" dot={false} connectNulls/><Line dataKey="accuracy" stroke="#f59e0b" dot={false} connectNulls/></LineChart></ResponsiveContainer>:<div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-500"><Activity size={25}/><p className="mt-2">Waiting for measured training data</p></div>}</div>
+ {active.gpu&&<div className="mt-2 rounded-xl bg-slate-50 p-3"><div className="flex justify-between text-xs"><span>{active.gpu.name} · last report</span><span>{active.gpu.memoryUsed.toFixed(2)} / {active.gpu.memoryTotal.toFixed(2)} GiB</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-teal-600" style={{width:Math.min(100,Math.max(0,100*active.gpu.memoryUsed/Math.max(1,active.gpu.memoryTotal)))+'%'}}/></div></div>}
+ <p className="mt-3 text-xs text-slate-500">Updated {new Date(active.updatedAt).toLocaleString()} · code {active.codeCommit.slice(0,8)}</p>
+ <div className="mt-3 max-h-36 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-xs text-slate-200">{active.history.slice(-12).map((p,i)=><p key={i}>{new Date(p.at).toLocaleTimeString()} {p.message}</p>)}{!active.history.length&&'No reports yet.'}</div></>:<div className="flex min-h-64 flex-col items-center justify-center text-slate-500"><Cpu size={36}/><p className="mt-3 font-medium">No training runs yet</p><p className="text-sm">Create a run and execute the notebook.</p></div>}</section>;
+ const registry=<section className={panel}><div className="flex items-center justify-between"><h2 className="font-semibold">Experiment registry</h2><span className="text-xs text-slate-500">{runs.length} registered · {completed.length} reported complete</span></div><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-xs text-slate-500"><tr>{['Run','Modality','Status','Last update','Artifact location'].map(x=><th key={x} className="p-2 font-medium">{x}</th>)}</tr></thead><tbody>{runs.map(r=><tr key={r.id} className="border-t border-slate-100"><td className="p-2"><button className="font-medium text-teal-800 hover:underline" onClick={()=>{setSelected(r.id);setTab('Training');}}>{r.name}</button></td><td className="p-2">{r.recipe==='text'?r.profile:r.recipe}</td><td className="p-2"><RunStatus run={r}/></td><td className="p-2 whitespace-nowrap">{new Date(r.updatedAt).toLocaleString()}</td><td className="p-2 max-w-48 truncate" title={r.drivePath}>{r.drivePath}</td></tr>)}</tbody></table>{!runs.length&&<p className="p-4 text-sm text-slate-500">Your actual runs will appear here.</p>}</div></section>;
+ const dataset=<section className={panel}><div className="flex flex-wrap justify-between gap-2"><div><h2 className="font-semibold">Dataset workspace</h2><p className="text-xs text-slate-500">Private browser staging · export to retain · import in Colab</p></div><button className={secondary} disabled={!samples[kind].length} onClick={()=>downloadBundle(kind)}><Download size={16}/>Export bundle</button></div>
+ <div className="my-4 flex flex-wrap gap-2">{kinds.map(k=><button key={k.id} onClick={()=>setKind(k.id)} className={secondary+(kind===k.id?' !border-teal-600 !bg-teal-50':'')}>{k.title} · {samples[k.id].length}</button>)}</div>
+ {kind==='speech'&&<div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Anonymous speaker code<input className={input} value={speaker} onChange={e=>setSpeaker(e.target.value)} placeholder="speaker-001"/></label><label className="text-sm">Practice prompt<select className={input} value={prompts.includes(transcript)?transcript:''} onChange={e=>setTranscript(e.target.value)}><option value="">Custom transcript</option>{prompts.map(p=><option key={p}>{p}</option>)}</select></label><label className="text-sm sm:col-span-2">Exact transcript<textarea className={input} value={transcript} onChange={e=>setTranscript(e.target.value)} rows={2}/></label></div>}
+ {kind==='vision'&&<label className="block text-sm">Class label in Kinyarwanda<input className={input} value={label} onChange={e=>setLabel(e.target.value)} placeholder="e.g. igitabo"/></label>}
+ <label className="my-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} className="mt-1"/>I have the rights and speaker permission to use these samples for model training.</label>
+ <div className="rounded-xl border border-dashed border-slate-300 p-5"><label className="block text-sm font-semibold">{kind==='text'?'Upload .txt or JSONL documents':kind==='speech'?'Upload audio with its transcript':'Upload labeled images'}<input className="mt-3 block w-full text-sm" type="file" disabled={recording} multiple={kind!=='speech'} accept={kind==='text'?'.txt,.jsonl':kind==='speech'?'audio/*,video/webm':'image/*'} onChange={e=>{if(e.target.files)void addFiles(e.target.files,kind);e.target.value='';}}/></label>{kind==='speech'&&<><button className={primary+' mt-4'} onClick={()=>void record()}>{recording?<Square size={16}/>:<Mic size={16}/>} {recording?'Stop recording':'Record voice'}</button>{preview&&<audio className="mt-3 w-full" controls src={preview}/>}</>}</div>
+ <p className="mt-3 text-xs text-slate-500">{kind==='text'?'Minimum 20 distinct documents, each at least 80 characters.':kind==='speech'?'Smoke test: 30 unique recordings from at least 3 speakers; 1–25 seconds each.':'Smoke test: at least 2 labels, 5 distinct images each. This trains a classifier, not a general multimodal model.'}</p>
+ <div className="mt-4 max-h-56 overflow-auto">{samples[kind].map(s=><div className="flex items-center justify-between gap-3 border-b border-slate-100 py-2" key={s.id}><div className="min-w-0"><p className="truncate text-sm font-medium">{s.name}</p><p className="truncate text-xs text-slate-500">{s.label??s.text}</p></div><button aria-label={'Remove '+s.name} className="p-2 text-slate-500 hover:text-red-600" onClick={()=>setSamples(old=>({...old,[kind]:old[kind].filter(x=>x.id!==s.id)}))}><Trash2 size={16}/></button></div>)}</div>
+ <button className={secondary+' mt-3'} onClick={()=>{pick(kind);setSource('bundle');setTab('Training');}}>Use in training <ChevronRight size={16}/></button></section>;
+ return <main className="min-h-[100dvh] bg-[#f4f7fb] text-slate-900 lg:flex"><aside className="bg-[#101c31] text-slate-200 lg:sticky lg:top-0 lg:h-screen lg:w-60 lg:shrink-0"><div className="flex items-center gap-3 px-5 py-5"><div className="rounded-xl bg-teal-600 p-2 text-white"><Brain size={23}/></div><div><p className="font-semibold text-white">IFA Studio</p><p className="text-xs text-slate-400">Bwenge · AI research</p></div></div><nav className="flex gap-1 overflow-x-auto px-3 pb-3 lg:block lg:space-y-1">{nav.map(n=><button key={n.id} onClick={()=>changeTab(n.id)} className={'flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm lg:w-full '+(tab===n.id?'bg-teal-700 text-white':'hover:bg-white/10')}><n.icon size={18}/>{n.id}</button>)}</nav><div className="hidden px-5 py-8 text-xs text-slate-400 lg:block"><p className="font-semibold text-slate-200">IFA / Rwanda</p><p className="mt-2">Kinyarwanda-first research</p><a className="mt-4 block underline" href="/">Back to Bwenge.space</a></div></aside>
+ <div className="min-w-0 flex-1"><header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4"><div><p className="text-xs text-slate-500">Research workspace / {tab}</p><h1 className="text-xl font-semibold">{tab}</h1></div><span className="flex items-center gap-2 rounded-full bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800"><ShieldCheck size={16}/> Administrator</span></header>
+ <div className="mx-auto max-w-[1600px] space-y-5 p-4 lg:p-6">
+ {(tab==='Overview'||tab==='Compute'||tab==='Integrations')&&<><section className="rounded-2xl bg-gradient-to-r from-[#112341] via-[#134765] to-teal-700 p-6 text-white"><p className="text-xs font-medium tracking-widest text-teal-200">NATIVE INTELLIGENCE / RW</p><h2 className="mt-2 text-2xl font-semibold sm:text-3xl">Build intelligence in Kinyarwanda.</h2><div className="mt-5 flex flex-wrap gap-8">{[['Active reports',running.length],['Registered runs',runs.length],['Reported complete',completed.length],['Staged samples',Object.values(samples).reduce((n,s)=>n+s.length,0)]].map(([k,v])=><div key={k}><p className="text-2xl font-semibold">{v}</p><p className="text-xs text-slate-200">{k}</p></div>)}</div></section><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{connections.map(c=><a key={c.name} href={c.link} target={c.link==='/'?undefined:'_blank'} rel="noreferrer" className={panel+' hover:border-teal-400'}><div className="flex items-center justify-between"><c.icon size={22}/><ExternalLink size={14} className="text-slate-400"/></div><p className="mt-3 font-semibold">{c.name}</p><p className="mt-1 text-xs font-medium text-teal-800">{c.state}</p><p className="mt-2 text-xs text-slate-500">{c.detail}</p></a>)}</div></>}
+ {fetchError&&<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{fetchError}. Showing last received data.</p>}
+ {notice&&<div role="status" className="flex items-start justify-between gap-4 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900">{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss">×</button></div>}
+ {(tab==='Overview'||tab==='Training')&&<><div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">{training}{monitor}</div>{registry}</>}
+ {(tab==='Datasets'||tab==='Voice Lab'||tab==='Vision Lab')&&dataset}
+ {tab==='Models'&&<>{registry}<section className={panel}><h2 className="font-semibold">Import existing evaluation</h2><p className="mt-2 text-sm text-slate-500">Read a saved metrics JSON locally, including previous IFA experiments.</p><input className="mt-4 block max-w-full text-sm" type="file" accept=".json" onChange={e=>void importMetrics(e.target.files?.[0])}/>{report!==null&&<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-white">{JSON.stringify(report,null,2)}</pre>}</section></>}
+ {(tab==='Compute'||tab==='Integrations')&&<section className={panel}><h2 className="font-semibold">Compute connection</h2><p className="mt-2 text-sm text-slate-600">Free Colab runs from its notebook. Drive access is granted there by the Google account owner. The notebook posts scoped progress reports; it cannot receive arbitrary commands from this website. Dedicated GPU remote workers and direct Drive OAuth are not configured.</p><button className={primary+' mt-4'} onClick={()=>setTab('Training')}>Configure a run</button></section>}
+ </div></div></main>;
 }
