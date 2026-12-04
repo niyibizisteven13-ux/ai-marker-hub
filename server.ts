@@ -74,6 +74,7 @@ import { outputsRouter, sharedOutputsRouter } from './server/routes/outputRoutes
 import { curationViewRouter, knowledgeAdminRouter, knowledgeSourcesRouter } from './server/routes/knowledgeRepositoryRoutes.js';
 import { shutdownOcr } from './server/services/documents/ocr.js';
 import { userChatAvailable, fileJobQueue } from './server/services/AiService.js';
+import { ifaRoutingEnabled } from './server/services/ai/router/ifaPolicy.js';
 import { planOutput } from './server/services/outputs/planner.js';
 import { asksAboutDatasets } from './server/services/knowledge/published.js';
 import { checkUsage, recordUsage } from './server/services/billing/usage.js';
@@ -1502,7 +1503,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   if (usePaidAgent || useToolAgent({
     intent, service, isSmallTalk, requestedProvider: null, hasClaudeKey: false, aiProvider: 'anthropic',
     agentAvailable: agentReadsFiles, plan: turnPlan, hasVisualFiles,
-    asksAboutDatasets: intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', userId).catch(() => false)),
+    asksAboutDatasets: intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', ifaRoutingEnabled()&&chatPlan==='FREE'?undefined:userId).catch(() => false)),
   })) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -1510,7 +1511,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     // The emitter sends a heartbeat every 15 s, so long tool calls are never cut by a proxy as idle.
     const emitter = makeEmitter(res, { progress: true });
     const keepAlive: ReturnType<typeof setInterval> | undefined = undefined;
-    const sentimentPromise = isSmallTalk ? Promise.resolve(null) : sentimentService.analyze(query || '').catch(() => null);
+    const sentimentPromise = isSmallTalk || (ifaRoutingEnabled()&&chatPlan==='FREE') ? Promise.resolve(null) : sentimentService.analyze(query || '').catch(() => null);
     announceFiles(emitter);
 
     try {
@@ -1948,6 +1949,7 @@ ${augmentedQuery}`;
     let visibleText = '';
     const generationStartedAt = Date.now();
     const completion = await aiService.streamUserChat(prompt, {
+      tierRouting:true,
       planId: chatPlan,
       system: systemWithContext,
       history: parsedHistory,

@@ -16,7 +16,7 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  const bytes=()=>Buffer.byteLength(JSON.stringify({messages,tools:req.tools??[]}));
  const budget=Math.min(12000,Math.max(1024,(context-maxTokens-384)*3));
  while(bytes()>budget&&messages.length>4&&messages[1]?.role==='user'&&messages[2]?.role==='assistant'&&!messages[2].tool_calls?.length)messages.splice(1,2);
- if(bytes()>budget)throw fail('IFA context is full. Shorten the request or start a new conversation.');
+ if(bytes()>budget)throw Object.assign(fail('IFA context is full. Shorten the request or start a new conversation.'),{code:'IFA_CONTEXT_FULL'});
  return {...req,messages,maxTokens,fallbackModel:null};
 }
 export class IfaAdapter implements ProviderAdapter {
