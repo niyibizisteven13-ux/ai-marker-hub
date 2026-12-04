@@ -19,6 +19,8 @@ export interface RunOptions {
   temperature?: number;
   maxTokens?: number;
   maxTurns?: number;
+  /** Internal local-only shortcut for a validated standalone arithmetic expression. */
+  directArithmetic?: string;
   /** Restrict which tools the model may use in this run. */
   toolNames?: string[];
   onRetry?: () => void;
@@ -66,6 +68,20 @@ export class AgentRuntime {
     const maxTurns = opts.maxTurns ?? envInt(process.env.AGENT_MAX_TURNS, 24, 60);
     const defs = this.tools.definitions(opts.toolNames);
     let finalText = '';
+
+    // A deterministic numeric answer needs neither an initial model call nor a synthesis call.
+    if (opts.directArithmetic && defs.some(d => d.name === 'calculate_arithmetic')) {
+      if (opts.ctx.signal?.aborted) throw opts.ctx.signal.reason;
+      const id = 'ifa_arithmetic_' + Date.now().toString(36);
+      const call: ToolCall = { id, type: 'function', function: { name: 'calculate_arithmetic', arguments: JSON.stringify({ expression: opts.directArithmetic }) } };
+      const result = await this.runOne(call, opts.ctx, emit, new Set(['calculate_arithmetic']));
+      const text = result.text.startsWith('ERROR:') ? result.text : opts.directArithmetic + ' = ' + result.text;
+      history.push({ role: 'assistant', content: text });
+      emit({ type: 'text', data: { text, provider: this.cfg.providerLabel } });
+      emit({ type: 'usage', data: { ...usage, model: opts.model } });
+      emit({ type: 'done', data: {} });
+      return { text, messages: history, attachments, sources, usage, hitMaxTurns: false };
+    }
 
     for (let turn = 0; turn < maxTurns; turn++) {
       const { text, calls, providerState } = await this.streamTurn(opts, history, defs, emit, usage);

@@ -66,7 +66,10 @@ const call = async (p, { method = 'GET', headers = {}, body } = {}) => {
 };
 const join = async (exam, name) => {
   const code = (await call(`/api/exams/${exam.id}/generate-code`, { method: 'POST', headers: T })).json;
-  return (await call('/api/verify-code', { method: 'POST', body: { code: code.code, studentName: name, deviceId: 'dev-' + name + '-12345', clientType: 'desktop' } })).json;
+  const result = await call('/api/verify-code', { method: 'POST', body: { code: code.code, studentName: name, deviceId: 'dev-' + name + '-12345', clientType: 'desktop', ...(exam.send_key === false ? { preparation: true, privateAuth: true } : {}) } });
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  if (exam.send_key === false) { assert.equal(result.json.status, 'PREPARING'); assert.equal(result.json.authPending, true); }
+  return result.json;
 };
 
 test('the setting reaches the desktop app for a Google Form, another form tool and an own site', async () => {

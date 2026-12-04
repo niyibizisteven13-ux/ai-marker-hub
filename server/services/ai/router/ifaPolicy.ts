@@ -1,6 +1,13 @@
 import type { PlanId } from '../../billing/plans.js';
 import type { TaskClass } from './taskClassifier.js';
 export const ifaRoutingEnabled=(env=process.env)=>env.AI_IFA_ROUTING==='on';
+/** Optional server-side account allowlist. Empty configured list denies everyone; unset preserves the existing global rollout. */
+export function ifaRoutingForUser(userId: string | undefined, env = process.env): boolean {
+  if (!ifaRoutingEnabled(env)) return false;
+  const configured = env.AI_IFA_CANARY_USER_IDS;
+  if (configured === undefined) return true;
+  return !!userId && configured.split(',').map(id => id.trim()).filter(Boolean).includes(userId);
+}
 export const ifaToolsEnabled=(env=process.env)=>env.AI_IFA_TOOL_CALLS==='on';
 export const isIfaModel=(id:string|null|undefined)=>typeof id==='string'&&/^ifa-afrique-4b(?:-[a-z0-9-]{1,48})?$/.test(id);
 export const ifaModelId=()=>process.env.IFA_LOCAL_MODEL_ID||'ifa-afrique-4b';

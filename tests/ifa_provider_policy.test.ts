@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectIfaRoute,isIfaModel,localToolNames} from '../server/services/ai/router/ifaPolicy.js';
+import {selectIfaRoute,isIfaModel,localToolNames,ifaRoutingForUser} from '../server/services/ai/router/ifaPolicy.js';
 import {evaluateArithmetic} from '../server/services/ai/tools/ifaArithmetic.js';
 import {tryAcquireIfa,acquireIfa} from '../server/services/ai/providers/ifaCapacity.js';
 test('rollout off preserves every existing route',()=>{assert.equal(selectIfaRoute('FREE','SIMPLE',{},false),'legacy');assert.equal(selectIfaRoute('PRO','COMPLEX',{},false),'legacy');});
@@ -10,3 +10,5 @@ test('reserved model alias and local tool allowlist',()=>{assert.equal(isIfaMode
 test('capacity is shared and bounded',async()=>{const release=tryAcquireIfa();assert.ok(release);assert.equal(tryAcquireIfa(),null);assert.equal(await acquireIfa(undefined,0),null);release();const next=tryAcquireIfa();assert.ok(next);next();});
 
 test('arithmetic tool is deterministic and bounded',()=>{assert.equal(evaluateArithmetic('2+3*4'),14);assert.equal(evaluateArithmetic('(2+3)*4'),20);assert.equal(evaluateArithmetic('-(3+2)/2'),-2.5);assert.throws(()=>evaluateArithmetic('1/0'));assert.throws(()=>evaluateArithmetic('process.exit(0)'));assert.throws(()=>evaluateArithmetic('2**3'));assert.deepEqual(localToolNames(false,true,true),['calculate_arithmetic']);assert.equal(selectIfaRoute('PRO','DETERMINISTIC',{hasTools:true,localSafeTools:true},true),'local');});
+
+test('account canary is server-scoped and fails closed for empty configuration',()=>{assert.equal(ifaRoutingForUser('a',{AI_IFA_ROUTING:'off',AI_IFA_CANARY_USER_IDS:'a'}),false);assert.equal(ifaRoutingForUser('a',{AI_IFA_ROUTING:'on'}),true);assert.equal(ifaRoutingForUser('a',{AI_IFA_ROUTING:'on',AI_IFA_CANARY_USER_IDS:''}),false);assert.equal(ifaRoutingForUser('a',{AI_IFA_ROUTING:'on',AI_IFA_CANARY_USER_IDS:'a, b'}),true);assert.equal(ifaRoutingForUser('abc',{AI_IFA_ROUTING:'on',AI_IFA_CANARY_USER_IDS:'a, b'}),false);assert.equal(ifaRoutingForUser(undefined,{AI_IFA_ROUTING:'on',AI_IFA_CANARY_USER_IDS:'a, b'}),false);});

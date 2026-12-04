@@ -47,11 +47,23 @@ test('teacher pastes a Google Form: the exam stores the sites, the marker and th
 });
 
 test('verify-code gives the app everything it needs to lock to the form: the sites, no secret header for Google, the submitted marker, and the student\'s key in the address', async () => {
-  alice = (await call('/api/verify-code', { method: 'POST', body: { code: code.code, studentName: 'Alice', deviceId: 'dev-alice-form', clientType: 'desktop', platform: 'win32' } })).json;
+  const body = { code: code.code, studentName: 'Alice', deviceId: 'dev-alice-form', clientType: 'desktop', platform: 'win32' };
+  // External assessments reject clients that cannot complete private sign-in before the timer starts.
+  assert.equal((await call('/api/verify-code', { method: 'POST', body })).status, 409);
+  const joined = await call('/api/verify-code', { method: 'POST', body: { ...body, preparation: true, privateAuth: true } });
+  assert.equal(joined.status, 200, joined.text); alice = joined.json;
+  assert.equal(alice.status, 'PREPARING'); assert.equal(alice.authPending, true);
   assert.equal(alice.lock.kind, 'form'); assert.equal(alice.lock.sendKey, false); assert.ok(alice.lock.origins.includes('https://docs.google.com') && alice.lock.origins.includes('https://accounts.google.com')); assert.deepEqual(alice.lock.done, ['/formResponse', 'thank-you']);
   assert.match(alice.examKey, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/); assert.ok(alice.examUrl.includes(`entry.9876=${alice.examKey}`)); assert.ok(alice.examUrl.startsWith('https://docs.google.com/forms/d/e/X/viewform'));
-  const again = (await call('/api/verify-code', { method: 'POST', body: { code: code.code, studentName: 'Alice', deviceId: 'dev-alice-form', clientType: 'desktop', platform: 'win32' } })).json; assert.equal(again.examKey, alice.examKey, 'coming back keeps the same key'); alice.token = again.token;   // re-entering the code rotated the token
-  const bob = (await call('/api/verify-code', { method: 'POST', body: { code: code.code, studentName: 'Bob', deviceId: 'dev-bob-form', clientType: 'desktop', platform: 'win32' } })).json; assert.notEqual(bob.examKey, alice.examKey);
+  const rejoined = await call('/api/verify-code', { method: 'POST', body: { ...body, preparation: true, privateAuth: true } });
+  assert.equal(rejoined.status, 200, rejoined.text); const again = rejoined.json;
+  assert.equal(again.examKey, alice.examKey, 'coming back keeps the same key'); alice.token = again.token;
+  const H = { 'X-MySEB-Key': alice.token, 'X-MySEB-Client': 'desktop', 'X-MySEB-Device': 'dev-alice-form', 'User-Agent': 'Mozilla/5.0 MySEB/1.0 (desktop)' };
+  assert.equal((await call('/api/start-exam', { method: 'POST', headers: H })).status, 409, 'cannot start before private provider preparation');
+  assert.equal((await call('/api/provider-ready', { method: 'POST', headers: H })).status, 200);
+  const started = await call('/api/start-exam', { method: 'POST', headers: H }); assert.equal(started.status, 200, started.text); assert.equal(started.json.status, 'IN_EXAM');
+  const bobJoin = await call('/api/verify-code', { method: 'POST', body: { ...body, studentName: 'Bob', deviceId: 'dev-bob-form', preparation: true, privateAuth: true } });
+  assert.equal(bobJoin.status, 200, bobJoin.text); assert.notEqual(bobJoin.json.examKey, alice.examKey);
 });
 
 test('violations: leaving pauses as before; trying a blocked site is recorded without pausing; a submission ends the exam as "submitted"; the teacher gets keys and who submitted', async () => {
