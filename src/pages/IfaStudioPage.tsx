@@ -60,7 +60,6 @@ export default function IfaStudioPage(){
  }
  async function queueTraining(){
   if(!chosenWorker||!online(chosenWorker)||recipe!=='text'||source!=='wiki'){setNotice('Select an online dedicated GPU and the Kinyarwanda Wikipedia text recipe.');return;}
-  if(!window.confirm('Run this new training experiment on your authorized dedicated GPU? Existing Colab weights are not imported by this recipe.'))return;
   setBusy(true);
   try{
    const r=await authFetch('/api/ifa/worker-jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workerId,name,recipe,source,profile,steps,articles,batch,accum})});
