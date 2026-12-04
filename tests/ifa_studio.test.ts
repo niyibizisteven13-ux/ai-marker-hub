@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { makeIfaNotebook, IFA_COMMIT, validateExternalRun } from '../server/routes/ifaStudio.js';
+import { makeIfaNotebook, IFA_COMMIT, validateExternalRun, validateWorkerJob } from '../server/routes/ifaStudio.js';
 const id='12345678-1234-1234-1234-123456789abc';
 test('IFA text notebook pins source, checks GPU, mounts Drive and uses Kinyarwanda only',()=>{
   const n=makeIfaNotebook({recipe:'text',steps:300,articles:1000},id);
@@ -57,4 +57,10 @@ test('small authorized bundle is embedded safely without a second upload prompt'
 test('external report-only registration distinguishes the actual 120k model and rejects invalid metadata',()=>{
  assert.deepEqual(validateExternalRun({name:' IFA 120K ',recipe:'text',profile:'120k',role:'ADMIN',token:'not accepted'}),{name:'IFA 120K',recipe:'text',profile:'120k'});
  for(const input of [null,{name:'',recipe:'text',profile:'120k'},{name:'x',recipe:'shell',profile:'120k'},{name:'x',recipe:'text',profile:'../../bad'}])assert.throws(()=>validateExternalRun(input));
+});
+
+test('dedicated worker accepts only bounded native text jobs',()=>{
+ const valid={name:'IFA 5M',recipe:'text',source:'wiki',profile:'5m',steps:300,articles:1000,batch:4,accum:8};
+ assert.deepEqual(validateWorkerJob({...valid,command:'echo forbidden',url:'https://bad.example'}),valid);
+ for(const b of [{...valid,recipe:'speech'},{...valid,source:'bundle'},{...valid,profile:'1b'},{...valid,steps:3001},{...valid,batch:'4'},{...valid,accum:0},{...valid,name:''}])assert.throws(()=>validateWorkerJob(b));
 });
