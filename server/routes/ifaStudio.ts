@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db.js';
 
-export const IFA_COMMIT = '62652f5992dc85dce03ab85ae20e1fb34ff3a8f9';
+export const IFA_COMMIT = '4c76c41771e9359f0231f0bc879bd24c2c71f937';
 const repo = 'https://github.com/niyibizisteven13-ux/Bwenge.IFA.git';
 type Recipe = 'text' | 'speech' | 'vision';
 type Report = { token: string };
@@ -55,8 +55,8 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
     '            value = None',
     '            try: value = ast.literal_eval(line.strip())',
     '            except (ValueError,SyntaxError): pass',
-    '            if isinstance(value,dict) and time.monotonic()-last>3:',
-    '                metrics = {k:float(v) for k,v in value.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity") and isinstance(v,(float,int)) and __import__("math").isfinite(v)}',
+    '            if isinstance(value,dict) and (time.monotonic()-last>3 or 'checkpoint_step' in value):',
+    '                metrics = {k:float(v) for k,v in value.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity","global_step","max_steps","parameters","checkpoint_step","learning_rate") and isinstance(v,(float,int)) and __import__("math").isfinite(v)}',
     '                report_state("running",message=line.strip()[:500],metrics=metrics)',
     '                last=time.monotonic()',
     '            elif time.monotonic()-last>30:',
@@ -99,7 +99,7 @@ export function makeIfaNotebook(body: unknown, runId: string = randomUUID(), rep
   ])].join('\n');
   return { nbformat: 4, nbformat_minor: 0, metadata: { kernelspec: { name:'python3', display_name:'Python 3', language:'python' }, accelerator:'GPU', colab:{ provenance:[] } }, cells:[
     {cell_type:'markdown', metadata:{}, source:['# Bwenge IFA Studio — Kinyarwanda training\n','Run this notebook in Colab with a GPU. Authorize Drive when prompted. Training and evaluation are real; this notebook does not expose a remote-control service.\n','Run ID: '+runId+'\n','Code commit: '+IFA_COMMIT+'\n']},
-    cell(setup), cell(training), cell('from google.colab import files\nmetrics = OUT/"model"/"metrics.json"\nassert (OUT/"training_complete").exists() and metrics.is_file(), "Training has not completed successfully"\nprint(metrics.read_text())\nraw = json.loads(metrics.read_text())\nlast = raw[-1] if isinstance(raw,list) else raw\nreport_state("succeeded",message="Evaluation saved to Drive",metrics={k:float(v) for k,v in last.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity") and isinstance(v,(int,float)) and __import__("math").isfinite(v)})\nfiles.download(str(metrics))\nprint("Artifacts are saved in", OUT)')
+    cell(setup), cell(training), cell('from google.colab import files\nmetrics = OUT/"model"/"metrics.json"\nassert (OUT/"training_complete").exists() and metrics.is_file(), "Training has not completed successfully"\nprint(metrics.read_text())\nraw = json.loads(metrics.read_text())\nlast = raw[-1] if isinstance(raw,list) else raw\nreport_state("succeeded",message="Evaluation saved to Drive",metrics={k:float(v) for k,v in last.items() if k in ("loss","eval_loss","train_loss","epoch","accuracy","cer","wer","perplexity","global_step","max_steps","parameters","checkpoint_step","learning_rate") and isinstance(v,(int,float)) and __import__("math").isfinite(v)})\nfiles.download(str(metrics))\nprint("Artifacts are saved in", OUT)')
   ]};
 }
 const prefix='ifa-studio-run:';
@@ -137,7 +137,7 @@ ifaReportRouter.post('/:id',async(req,res)=>{
     if(!b||!['running','succeeded','failed'].includes(b.status)||Buffer.byteLength(JSON.stringify(b))>8192){res.sendStatus(400);return;}
     if(v.status==='succeeded'){res.sendStatus(409);return;}
     const metrics:Record<string,number>={};
-    for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
+    for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
     const gpu=b.gpu&&typeof b.gpu.name==='string'&&Number.isFinite(b.gpu.memoryUsed)&&Number.isFinite(b.gpu.memoryTotal)&&b.gpu.memoryTotal>0&&b.gpu.memoryUsed>=0&&b.gpu.memoryUsed<=b.gpu.memoryTotal?{name:b.gpu.name.slice(0,80),memoryUsed:b.gpu.memoryUsed,memoryTotal:b.gpu.memoryTotal}:null;
     const entry={at:new Date().toISOString(),message:String(b.message??'').slice(0,500),metrics};
     const next={...v,status:b.status,updatedAt:entry.at,gpu,history:[...(Array.isArray(v.history)?v.history:[]),entry].slice(-200)};
