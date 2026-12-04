@@ -206,3 +206,94 @@ ifaReportRouter.post('/:id',async(req,res)=>{
     res.sendStatus(updated.count===1?204:409);
   }catch{res.sendStatus(500);}
 });
+
+// Dedicated workers only: no shell commands, arbitrary code, external URLs or account JWT.
+const workerPrefix='ifa-studio-worker:';
+const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const terminal=(s:string)=>['succeeded','failed','cancelled'].includes(s);
+export function validateWorkerJob(input:unknown){
+  const b=input as any;
+  if(!b||b.recipe!=='text'||b.source!=='wiki'||!['5m','25m','100m'].includes(b.profile))throw Error('Dedicated mode currently supports native Kinyarwanda Wikipedia text training only');
+  const steps=b.steps??300,articles=b.articles??1000,batch=b.batch??4,accum=b.accum??8;
+  if(![steps,articles,batch,accum].every(Number.isInteger)||steps<100||steps>3000||articles<100||articles>5000||batch<1||batch>8||accum<1||accum>32)throw Error('Invalid training limits');
+  if(typeof b.name!=='string'||!b.name.trim()||b.name.trim().length>80)throw Error('Invalid run name');
+  return {recipe:'text',source:'wiki',profile:b.profile as string,steps,articles,batch,accum,name:b.name.trim()};
+}
+function workerView(v:any){return {id:v.id,name:v.name,lastSeen:v.lastSeen??null,expiresAt:v.expiresAt,revoked:!!v.revoked,slot:v.slot??null,gpu:v.gpu??null};}
+ifaStudioRouter.get('/workers',async(req,res)=>{
+  try{
+    const rows=await prisma.appSetting.findMany({where:{key:{startsWith:workerPrefix},updatedBy:owner(req)},take:30,orderBy:{updatedAt:'desc'}});
+    res.set('Cache-Control','no-store').json(rows.map(r=>workerView(r.value)));
+  }catch{res.sendStatus(500);}
+});
+ifaStudioRouter.post('/workers',async(req,res)=>{
+  try{
+    const uid=owner(req),name=typeof req.body?.name==='string'?req.body.name.trim():'';
+    if(!uid||!name||name.length>60){res.sendStatus(400);return;}
+    const id=randomUUID(),token=randomBytes(32).toString('hex'),expiresAt=Date.now()+7*86400000;
+    await prisma.appSetting.create({data:{key:workerPrefix+id,updatedBy:uid,value:{id,name,tokenHash:hash(token),expiresAt,revoked:false,slot:null,lastSeen:null}}});
+    res.set('Cache-Control','no-store').json({workerId:id,token,scope:'dedicated-training-worker',expiresAt:new Date(expiresAt).toISOString(),pollUrl:'https://bwenge.space/api/ifa-report/worker/'+id+'/poll'});
+  }catch{res.sendStatus(500);}
+});
+ifaStudioRouter.post('/workers/:id/revoke',async(req,res)=>{
+  try{
+    if(!uuidPattern.test(req.params.id)){res.sendStatus(404);return;}
+    const row=await prisma.appSetting.findUnique({where:{key:workerPrefix+req.params.id}}),v=row?.value as any;
+    if(!row||row.updatedBy!==owner(req)){res.sendStatus(404);return;}
+    const u=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,revoked:true,expiresAt:0}}});
+    res.sendStatus(u.count===1?204:409);
+  }catch{res.sendStatus(500);}
+});
+ifaStudioRouter.post('/worker-jobs',async(req,res)=>{
+  let config:ReturnType<typeof validateWorkerJob>;
+  try{config=validateWorkerJob(req.body);}catch(e){res.status(400).json({error:(e as Error).message});return;}
+  try{
+    const uid=owner(req),workerId=req.body.workerId;
+    if(typeof workerId!=='string'||!uuidPattern.test(workerId)){res.sendStatus(400);return;}
+    const w=await prisma.appSetting.findUnique({where:{key:workerPrefix+workerId}}),v=w?.value as any;
+    if(!w||w.updatedBy!==uid||v.revoked||v.expiresAt<Date.now()||Date.now()-Date.parse(v.lastSeen??'')>60000||!v.lastSeen){res.status(409).json({error:'Connect an online dedicated GPU worker first'});return;}
+    if(v.slot){
+      const prior=await prisma.appSetting.findUnique({where:{key:prefix+v.slot}});
+      if(prior&&!terminal(String((prior.value as any).status))){res.status(409).json({error:'Worker already has an unfinished job'});return;}
+    }
+    const id=randomUUID(),now=new Date().toISOString();
+    const run={id,name:config.name,recipe:'text',profile:config.profile,config,workerId,status:'queued',createdAt:now,updatedAt:now,history:[],codeCommit:IFA_COMMIT,drivePath:'Worker storage / bwenge-runs/'+id};
+    await prisma.appSetting.create({data:{key:prefix+id,updatedBy:uid,value:run}});
+    const assigned=await prisma.appSetting.updateMany({where:{key:w.key,updatedAt:w.updatedAt},data:{value:{...v,slot:id}}});
+    if(assigned.count!==1){
+      await prisma.appSetting.update({where:{key:prefix+id},data:{value:{...run,status:'failed',history:[{at:now,message:'Worker reservation changed; submit again',metrics:{}}]}}});
+      res.status(409).json({error:'Worker reservation changed; submit again'});return;
+    }
+    res.status(201).json({runId:id,status:'queued'});
+  }catch{res.sendStatus(500);}
+});
+ifaStudioRouter.post('/worker-jobs/:id/cancel',async(req,res)=>{
+  try{
+    if(!uuidPattern.test(req.params.id)){res.sendStatus(404);return;}
+    const row=await prisma.appSetting.findUnique({where:{key:prefix+req.params.id}}),v=row?.value as any;
+    if(!row||row.updatedBy!==owner(req)||!v.workerId){res.sendStatus(404);return;}
+    if(v.status!=='queued'){res.status(409).json({error:'Only queued jobs can be cancelled here. Stop an active job on its GPU machine.'});return;}
+    const u=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,status:'cancelled',updatedAt:new Date().toISOString()}}});
+    res.sendStatus(u.count===1?204:409);
+  }catch{res.sendStatus(500);}
+});
+ifaReportRouter.post('/worker/:id/poll',async(req,res)=>{
+  try{
+    const id=req.params.id,token=(req.get('authorization')??'').replace(/^Bearer /,'');
+    if(!uuidPattern.test(id)||!/^[a-f0-9]{64}$/.test(token)){res.sendStatus(401);return;}
+    const row=await prisma.appSetting.findUnique({where:{key:workerPrefix+id}}),v=row?.value as any;
+    if(!row||!v||v.revoked||v.expiresAt<Date.now()||typeof v.tokenHash!=='string'||v.tokenHash.length!==64||!timingSafeEqual(Buffer.from(hash(token),'hex'),Buffer.from(v.tokenHash,'hex'))){res.sendStatus(401);return;}
+    const g=req.body?.gpu;
+    if(!g||typeof g.name!=='string'||!Number.isFinite(g.memoryTotal)||g.memoryTotal<=0||!Number.isFinite(g.memoryUsed)||g.memoryUsed<0||g.memoryUsed>g.memoryTotal){res.sendStatus(400);return;}
+    const gpu={name:g.name.slice(0,80),memoryUsed:g.memoryUsed,memoryTotal:g.memoryTotal};
+    const heartbeat=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,lastSeen:new Date().toISOString(),gpu}}});
+    if(heartbeat.count!==1){res.sendStatus(409);return;}
+    if(!v.slot||req.body?.busy===true){res.json({job:null});return;}
+    const run=await prisma.appSetting.findUnique({where:{key:prefix+v.slot}}),j=run?.value as any;
+    if(!run||run.updatedBy!==row.updatedBy||j.workerId!==id||j.status!=='queued'){res.json({job:null});return;}
+    const reportToken=randomBytes(32).toString('hex'),expiresAt=Date.now()+7*86400000,now=new Date().toISOString();
+    const claimed=await prisma.appSetting.updateMany({where:{key:run.key,updatedAt:run.updatedAt},data:{value:{...j,status:'preparing',updatedAt:now,gpu,tokenHash:hash(reportToken),expiresAt,history:[{at:now,message:'Dedicated GPU accepted job',metrics:{}}]}}});
+    if(claimed.count!==1){res.sendStatus(409);return;}
+    res.set('Cache-Control','no-store').json({job:{runId:j.id,config:j.config,codeCommit:j.codeCommit,report:{runId:j.id,reportUrl:'https://bwenge.space/api/ifa-report/'+j.id,token:reportToken,expiresAt:new Date(expiresAt).toISOString(),scope:'report-only'}}});
+  }catch{res.sendStatus(500);}
+});
