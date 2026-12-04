@@ -246,7 +246,7 @@ ifaReportRouter.post('/:id',async(req,res)=>{
     if(!b||!['preparing','running','succeeded','failed'].includes(b.status)||Buffer.byteLength(JSON.stringify(b))>8192){res.sendStatus(400);return;}
     if(v.status==='succeeded'||v.reportingRevoked){res.sendStatus(409);return;}
     const metrics:Record<string,number>={};
-    for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate','eval_en_loss','eval_rw_loss','eval_fr_loss'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
+    for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate','eval_en_loss','eval_rw_loss','eval_fr_loss','base_en_loss','base_rw_loss','base_fr_loss','base_accuracy','adapter_accuracy','trainable_parameters'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
     const gpu=b.gpu&&typeof b.gpu.name==='string'&&Number.isFinite(b.gpu.memoryUsed)&&Number.isFinite(b.gpu.memoryTotal)&&b.gpu.memoryTotal>0&&b.gpu.memoryUsed>=0&&b.gpu.memoryUsed<=b.gpu.memoryTotal?{name:b.gpu.name.slice(0,80),memoryUsed:b.gpu.memoryUsed,memoryTotal:b.gpu.memoryTotal}:null;
     const entry={at:new Date().toISOString(),message:String(b.message??'').slice(0,500),metrics};
     const next={...v,status:b.status,updatedAt:entry.at,gpu,history:[...(Array.isArray(v.history)?v.history:[]),entry].slice(-200)};
