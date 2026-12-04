@@ -193,7 +193,7 @@ export function validateExternalRun(body:unknown){
   const b=body as {name?:unknown;recipe?:unknown;profile?:unknown}|null;
   if(!b||typeof b.name!=='string'||!b.name.trim()||b.name.trim().length>80)throw new Error('Enter a run name of 1–80 characters');
   if(b.recipe!=='text'&&b.recipe!=='speech'&&b.recipe!=='vision')throw new Error('Invalid training modality');
-  if(typeof b.profile!=='string'||!['120k','5m','25m','100m','custom'].includes(b.profile))throw new Error('Invalid profile');
+  if(typeof b.profile!=='string'||!['120k','5m','25m','100m','custom','1.5b-qlora'].includes(b.profile))throw new Error('Invalid profile');
   return {name:b.name.trim(),recipe:b.recipe,profile:b.profile};
 }
 ifaStudioRouter.post('/external-runs',async(req,res)=>{
@@ -246,7 +246,7 @@ ifaReportRouter.post('/:id',async(req,res)=>{
     if(!b||!['preparing','running','succeeded','failed'].includes(b.status)||Buffer.byteLength(JSON.stringify(b))>8192){res.sendStatus(400);return;}
     if(v.status==='succeeded'||v.reportingRevoked){res.sendStatus(409);return;}
     const metrics:Record<string,number>={};
-    for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
+    for(const k of ['loss','eval_loss','train_loss','epoch','accuracy','cer','wer','perplexity','global_step','max_steps','parameters','checkpoint_step','learning_rate','eval_en_loss','eval_rw_loss','eval_fr_loss'])if(typeof b.metrics?.[k]==='number'&&Number.isFinite(b.metrics[k])&&b.metrics[k]>=0)metrics[k]=b.metrics[k];
     const gpu=b.gpu&&typeof b.gpu.name==='string'&&Number.isFinite(b.gpu.memoryUsed)&&Number.isFinite(b.gpu.memoryTotal)&&b.gpu.memoryTotal>0&&b.gpu.memoryUsed>=0&&b.gpu.memoryUsed<=b.gpu.memoryTotal?{name:b.gpu.name.slice(0,80),memoryUsed:b.gpu.memoryUsed,memoryTotal:b.gpu.memoryTotal}:null;
     const entry={at:new Date().toISOString(),message:String(b.message??'').slice(0,500),metrics};
     const next={...v,status:b.status,updatedAt:entry.at,gpu,history:[...(Array.isArray(v.history)?v.history:[]),entry].slice(-200)};
