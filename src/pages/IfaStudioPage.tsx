@@ -1,4 +1,5 @@
 import React,{useState,useEffect,useRef} from 'react';
+import {IfaPublicDataset} from '../components/IfaRuntimeLab';
 import IfaPlayground from '../components/IfaPlayground';
 import {authFetch} from '../utils/authFetch';
 import {getDatasetScope,loadDataset,stageDatasetChanges,syncDataset,applyDatasetChanges,type DatasetChange} from '../utils/ifaDatasetStorage';
@@ -417,6 +418,7 @@ export default function IfaStudioPage(){
  {fetchError&&<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{fetchError}. Showing last received data.</p>}
  {notice&&<div role="status" className="flex min-w-0 items-start justify-between gap-2 break-words rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900">{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss">×</button></div>}
  {(tab==='Overview'||tab==='Training')&&<><div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">{training}{monitor}</div>{registry}</>}
+ {tab==='Datasets'&&<IfaPublicDataset/>}
  {(tab==='Datasets'||tab==='Voice Lab'||tab==='Vision Lab')&&dataset}
  {tab==='Playground'&&<IfaPlayground/>}
  {tab==='Models'&&<>{registry}<section className={panel}><h2 className="font-semibold">Import existing evaluation</h2><p className="mt-2 text-sm text-slate-500">Read a saved metrics JSON locally, including previous IFA experiments.</p><input className="mt-4 block max-w-full text-sm" type="file" accept=".json" onChange={e=>void importMetrics(e.target.files?.[0])}/>{report!==null&&<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-white">{JSON.stringify(report,null,2)}</pre>}</section></>}
