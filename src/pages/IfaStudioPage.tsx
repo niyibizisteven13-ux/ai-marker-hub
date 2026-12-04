@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react';
 import {authFetch} from '../utils/authFetch';
-import {Brain,Cpu,Mic,Image,Database,Github,Download,ExternalLink,ShieldCheck,FileText,LayoutDashboard,Play,Box,Activity,RefreshCw,Plus,Trash2,Square,ChevronRight} from 'lucide-react';
+import {Brain,Cpu,Mic,Image,Database,Github,Download,ExternalLink,ShieldCheck,FileText,LayoutDashboard,Play,Box,Activity,Trash2,Square,ChevronRight} from 'lucide-react';
 import {ResponsiveContainer,LineChart,Line,XAxis,YAxis,CartesianGrid,Tooltip} from 'recharts';
 
 type Kind='text'|'speech'|'vision';
@@ -80,7 +80,7 @@ export default function IfaStudioPage(){
   }catch(e){streamRef.current?.getTracks().forEach(t=>t.stop());setNotice('Microphone unavailable or permission denied. You can upload audio instead.');}
  }
  async function importMetrics(f?:File){if(!f)return;try{if(f.size>1024*1024)throw Error('Report exceeds 1 MB');const x=JSON.parse(await f.text());if(!x||typeof x!=='object')throw Error('Expected a JSON report');setReport(x);setNotice('Imported report is displayed locally, not verified live telemetry.');}catch(e){setNotice(e instanceof Error?e.message:'Invalid report');}}
- const connections=[{name:'Bwenge account',icon:ShieldCheck,state:'Admin workspace',detail:'Authenticated access',link:'/'},{name:'GitHub',icon:Github,state:'Pinned training source',detail:'Bwenge.IFA / main',link:'https://github.com/niyibizisteven13-ux/Bwenge.IFA'},{name:'Google Colab',icon:Cpu,state:running.length?'Notebook reporting':'Awaiting notebook',detail:running[0]?.gpu?.name??'GPU is verified inside Colab',link:'https://colab.research.google.com/'},{name:'Google Drive',icon:Database,state:running.length?'Notebook reported GPU':'Authorize in notebook',detail:'IFA-native/bwenge-runs',link:'https://drive.google.com/'}];
+ const connections=[{name:'Bwenge account',icon:ShieldCheck,state:'Admin workspace',detail:'Authenticated access',link:'/'},{name:'GitHub',icon:Github,state:'Pinned training source',detail:'Bwenge.IFA / main',link:'https://github.com/niyibizisteven13-ux/Bwenge.IFA'},{name:'Google Colab',icon:Cpu,state:running.length?'Notebook reporting':'Awaiting notebook',detail:running[0]?.gpu?.name??'GPU is verified inside Colab',link:'https://colab.research.google.com/'},{name:'Google Drive',icon:Database,state:running.length?'Notebook reported after Drive mount':'Authorize in notebook',detail:'IFA-native/bwenge-runs',link:'https://drive.google.com/'}];
  const training=<section className={panel}><div className="flex items-center justify-between"><h2 className="font-semibold">Create training run</h2><span className="text-xs text-slate-500">Kinyarwanda · RW</span></div>
  <div className="mt-4 grid grid-cols-3 gap-2">{kinds.map(k=><button key={k.id} onClick={()=>pick(k.id)} className={'rounded-xl border p-3 text-left '+(recipe===k.id?'border-teal-600 bg-teal-50':'border-slate-200 hover:bg-slate-50')}><k.icon size={19}/><span className="mt-2 block text-sm font-semibold">{k.title}</span><span className="text-xs text-slate-500">{k.sub}</span></button>)}</div>
  <label className="mt-4 block text-sm font-medium">Run name<input className={input} value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label>
