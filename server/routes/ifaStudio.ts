@@ -120,12 +120,30 @@ ifaStudioRouter.post('/notebook', async(req,res)=>{
     const notebook=makeIfaNotebook(req.body,id,{token});
     const name=String(req.body?.name??'').trim().slice(0,80)||'IFA '+req.body.recipe;
     const uid=owner(req);if(!uid){res.status(403).json({error:'Missing account'});return;}
-    await prisma.appSetting.create({data:{key:prefix+id,updatedBy:uid,value:{id,name,recipe:req.body.recipe,profile:req.body.profile??'5m',status:'awaiting_compute',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000,history:[],codeCommit:IFA_COMMIT,drivePath:'IFA-native/bwenge-runs/'+id}}});
+    await prisma.appSetting.create({data:{key:prefix+id,updatedBy:uid,value:{id,name,recipe:req.body.recipe,profile:req.body.profile??'5m',config:{recipe:req.body.recipe,profile:req.body.profile??'5m',source:req.body.source??(req.body.recipe==='text'?'wiki':req.body.recipe==='speech'?'drive':'bundle'),steps:req.body.steps??300,articles:req.body.articles??1000,epochs:req.body.epochs??10,batch:req.body.batch??4,accum:req.body.accum??8},status:'awaiting_compute',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000,history:[],codeCommit:IFA_COMMIT,drivePath:'IFA-native/bwenge-runs/'+id}}});
     res.set('Cache-Control','no-store').set('X-IFA-Run',id);
     res.attachment('IFA_Kinyarwanda_Training.ipynb').type('application/json').send(JSON.stringify(notebook,null,2));
   } catch (e) {
     res.status(400).json({error: e instanceof Error ? e.message : 'Invalid training settings'});
   }
+});
+// Reissue only the same text training configuration, path and code revision.
+ifaStudioRouter.post('/runs/:id/resume',async(req,res)=>{
+  try {
+    const id=req.params.id;
+    if(!/^[a-f0-9-]{36}$/.test(id)){res.sendStatus(404);return;}
+    const row=await prisma.appSetting.findUnique({where:{key:prefix+id}}),v=row?.value as any;
+    if(!row||row.updatedBy!==owner(req)){res.sendStatus(404);return;}
+    if(!v.config||v.recipe!=='text'||v.codeCommit!==IFA_COMMIT||v.status==='succeeded'){
+      res.status(409).json({error:'Only unfinished text runs with a saved matching configuration can resume.'});return;
+    }
+    if(v.status==='running'&&Date.now()-Date.parse(v.updatedAt)<180000){res.status(409).json({error:'Stop the active notebook before requesting recovery.'});return;}
+    const token=randomBytes(32).toString('hex'),notebook=makeIfaNotebook(v.config,id,{token});
+    const updated=await prisma.appSetting.updateMany({where:{key:row.key,updatedAt:row.updatedAt},data:{value:{...v,status:'awaiting_compute',updatedAt:new Date().toISOString(),tokenHash:hash(token),expiresAt:Date.now()+7*86400000}}});
+    if(updated.count!==1){res.sendStatus(409);return;}
+    res.set('Cache-Control','no-store').set('X-IFA-Run',id);
+    res.attachment('IFA_Resume.ipynb').type('application/json').send(JSON.stringify(notebook,null,2));
+  }catch{res.status(500).json({error:'Could not prepare recovery notebook'});}
 });
 ifaReportRouter.post('/:id',async(req,res)=>{
   try{
