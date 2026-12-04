@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { makeIfaNotebook, IFA_COMMIT } from '../server/routes/ifaStudio.js';
 const id='12345678-1234-1234-1234-123456789abc';
 test('IFA text notebook pins source, checks GPU, mounts Drive and uses Kinyarwanda only',()=>{
@@ -26,4 +27,18 @@ test('vision and uploaded text notebooks use real bundle import',()=>{
   const text=JSON.stringify(makeIfaNotebook({recipe:'text',source:'bundle',profile:'25m'},id));
   assert.ok(text.includes('25m'));assert.ok(!text.includes('kinyarwanda_corpus.py'));
   assert.throws(()=>makeIfaNotebook({recipe:'text',profile:'1b'},id));
+});
+
+test('every generated notebook code cell parses as Python, including recovery and reporting', (t)=>{
+  const probe=spawnSync('python3',['--version']);
+  if(probe.error && (probe.error as NodeJS.ErrnoException).code==='ENOENT'){t.skip('Python 3 not installed');return;}
+  for(const config of [{recipe:'text'},{recipe:'text',source:'bundle',profile:'100m'},{recipe:'speech'},{recipe:'speech',source:'bundle'},{recipe:'vision'}]){
+    const n=makeIfaNotebook(config,id,{token:'a'.repeat(64)});
+    for(const c of n.cells.filter(c=>c.cell_type==='code')){
+      const result=spawnSync('python3',['-c','import ast,sys; ast.parse(sys.stdin.read())'],{input:c.source.join(''),encoding:'utf8'});
+      assert.equal(result.status,0,result.stderr||String(result.error??''));
+    }
+    assert.ok(JSON.stringify(n).includes('/bwenge-runs/'+id));
+    assert.ok(JSON.stringify(n).includes('training_complete'));
+  }
 });
