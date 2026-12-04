@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db.js';
-import {voiceConfigured,validateVoiceTurn,runVoiceTurn} from '../services/ifaVoiceTurn.js';
+import {voiceConfigured,validateVoiceTurn,runVoiceTurn,runtimeRequest,runtimeStatus} from '../services/ifaVoiceTurn.js';
 
 export const IFA_COMMIT = '4c76c41771e9359f0231f0bc879bd24c2c71f937';
 export const IFA_KAGGLE_COMMIT='7e0a7364dd4aa413f6acbf75ccc2ac378b536baa';
@@ -149,9 +149,17 @@ const owner=(req:any)=>String(req.user?.userId ?? '');
 const publicRun=(value:any)=>{const {tokenHash,expiresAt,...rest}=value;return rest;};
 export const ifaStudioRouter = Router();
 export const ifaReportRouter = Router();
-ifaStudioRouter.get('/voice/status',(req,res)=>{
+ifaStudioRouter.get('/voice/status',async(req,res)=>{
  if(!owner(req)){res.sendStatus(403);return;}
- res.set('Cache-Control','no-store').json({configured:voiceConfigured(),mode:'native-turn-based'});
+ res.set('Cache-Control','no-store').json(await runtimeStatus());
+});
+ifaStudioRouter.post('/runtime/test',async(req,res)=>{
+ if(!owner(req)){res.sendStatus(403);return;}
+ res.set('Cache-Control','no-store');
+ const b=req.body;
+ if(!b||!['text','image'].includes(b.kind)||typeof b.question!=='string'||!b.question.trim()||b.question.length>4000){res.status(400).json({error:'Invalid test question'});return;}
+ if(b.kind==='image'&&(typeof b.image!=='string'||b.image.length>4*1024*1024||! /^[A-Za-z0-9+/]+={0,2}$/.test(b.image))){res.status(400).json({error:'Invalid test image'});return;}
+ try{res.json(await runtimeRequest(b.kind==='text'?'/text':'/image',{question:b.question,...(b.kind==='image'?{image:b.image}:{})}));}catch{res.status(503).json({error:'Approved native runtime not ready or model failed the test'});}
 });
 ifaStudioRouter.post('/voice/turn',async(req,res)=>{
  if(!owner(req)){res.sendStatus(403);return;}

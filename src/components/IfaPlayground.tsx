@@ -1,3 +1,4 @@
+import IfaRuntimeLab from './IfaRuntimeLab';
 import IfaVoiceConversation from './IfaVoiceConversation';
 import React,{useEffect,useRef,useState} from 'react';
 import {Activity,AudioLines,Brain,Download,ExternalLink,Image,Mic,Square} from 'lucide-react';
@@ -13,7 +14,7 @@ const modes:{id:Mode;label:string;icon:typeof Brain}[]=[{id:'Text',label:'Ask IF
 function download(value:unknown,name:string){const url=URL.createObjectURL(new Blob([JSON.stringify(value)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function encode(blob:Blob){return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Could not read media'));r.readAsDataURL(blob);});}
 export default function IfaPlayground(){
- const [workspace,setWorkspace]=useState<'voice'|'evaluation'>('voice');
+ const [workspace,setWorkspace]=useState<'voice'|'live'|'evaluation'>('voice');
  const [mode,setMode]=useState<Mode>('Text'),[question,setQuestion]=useState(''),[expected,setExpected]=useState(''),[baseline,setBaseline]=useState(''),[candidate,setCandidate]=useState(''),[voice,setVoice]=useState('mugisha');
  const [media,setMedia]=useState<Blob|null>(null),[preview,setPreview]=useState(''),[request,setRequest]=useState<{id:string;mode:Mode}|null>(null),[report,setReport]=useState<TestReport|null>(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[recording,setRecording]=useState(false);
  const rec=useRef<MediaRecorder|null>(null),stream=useRef<MediaStream|null>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -67,8 +68,8 @@ export default function IfaPlayground(){
  const a=left?.score?.[metric],b=right?.score?.[metric];
  return <section className="min-w-0 space-y-4">
  <div className="rounded-2xl bg-gradient-to-r from-slate-900 to-teal-800 p-5 text-white sm:p-7"><p className="text-xs font-semibold tracking-widest text-teal-200">IFA / MODEL LAB</p><h2 className="mt-2 text-2xl font-semibold sm:text-3xl">Playground & evaluation</h2><p className="mt-2 max-w-2xl text-sm text-slate-200">Test actual model weights, compare identical held-out inputs and listen to Mugisha or Gasaro. No external AI fallback.</p><div className="mt-4 flex flex-wrap gap-2"><span className="rounded-full bg-white/10 px-3 py-1 text-xs">Colab checkpoint testing</span><span className="rounded-full bg-white/10 px-3 py-1 text-xs">Private test export</span></div></div>
- <nav aria-label="Playground workspace" className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">{([{id:"voice",title:"Voice conversation",icon:AudioLines},{id:"evaluation",title:"Model evaluation",icon:Activity}] as const).map(item=><button key={item.id} type="button" disabled={recording||busy} aria-pressed={workspace===item.id} onClick={()=>setWorkspace(item.id)} className={"flex min-h-12 min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-teal-600 "+(workspace===item.id?"bg-white text-teal-800 shadow-sm":"text-slate-600 hover:bg-white/60")}><item.icon size={18} className="shrink-0"/><span>{item.title}</span></button>)}</nav>
- {workspace==="voice"?<IfaVoiceConversation/>:<>
+ <nav aria-label="Playground workspace" className="grid grid-cols-1 gap-1 rounded-xl border border-slate-200 bg-slate-100 min-[480px]:grid-cols-3 p-1">{([{id:"voice",title:"Voice conversation",icon:AudioLines},{id:"live",title:"Live text & image",icon:Brain},{id:"evaluation",title:"Model evaluation",icon:Activity}] as const).map(item=><button key={item.id} type="button" disabled={recording||busy} aria-pressed={workspace===item.id} onClick={()=>setWorkspace(item.id)} className={"flex min-h-12 min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-teal-600 "+(workspace===item.id?"bg-white text-teal-800 shadow-sm":"text-slate-600 hover:bg-white/60")}><item.icon size={18} className="shrink-0"/><span>{item.title}</span></button>)}</nav>
+ {workspace==="voice"?<IfaVoiceConversation/>:workspace==="live"?<IfaRuntimeLab/>:<>
  <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
  <div className="min-w-0 rounded-2xl border bg-white p-4 sm:p-5">
  <h3 className="font-semibold">Create a test</h3>
@@ -91,6 +92,6 @@ export default function IfaPlayground(){
  {report&&<button className={btn+' mt-4'} onClick={()=>download(report,'IFA-evaluation-'+report.id+'.json')}><Download size={15}/>Save result JSON</button>}
  <p className="mt-4 text-xs text-slate-500">One test is not a general intelligence score. Compare many unseen examples. Imported reports are local evidence, not server-verified live inference. Free Colab cannot serve this dashboard directly.</p>
  </div></div></>}
- <div className="rounded-2xl border bg-white p-4 sm:p-5"><h3 className="font-semibold">Multimodal training notebook</h3><p className="mt-2 text-sm text-slate-600">Use authorized public datasets, Studio JSON bundles or prepared Drive datasets. Train text, speech recognition, image classification and experimental two-voice synthesis. Save artifacts to Drive and optionally register metadata in GitHub.</p><a className={btn+' mt-3'} href={notebook('IFA_Multimodal_Training')} target="_blank" rel="noreferrer">Open training notebook <ExternalLink size={15}/></a></div>
+ <div className="rounded-2xl border bg-white p-4 sm:p-5"><h3 className="font-semibold">Multimodal training notebook</h3><p className="mt-2 text-sm text-slate-600">Use authorized public datasets, Studio JSON bundles or prepared Drive datasets. Train text, speech recognition, image classification and experimental two-voice synthesis. Save artifacts to Drive and optionally register metadata in GitHub.</p><a className={btn+' mt-3'} href={'https://colab.research.google.com/github/niyibizisteven13-ux/Bwenge.IFA/blob/a7129f28c711909248c45e05b5172728bb56b25f/notebooks/IFA_V1_Training.ipynb'} target="_blank" rel="noreferrer">Open training notebook <ExternalLink size={15}/></a></div>
  </section>;
 }
