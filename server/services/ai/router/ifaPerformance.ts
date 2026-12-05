@@ -45,3 +45,18 @@ export function ifaAnswerBudget(prompt:string, hasContext=false):number {
 export function ifaFastDefinition(prompt:string):boolean {
  return /^(?:what is|define|explain)\s+(?:photosynthesis|gravity|evaporation|condensation|osmosis|diffusion|inflation|deflation|democracy|mitosis|meiosis|a noun|a verb|a triangle|a prime number)(?:\s+in simple (?:english|terms))?[?.!]?$/i.test(prompt.trim());
 }
+
+/** Explicit bounded numeric analysis; no code evaluation or model-generated arithmetic. */
+export function ifaStatsReply(prompt:string):string|null{
+ if(prompt.length>1600)return null;
+ const match=/^analyze numbers:\s*(.+)$/i.exec(prompt.trim());
+ if(!match)return null;
+ const parts=match[1].split(',').map(v=>v.trim());
+ if(parts.length<1||parts.length>100||parts.some(v=>!/^[-+]?\d+(?:\.\d+)?$/.test(v)))return null;
+ const values=parts.map(Number);
+ if(values.some(n=>!Number.isFinite(n)||Math.abs(n)>1e12))return null;
+ const sorted=[...values].sort((a,b)=>a-b),sum=values.reduce((a,b)=>a+b,0),mid=Math.floor(sorted.length/2);
+ const median=sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;
+ const fmt=(n:number)=>String(Number(n.toPrecision(12)));
+ return ['**Descriptive statistics**','Count: '+values.length,'Sum: '+fmt(sum),'Mean: '+fmt(sum/values.length),'Median: '+fmt(median),'Minimum: '+fmt(sorted[0]),'Maximum: '+fmt(sorted[sorted.length-1]),'Calculated locally; decimal results rounded to 12 significant digits.'].join('\n\n');
+}
