@@ -1572,11 +1572,14 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const usePaidAgent = chatPlan !== 'FREE' && intent === 'general_assist' && service === 'general' &&
     (Boolean(extractSchema) || planQuery.trim().length >= 6000);
   const useLocalArithmetic = ifaRoutingForUser(userId) && ifaToolsEnabled() && agentReadsFiles && intent === 'general_assist' && service === 'general' && !hasFile && !hasVisualFiles && !surfaceNote && !extractSchema && !pinnedSyllabus && ifaArithmeticExpression(planQuery) !== null;
-  if (useLocalArithmetic || usePaidAgent || useToolAgent({
+  // IFA answers every ordinary request itself: it never turns a news, research or file-type question into a "needs a premium model" card.
+  // Those turns run on the direct local path (fast, zero credits). Files and images still need the agent, and an explicit Haiku choice is untouched.
+  const ifaAnswersAll = ifaRoutingForUser(userId) && !requestedHaiku && !hasFile && !hasVisualFiles && !surfaceNote && !extractSchema && !pinnedSyllabus && intent === 'general_assist' && service === 'general';
+  if (useLocalArithmetic || usePaidAgent || (!ifaAnswersAll && useToolAgent({
     intent, service, isSmallTalk, requestedProvider: null, hasClaudeKey: false, aiProvider: 'anthropic',
     agentAvailable: agentReadsFiles, plan: turnPlan, hasVisualFiles,
     asksAboutDatasets: !fastDefinition && intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', ifaRoutingForUser(userId)&&chatPlan==='FREE'?undefined:userId).catch(() => false)),
-  })) {
+  }))) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -1898,6 +1901,9 @@ ${augmentedQuery}`;
     const requestStartedAt = Date.now();
     // The local model reads every prompt token on a CPU, so it gets a lean context (see buildLocalContext) and none of
     // the database snapshots, style examples or platform text that only the paid models use.
+    // Honest limits for turns that would normally use tools: answer from general knowledge, never pretend to have searched or made a file.
+    const localLimitNote = !isSmallTalk && (turnPlan.artifact || turnPlan.needsComputation || needsResearch(query || '') || needsPlatformTools(planQuery))
+      ? 'In this chat you cannot browse the web, open platform data or create files. Answer from general knowledge. If the question depends on recent events or live data, say plainly that you cannot verify it and what the person can check. Never claim to have searched or created a file.' : '';
     const localRun = chatRunsLocally(chatPlan, query || '', {
       hasFiles: serverVisualFiles.length > 0 || hasFile || Boolean(finalAttachmentText) || contextFiles.length > 0,
       hasImages: serverVisualFiles.length > 0, tierRouting: isSmallTalk || (intent === 'general_assist' && service === 'general'),
@@ -2035,7 +2041,7 @@ ${augmentedQuery}`;
     const generationStartedAt = Date.now();
     const completion = await aiService.streamUserChat(prompt, {
       tierRouting:isSmallTalk||(intent==='general_assist'&&service==='general'),
-      localSystem:[answerLanguage && answerLanguage !== 'Auto' ? `Answer in ${answerLanguage}.` : '', modeBlock, hydratedContext, localMemory].filter(Boolean).join('\n\n'),
+      localSystem:[answerLanguage && answerLanguage !== 'Auto' ? `Answer in ${answerLanguage}.` : '', modeBlock, hydratedContext, localMemory, localLimitNote].filter(Boolean).join('\n\n'),
       hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
       preferHaiku: requestedHaiku,
