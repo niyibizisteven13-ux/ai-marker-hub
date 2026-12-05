@@ -345,6 +345,8 @@ export async function retrieveKnowledgeChunks(
     environment?: string;
     minimumSemanticSimilarity?: number;
     reranker?: KnowledgeReranker;
+    /** Local-only retrieval: do not call an external embedding provider. */
+    keywordOnly?: boolean;
   },
 ) {
   const queryTerms = [...new Set(tokenize(query))];
@@ -375,9 +377,10 @@ export async function retrieveKnowledgeChunks(
     AND: [
       readyKnowledgeWhere,
       buildKnowledgeAccessWhere(options.userId, organizationIds, published),
+      ...(options.keywordOnly ? [{ OR: [{expiresAt:null},{expiresAt:{gt:new Date()}}] }] : []),
       {
         OR: [
-          { embedding: { not: null } },
+          ...(options.keywordOnly ? [] : [{ embedding: { not: null } }]),
           ...databaseTerms.map((term) => ({ text: { contains: term, mode: 'insensitive' } })),
         ],
       },
@@ -391,20 +394,20 @@ export async function retrieveKnowledgeChunks(
   const limit = options.limit ?? setting?.topK ?? 6;
   const candidates = await prisma.documentChunk.findMany({
     where,
-    take: 5_000,
+    take: options.keywordOnly ? 500 : 5_000,
     orderBy: { createdAt: 'desc' },
     include: { knowledgeBase: { select: { name: true } } },
   });
 
   let queryEmbedding: number[] | null = null;
   const embeddedCandidateCount = candidates.filter((candidate: any) => Boolean(candidate.embedding)).length;
-  if (embeddingService.isAvailable() && embeddedCandidateCount > 0) {
+  if (!options.keywordOnly && embeddingService.isAvailable() && embeddedCandidateCount > 0) {
     try {
       queryEmbedding = await embeddingService.getEmbeddings([query], 'RETRIEVAL_QUERY').then((vectors) => vectors[0]);
     } catch (error) {
       logger.warn('Semantic knowledge retrieval unavailable; using keyword retrieval for this query.', error);
     }
-  } else if (embeddingService.isAvailable()) {
+  } else if (!options.keywordOnly && embeddingService.isAvailable()) {
     logger.warn('Semantic embeddings are configured, but no eligible knowledge chunks have embeddings.');
   }
 
@@ -449,7 +452,7 @@ export async function retrieveKnowledgeChunks(
     resultCount: results.length,
     topScore: results[0]?.score ?? null,
   });
-  if (candidates.length === 5_000) {
+  if (candidates.length === (options.keywordOnly ? 500 : 5_000)) {
     logger.warn('Knowledge retrieval reached the candidate cap; older chunks may not have been considered.');
   }
   return results;
