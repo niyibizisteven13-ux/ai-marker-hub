@@ -46,6 +46,9 @@ test('marking by hand updates the score, grade and pass; strangers and wrong que
     assert.equal((await fetch(`${base}/${unset.id}/marks/ai`, { method: 'POST', headers: bearer(owner) })).status, 402, 'default is on, and the Free plan has no AI marking');
   } finally {
     srv.close();
+    // The AI-marking request above reaches the usage gate, whose cache opens a Redis client when REDIS_URL is set (as in CI).
+    // Close it, or the process never exits and the CI step hangs.
+    await (await import('../server/services/cache/redis.js')).closeRedis().catch(() => undefined);
     await db.formSubmission.deleteMany({ where: { form: { userId: owner } } }).catch(() => undefined);
     await db.applicationForm.deleteMany({ where: { userId: owner } }).catch(() => undefined);
     await db.user.deleteMany({ where: { id: { in: [owner, other] } } }).catch(() => undefined);
