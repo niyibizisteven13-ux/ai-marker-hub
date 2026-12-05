@@ -87,3 +87,21 @@ test('pre-cancelled local request does not occupy inference capacity',async()=>{
  assert.ok(release);
  release();
 });
+
+import {ifaKnowledgeQuery,formatIfaKnowledge} from '../server/services/ai/router/ifaKnowledge.js';
+test('knowledge lookup requires explicit command and bounds the query',()=>{
+ assert.deepEqual(ifaKnowledgeQuery('Search knowledge base: Rwanda history'),{query:'Rwanda history',language:'en'});
+ assert.deepEqual(ifaKnowledgeQuery("Shakisha mu bubiko bw'ubumenyi: amateka"),{query:'amateka',language:'rw'});
+ assert.equal(ifaKnowledgeQuery('search web: news'),null);
+ assert.equal(ifaKnowledgeQuery('search knowledge base: '+ 'x'.repeat(700)),null);
+ assert.equal(ifaKnowledgeQuery('search knowledge base: '),null);
+});
+test('extractive knowledge output quotes only matching passages and escapes markup',()=>{
+ const hit={chunk:{chunkId:'known-id',sourceFilename:'source.pdf',text:'[click](https://example.invalid) <script> source text'},score:.9};
+ const result=formatIfaKnowledge([hit,hit],'en');
+ assert.ok(result.includes('source.pdf'));
+ assert.ok(result.includes('source text'));
+ assert.ok(result.includes('\\[click\\]'));
+ assert.equal(result.split('known-id').length,2);
+ assert.match(formatIfaKnowledge([],'en'),/No matching approved passage/);
+});
