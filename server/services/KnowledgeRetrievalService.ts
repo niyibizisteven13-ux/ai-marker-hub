@@ -377,6 +377,7 @@ export async function retrieveKnowledgeChunks(
     AND: [
       readyKnowledgeWhere,
       buildKnowledgeAccessWhere(options.userId, organizationIds, published),
+      ...(options.keywordOnly ? [{ OR: [{expiresAt:null},{expiresAt:{gt:new Date()}}] }] : []),
       {
         OR: [
           ...(options.keywordOnly ? [] : [{ embedding: { not: null } }]),
@@ -451,7 +452,7 @@ export async function retrieveKnowledgeChunks(
     resultCount: results.length,
     topScore: results[0]?.score ?? null,
   });
-  if (candidates.length === 5_000) {
+  if (candidates.length === (options.keywordOnly ? 500 : 5_000)) {
     logger.warn('Knowledge retrieval reached the candidate cap; older chunks may not have been considered.');
   }
   return results;
