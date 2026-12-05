@@ -78,6 +78,7 @@ import { ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/
 import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget } from './server/services/ai/router/ifaPerformance.js';
 import { recordIfaFastMetric } from './server/services/ai/providers/ifaMetrics.js';
 import { ifaKnowledgeQuery, formatIfaKnowledge } from './server/services/ai/router/ifaKnowledge.js';
+import { ifaPaperQuery, searchIfaPapers, formatIfaPapers } from './server/services/ai/router/ifaResearch.js';
 import { retrieveKnowledgeChunks } from './server/services/KnowledgeRetrievalService.js';
 import { planOutput } from './server/services/outputs/planner.js';
 import { asksAboutDatasets } from './server/services/knowledge/published.js';
@@ -1142,12 +1143,13 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const fastCandidate = process.env.IFA_FAST_ENGINE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
   const instantReply = fastCandidate ? ifaInstantReply(query, ifaToolsEnabled()) : null;
   const localKnowledge = process.env.IFA_LOCAL_KNOWLEDGE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && !rawLearning ? ifaKnowledgeQuery(query) : null;
+  const publicPaperQuery = fastCandidate && process.env.IFA_PUBLIC_RESEARCH === 'on' ? ifaPaperQuery(query) : null;
   let chatPlan: PlanId = 'FREE';
   // ── PLAN LIMITS (daily / weekly / monthly credits, per-feature daily caps, message size) ──
   {
     const earlyPlan = planOutput({ message: query || '' });
     const visual = Boolean(req.file && /^image\/|application\/pdf/.test(req.file.mimetype)) || attachments.some((a: any) => /^image\/|application\/pdf/.test(String(a?.mimeType ?? a?.type ?? '')));
-    const kind = instantReply !== null || localKnowledge !== null ? 'chat' : visual ? 'vision' : earlyPlan.artifact ? 'artifact' : earlyPlan.needsComputation ? 'tool' : 'chat';
+    const kind = instantReply !== null || localKnowledge !== null || publicPaperQuery !== null ? 'chat' : visual ? 'vision' : earlyPlan.artifact ? 'artifact' : earlyPlan.needsComputation ? 'tool' : 'chat';
     const gate = await checkUsage(userId, {
       kind, chars: String(query || '').length, attachments: attachments.length + (req.file ? 1 : 0),
       ifaTextPromo: !requestedHaiku && !hasFile && !attachmentText && !attachmentIds?.length && !rawContextFiles?.length &&
@@ -1227,6 +1229,20 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     await recordUsage(userId, {kind:'chat',model:'ifa-afrique-4b-instant',inputTokens:0,outputTokens:0});
     recordIfaFastMetric({path:'instant', firstMs, totalMs:Date.now()-fastStarted, ok:true});
     em.done();
+    return;
+  }
+  if (publicPaperQuery !== null) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    const em = makeEmitter(res, {progress:true});
+    try {
+      const papers = await searchIfaPapers(publicPaperQuery);
+      if (em.isClosed()) return;
+      em.send('text', {text:formatIfaPapers(papers)});
+      await recordUsage(userId, {kind:'chat',model:'ifa-afrique-4b-research',inputTokens:0,outputTokens:0});
+    } catch {em.send('error',{message:'Public scholarly search is unavailable. Please retry.'});}
+    finally {em.done();}
     return;
   }
   // Explicit extractive lookup remains local, after the normal authentication, billing and safety gates.
@@ -1946,6 +1962,7 @@ ${augmentedQuery}`;
       : `\n\n[Response language preference]\n${buildLanguageBlock(detectLanguage(query || ''))}\nAnswer naturally in the language the user wrote in. Keep quoted source material in its original language.`;
     const platformBlock = isSmallTalk || fastDefinition ? '' : await platformContext(userId, 'web');
     const modeBlock = learningModePrompt(learning);
+    const localMemory = process.env.IFA_LOCAL_MEMORY === 'on' && !requestedHaiku && ifaRoutingForUser(userId) && intent === 'general_assist' && service === 'general' && !isSmallTalk && !fastDefinition && !hasFile && !finalAttachmentText && !contextFiles.length ? (await memoryService.recall(userId,String(query || ''),{keywordOnly:true}).catch(()=> '')).slice(0,1200) : '';
     const systemWithContext = `${baseSystemWithContext}${platformBlock ? `\n\n${platformBlock}` : ''}${modeBlock ? `\n\n${modeBlock}` : ''}${languageDirective}`;
 
     const allowedEvidenceIds = [...hydratedContext.matchAll(/\[EVIDENCE ID: ([^\]]+)\]/g)].map((match) => match[1]);
@@ -2004,7 +2021,7 @@ ${augmentedQuery}`;
     const generationStartedAt = Date.now();
     const completion = await aiService.streamUserChat(prompt, {
       tierRouting:isSmallTalk||(intent==='general_assist'&&service==='general'),
-      localSystem:`${answerLanguage && answerLanguage !== 'Auto' ? 'Answer in '+answerLanguage+'.' : 'Answer in the user’s language.'}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
+      localSystem:`${answerLanguage && answerLanguage !== 'Auto' ? 'Answer in '+answerLanguage+'.' : 'Answer in the user’s language.'}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}${localMemory?'\n\n'+localMemory:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
       hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
       preferHaiku: requestedHaiku,
