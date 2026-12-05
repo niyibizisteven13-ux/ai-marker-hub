@@ -3,6 +3,7 @@ import { ProviderError,type ProviderAdapter,type ProviderRequest,type ProviderCh
 import { ifaModelId,isIfaModel,IFA_LOCAL_TOOLS } from '../router/ifaPolicy.js';
 import { acquireIfa } from './ifaCapacity.js';
 import { recordIfaFastMetric } from './ifaMetrics.js';
+import { recallIfaHistory } from './ifaRecall.js';
 import { isAiPaused,AiPausedError } from '../../billing/aiKillSwitch.js';
 const ORIGIN='http://127.0.0.1:18080';
 function fail(message:string,status=400){const e=new ProviderError(message,status,false);e.exhausted=true;e.category=status===429?'PROVIDER_BUSY':status===503?'MODEL_UNAVAILABLE':'INVALID_REQUEST';return e;}
@@ -11,7 +12,7 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  if(req.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.type!=='text')))throw fail('IFA currently supports text only');
  if(req.tools?.some(t=>!(IFA_LOCAL_TOOLS as readonly string[]).includes(t.name)))throw fail('Unsupported local tool');
  const maxTokens=Math.min(512,Math.max(1,req.maxTokens??512),Math.floor(context/4));
- const messages=[...req.messages];
+ let messages=[...req.messages];
  // Conservative byte-based bound, not an exact tokenizer count. Never truncate current input, system instructions,
  // tool calls or observations. Only remove intact oldest user/assistant pairs from ordinary chat.
  const bytes=()=>Buffer.byteLength(JSON.stringify({messages,tools:req.tools??[]}));
@@ -22,6 +23,7 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  const historyBytes=()=>Buffer.byteLength(JSON.stringify(messages.slice(1,-1)));
  const historyLimit=Math.min(2400,Math.floor(budget/3));
  const removable=()=>messages.length>4&&messages[1]?.role==='user'&&messages[2]?.role==='assistant'&&!messages[2].tool_calls?.length;
+ if(plain&&process.env.IFA_FAST_ENGINE==='on')messages=recallIfaHistory(messages,historyLimit);
  while(plain&&historyBytes()>historyLimit&&removable())messages.splice(1,2);
  while(bytes()>budget&&removable())messages.splice(1,2);
  if(bytes()>budget)throw Object.assign(fail('IFA context is full. Shorten the request or start a new conversation.'),{code:'IFA_CONTEXT_FULL'});
