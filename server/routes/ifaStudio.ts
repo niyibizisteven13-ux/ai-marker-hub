@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { ifaMetricsSnapshot } from '../services/ai/providers/ifaMetrics.js';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db.js';
 import {voiceConfigured,validateVoiceTurn,runVoiceTurn,runtimeRequest,runtimeStatus} from '../services/ifaVoiceTurn.js';
@@ -148,6 +149,7 @@ const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const owner=(req:any)=>String(req.user?.userId ?? '');
 const publicRun=(value:any)=>{const {tokenHash,expiresAt,...rest}=value;return rest;};
 export const ifaStudioRouter = Router();
+ifaStudioRouter.get('/performance', (_req,res)=>{res.setHeader('Cache-Control','no-store');res.json(ifaMetricsSnapshot());});
 export const ifaReportRouter = Router();
 ifaStudioRouter.get('/voice/status',async(req,res)=>{
  if(!owner(req)){res.sendStatus(403);return;}
