@@ -166,13 +166,13 @@ export class MemoryService {
   }
 
   /** Memories that best match a query: semantic similarity when available, otherwise keyword overlap. */
-  async search(userId: string, query: string, opts: { limit?: number; kinds?: MemoryKind[] } = {}): Promise<MemoryItem[]> {
+  async search(userId: string, query: string, opts: { limit?: number; kinds?: MemoryKind[]; keywordOnly?: boolean } = {}): Promise<MemoryItem[]> {
     const rows = (await db.memoryVector.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 3000 }))
       .filter((r: any) => !opts.kinds || opts.kinds.includes(toItem(r).kind));
     if (!rows.length || !query.trim()) return [];
     const q = terms(query);
     let qVec: number[] = [];
-    if (rows.some((r: any) => r.embedding && r.embedding !== '[]')) {
+    if (!opts.keywordOnly && rows.some((r: any) => r.embedding && r.embedding !== '[]')) {
       try { qVec = await this.embeddingService.getEmbedding(query); } catch { qVec = []; }
     }
     const scored = rows.map((r: any) => {
@@ -239,7 +239,7 @@ export class MemoryService {
   }
 
   /** The memory block added to the system prompt: profile within budget, then the most relevant memories. */
-  async recall(userId: string, query: string): Promise<string> {
+  async recall(userId: string, query: string, opts: {keywordOnly?:boolean} = {}): Promise<string> {
     if (!(await this.active(userId))) return '';
     const rows = (await db.memoryVector.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 400 })).map(toItem);
     const profile: string[] = [];
@@ -252,7 +252,7 @@ export class MemoryService {
     const shown = new Set(profile);
     const relevant: string[] = [];
     let rUsed = 0;
-    for (const m of await this.search(userId, query, { limit: 8 })) {
+    for (const m of await this.search(userId, query, { limit: 8, keywordOnly:opts.keywordOnly })) {
       const line = `- ${m.kind === 'episode' ? m.content : m.content}`;
       if (shown.has(line) || rUsed + line.length > RECALL_BUDGET) continue;
       relevant.push(line);
@@ -268,10 +268,10 @@ export class MemoryService {
   }
 
   /** System-prompt context: the user's preferences, plus memory when it is on and the plan allows it. */
-  public async getLongTermContext(userId: string, currentQuery?: string): Promise<string> {
+  public async getLongTermContext(userId: string, currentQuery?: string, opts: {keywordOnly?:boolean} = {}): Promise<string> {
     const settings = await db.userSettings.findUnique({ where: { userId } }).catch(() => null);
     const prefs = settings ? `## USER PREFERENCES & STYLE\n${this.getUserPreferences(settings)}` : '';
-    const memory = await this.recall(userId, currentQuery ?? '').catch(() => '');
+    const memory = await this.recall(userId, currentQuery ?? '', opts).catch(() => '');
     return [prefs, memory].filter(Boolean).join('\n\n');
   }
 
