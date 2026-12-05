@@ -15,7 +15,14 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  // tool calls or observations. Only remove intact oldest user/assistant pairs from ordinary chat.
  const bytes=()=>Buffer.byteLength(JSON.stringify({messages,tools:req.tools??[]}));
  const budget=Math.min(12000,Math.max(1024,(context-maxTokens-384)*3));
- while(bytes()>budget&&messages.length>4&&messages[1]?.role==='user'&&messages[2]?.role==='assistant'&&!messages[2].tool_calls?.length)messages.splice(1,2);
+ // For ordinary text conversations, keep a smaller rolling history budget for CPU latency.
+ // Preserve the newest complete pair and the current input. Never summarize with a paid model.
+ const plain=messages[0]?.role==='system'&&messages[messages.length-1]?.role==='user'&&!req.tools?.length&&messages.every(m=>typeof m.content==='string'&&!m.tool_calls?.length&&!m.providerState&&(m.role==='system'||m.role==='user'||m.role==='assistant'));
+ const historyBytes=()=>Buffer.byteLength(JSON.stringify(messages.slice(1,-1)));
+ const historyLimit=Math.min(2400,Math.floor(budget/3));
+ const removable=()=>messages.length>4&&messages[1]?.role==='user'&&messages[2]?.role==='assistant'&&!messages[2].tool_calls?.length;
+ while(plain&&historyBytes()>historyLimit&&removable())messages.splice(1,2);
+ while(bytes()>budget&&removable())messages.splice(1,2);
  if(bytes()>budget)throw Object.assign(fail('IFA context is full. Shorten the request or start a new conversation.'),{code:'IFA_CONTEXT_FULL'});
  return {...req,messages,maxTokens,fallbackModel:null};
 }
