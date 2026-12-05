@@ -22,7 +22,7 @@ const tokens = userIds.map((u) => jwt.sign({ userId: u }, process.env.JWT_SECRET
 const histories = userIds.map(() => []); const rows = [];
 for (let t = 0; t < TURNS; t++) for (let u = 0; u < userIds.length; u++) {
   const history = histories[u], q = QUESTIONS[(t + u) % QUESTIONS.length];
-  const before = await stubStats(); const t0 = performance.now(); let first = null, answer = '', error = null;
+  const before = await stubStats(); const t0 = performance.now(); const sentAt = Date.now(); let first = null, answer = '', error = null;
   const res = MODE === 'ifa'
     ? await fetch(`${BASE}/api/ifa/local/stream`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[u]}` }, body: JSON.stringify({ question: q, history: history.map((h) => ({ role: h.role, content: h.text })) }) })
     : await fetch(`${BASE}/api/ai/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[u]}` }, body: JSON.stringify({ query: q, history }) });
@@ -31,14 +31,14 @@ for (let t = 0; t < TURNS; t++) for (let u = 0; u < userIds.length; u++) {
     const text = MODE === 'ifa' ? (o.type === 'delta' ? o.text : '') : (o.type === 'text' && !o.isThinking ? o.text : ''); if (text) { if (first === null) first = performance.now() - t0; answer += text; } } catch {} });
   const total = performance.now() - t0; const after = await stubStats();
   const rec = after && before && after.requests > before.requests ? after.perRequest.slice(-1)[0] : null;
-  rows.push({ turn: t + 1, user: u + 1, ttft_ms: first === null ? null : Math.round(first), total_ms: Math.round(total), prompt_tokens: rec?.prompt ?? null, processed: rec?.processed ?? null, reused: rec?.reused ?? null, history_msgs: history.length, error });
+  rows.push({ turn: t + 1, user: u + 1, ttft_ms: first === null ? null : Math.round(first), total_ms: Math.round(total), prompt_tokens: rec?.prompt ?? null, processed: rec?.processed ?? null, reused: rec?.reused ?? null, pre_model_ms: rec?.receivedAt ? rec.receivedAt - sentAt : null, history_msgs: history.length, error });
   history.push({ role: 'user', text: q }, { role: 'assistant', text: answer });
 }
 const good = rows.filter((r) => !r.error && r.ttft_ms !== null); const med = (xs) => xs.length ? [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)] : null;
 if (a.json === 'true') console.log(JSON.stringify({ mode: MODE, rows, median_ttft_ms: med(good.map((r) => r.ttft_ms)) }, null, 2));
 else {
   console.log(`# ${MODE}: ${a.label ?? ''}  (${userIds.length} user${userIds.length > 1 ? 's' : ''}, ${TURNS} turns each)`);
-  console.log('turn  user  history  prompt_tok  processed  reused  ttft_ms');
-  for (const r of rows) console.log(r.error ? `${r.turn} u${r.user} ERROR ${r.error}` : `${String(r.turn).padStart(4)}  ${String(r.user).padStart(4)}  ${String(r.history_msgs).padStart(7)}  ${String(r.prompt_tokens).padStart(10)}  ${String(r.processed).padStart(9)}  ${String(r.reused).padStart(6)}  ${String(r.ttft_ms).padStart(7)}`);
-  console.log(`median time to first token: ${med(good.map((r) => r.ttft_ms))} ms; median prompt tokens processed: ${med(good.map((r) => r.processed))}; turns after the first: median ${med(good.filter((r) => r.turn > 1).map((r) => r.ttft_ms))} ms`);
+  console.log('turn  user  history  prompt_tok  processed  reused  pre_model_ms  ttft_ms');
+  for (const r of rows) console.log(r.error ? `${r.turn} u${r.user} ERROR ${r.error}` : `${String(r.turn).padStart(4)}  ${String(r.user).padStart(4)}  ${String(r.history_msgs).padStart(7)}  ${String(r.prompt_tokens).padStart(10)}  ${String(r.processed).padStart(9)}  ${String(r.reused).padStart(6)}  ${String(r.pre_model_ms).padStart(12)}  ${String(r.ttft_ms).padStart(7)}`);
+  console.log(`median time before the model server receives the request: ${med(good.map((r) => r.pre_model_ms).filter((x) => x !== null))} ms; median time to first token: ${med(good.map((r) => r.ttft_ms))} ms; median prompt tokens processed: ${med(good.map((r) => r.processed))}; turns after the first: median ${med(good.filter((r) => r.turn > 1).map((r) => r.ttft_ms))} ms`);
 }

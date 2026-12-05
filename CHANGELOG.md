@@ -4,6 +4,14 @@ Entries describe source changes. They do not imply a change is merged or deploye
 
 ## Unreleased (branch `claude/friendly-bardeen-2zmib4`)
 
+## Homepage Qwen latency fix (urgent)
+- **Cause (measured with a stub model that has a llama.cpp-style prompt cache):** the homepage kept a sliding 2,400-byte window of history, so once a conversation held two long answers the start of the prompt moved on every turn and llama.cpp reprocessed about 840 of 980 prompt tokens each time. `/IFA` sends the whole conversation, so its prompt only grows at the end and almost all of it is reused. The system prompt on `main` also began with a per-second timestamp.
+- History is now trimmed at content-anchored exchanges (`ifaHistory.ts`) so the start of the prompt stays stable across turns, with a 4,800-byte default (`IFA_LOCAL_HISTORY_BYTES`, `IFA_LOCAL_HISTORY_ANCHOR_PAIRS`).
+- **Behaviour change to flag:** relevance recall from the fast engine (#274) now needs `IFA_LOCAL_RECALL=on` in addition to `IFA_FAST_ENGINE=on`, because it reorders the prompt start each turn. Default is the stable trim.
+- Plain local chats (no files, no tools) now go through `server/services/ai/localChat.ts`, the shared fast local path, instead of the general agent runtime. Auth, plan, fair-use and billing checks are unchanged and run before it. The analytics trace is written after the answer.
+- `tests/ifa_stream.test.ts` updated for the new history limit (intent unchanged). New: `tests/ifa_history_stability.test.ts`, `tests/homepage_local_path.test.ts`.
+- Tools: `scripts/ifa/perf/bench-conversation.mjs` (identical conversations through homepage and /IFA, one or several users), `scripts/ifa/runtime/diagnose-latency.sh` (read-only production diagnosis).
+
 ### Security
 - File previews: escape file names, MIME types, deck titles and spreadsheet/CSV text, and sanitise Word output, before it is rendered as HTML (`src/utils/fileProcessor.ts`). Regression tests added.
 

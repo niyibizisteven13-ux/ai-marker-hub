@@ -46,6 +46,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/stats') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ ...stats, busy, queued: waiting.length, perRequest })); }
   if (req.method !== 'POST' || !req.url.startsWith('/v1/chat/completions')) { res.statusCode = 404; return res.end(); }
   let raw = ''; for await (const c of req) raw += c;
+  const receivedAt = Date.now();
   const body = JSON.parse(raw);
   lastBody = body;
   const prompt = (body.messages ?? []).map((m) => `${m.role}:${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`).join('\n');
@@ -63,7 +64,7 @@ const server = http.createServer(async (req, res) => {
     const toProcess = Math.max(1, total - reused);
     stats.promptTokensProcessed += toProcess; stats.promptTokensReused += reused;
     slot.prompt = prompt; slot.used = ++clock; lastPrompt = prompt;
-    perRequest.push({ prompt: total, processed: toProcess, reused }); if (perRequest.length > 500) perRequest.shift();
+    perRequest.push({ prompt: total, processed: toProcess, reused, receivedAt }); if (perRequest.length > 500) perRequest.shift();
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     await sleep((toProcess / PP_TPS) * 1000);                       // prompt processing
     const n = Math.min(body.max_tokens ?? REPLY_TOKENS, REPLY_TOKENS);
