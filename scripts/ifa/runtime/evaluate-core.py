@@ -59,16 +59,21 @@ def evaluate(model, case):
     except Exception as error:
         return {"id":key,"language":lang,"passed":False,"error":type(error).__name__}
 def main():
+    global BASE
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",help="Optional local JSON report path")
+    parser.add_argument("--port",type=int,default=18080,help="Loopback llama.cpp test port")
+    parser.add_argument("--label",default="baseline",help="Operator-defined experiment label")
     args=parser.parse_args()
+    if not 1024<=args.port<=65535:parser.error('Invalid loopback port')
+    BASE=f'http://127.0.0.1:{args.port}'
     models=read("/v1/models")["data"]
     model=models[0]["id"]
     rows=[evaluate(model,c) for c in CASES]
     lat=[r["first_seconds"] for r in rows if r.get("first_seconds") is not None]
     summary={"passed":sum(r["passed"] for r in rows),"total":len(rows),"median_first_seconds":statistics.median(lat) if lat else None}
     summary["by_language"]={lang:{"passed":sum(r["passed"] for r in rows if r["language"]==lang),"total":sum(r["language"]==lang for r in rows)} for lang in ("en","rw","fr")}
-    report={"model":model,"scope":"21 public exact-answer smoke cases; not held-out training data or a frontier-model comparison","summary":summary,"cases":rows}
+    report={"experiment":args.label,"model":model,"scope":"21 public exact-answer smoke cases; not held-out training data or a frontier-model comparison","summary":summary,"cases":rows}
     value=json.dumps(report,ensure_ascii=False,indent=2)
     print(value)
     if args.output:
