@@ -1140,8 +1140,13 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
 
   const requestedHaiku = req.body.provider === 'claude-haiku-5-5';
   const fastStarted = Date.now();
-  const fastCandidate = process.env.IFA_FAST_ENGINE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
-  const instantReply = fastCandidate ? (ifaInstantReply(query, ifaToolsEnabled()) ?? (ifaToolsEnabled() ? ifaStatsReply(query) : null)) : null;
+  // Who may get a deterministic instant reply (a first plain message on the local model). The fast engine adds more kinds of instant
+  // reply; exact greetings are always safe to answer without the model, so they have their own switch (IFA_INSTANT_GREETINGS, on unless set to 'off')
+  // and keep working while the model is slow or down.
+  const localInstantEligible = process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
+  const fastCandidate = process.env.IFA_FAST_ENGINE === 'on' && localInstantEligible;
+  const greetingCandidate = !fastCandidate && process.env.IFA_INSTANT_GREETINGS !== 'off' && localInstantEligible;
+  const instantReply = fastCandidate ? (ifaInstantReply(query, ifaToolsEnabled()) ?? (ifaToolsEnabled() ? ifaStatsReply(query) : null)) : greetingCandidate ? ifaInstantReply(query, false) : null;
   const localKnowledge = process.env.IFA_LOCAL_KNOWLEDGE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && !rawLearning ? ifaKnowledgeQuery(query) : null;
   const publicPaperQuery = fastCandidate && process.env.IFA_PUBLIC_RESEARCH === 'on' ? ifaPaperQuery(query) : null;
   let chatPlan: PlanId = 'FREE';
@@ -2087,6 +2092,7 @@ ${augmentedQuery}`;
       timeoutKind: failure.timeoutKind,
       errorType: failure.errorType,
       networkCode: failure.networkCode,
+      detail: failure.detail,
     });
     clearInterval(keepAlive);
     emitter.send('error', {
