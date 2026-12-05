@@ -19,6 +19,9 @@ import { createAiAgent, FileStore, OpenAICompatibleAdapter, AnthropicAdapter, lo
 import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
 import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
 import { IfaAdapter } from './ai/providers/ifaAdapter.js';
+import { streamLocalChat } from './ai/localChat.js';
+import { hashTraceIdentifier } from './ai/createAiAgent.js';
+import { randomUUID } from 'node:crypto';
 import { ifaArithmeticExpression } from './ai/router/ifaPerformance.js';
 import { ifaRoutingEnabled,ifaRoutingForUser,ifaModelId,ifaLaneFor,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
@@ -257,6 +260,18 @@ export function chatRunsLocally(plan: PlanId, prompt: string, o: { hasFiles?: bo
   try {
     return userChatTarget(plan, prompt, { hasFiles: o.hasFiles, hasImages: o.hasImages, preserveLegacy: !o.tierRouting, userId: o.userId, preferHaiku: o.preferHaiku }).provider === 'ifa';
   } catch { return false; /* premium required or unavailable: the normal path reports it */ }
+}
+
+/** Writes the same analytics trace the agent runtime writes, for chats that skip the runtime. Best effort; never throws. */
+async function bwengeAgentTrace(t: { userId: string; model: string; usage: { input_tokens: number; output_tokens: number }; latencyMs: number }) {
+  if (process.env.NODE_ENV === 'test') return;
+  try {
+    await prisma.aiTrace.create({ data: {
+      id: randomUUID(), userIdHash: hashTraceIdentifier(t.userId, process.env.TRACE_HASH_SECRET || fileStoreSecret), chatIdHash: null, capability: 'UNCLASSIFIED',
+      model: t.model, provider: 'IFA', promptVersion: 'bwenge-general-v1', toolCalls: '[]', retries: 0, tokensIn: t.usage.input_tokens, tokensOut: t.usage.output_tokens,
+      finalStatus: 'ok', failureClass: null, latencyMs: t.latencyMs, costUsd: null, createdAt: new Date(),
+    } });
+  } catch (error) { logger.warn('[AI trace] local chat trace failed', { errorType: (error as Error)?.name }); }
 }
 
 export async function userAgentTarget(userId: string, prompt: string, options: UserAiOptions = {}) {
@@ -807,6 +822,21 @@ export class AiService {
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
     const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId,preferHaiku:options.preferHaiku });
     const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
+    // Ordinary local conversation: no uploads, no tools. It goes straight to the shared fast local path instead of the general
+    // agent runtime, which has nothing to do for such a turn. Billing, auth and limits were enforced by the caller before this point.
+    if (route.provider === 'ifa' && !uploads?.length && !options.tools?.length) {
+      const startedAt = performance.now();
+      const local = await streamLocalChat({
+        adapter: route.adapter, model, system: composeLocalSystem(options.localSystem ?? options.system ?? ''),
+        history: options.history, prompt: options.routingPrompt ?? prompt,
+        maxTokens: options.localMaxTokens ?? options.max_tokens ?? route.maxOutputTokens, temperature: options.temperature,
+        signal: options.signal, requestId: options.requestId, userId: options.userId || 'system', onToken: options.onToken,
+      });
+      logger.info('Chat inference completed', { provider: route.provider, model, inputTokens: local.usage.input_tokens, outputTokens: local.usage.output_tokens, firstTokenMs: local.timings.firstTokenMs, path: 'local-direct' });
+      // The analytics trace is written after the answer is complete, never before the first token.
+      void bwengeAgentTrace({ userId: options.userId || 'system', model, usage: local.usage, latencyMs: Math.round(performance.now() - startedAt) });
+      return { model, provider: route.provider, usage: local.usage };
+    }
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
       provider: route.adapter,
