@@ -23,3 +23,8 @@ Redis when configured, or per-process counts for single-instance deployments wit
 If configured Redis is unavailable, these requests fail closed until it returns.
 It counts requests admitted by the billing gate, even if generation fails later. Standard
 limits apply after expiry. Leave the setting empty to disable the bonus.
+
+## CPU tuning and rolling conversation history (PR 272)
+Run `python3 scripts/ifa/runtime/benchmark-cpu.py` on Nexus for a read-only inventory of effective CPU affinity, quota and thread settings. During a quiet maintenance window add `--benchmark` to obtain three uncached local inference samples. Compare median prompt and generation throughput, not just one answer. Do not automatically increase threads or quotas: preserve capacity for Nexus, Redis and MySEB. Have the operator review the existing ifa-afrique.service command and test one thread configuration at a time with rollback. Keep the one-slot admission limit. No live thread setting is changed by the script.
+Ordinary local text chat trims oldest complete history pairs to a 2400-byte target (or one third of context byte budget, if smaller), retaining the newest pair when possible and preserving the hard context guard. It does not generate a semantic summary. Long prior details may need repeating. Prompt caching and SSE remain enabled.
+Before deployment run npm run typecheck, npm run build and the focused tests using a disposable test database, never the production database. Validate actual Auto and explicit Haiku provider selection, wallet balance and usage records on a canary account. Compare cold and warm prompt latency and check that service capacity is unchanged.
