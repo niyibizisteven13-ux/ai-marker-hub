@@ -140,7 +140,6 @@ export default function CreateStudio({
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // The box is a slim single line while you read an answer, and opens up when you click into it or start typing.
-  const [focused, setFocused] = useState(false);
   const [suggestOn, setSuggestOn] = useState(nextPromptEnabled);
   const suggestion = useNextPrompt({ messages: messages as any, isTyping: !!isTyping, enabled: suggestOn && !isTemporaryChat });
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -376,7 +375,6 @@ export default function CreateStudio({
 
   const canSend = Boolean(inputValue.trim() || stagedAttachments.length > 0 || isTyping);
   // Slim once there is a conversation and you are not writing: just the line, the plus, the mic and send.
-  const compact = messages.length > 0 && !focused && !inputValue && stagedAttachments.length === 0 && !speech.listening && !plusMenuOpen && learning.mode === 'normal';
 
   return (
     <div
@@ -731,9 +729,7 @@ export default function CreateStudio({
           <LearningModeBanner value={learning} onExit={() => setLearning({ mode: 'normal' })} speak={speakReplies} onToggleSpeak={() => { setSpeakReplies((v) => !v); window.speechSynthesis?.cancel(); }}
             onFeedback={() => onSendMessage('End the roleplay and give me my feedback.', [], { answerLanguage, learning })} />
           <div
-            onFocusCapture={() => setFocused(true)}
-            onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false); }}
-            className={`border border-white/10 bg-[var(--app-panel)] shadow-[0_4px_24px_rgba(0,0,0,0.25)] transition-[padding,border-radius] duration-200 ${compact ? 'rounded-full px-2 py-1.5' : 'rounded-[28px] p-3'}`}
+            className="rounded-[22px] border border-[var(--app-line)] bg-[var(--app-panel)] px-2.5 pb-2.5 pt-1 shadow-[0_6px_24px_rgba(0,0,0,0.18)] transition-colors focus-within:border-[color-mix(in_srgb,var(--brand)_45%,var(--app-line))] sm:px-3"
           >
             {stagedAttachments.length > 0 && (
               <div className="mb-2.5 flex gap-2.5 overflow-x-auto px-1 pb-1 pt-2">
@@ -752,8 +748,21 @@ export default function CreateStudio({
                 onDone={() => { speech.stop(); beforeVoice.current = null; textareaRef.current?.focus(); }} />
             )}
 
-            <div className="flex items-end gap-2">
-              {/* Plus Button with Menu Popover */}
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handleComposerPaste}
+              placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply to Bwenge…' : 'Ask Bwenge anything…'}
+              aria-label="Message Bwenge"
+              aria-describedby={suggestion && !inputValue && !isTyping ? 'next-prompt-hint' : undefined}
+              className="block min-h-11 w-full resize-none border-0 bg-transparent px-2 py-2.5 text-base leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]"
+            />
+
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {/* Add files and capture options */}
               <div className="relative" ref={plusMenuRef}>
                 <button
                   ref={plusButtonRef}
@@ -762,7 +771,7 @@ export default function CreateStudio({
                   aria-expanded={plusMenuOpen}
                   aria-label="Add files and more"
                   onClick={() => setPlusMenuOpen((prev) => !prev)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 text-[var(--app-muted)] hover:bg-white/5 hover:text-white transition-colors"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--app-line)] text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
                   title="Add files and more"
                 >
                   <Plus size={18} className={`transition-transform duration-150 ${plusMenuOpen ? 'rotate-45' : ''}`} />
@@ -809,51 +818,29 @@ export default function CreateStudio({
                   title="Switch to Claude Haiku 5.5 for larger tasks. Requests use your credits."
                   value={selectedProvider}
                   onChange={(event) => onProviderChange?.(event.target.value)}
-                  className="max-w-32 shrink-0 rounded-lg border border-white/10 bg-[var(--app-bg)] px-2 py-1 text-xs text-[var(--app-text)]"
+                  className="h-9 max-w-28 shrink-0 rounded-lg border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 text-xs font-medium text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:max-w-none"
                 >
-                  <option value="auto">Auto</option>
-                  <option value="claude-haiku-5-5">Haiku 5.5 · credits</option>
+                  <option value="auto">Auto model</option>
+                  <option value="claude-haiku-5-5">Haiku 5.5</option>
                 </select>
               )}
 
-              {/* Textarea Input */}
-              <div className="flex-1 flex flex-col min-w-0">
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  value={inputValue}
-                  onChange={(e) => setInputValue(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  onPaste={handleComposerPaste}
-                  placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply to Bwenge…' : typeof window !== 'undefined' && window.innerWidth < 640 ? 'Ask Bwenge anything…' : 'Ask anything, or attach files and datasets…'}
-                  aria-describedby={suggestion && !inputValue ? 'next-prompt-hint' : undefined}
-                  className="w-full bg-transparent border-0 resize-none text-base leading-6 text-[var(--app-text)] placeholder-[var(--app-faint)] outline-none px-1 py-1 scrollbar-hidden"
-                />
-              </div>
               {suggestion && !inputValue && !isTyping && (
                 <button
                   type="button"
                   id="next-prompt-hint"
                   onClick={() => { setInputValue(suggestion); window.setTimeout(() => textareaRef.current?.focus(), 0); }}
-                  className="mb-0.5 hidden h-8 shrink-0 items-center gap-1 rounded-full border border-white/10 px-2.5 text-[11px] font-semibold text-[var(--app-muted)] hover:bg-white/5 hover:text-white sm:inline-flex"
+                  className="ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
                   title="Use the suggested message (Tab)"
-                >
-                  <kbd className="rounded border border-white/15 px-1 text-[10px]">Tab</kbd> use
-                </button>
-              )}
-              {suggestion && !inputValue && !isTyping && (
-                <button
-                  type="button"
-                  onClick={() => { setInputValue(suggestion); window.setTimeout(() => textareaRef.current?.focus(), 0); }}
-                  className="mb-0.5 inline-flex h-8 shrink-0 items-center rounded-full border border-white/10 px-2.5 text-[11px] font-semibold text-[var(--app-muted)] hover:bg-white/5 sm:hidden"
                   aria-label="Use the suggested message"
                 >
+                  <kbd className="hidden rounded border border-[var(--app-line)] px-1 text-[10px] sm:inline">Tab</kbd>
                   Use
                 </button>
               )}
 
               {/* Mic & Send Buttons */}
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className={`flex shrink-0 items-center gap-1.5 ${suggestion && !inputValue && !isTyping ? '' : 'ml-auto'}`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -861,10 +848,10 @@ export default function CreateStudio({
                     beforeVoice.current = inputValue;
                     if (!speech.start()) { beforeVoice.current = null; setVoiceUnsupported(true); }
                   }}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
                     speech.listening
                       ? 'border-rose-500 bg-rose-500/20 text-rose-400 animate-pulse'
-                      : 'border-white/10 text-[var(--app-muted)] hover:bg-white/5 hover:text-white'
+                      : 'border-[var(--app-line)] text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)]'
                   }`}
                   title={speech.listening ? 'Stop listening' : 'Speak your message'}
                   aria-pressed={speech.listening}
@@ -880,10 +867,10 @@ export default function CreateStudio({
                     else handleSend();
                   }}
                   disabled={!canSend}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-all ${
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                     canSend
-                      ? 'bg-[var(--brand)] text-white shadow-md active:scale-95'
-                      : 'bg-[var(--brand)]/40 text-white/50 cursor-not-allowed'
+                      ? 'bg-[var(--brand)] text-[var(--brand-on)] hover:bg-[var(--brand-soft)]'
+                      : 'cursor-not-allowed bg-[var(--app-panel-hover)] text-[var(--app-faint)]'
                   }`}
                   aria-label={isTyping ? 'Stop generating' : 'Send message'}
                 >
@@ -892,20 +879,16 @@ export default function CreateStudio({
               </div>
             </div>
 
+          </div>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-1">
+            <LearningModePicker value={learning} onChange={setLearning} />
             {canUseHaiku && (
-              <p className="mt-1 px-2 text-[11px] text-[var(--app-muted)]">
-                For larger tasks, switch to Haiku 5.5. Requests use your AI credits.
+              <p className="text-xs text-[var(--app-muted)]">
+                {selectedProvider === 'claude-haiku-5-5'
+                  ? 'Haiku 5.5 requests use your AI credits.'
+                  : 'For larger tasks, choose Haiku 5.5. Requests use your AI credits.'}
               </p>
-            )}
-
-            {/* Under the box (only while you are writing): the learning mode picker */}
-            {!compact && (
-              <div className="mt-2.5 pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-neutral-400">
-                <div className="flex items-center gap-3">
-                  <LearningModePicker value={learning} onChange={setLearning} />
-                </div>
-
-              </div>
             )}
           </div>
 
