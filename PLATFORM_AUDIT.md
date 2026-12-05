@@ -66,3 +66,13 @@ node --test --import tsx tests/*.test.ts                       # no database: 40
 bash scripts/db-bootstrap-empty.sh && npm run test:db          # with DATABASE_URL set
 node scripts/audit-gate.mjs
 ```
+
+## Addendum: IFA response-speed investigation (batch 2)
+
+| ID | Sev | Finding | Status |
+| --- | --- | --- | --- |
+| F-10 | P1 | The system prompt sent to the local model was about four times larger than needed (1,904 bytes for a 61-byte question) and contained a per-second timestamp that defeated llama.cpp prompt-prefix reuse, database counts, a false "ACTIVE MODEL: claude-haiku-5-5" line, a language rule repeated four times and "no knowledge base match" boilerplate that could also push small-model answers toward "the knowledge base cannot support this". | Fixed in code; effect measured with a stub only (`docs/perf/IFA_SPEED_REPORT.md`). Real effect on `nexus-1` not measured. |
+| F-11 | P2 | The local route ran about ten database queries per message, then discarded most of the results. | Fixed (skipped for local runs). |
+| F-12 | P2 | Slot queue polled every 200 ms, was not first-come-first-served, and let one user fill the queue. | Fixed; hand-off delay measured with old and new code. |
+| O-10 | P1 | Generation speed (reported 5.1 tokens/s) is probably memory-bandwidth-bound on this VM; whether doubling is possible is **unknown** until `tune-llama.py` is run on `nexus-1`. | Open: tools and runbook delivered, needs server access. |
+| O-11 | P2 | The production Caddy configuration is not in the repository, so buffering at the proxy cannot be verified from here. | Open. Check with `curl -N` against the public endpoint during a generation. |
