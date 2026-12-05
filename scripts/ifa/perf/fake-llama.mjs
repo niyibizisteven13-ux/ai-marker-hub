@@ -21,7 +21,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let busy = false;
 const waiting = [];
-const SLOTS = Number(process.env.FAKE_SLOTS ?? 1);   // prompt-cache slots, like `llama-server -np N`: each keeps one conversation's cache
+const SLOTS = Number(process.env.FAKE_SLOTS ?? 1);
+const SIM = Number(process.env.FAKE_SLOT_SIM ?? 0.10);   // llama.cpp --slot-prompt-similarity (documented default 0.10; check `llama-server --help`)   // prompt-cache slots, like `llama-server -np N`: each keeps one conversation's cache
 const slots = Array.from({ length: SLOTS }, () => ({ prompt: '', used: 0 }));
 let clock = 0;
 let lastPrompt = '';
@@ -56,10 +57,19 @@ const server = http.createServer(async (req, res) => {
     if (aborted) return;
     stats.requests++;
     const total = tokensOf(prompt);
-    // llama.cpp gives a request the slot whose cached prompt shares the longest prefix with it, else the least recently used slot.
-    const pick = slots.reduce((best, sl) => { const c = commonPrefix(prompt, sl.prompt); return !best || c > best.c || (c === best.c && sl.used < best.sl.used) ? { sl, c } : best; }, null);
+    // Slot choice, modelled on llama.cpp: a slot is reused only if the request shares a prefix with its cached prompt AND that prefix
+    // is at least FAKE_SLOT_SIM (default 0.10, llama.cpp's --slot-prompt-similarity) of the SLOT's cached prompt; among those the longest
+    // shared prefix wins. Otherwise the least recently used slot (an empty one first) is taken and its cache is lost.
+    const tokLen = (p) => tokensOf(p);
+    let pick = null;
+    for (const sl of slots) {
+      const c = commonPrefix(prompt, sl.prompt); if (!sl.prompt || c === 0) continue;
+      if (tokLen(prompt.slice(0, c)) / Math.max(1, tokLen(sl.prompt)) > SIM && (!pick || c > pick.c)) pick = { sl, c };
+    }
+    if (!pick) pick = { sl: slots.reduce((a, b) => (b.used < a.used ? b : a)), c: 0 };
     const slot = pick.sl;
-    const reused = body.cache_prompt !== false ? Math.min(total, tokensOf(prompt.slice(0, pick.c))) : 0;
+    const sharedChars = commonPrefix(prompt, slot.prompt);   // reuse is the real shared prefix with the CHOSEN slot, whichever rule chose it
+    const reused = body.cache_prompt !== false && sharedChars > 0 ? Math.min(total, tokensOf(prompt.slice(0, sharedChars))) : 0;
     if (reused > 0) stats.cacheHits++;
     const toProcess = Math.max(1, total - reused);
     stats.promptTokensProcessed += toProcess; stats.promptTokensReused += reused;
