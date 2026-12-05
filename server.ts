@@ -1229,10 +1229,12 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   // The whole conversation: recent turns word for word, older ones condensed, within the model's context.
   parsedHistory = fitHistory(sanitizeHistory(parsedHistory));
 
-  const intent = await classifyIntent(query || '', hasFile);
+  // Exact public definitions cannot require an intent-classification model or platform action.
+  const knownFastDefinition = fastCandidate && ifaFastDefinition(query);
+  const intent = knownFastDefinition ? 'general_assist' : await classifyIntent(query || '', hasFile);
   const isSmallTalk = isSmallTalkMessage(query || '', hasFile);
   const service = bodyService || (intent === 'general_assist' ? 'general' : intent);
-  const fastDefinition = fastCandidate && intent === 'general_assist' && service === 'general' && ifaFastDefinition(query);
+  const fastDefinition = knownFastDefinition && intent === 'general_assist' && service === 'general';
   // crypto.randomUUID() instead of `${userId}-${Date.now()}`, which could
   // collide if the same user fires two requests within the same millisecond.
   const jobId = bodyJobId || crypto.randomUUID();
@@ -1532,7 +1534,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   if (useLocalArithmetic || usePaidAgent || useToolAgent({
     intent, service, isSmallTalk, requestedProvider: null, hasClaudeKey: false, aiProvider: 'anthropic',
     agentAvailable: agentReadsFiles, plan: turnPlan, hasVisualFiles,
-    asksAboutDatasets: intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', ifaRoutingForUser(userId)&&chatPlan==='FREE'?undefined:userId).catch(() => false)),
+    asksAboutDatasets: !fastDefinition && intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', ifaRoutingForUser(userId)&&chatPlan==='FREE'?undefined:userId).catch(() => false)),
   })) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -1847,6 +1849,8 @@ ${augmentedQuery}`;
   res.setHeader('Connection', 'keep-alive');
   const emitter = makeEmitter(res, { progress: true });
   const keepAlive: ReturnType<typeof setInterval> | undefined = undefined;
+  const chatAbort = new AbortController();
+  res.once('close', () => { if (!res.writableEnded) chatAbort.abort(new Error('Chat client disconnected')); });
   announceFiles(emitter);
 
   try {
@@ -1992,6 +1996,7 @@ ${augmentedQuery}`;
       routingPrompt: query || '',
       userId,
       requestId: (req as any).requestId,
+      signal: !requestedHaiku && ifaRoutingForUser(userId) && (isSmallTalk || (intent === 'general_assist' && service === 'general')) ? chatAbort.signal : undefined,
       onReset: () => {
         rawText = '';
         visibleText = '';
@@ -2025,6 +2030,7 @@ ${augmentedQuery}`;
     clearInterval(keepAlive);
     emitter.done();
   } catch (err: any) {
+    if (chatAbort.signal.aborted && emitter.isClosed()) return;
     const failure = describeChatFailure(err);
     logger.error('Chat upstream request failed', {
       code: failure.code,
