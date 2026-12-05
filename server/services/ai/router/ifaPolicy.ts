@@ -12,12 +12,12 @@ export const ifaToolsEnabled=(env=process.env)=>env.AI_IFA_TOOL_CALLS==='on';
 export const isIfaModel=(id:string|null|undefined)=>typeof id==='string'&&/^ifa-afrique-4b(?:-[a-z0-9-]{1,48})?$/.test(id);
 export const ifaModelId=()=>process.env.IFA_LOCAL_MODEL_ID||'ifa-afrique-4b';
 export type IfaDecision='legacy'|'local'|'premium_required'|'external';
-/** Only the server-resolved plan is used. Paid turns retain existing API access. */
-export function selectIfaRoute(plan:PlanId,task:TaskClass,opts:{hasFiles?:boolean;hasImages?:boolean;requiresPremium?:boolean;hasTools?:boolean;localSafeTools?:boolean;promptLength?:number},enabled=ifaRoutingEnabled()):IfaDecision {
+/** Enabled Auto routes supported text locally for every plan. */
+export function selectIfaRoute(_plan:PlanId,_task:TaskClass,opts:{hasFiles?:boolean;hasImages?:boolean;requiresPremium?:boolean;hasTools?:boolean;localSafeTools?:boolean;promptLength?:number},enabled=ifaRoutingEnabled()):IfaDecision {
  if(!enabled)return 'legacy';
  const advanced=!!(opts.hasFiles||opts.hasImages||opts.requiresPremium);
- if(plan==='FREE')return advanced?'premium_required':'local';
- return !advanced&&((opts.localSafeTools&&opts.hasTools)||(!opts.hasTools&&(task==='SIMPLE'||(task==='STANDARD'&&(opts.promptLength??0)<=240))))?'local':'external';
+ // Auto never invokes a paid model. Explicit Haiku is resolved before this policy.
+ return advanced||(opts.hasTools&&!opts.localSafeTools)?'premium_required':'local';
 }
 export const IFA_LOCAL_TOOLS=['create_text_file','calculate_arithmetic'] as const;
 /** This small allowlist is independent of model instructions. No network, admin, billing or marking tools. */
