@@ -2087,6 +2087,7 @@ ${augmentedQuery}`;
       timeoutKind: failure.timeoutKind,
       errorType: failure.errorType,
       networkCode: failure.networkCode,
+      detail: failure.detail,
     });
     clearInterval(keepAlive);
     emitter.send('error', {
