@@ -1962,7 +1962,7 @@ ${augmentedQuery}`;
     const generationStartedAt = Date.now();
     const completion = await aiService.streamUserChat(prompt, {
       tierRouting:isSmallTalk||(intent==='general_assist'&&service==='general'),
-      localSystem:`${languageDirective}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
+      localSystem:`${answerLanguage && answerLanguage !== 'Auto' ? 'Answer in '+answerLanguage+'.' : 'Answer in the user’s language.'}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
       hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
       preferHaiku: requestedHaiku,
