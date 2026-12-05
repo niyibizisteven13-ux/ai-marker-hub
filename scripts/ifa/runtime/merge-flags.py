@@ -6,12 +6,12 @@ usage: merge-flags.py "<current command line>" "<new tuning flags>"
 import shlex, sys
 
 TAKES_VALUE = {"-t", "--threads", "-tb", "--threads-batch", "-b", "--batch-size", "-ub", "--ubatch-size", "-ctk", "--cache-type-k",
-               "-ctv", "--cache-type-v", "-np", "--parallel", "-c", "--ctx-size", "-md", "--model-draft", "--draft-max", "--draft-min"}
+               "-ctv", "--cache-type-v", "-np", "--parallel", "-c", "--ctx-size", "-md", "--model-draft", "--draft-max", "--draft-min", "-sps", "--slot-prompt-similarity"}
 BARE = {"--mlock", "--no-mmap", "-cb", "--cont-batching"}
 FLASH = {"-fa", "--flash-attn"}   # newer builds take on|off|auto, older builds take nothing
 TUNABLE = TAKES_VALUE | BARE | FLASH
 ALIASES = [("-t", "--threads"), ("-tb", "--threads-batch"), ("-b", "--batch-size"), ("-ub", "--ubatch-size"), ("-ctk", "--cache-type-k"),
-           ("-ctv", "--cache-type-v"), ("-np", "--parallel"), ("-c", "--ctx-size"), ("-md", "--model-draft"), ("-cb", "--cont-batching"), ("-fa", "--flash-attn")]
+           ("-ctv", "--cache-type-v"), ("-np", "--parallel"), ("-c", "--ctx-size"), ("-md", "--model-draft"), ("-cb", "--cont-batching"), ("-fa", "--flash-attn"), ("-sps", "--slot-prompt-similarity")]
 
 def same_flag(flag):
     out = {flag}

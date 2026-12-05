@@ -7,7 +7,7 @@
 #   sudo bash scripts/ifa/runtime/apply-tuning.sh --rollback                            # undo the last apply
 #
 # Only the tuning flags you pass replace the current ones (-t -tb -b -ub -fa -ctk -ctv -np -c --mlock --no-mmap -cb -md
-# --draft-max --draft-min). The model path, port, alias and every other flag stay as they are. The restart reloads the model
+# --draft-max --draft-min -sps/--slot-prompt-similarity). The model path, port, alias and every other flag stay as they are. The restart reloads the model
 # (tens of seconds); during that time IFA reports "offline" and Bwenge does NOT fall back to a paid model. Do it at a quiet hour.
 set -euo pipefail
 SERVICE="${IFA_SERVICE:-ifa-afrique}"; ENDPOINT="${IFA_ENDPOINT:-http://127.0.0.1:18080}"

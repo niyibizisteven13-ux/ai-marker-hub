@@ -6,10 +6,13 @@ Entries describe source changes. They do not imply a change is merged or deploye
 
 ## Homepage Qwen latency fix (urgent)
 - **Cause (measured with a stub model that has a llama.cpp-style prompt cache):** the homepage kept a sliding 2,400-byte window of history, so once a conversation held two long answers the start of the prompt moved on every turn and llama.cpp reprocessed about 840 of 980 prompt tokens each time. `/IFA` sends the whole conversation, so its prompt only grows at the end and almost all of it is reused. The system prompt on `main` also began with a per-second timestamp.
-- History is now trimmed at content-anchored exchanges (`ifaHistory.ts`) so the start of the prompt stays stable across turns, with a 4,800-byte default (`IFA_LOCAL_HISTORY_BYTES`, `IFA_LOCAL_HISTORY_ANCHOR_PAIRS`).
+- History trimming is now hysteresis instead of a sliding window (`ifaHistory.ts`): it grows to a cap (`IFA_LOCAL_HISTORY_BYTES`, default 3,200) and, only when it passes it, is cut back to the newest `IFA_LOCAL_HISTORY_KEEP_BYTES` (default 1,000), found by replaying the conversation so it is stateless and deterministic. The start of the prompt stays unchanged on most turns, so llama.cpp can reuse its cache. Defaults come from a measured warm/cold trade-off (`docs/IFA_HOMEPAGE_LATENCY.md`).
 - **Behaviour change to flag:** relevance recall from the fast engine (#274) now needs `IFA_LOCAL_RECALL=on` in addition to `IFA_FAST_ENGINE=on`, because it reorders the prompt start each turn. Default is the stable trim.
 - Plain local chats (no files, no tools) now go through `server/services/ai/localChat.ts`, the shared fast local path, instead of the general agent runtime. Auth, plan, fair-use and billing checks are unchanged and run before it. The analytics trace is written after the answer.
-- `tests/ifa_stream.test.ts` updated for the new history limit (intent unchanged). New: `tests/ifa_history_stability.test.ts`, `tests/homepage_local_path.test.ts`.
+- The chat card for "this question needs a premium model" (a policy decision, not an outage) now says so and offers an explicit "Answer with Haiku 5.5 · uses credits" button for that one message instead of a Retry that could never succeed; nothing switches to a paid model unless the person presses it.
+- CI fix: `tests/written_marks_route.test.ts` (my earlier edit) opened a Redis client it never closed, which hung CI's database step whenever Redis was present; it now closes it.
+- `apply-tuning.sh` can now set `--slot-prompt-similarity` (with `-np`) for keeping several conversations cached.
+- `tests/ifa_stream.test.ts` updated for the new history policy (intent unchanged). New: `tests/ifa_history_stability.test.ts`, `tests/homepage_local_path.test.ts`.
 - Tools: `scripts/ifa/perf/bench-conversation.mjs` (identical conversations through homepage and /IFA, one or several users), `scripts/ifa/runtime/diagnose-latency.sh` (read-only production diagnosis).
 
 ### Security

@@ -59,10 +59,56 @@ It reports: (1) the flags the running app actually has; (2) `provider` and `elap
 
 Run it **before** deploying to record the baseline, and again after.
 
-## 6. Capacity and several users
+## 6. Capacity and several people (measured in the stub; verify on the server)
 
-One llama.cpp slot holds one conversation's cache. If person B's message arrives between person A's two messages, A's cache is gone and A's next message reprocesses the whole prompt. With `-np 3` llama.cpp keeps up to three conversations' caches and gives each request the slot with the longest matching prefix. The application still admits one generation at a time (it is the model's CPU, not its cache, that is limited), so this does not add concurrency; it keeps more conversations warm. It costs RAM for each slot's context. Measure it with `tune-llama.py` and apply it with `apply-tuning.sh` (dry run first, automatic rollback), for example `--args "-np 3 -c 12288"`. The simulated effect is in section 7.
+One llama.cpp slot holds one conversation's cache. If person B's message arrives between person A's two messages, A's cache is gone and A's next message rereads the whole prompt. This is the realistic condition for the homepage, and it hits `/IFA` too the moment more than one person uses it.
 
-## 7. Measurements
+Extra slots (`-np 3`) can keep several conversations cached, **but only if slot choice is made strict**. llama.cpp gives a request the slot whose cached prompt it most resembles, using `--slot-prompt-similarity` (documented default 0.10; confirm with `llama-server --help`). Two different people's prompts share the system prompt, which is a large fraction of a short cached prompt, so at 0.10 one person's request takes over another person's slot. In the simulation, 3 slots at 0.10 changed nothing (median 10.8 s per message, same as one slot), while 3 slots at **0.50** kept every conversation warm (median 0.43 s; only the message where history is cut had to reread, 10.7 s).
 
-(see the next section of this file, filled in from the benchmark runs)
+The application still admits one generation at a time (generation speed is limited by the CPU, not by cache), so extra slots do not add concurrency: they only keep more conversations warm. They cost RAM for each slot's context.
+
+To test it on `nexus-1` safely (dry run first, backup, health check, automatic rollback):
+
+```bash
+sudo bash scripts/ifa/runtime/apply-tuning.sh --args "-np 3 -c 12288 --slot-prompt-similarity 0.5"          # dry run
+sudo bash scripts/ifa/runtime/apply-tuning.sh --args "-np 3 -c 12288 --slot-prompt-similarity 0.5" --yes    # apply
+sudo bash scripts/ifa/runtime/diagnose-latency.sh | tee /tmp/ifa-latency-after.txt
+```
+
+`-c` is the total context shared by the slots (3 x 4096 here). Check memory with `inspect-llama.sh` first: each slot adds KV-cache memory. Judge the result from the diagnostic: `n_prompt_tokens` against the tokens actually processed should now differ a lot between consecutive messages of the same person. If the real behaviour differs from the simulation, roll back with `apply-tuning.sh --rollback`.
+
+## 7. Measurements (stub model: **assumed** 40 prompt tokens/s and 100 generated tokens/s)
+
+Same stub, same questions, same user histories for every row. Answers are about 1.5 KB (300 tokens), on the long side of normal. Real llama.cpp on `nexus-1` will have a different speed; what carries over is the number of prompt tokens processed per message and which messages are slow. Times scale with the real prompt speed: at half the assumed speed every time below doubles.
+
+### One person, one conversation
+
+| Run | First message | Later, median | Later, mean | Slowest | Prompt tokens processed (median) of prompt |
+| --- | --- | --- | --- | --- | --- |
+| `/IFA`, 12 messages | 3.8 s | 0.42 s | 0.4 s | 3.8 s | 16 of 2638 |
+| Homepage **before** (`origin/main`), 8 messages | 14.2 s | 21.16 s | 21.1 s | 21.3 s | 842 of 974 |
+| Homepage **after** (this PR), 12 messages | 4.0 s | 0.54 s | 5.1 s | 10.9 s | 19 of 573 |
+
+Before: every message reprocessed about 840 of 975 prompt tokens because the start of the prompt changed each time. After: most messages process about 15 tokens (the new question); on every second message the history is cut back and about 425 tokens are reread (about 10.7 s at the assumed speed). `/IFA` never cuts, but this stub has no context limit: the real model's 4,096-token window is full by about message 10 (the stub's prompt reached 4,700 tokens), where `/IFA` itself has to retry with a trimmed history.
+
+### Three people taking turns on one model (the realistic homepage condition)
+
+| Run | First message | Later, median | Later, mean | Slowest | Prompt tokens processed (median) of prompt |
+| --- | --- | --- | --- | --- | --- |
+| Homepage **before**, 1 cache slot | 10.8 s | 21.12 s | 21.1 s | 21.3 s | 842 of 974 |
+| Homepage **after**, 1 cache slot | 0.4 s | 10.84 s | 13.0 s | 21.3 s | 431 of 570 |
+| `/IFA`, 1 cache slot (reference) | 0.4 s | 21.10 s | 21.1 s | 31.6 s | 843 of 976 |
+| Homepage **after**, 3 cache slots, default similarity 0.10 | 0.4 s | 10.82 s | 13.0 s | 21.3 s | 431 of 570 |
+| Homepage **after**, 3 cache slots, similarity 0.50 | 3.9 s | 0.43 s | 3.8 s | 10.7 s | 16 of 570 |
+| `/IFA`, 3 cache slots, similarity 0.50 (reference) | 3.7 s | 0.32 s | 0.4 s | 3.8 s | 12 of 976 |
+
+With one slot every message finds another person's prompt in the cache, so a message costs the size of its prompt. Before this change that was about 21 s for every message; after, history is capped, so a message costs about 10.7 s and the worst case about 21 s. `/IFA` has the same problem as soon as more than one person uses it. See section 6 for what the extra-slot rows show.
+
+### Time before the model server receives the request
+
+Median 25 ms for the homepage after this change, against 8 ms for `/IFA` (local PostgreSQL, same machine; it includes authentication, the plan and fair-use checks, and building the prompt). Application overhead is therefore not where the seconds go. Queue waiting time and real generation speed are not measured by the stub: read them from `/api/ifa/performance` on the server.
+
+### What was not measured
+- Real prompt-processing and generation speed on `nexus-1`, real memory use, and the browser's time from Send to the request leaving (the only awaits before it are attachment uploads, and a plain text message has none).
+- Production behaviour of any flag. Run `scripts/ifa/runtime/diagnose-latency.sh` before and after deploying.
+

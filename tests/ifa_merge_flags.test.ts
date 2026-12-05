@@ -30,3 +30,10 @@ test('refuses to touch flags that are not tuning flags', { skip }, () => {
     const r = merge(CURRENT, bad); assert.notEqual(r.status, 0, bad); assert.match(r.stderr, /not a tuning flag/);
   }
 });
+
+test('slot count and slot similarity can be tuned together (several cached conversations)', { skip }, () => {
+  const out = merge(CURRENT, '-np 3 -c 12288 --slot-prompt-similarity 0.5').stdout.trim();
+  assert.equal(out, '/opt/ifa/llama/bin/llama-server -m /opt/ifa/models/active.gguf --host 127.0.0.1 --port 18080 --alias ifa-afrique-4b -t 3 -tb 3 -ngl 0 --reasoning-budget 0 -np 3 -c 12288 --slot-prompt-similarity 0.5');
+  const respelled = merge(out, '-sps 0.6').stdout.trim();
+  assert.ok(respelled.endsWith('-sps 0.6') && !respelled.includes('--slot-prompt-similarity'), 'the short and long spellings are the same flag');
+});
