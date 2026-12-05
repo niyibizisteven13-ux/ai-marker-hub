@@ -63,6 +63,7 @@ interface CreateStudioProps {
   isTyping?: boolean;
   onAbort?: () => void;
   selectedProvider?: string;
+  canUseHaiku?: boolean;
   onProviderChange?: (provider: string) => void;
   stagedAttachments?: Array<File | ChatAttachment>;
   attachmentError?: string;
@@ -100,6 +101,7 @@ export default function CreateStudio({
   isTyping,
   onAbort,
   selectedProvider = 'auto',
+  canUseHaiku = false,
   onProviderChange,
   stagedAttachments = [],
   attachmentError = '',
@@ -801,6 +803,19 @@ export default function CreateStudio({
                 )}
               </div>
 
+              {canUseHaiku && (
+                <select
+                  aria-label="Chat model"
+                  title="Switch to Claude Haiku 5.5 for larger tasks. Requests use your credits."
+                  value={selectedProvider}
+                  onChange={(event) => onProviderChange?.(event.target.value)}
+                  className="max-w-32 shrink-0 rounded-lg border border-white/10 bg-[var(--app-bg)] px-2 py-1 text-xs text-[var(--app-text)]"
+                >
+                  <option value="auto">Auto</option>
+                  <option value="claude-haiku-5-5">Haiku 5.5 · credits</option>
+                </select>
+              )}
+
               {/* Textarea Input */}
               <div className="flex-1 flex flex-col min-w-0">
                 <textarea
@@ -876,6 +891,12 @@ export default function CreateStudio({
                 </button>
               </div>
             </div>
+
+            {canUseHaiku && (
+              <p className="mt-1 px-2 text-[11px] text-[var(--app-muted)]">
+                For larger tasks, switch to Haiku 5.5. Requests use your AI credits.
+              </p>
+            )}
 
             {/* Under the box (only while you are writing): the learning mode picker */}
             {!compact && (

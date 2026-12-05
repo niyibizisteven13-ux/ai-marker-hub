@@ -221,10 +221,15 @@ export function readingTarget() {
   return { ...agentTarget(), adapter: readingAdapter, model: claudeConfig?.readingModel ?? claudeModel };
 }
 
-type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean };
+type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean; preferHaiku?: boolean };
 
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
   const route = chatRouter.route({ prompt, ...options });
+  if (options.preferHaiku && plan !== 'FREE') {
+    if (!claudeConfig) throw claudeUnavailable();
+    return { ...route, adapter: claudeAdapter, provider: 'anthropic' as const, model: DEFAULT_CLAUDE_MODEL,
+      fallbackModel: null, maxOutputTokens: chatPolicies.getPolicy('COMPLEX').maxOutputTokens };
+  }
   const decision=selectIfaRoute(plan,route.taskClass,{...options,promptLength:prompt.length},!options.preserveLegacy&&ifaRoutingForUser(options.userId));
   if(decision==='premium_required') {
     const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
@@ -780,11 +785,11 @@ export class AiService {
     onToken: (token: string) => void; onReset?: () => void; tools?: any[];
     temperature?: number; max_tokens?: number;
     signal?: AbortSignal;
-    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean;
+    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean; preferHaiku?: boolean;
   }) {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
-    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId });
+    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId,preferHaiku:options.preferHaiku });
     const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
@@ -1069,6 +1074,7 @@ export class AiService {
     userId: string;
     /** Effective plan from the server-side usage check. Other callers look up the plan. */
     planId?: PlanId;
+    preferHaiku?: boolean;
     messages: Anthropic.MessageParam[];
     files?: { type: 'image' | 'document'; base64: string; mediaType: string; name?: string }[];
     pinnedSyllabus?: string | null;
@@ -1124,7 +1130,7 @@ export class AiService {
     const arithmeticRequest=ifaArithmeticExpression(userText)!==null;
     const localTools=localToolNames(textFileRequest,undefined,arithmeticRequest);
     const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||dataTurn||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
-    const route = userChatTarget(planId,userText,{userId:options.userId,hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema)});
+    const route = userChatTarget(planId,userText,{userId:options.userId,hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema),preferHaiku:options.preferHaiku});
     const local=route.provider==='ifa';
     const vision = !local;
     // The compact local system does not use platform context; do not build and discard it.
