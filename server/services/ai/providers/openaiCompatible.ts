@@ -135,7 +135,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         for (let i = 0; i < calls.length; i++) {
           yield { type: 'tool_call', index: i, id: calls[i].id, name: calls[i].function?.name, args: calls[i].function?.arguments ?? '' };
         }
-        if (data.usage) yield { type: 'usage', input: data.usage.prompt_tokens ?? 0, output: data.usage.completion_tokens ?? 0 };
+        if (data.usage) yield { type: 'usage', input: data.usage.prompt_tokens ?? 0, output: data.usage.completion_tokens ?? 0, ...(typeof data.usage.prompt_tokens_details?.cached_tokens === 'number' ? {cachedInput:data.usage.prompt_tokens_details.cached_tokens} : {}) };
         yield { type: 'finish', reason: data.choices?.[0]?.finish_reason ?? 'stop' };
         return;
       }
@@ -167,7 +167,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             for (const tc of delta.tool_calls ?? []) {
               yield { type: 'tool_call', index: tc.index ?? 0, id: tc.id, name: tc.function?.name, args: tc.function?.arguments };
             }
-            if (data.usage) yield { type: 'usage', input: data.usage.prompt_tokens ?? 0, output: data.usage.completion_tokens ?? 0 };
+            if (data.usage) yield { type: 'usage', input: data.usage.prompt_tokens ?? 0, output: data.usage.completion_tokens ?? 0, ...(typeof data.usage.prompt_tokens_details?.cached_tokens === 'number' ? {cachedInput:data.usage.prompt_tokens_details.cached_tokens} : {}) };
             if (choice?.finish_reason) yield { type: 'finish', reason: choice.finish_reason };
           }
         }
