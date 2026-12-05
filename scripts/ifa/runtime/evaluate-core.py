@@ -22,6 +22,15 @@ CASES = [
     ("en-follow", "en", "Repeat exactly the word KIVU, with no other text.", "KIVU"),
     ("rw-follow", "rw", "Andika ijambo KIVU gusa, nta kindi.", "KIVU"),
     ("fr-follow", "fr", "Écris exactement le mot KIVU, sans autre texte.", "KIVU"),
+    ("en-logic", "en", "Every red box is closed. Box A is red. Is box A closed? Reply only YES or NO.", "YES"),
+    ("rw-logic", "rw", "Agasanduku kose gatukura karafunze. Agasanduku A karatukura. Ese A karafunze? Subiza YEGO cyangwa OYA gusa.", "YEGO"),
+    ("fr-logic", "fr", "Toutes les boîtes rouges sont fermées. La boîte A est rouge. Est-elle fermée ? Réponds uniquement OUI ou NON.", "OUI"),
+    ("en-code", "en", "In Python, what does len([1, 2, 3]) return? Reply with the number only.", "3"),
+    ("rw-code", "rw", "Muri Python, len([1, 2, 3]) isubiza iki? Andika umubare gusa.", "3"),
+    ("fr-code", "fr", "En Python, que renvoie len([1, 2, 3]) ? Réponds uniquement par le nombre.", "3"),
+    ("en-context", "en", "A fictional town called Luma has a library named Cedar. What is the library's name? Reply with the name only.", "Cedar"),
+    ("rw-context", "rw", "Mu mujyi w'impimbano witwa Luma hari isomero ryitwa Cedar. Izina ry'isomero ni irihe? Subiza izina gusa.", "Cedar"),
+    ("fr-context", "fr", "Dans la ville fictive Luma se trouve une bibliothèque appelée Cedar. Quel est son nom ? Réponds uniquement par le nom.", "Cedar"),
 ]
 def normalize(s):
     return unicodedata.normalize("NFKC", s).strip().casefold().rstrip(".")
@@ -59,7 +68,7 @@ def main():
     lat=[r["first_seconds"] for r in rows if r.get("first_seconds") is not None]
     summary={"passed":sum(r["passed"] for r in rows),"total":len(rows),"median_first_seconds":statistics.median(lat) if lat else None}
     summary["by_language"]={lang:{"passed":sum(r["passed"] for r in rows if r["language"]==lang),"total":sum(r["language"]==lang for r in rows)} for lang in ("en","rw","fr")}
-    report={"model":model,"scope":"12 public exact-answer smoke cases; not held-out training data or a frontier-model comparison","summary":summary,"cases":rows}
+    report={"model":model,"scope":"21 public exact-answer smoke cases; not held-out training data or a frontier-model comparison","summary":summary,"cases":rows}
     value=json.dumps(report,ensure_ascii=False,indent=2)
     print(value)
     if args.output:
