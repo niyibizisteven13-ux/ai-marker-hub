@@ -23,3 +23,25 @@ export function ifaCapabilitiesPrompt(tools: readonly string[], locale?: 'en'|'r
   if (allowed.includes('create_text_file')) lines.push('Use create_text_file only for explicitly requested downloadable text files.');
   return lines.join('\n');
 }
+
+/** Exact multilingual greetings only: never match a greeting followed by a task. */
+export function ifaInstantReply(prompt:string, toolsEnabled:boolean):string|null {
+ const p=prompt.trim().toLowerCase().replace(/[!.]+$/,'').trim();
+ if(/^(hi|hello|hey)$/.test(p))return 'Hello! How can I help you today?';
+ if(/^(muraho|mwaramutse|mwiriwe)$/.test(p))return 'Muraho! Nabafasha iki uyu munsi?';
+ if(/^(bonjour|salut|bonsoir)$/.test(p))return 'Bonjour ! Comment puis-je vous aider ?';
+ const expression=toolsEnabled?ifaArithmeticExpression(prompt):null;
+ return expression===null?null:expression+' = '+String(evaluateArithmetic(expression));
+}
+/** Conservative budget: preserve long answers whenever requested or context is present. */
+export function ifaAnswerBudget(prompt:string, hasContext=false):number {
+ if(hasContext||prompt.length>240||/\b(detail(?:ed|s)?|step.by.step|comprehensive|essay|report|examples|compare|analy[sz]e|explain|write|list|how|why|continue)\b/i.test(prompt))return 512;
+ if(/^(what is|what are|define|meaning of|que signifie|sobanura)\b/i.test(prompt.trim()))return 192;
+ return 384;
+}
+/** Opt-in bypass only for a narrow set of standalone general-knowledge definitions.
+ * Never skip user retrieval on a follow-up or an ambiguous private/platform question.
+ */
+export function ifaFastDefinition(prompt:string):boolean {
+ return /^(?:what is|define|explain)\s+(?:photosynthesis|gravity|evaporation|condensation|osmosis|diffusion|inflation|deflation|democracy|mitosis|meiosis|a noun|a verb|a triangle|a prime number)(?:\s+in simple (?:english|terms))?[?.!]?$/i.test(prompt.trim());
+}
