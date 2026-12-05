@@ -77,6 +77,8 @@ import { userChatAvailable, fileJobQueue } from './server/services/AiService.js'
 import { ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
 import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget } from './server/services/ai/router/ifaPerformance.js';
 import { recordIfaFastMetric } from './server/services/ai/providers/ifaMetrics.js';
+import { ifaKnowledgeQuery, formatIfaKnowledge } from './server/services/ai/router/ifaKnowledge.js';
+import { retrieveKnowledgeChunks } from './server/services/KnowledgeRetrievalService.js';
 import { planOutput } from './server/services/outputs/planner.js';
 import { asksAboutDatasets } from './server/services/knowledge/published.js';
 import { checkUsage, recordUsage } from './server/services/billing/usage.js';
@@ -1139,12 +1141,13 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const fastStarted = Date.now();
   const fastCandidate = process.env.IFA_FAST_ENGINE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
   const instantReply = fastCandidate ? ifaInstantReply(query, ifaToolsEnabled()) : null;
+  const localKnowledge = process.env.IFA_LOCAL_KNOWLEDGE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && !rawLearning ? ifaKnowledgeQuery(query) : null;
   let chatPlan: PlanId = 'FREE';
   // ── PLAN LIMITS (daily / weekly / monthly credits, per-feature daily caps, message size) ──
   {
     const earlyPlan = planOutput({ message: query || '' });
     const visual = Boolean(req.file && /^image\/|application\/pdf/.test(req.file.mimetype)) || attachments.some((a: any) => /^image\/|application\/pdf/.test(String(a?.mimeType ?? a?.type ?? '')));
-    const kind = instantReply !== null ? 'chat' : visual ? 'vision' : earlyPlan.artifact ? 'artifact' : earlyPlan.needsComputation ? 'tool' : 'chat';
+    const kind = instantReply !== null || localKnowledge !== null ? 'chat' : visual ? 'vision' : earlyPlan.artifact ? 'artifact' : earlyPlan.needsComputation ? 'tool' : 'chat';
     const gate = await checkUsage(userId, {
       kind, chars: String(query || '').length, attachments: attachments.length + (req.file ? 1 : 0),
       ifaTextPromo: !requestedHaiku && !hasFile && !attachmentText && !attachmentIds?.length && !rawContextFiles?.length &&
@@ -1224,6 +1227,23 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     await recordUsage(userId, {kind:'chat',model:'ifa-afrique-4b-instant',inputTokens:0,outputTokens:0});
     recordIfaFastMetric({path:'instant', firstMs, totalMs:Date.now()-fastStarted, ok:true});
     em.done();
+    return;
+  }
+  // Explicit extractive lookup remains local, after the normal authentication, billing and safety gates.
+  if (localKnowledge) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    const em = makeEmitter(res, { progress: true });
+    try {
+      const hits = await retrieveKnowledgeChunks(localKnowledge.query, {userId, limit:3, keywordOnly:true});
+      if (em.isClosed()) return;
+      em.send('text', {text:formatIfaKnowledge(hits, localKnowledge.language)});
+      await recordUsage(userId, {kind:'chat',model:'ifa-afrique-4b-knowledge',inputTokens:0,outputTokens:0});
+    } catch (err) {
+      logger.warn('Local knowledge lookup failed', {errorType:err instanceof Error?err.name:'Error'});
+      em.send('error', {message:'The local knowledge lookup failed. Please try again.'});
+    } finally {em.done();}
     return;
   }
   // The whole conversation: recent turns word for word, older ones condensed, within the model's context.
