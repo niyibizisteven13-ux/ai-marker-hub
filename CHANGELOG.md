@@ -4,6 +4,11 @@ Entries describe source changes. They do not imply a change is merged or deploye
 
 ## Unreleased (branch `claude/friendly-bardeen-2zmib4`)
 
+## Local-model failures and greetings (hotfix, after a production screenshot)
+- A failing local model (offline, model not loaded, wrong alias, inference disabled, connection refused) now returns `IFA_UNAVAILABLE` with an honest message instead of the generic `AI_UPSTREAM_FAILED`, and the server log records a short credential-free reason (`detail`) next to the request id.
+- Exact greetings ("Hi", "Muraho", "Bonjour") are answered instantly without the model, even with `IFA_FAST_ENGINE` off, so a slow or unavailable model cannot break them (`IFA_INSTANT_GREETINGS`, on unless set to `off`). Same eligibility as the fast engine's instant replies (local routing, plain first message), zero credits.
+- Groundwork for web search and agents, not wired into chat yet: tool engine, SSRF-safe fetcher, page extractor, search providers, citations (tested); intent router (untested).
+
 ## Homepage Qwen latency fix (urgent)
 - **Cause (measured with a stub model that has a llama.cpp-style prompt cache):** the homepage kept a sliding 2,400-byte window of history, so once a conversation held two long answers the start of the prompt moved on every turn and llama.cpp reprocessed about 840 of 980 prompt tokens each time. `/IFA` sends the whole conversation, so its prompt only grows at the end and almost all of it is reused. The system prompt on `main` also began with a per-second timestamp.
 - History trimming is now hysteresis instead of a sliding window (`ifaHistory.ts`): it grows to a cap (`IFA_LOCAL_HISTORY_BYTES`, default 3,200) and, only when it passes it, is cut back to the newest `IFA_LOCAL_HISTORY_KEEP_BYTES` (default 1,000), found by replaying the conversation so it is stateless and deterministic. The start of the prompt stays unchanged on most turns, so llama.cpp can reuse its cache. Defaults come from a measured warm/cold trade-off (`docs/IFA_HOMEPAGE_LATENCY.md`).
