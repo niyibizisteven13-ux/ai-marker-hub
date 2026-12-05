@@ -20,6 +20,8 @@ import {
   ArrowUp,
   Camera,
   Mic,
+  AudioLines,
+  Headphones,
   Globe,
   BookOpen,
   HelpCircle,
@@ -131,6 +133,7 @@ export default function CreateStudio({
   const speech = useSpeechInput(voiceLang, useCallback((t: string) => setInputValue((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t)), []));
   // What the box held before dictation, so Cancel puts it back.
   const beforeVoice = useRef<string | null>(null);
+  const voiceChatDialog = useRef<HTMLDialogElement>(null);
   const [previewing, setPreviewing] = useState<PreviewSource | null>(null);
   const [voiceUnsupported, setVoiceUnsupported] = useState(false);
   const [isDraggingAttachments, setIsDraggingAttachments] = useState(false);
@@ -818,7 +821,7 @@ export default function CreateStudio({
                   title="Switch to Claude Haiku 5.5 for larger tasks. Requests use your credits."
                   value={selectedProvider}
                   onChange={(event) => onProviderChange?.(event.target.value)}
-                  className="h-9 max-w-28 shrink-0 rounded-lg border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 text-xs font-medium text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:max-w-none"
+                  className="h-9 max-w-[5.5rem] shrink-0 rounded-lg border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 text-xs font-medium text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:max-w-none"
                 >
                   <option value="auto">Auto model</option>
                   <option value="claude-haiku-5-5">Haiku 5.5</option>
@@ -858,6 +861,18 @@ export default function CreateStudio({
                   aria-label={speech.listening ? 'Stop voice input' : 'Voice input'}
                 >
                   <Mic size={16} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-label="Open Voice Chat"
+                  title="Voice Chat"
+                  onClick={() => voiceChatDialog.current?.showModal()}
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--app-line)] px-2.5 text-[var(--app-text)] transition-colors hover:bg-[var(--app-panel-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:px-3"
+                >
+                  <AudioLines size={17} aria-hidden="true" />
+                  <span className="hidden text-xs font-medium sm:inline">Voice Chat</span>
                 </button>
 
                 <button
@@ -909,6 +924,51 @@ export default function CreateStudio({
           </div>
         </div>
       </footer>
+      <dialog
+        ref={voiceChatDialog}
+        aria-labelledby="voice-chat-title"
+        aria-describedby="voice-chat-description"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+        className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-[26px] border border-[var(--app-line)] bg-[var(--app-panel)] p-0 text-[var(--app-text)] shadow-2xl backdrop:bg-black/65 backdrop:backdrop-blur-sm"
+      >
+        <div className="relative p-5 sm:p-7">
+          <button
+            type="button"
+            aria-label="Close Voice Chat"
+            onClick={() => voiceChatDialog.current?.close()}
+            className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-xl text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+          <div className="mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-[var(--app-panel-hover)] text-[var(--brand)]">
+            <AudioLines size={24} aria-hidden="true" />
+          </div>
+          <h2 id="voice-chat-title" className="text-2xl font-semibold tracking-tight">Voice Chat</h2>
+          <p id="voice-chat-description" className="mt-2 text-sm leading-relaxed text-[var(--app-muted)]">
+            We’re working on spoken conversations with Bwenge. For now, use the microphone in chat to dictate a message.
+          </p>
+          <ul className="mt-5 divide-y divide-[var(--app-line)] overflow-hidden rounded-2xl border border-[var(--app-line)] bg-[var(--app-panel-2)]">
+            {['Samvura', 'Gasara'].map((name) => (
+              <li key={name} className="flex items-center justify-between gap-3 px-3.5 py-3 sm:px-4">
+                <span className="flex items-center gap-3 text-sm font-medium">
+                  <Headphones size={17} className="shrink-0 text-[var(--app-muted)]" aria-hidden="true" />
+                  {name}
+                </span>
+                <span className="shrink-0 text-xs text-[var(--brand-soft)]">Coming soon</span>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => voiceChatDialog.current?.close()}
+            className="mt-5 w-full rounded-xl bg-[var(--brand)] px-4 py-2.5 text-sm font-semibold text-[var(--brand-on)] hover:bg-[var(--brand-soft)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)]"
+          >
+            Back to chat
+          </button>
+        </div>
+      </dialog>
       {previewing && <PreviewDialog src={previewing} onClose={() => setPreviewing(null)} />}
     </div>
   );
