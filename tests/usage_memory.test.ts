@@ -328,3 +328,13 @@ test('temporary IFA text chat credits expire and enforce the hourly cap', async 
   assert.equal((await usageSummary(user, expiresAt)).ifaFreePromotion, null);
   assert.equal((await checkUsage(user, request, expiresAt)).plan.limits.monthly, PLANS.FREE.limits.monthly);
 });
+
+test('local IFA inference records zero credits without debiting wallet', async () => {
+  const user = await newUser();
+  await db.creditLedger.create({data:{id:randomUUID(),userId:user,delta:100,reason:'topup',createdAt:new Date()}});
+  await addUsage(user, 1000, new Date());
+  assert.equal(await recordUsage(user, {kind:'chat', model:'ifa-afrique-4b', inputTokens:100, outputTokens:100}),0);
+  assert.equal((await usageSummary(user)).wallet.credits,100);
+  const row=await db.usageRecord.findFirst({where:{userId:user,model:'ifa-afrique-4b'}});
+  assert.equal(row?.credits,0);
+});
