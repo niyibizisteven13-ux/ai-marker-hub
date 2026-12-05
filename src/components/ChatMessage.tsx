@@ -32,7 +32,8 @@ interface ChatMessageProps {
   onPreviewDoc?: (doc: any) => void;
   onShare?: (messageId: string, text: string) => void;
   onFeedback?: (messageId: string, rating: 'up' | 'down', details: ResponseFeedbackDetails) => void | Promise<void>;
-  onRetry?: (messageId: string) => void;
+  /** `premium: true` is an explicit person's choice to run this one message on a premium model (it uses credits). */
+  onRetry?: (messageId: string, opts?: { premium?: boolean }) => void;
   onUpgradeClick?: (jobId: string, service: string) => void;
 }
 
@@ -235,12 +236,22 @@ export default function ChatMessage({
           <p className="text-sm font-semibold text-amber-200">
             {message.stopped
               ? 'Stopped'
-              : message.errorKind === 'service_unavailable'
-                ? 'Bwenge is experiencing high demand'
-                : 'Bwenge could not reach the AI service'}
+              : message.errorKind === 'premium_required'
+                ? 'This question needs a premium model'
+                : message.errorKind === 'service_unavailable'
+                  ? 'Bwenge is experiencing high demand'
+                  : 'Bwenge could not reach the AI service'}
           </p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--app-muted)]">{cleanText}</p>
-          {onRetry && (
+          {onRetry && message.errorKind === 'premium_required' && (
+            <>
+              <button type="button" onClick={() => onRetry(messageId, { premium: true })} className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-neutral-900">
+                Answer with Haiku 5.5 · uses credits
+              </button>
+              <p className="mt-2 text-xs text-[var(--app-muted)]">Nothing is charged unless you choose this.</p>
+            </>
+          )}
+          {onRetry && message.errorKind !== 'premium_required' && (
             <button type="button" onClick={() => onRetry(messageId)} className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-neutral-900 transition hover:bg-neutral-200">
               <RotateCcw className="h-4 w-4" /> Retry generation
             </button>
