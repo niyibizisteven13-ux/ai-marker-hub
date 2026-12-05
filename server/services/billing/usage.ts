@@ -206,16 +206,16 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
   const balance = await walletBalance(userId);
   const need = Math.max(1, Math.ceil(req.minCredits ?? 1));
   const { planLeft, walletLeft, limit } = creditRoom(plan, req.kind, usage, balance);
-  if (planLeft >= need) {
-    if (promo) {
-      const { totalHits, resetTime } = await countPromoRequest(userId, now);
-      if (totalHits > PROMO_HOURLY_REQUESTS) return {
-        allowed: false, plan, code: 'HOURLY', resetsAt: resetTime.toISOString(),
-        message: `Free IFA chat allows ${PROMO_HOURLY_REQUESTS} requests per hour. Try again when your hourly allowance resets.`,
-      };
-    }
+  // Local chat has a separate request budget; it never needs purchased credit balance.
+  if (req.ifaTextPromo && req.kind === 'chat' && ifaRoutingForUser(userId)) {
+    const { totalHits, resetTime } = await countPromoRequest(userId, now);
+    if (totalHits > PROMO_HOURLY_REQUESTS) return {
+      allowed: false, plan, code: 'HOURLY', resetsAt: resetTime.toISOString(),
+      message: `IFA chat allows ${PROMO_HOURLY_REQUESTS} requests per hour. Try again when your hourly allowance resets.`,
+    };
     return { allowed: true, plan };
   }
+  if (planLeft >= need) return { allowed: true, plan };
   if (planLeft + walletLeft >= need) return { allowed: true, plan, wallet: true };
   if (balance > walletLeft) {
     if (limit.week - walletUsed.week <= limit.fiveHours - walletUsed.fiveHours) {
@@ -239,7 +239,8 @@ export async function recordUsage(userId: string, u: { kind: UsageKind; model?: 
   const input = Math.max(0, Math.round(u.inputTokens ?? 0));
   const output = Math.max(0, Math.round(u.outputTokens ?? 0));
   const extra = (u.extra ?? []).filter((x) => x.inputTokens > 0 || x.outputTokens > 0);
-  const credits = Math.max(u.minCredits ?? 1, creditsFor(u.model, input, output, u.batch)) + extra.reduce((a, x) => a + creditsFor(x.model, x.inputTokens, x.outputTokens, u.batch), 0);
+  const localOnly = isIfaModel(u.model) && extra.every(x => isIfaModel(x.model));
+  const credits = localOnly ? 0 : Math.max(u.minCredits ?? 1, creditsFor(u.model, input, output, u.batch)) + extra.reduce((a, x) => a + creditsFor(x.model, x.inputTokens, x.outputTokens, u.batch), 0);
   try {
     const plan = await planFor(userId);
     const createdAt = new Date();

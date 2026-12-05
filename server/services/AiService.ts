@@ -796,7 +796,7 @@ export class AiService {
       provider: route.adapter,
       system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
       history: options.history,
-      prompt,
+      prompt: route.provider==='ifa' ? (options.routingPrompt ?? prompt) : prompt,
       uploads,
       toolNames: [],
       temperature: options.temperature,
@@ -815,6 +815,7 @@ export class AiService {
         }
       },
     });
+    logger.info('Chat inference completed', { provider: route.provider, model, inputTokens: result.usage.input_tokens, outputTokens: result.usage.output_tokens });
     return { model, provider: route.provider, usage: result.usage };
   }
 
