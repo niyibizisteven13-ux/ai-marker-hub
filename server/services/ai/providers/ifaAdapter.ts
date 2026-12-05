@@ -4,7 +4,7 @@ import { ifaModelId,ifaFastModelId,ifaOrigin,isIfaModel,IFA_LOCAL_TOOLS,type Ifa
 import { acquireIfa } from './ifaCapacity.js';
 import { recordIfaFastMetric,type IfaOutcome } from './ifaMetrics.js';
 import { recallIfaHistory } from './ifaRecall.js';
-import { stableHistoryTrim,ifaHistoryBytes,ifaAnchorEvery } from './ifaHistory.js';
+import { stableHistoryTrim,ifaHistoryBytes,ifaHistoryKeepBytes } from './ifaHistory.js';
 import { isAiPaused,AiPausedError } from '../../billing/aiKillSwitch.js';
 function fail(message:string,status=400){const e=new ProviderError(message,status,false);e.exhausted=true;e.category=status===429?'PROVIDER_BUSY':status===503?'MODEL_UNAVAILABLE':'INVALID_REQUEST';return e;}
 export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequest {
@@ -21,14 +21,14 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  // Preserve the newest complete pair and the current input. Never summarize with a paid model.
  const plain=messages[0]?.role==='system'&&messages[messages.length-1]?.role==='user'&&!req.tools?.length&&messages.every(m=>typeof m.content==='string'&&!m.tool_calls?.length&&!m.providerState&&(m.role==='system'||m.role==='user'||m.role==='assistant'));
  const historyBytes=()=>Buffer.byteLength(JSON.stringify(messages.slice(1,-1)));
- // Stable cut points, not a sliding window: see ifaHistory.ts. A sliding window moves the start of the prompt every turn, so
+ // Hysteresis, not a sliding window: see ifaHistory.ts. A sliding window moves the start of the prompt every turn, so
  // llama.cpp could never reuse its prompt cache and every turn reprocessed the whole conversation.
- const historyLimit=Math.min(ifaHistoryBytes(),Math.floor(budget*0.6));
+ const historyLimit=Math.min(ifaHistoryBytes(),Math.floor(budget*0.85));
  const removable=()=>messages.length>4&&messages[1]?.role==='user'&&messages[2]?.role==='assistant'&&!messages[2].tool_calls?.length;
  // Relevance recall picks different older exchanges for each question, which changes the start of the prompt every turn and so
  // defeats the prompt cache. It therefore needs its own explicit opt-in on top of the fast engine; the default is the stable trim below.
  if(plain&&process.env.IFA_FAST_ENGINE==='on'&&process.env.IFA_LOCAL_RECALL==='on')messages=recallIfaHistory(messages,historyLimit);
- if(plain&&historyBytes()>historyLimit)messages=stableHistoryTrim(messages,historyLimit,ifaAnchorEvery()).messages;
+ if(plain&&historyBytes()>historyLimit)messages=stableHistoryTrim(messages,historyLimit,Math.min(ifaHistoryKeepBytes(),Math.floor(historyLimit/2))).messages;
  while(plain&&historyBytes()>historyLimit&&removable())messages.splice(1,2);   // safety net: still enforce the hard limit
  while(bytes()>budget&&removable())messages.splice(1,2);
  if(bytes()>budget)throw Object.assign(fail('IFA context is full. Shorten the request or start a new conversation.'),{code:'IFA_CONTEXT_FULL'});
