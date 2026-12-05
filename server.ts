@@ -103,6 +103,11 @@ import { validate, examSchema, markScriptSchema, batchGradeSchema, chatSchema } 
 import { getFileUrlSecret, getJwtSecret } from './server/auth/secrets.js';
 
 import { requireAuth, requireRole, writeAuditLog } from './production/auth.js';
+import { assignmentService } from './server/services/assignments/runtime.js';
+import { createMcpPublicRouter, createMcpAccountRouter, mcpConnectorEnabled } from './server/routes/mcpRoutes.js';
+import { memoryStore } from './server/services/mcp/oauth.js';
+import { prismaMcpStore } from './server/services/mcp/prismaStore.js';
+import { assignmentTools } from './server/services/mcp/tools.js';
 import { generalLimiter, gradingLimiter, publicFormSubmitLimiter, batchGradingLimiter, assignmentSubmitLimiter, studentLiveLimiter } from './production/rateLimiter.js';
 import authRoutes from './server/routes/authRoutes.ts';
 import userRoutes from './server/routes/userRoutes.ts';
@@ -537,6 +542,14 @@ app.post('/api/assignments/public/:token/submit', assignmentSubmitLimiter);
 app.use('/api/assignments/public', createPublicAssignmentsRouter());
 app.use('/api/assignments', createMySebAssignmentOwnerRouter());
 app.use('/api/assignments', requireAuth, createAssignmentsRouter());
+// Claude connector (MCP): off unless MCP_CONNECTOR_ENABLED=on. Read-only tools; sign-in is OAuth with a consent step in the app.
+if (mcpConnectorEnabled()) {
+  const mcpStore = process.env.DATABASE_URL ? prismaMcpStore : memoryStore();
+  const mcpIssuer = (process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '');
+  const mcpExtra = (process.env.MCP_OAUTH_EXTRA_REDIRECTS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  app.use(createMcpPublicRouter({ store: mcpStore, tools: assignmentTools({ list: (o) => assignmentService().list(o), get: (o, id) => assignmentService().get(o, id) } as any), issuer: mcpIssuer, appUrl: mcpIssuer, extraRedirects: mcpExtra }));
+  app.use('/api/mcp-oauth', requireAuth, createMcpAccountRouter({ store: mcpStore, issuer: mcpIssuer, extraRedirects: mcpExtra }));
+}
 // Courses: the lecturer's named classes (roster, accommodations, tasks and quizzes, dashboard).
 app.use('/api/courses', requireAuth, createCoursesRouter());
 // Timed tests: students (the form link) and the lecturer who watches them.

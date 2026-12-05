@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: Claude connector (off by default)
+
+- Read-only MCP server (`POST /mcp`) with assignment tools returning counts only, OAuth 2.1 sign-in with PKCE and a consent page at `/connect-claude`, connected-apps list with disconnect. New tables `McpOAuth*` (migration `20261201000100_mcp_oauth`). Enabled only with `MCP_CONNECTOR_ENABLED=on`. Not tested with a real Claude client; needs a security review before real users.
+
 Entries describe source changes. They do not imply a change is merged or deployed.
 
 ## Unreleased (branch `claude/friendly-bardeen-2zmib4`)
