@@ -1,5 +1,6 @@
 import mammoth from 'mammoth';
 import type { UploadedFile } from '../types';
+import { cleanHtml } from './fileKinds';
 
 export async function processFileClientSide(file: File): Promise<{
   fileType: UploadedFile['fileType'];
@@ -27,7 +28,7 @@ export async function processFileClientSide(file: File): Promise<{
       fileType: 'image',
       url,
       rawText: `[Scanned Image / OCR Extract: ${file.name}]`,
-      htmlContent: `<div class="p-3 bg-[#111827] text-[#f8fafc] rounded-xl text-xs">Detected image file: ${file.name} (${normalizedMimeType})</div>`,
+      htmlContent: `<div class="p-3 bg-[#111827] text-[#f8fafc] rounded-xl text-xs">Detected image file: ${escapeHtml(file.name)} (${escapeHtml(normalizedMimeType)})</div>`,
     };
   }
 
@@ -39,7 +40,9 @@ export async function processFileClientSide(file: File): Promise<{
       const result = await mammoth.convertToHtml({ arrayBuffer });
       const rawTextResult = await mammoth.extractRawText({ arrayBuffer });
       const rawText = rawTextResult.value?.trim() || '';
-      const htmlContent = result.value?.trim() || (rawText ? `<div>${rawText.replace(/\n/g, '<br/>')}</div>` : '');
+      // Mammoth does not sanitise its output, and this string is rendered as HTML: clean it, and escape the plain-text fallback.
+      const converted = result.value?.trim() ? cleanHtml(result.value.trim()) : '';
+      const htmlContent = converted || (rawText ? `<div>${escapeHtml(rawText).replace(/\n/g, '<br/>')}</div>` : '');
 
       return { fileType, url, rawText, htmlContent: htmlContent || undefined };
     } catch {
@@ -55,7 +58,7 @@ export async function processFileClientSide(file: File): Promise<{
       fileType,
       url,
       rawText: `[Presentation Deck: ${file.name}]`,
-      htmlContent: `<div class="p-4 bg-[#111827] text-white rounded-xl"><strong>Presentation Deck:</strong> ${title}</div>`,
+      htmlContent: `<div class="p-4 bg-[#111827] text-white rounded-xl"><strong>Presentation Deck:</strong> ${escapeHtml(title)}</div>`,
     };
   }
 
@@ -67,7 +70,7 @@ export async function processFileClientSide(file: File): Promise<{
       fileType,
       url,
       rawText: text,
-      htmlContent: `<pre class="p-4 bg-[#111827] text-[#d1d5db] rounded-xl overflow-auto text-xs font-mono">${text}</pre>`,
+      htmlContent: `<pre class="p-4 bg-[#111827] text-[#d1d5db] rounded-xl overflow-auto text-xs font-mono">${escapeHtml(text)}</pre>`,
     };
   }
 
