@@ -43,7 +43,15 @@ export function stableHistoryTrim(messages: ChatMessage[], capBytes: number, kee
 }
 
 const intEnv = (value: string | undefined, fallback: number, min: number) => { const x = Number(value); return Number.isInteger(x) && x >= min ? x : fallback; };
-/** Most earlier conversation, in bytes, sent to the local model before a cut. IFA_LOCAL_HISTORY_BYTES (default 8000, at least 400). */
-export const ifaHistoryBytes = (env: Record<string, string | undefined> = process.env) => intEnv(env.IFA_LOCAL_HISTORY_BYTES, 8000, 400);
-/** How much of the newest conversation survives a cut. IFA_LOCAL_HISTORY_KEEP_BYTES (default 1600). Smaller = a cheaper reread after each cut, less memory right after it. */
-export const ifaHistoryKeepBytes = (env: Record<string, string | undefined> = process.env) => intEnv(env.IFA_LOCAL_HISTORY_KEEP_BYTES, 1600, 100);
+/**
+ * Most earlier conversation, in bytes, sent to the local model before a cut. IFA_LOCAL_HISTORY_BYTES (default 3200, at least 400).
+ *
+ * Why not larger: one llama.cpp slot holds one conversation's cache. When several people take turns, most requests find another
+ * person's prompt in the cache, and then the cost of a request is simply the size of its prompt, history included. Measured
+ * (docs/IFA_HOMEPAGE_LATENCY.md, simulated at 40 prompt tokens/s): cache hits on every turn favour a large cap, a miss on every
+ * turn favours a small one. 3200/1000 improves on the old 2400-byte sliding window in both cases. With several cache slots
+ * (`llama-server -np 3`) larger values such as 8000/1600 are worth trying.
+ */
+export const ifaHistoryBytes = (env: Record<string, string | undefined> = process.env) => intEnv(env.IFA_LOCAL_HISTORY_BYTES, 3200, 400);
+/** How much of the newest conversation survives a cut. IFA_LOCAL_HISTORY_KEEP_BYTES (default 1000). Smaller = a cheaper reread after each cut, less memory right after it. */
+export const ifaHistoryKeepBytes = (env: Record<string, string | undefined> = process.env) => intEnv(env.IFA_LOCAL_HISTORY_KEEP_BYTES, 1000, 100);

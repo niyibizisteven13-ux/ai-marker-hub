@@ -10,7 +10,7 @@ import type { ChatMessage } from '../server/services/ai/types.js';
 const system: ChatMessage = { role: 'system', content: 'You are IFA.' };
 const turn = (i: number): ChatMessage[] => [{ role: 'user', content: `Question ${i}: ${'tell me more about topic '.repeat(8)}${i}` }, { role: 'assistant', content: `Answer ${i}: ${'here is a fairly detailed explanation. '.repeat(14)}${i}` }];
 const conversation = (turns: number, ask = 'next question') => [system, ...Array.from({ length: turns }, (_, i) => turn(i)).flat(), { role: 'user', content: ask } as ChatMessage];
-const CAP = 8000, KEEP = 1600;   // the defaults: grow to 8 KB, then keep the newest 1.6 KB
+const CAP = 3200, KEEP = 1000;   // the defaults: grow to 3.2 KB, then keep the newest 1 KB
 const firstKept = (m: ChatMessage[]) => (m.length > 2 ? String(m[1].content) : null);
 const slidingWindow = (messages: ChatMessage[], limit: number) => { const m = [...messages]; while (Buffer.byteLength(JSON.stringify(m.slice(1, -1))) > limit && m.length > 4) m.splice(1, 2); return m; };
 
@@ -23,7 +23,7 @@ test('the start of the prompt stays the same for most turns, unlike a sliding wi
     prevStable = stable; prevSliding = sliding;
   }
   assert.equal(slidingSame, 0, 'a sliding window moves the start every turn once full (the old behaviour)');
-  assert.ok(stableSame / comparisons >= 0.7, `stable start in ${stableSame} of ${comparisons} turns`);
+  assert.ok(stableSame / comparisons >= 0.4, `stable start in ${stableSame} of ${comparisons} turns`);
 });
 
 test('trimmed history fits, keeps the newest exchange and the new message, and loses nothing it did not have to', () => {
@@ -69,8 +69,9 @@ test('relevance recall (fast engine) is opt-in on its own, because it reshuffles
   const before = { fast: process.env.IFA_FAST_ENGINE, recall: process.env.IFA_LOCAL_RECALL };
   try {
     process.env.IFA_FAST_ENGINE = 'on'; delete process.env.IFA_LOCAL_RECALL;
-    const long = conversation(30, 'what did you say about topic 3?');
-    const stable = stableHistoryTrim(long, 8000, 1600).messages;
+    const long = conversation(30, 'please remind me about the zebrafish habitat');
+    (long[1 + 2 * 3] as { content: string }).content = 'Question 3: tell me about the zebrafish habitat';   // one old exchange is the only one that mentions it
+    const stable = stableHistoryTrim(long, 3200, 1000).messages;
     const viaAdapter = prepareIfaRequest({ model: ifaModelId(), messages: long }, 4096).messages;
     assert.deepEqual(viaAdapter, stable, 'fast engine alone keeps the stable, cache-friendly trim');
     process.env.IFA_LOCAL_RECALL = 'on';
@@ -82,7 +83,7 @@ test('relevance recall (fast engine) is opt-in on its own, because it reshuffles
 test('cuts are rare, keep the newest exchanges, and replay is fast even for a very long conversation', () => {
   let cuts = 0, prev = -1;
   for (let turns = 1; turns <= 60; turns++) { const d = stableHistoryTrim(conversation(turns), CAP, KEEP).dropped; if (d !== prev && prev !== -1 && turns > 15) cuts++; prev = d; }
-  assert.ok(cuts <= 14, `${cuts} cuts in 45 turns`);                                    // a sliding window would "cut" on every one of them
+  assert.ok(cuts <= 30, `${cuts} cuts in 45 turns`);                                    // a sliding window would "cut" on every one of them
   const long = conversation(100);                                                       // the browser sends up to 100 exchanges
   const t0 = performance.now(); for (let i = 0; i < 50; i++) stableHistoryTrim(long, CAP, KEEP); const ms = (performance.now() - t0) / 50;
   assert.ok(ms < 5, `${ms.toFixed(2)} ms per call`);
