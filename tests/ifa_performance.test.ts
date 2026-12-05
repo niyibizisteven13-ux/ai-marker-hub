@@ -64,7 +64,7 @@ test('adaptive budgets preserve requested detail and conversation context',()=>{
  assert.equal(ifaAnswerBudget('Continue'),512);
 });
 test('performance snapshot has measured values and excludes request content',()=>{
- recordIfaFastMetric({path:'model',firstMs:2000,totalMs:6000,queueMs:100,inputTokens:30,outputTokens:41,generationMs:4000,ok:true});
+ recordIfaFastMetric({path:'model',firstMs:2000,totalMs:6000,queueMs:100,inputTokens:30,outputTokens:41,cachedInput:15,generationMs:4000,ok:true});
  recordIfaFastMetric({path:'instant',firstMs:20,totalMs:25,ok:true});
  recordIfaFastMetric({path:'model',queueMs:15000,totalMs:15000,ok:false});
  const snapshot=ifaMetricsSnapshot();
@@ -73,6 +73,8 @@ test('performance snapshot has measured values and excludes request content',()=
  assert.equal(snapshot.failed,1);
  assert.equal(snapshot.firstTokenP50Ms,2000);
  assert.equal(snapshot.generationTokensPerSecondP50,10);
+ assert.equal(snapshot.cachedInputPercent,50);
+ assert.equal(snapshot.cacheSamples,1);
  assert.equal('prompt' in snapshot,false);
 });
 
