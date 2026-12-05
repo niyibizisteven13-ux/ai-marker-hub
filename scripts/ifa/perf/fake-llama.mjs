@@ -2,6 +2,8 @@
 // Stand-in for llama-server, for measuring the APPLICATION around the model (never the model itself).
 // Speaks the subset of the llama.cpp OpenAI-compatible API that Bwenge uses, with ONE slot like `-np 1`,
 // a configurable prompt-processing rate, a configurable generation rate and a prefix-reuse prompt cache.
+// FAKE_SLOTS=N models N prompt-cache slots (best-prefix slot, else least recently used); generation is still one at a time.
+// cache_prompt defaults to TRUE when the request omits it, like recent llama.cpp builds (older builds defaulted to false).
 // Every number it produces is a function of the settings below, so results must be reported as
 // "stub with PP=<n> t/s, GEN=<n> t/s", not as inference performance.
 //
@@ -19,9 +21,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let busy = false;
 const waiting = [];
+const SLOTS = Number(process.env.FAKE_SLOTS ?? 1);   // prompt-cache slots, like `llama-server -np N`: each keeps one conversation's cache
+const slots = Array.from({ length: SLOTS }, () => ({ prompt: '', used: 0 }));
+let clock = 0;
 let lastPrompt = '';
 let lastBody = null;
 const stats = { requests: 0, cacheHits: 0, promptTokensProcessed: 0, promptTokensReused: 0 };
+const perRequest = [];   // {prompt, processed, reused} for each request, newest last (token counts are estimates: bytes / 3.5)
 
 async function acquire() {
   if (!busy) { busy = true; return; }
@@ -37,7 +43,7 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ data: [{ id: ALIAS, meta: { n_ctx: N_CTX } }] }));
   }
   if (req.method === 'GET' && req.url === '/last') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(lastBody)); }
-  if (req.method === 'GET' && req.url === '/stats') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ ...stats, busy, queued: waiting.length })); }
+  if (req.method === 'GET' && req.url === '/stats') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ ...stats, busy, queued: waiting.length, perRequest })); }
   if (req.method !== 'POST' || !req.url.startsWith('/v1/chat/completions')) { res.statusCode = 404; return res.end(); }
   let raw = ''; for await (const c of req) raw += c;
   const body = JSON.parse(raw);
@@ -49,11 +55,15 @@ const server = http.createServer(async (req, res) => {
     if (aborted) return;
     stats.requests++;
     const total = tokensOf(prompt);
-    const reused = body.cache_prompt ? Math.min(total, tokensOf(prompt.slice(0, commonPrefix(prompt, lastPrompt)))) : 0;
+    // llama.cpp gives a request the slot whose cached prompt shares the longest prefix with it, else the least recently used slot.
+    const pick = slots.reduce((best, sl) => { const c = commonPrefix(prompt, sl.prompt); return !best || c > best.c || (c === best.c && sl.used < best.sl.used) ? { sl, c } : best; }, null);
+    const slot = pick.sl;
+    const reused = body.cache_prompt !== false ? Math.min(total, tokensOf(prompt.slice(0, pick.c))) : 0;
     if (reused > 0) stats.cacheHits++;
     const toProcess = Math.max(1, total - reused);
     stats.promptTokensProcessed += toProcess; stats.promptTokensReused += reused;
-    lastPrompt = prompt;
+    slot.prompt = prompt; slot.used = ++clock; lastPrompt = prompt;
+    perRequest.push({ prompt: total, processed: toProcess, reused }); if (perRequest.length > 500) perRequest.shift();
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     await sleep((toProcess / PP_TPS) * 1000);                       // prompt processing
     const n = Math.min(body.max_tokens ?? REPLY_TOKENS, REPLY_TOKENS);
@@ -63,6 +73,9 @@ const server = http.createServer(async (req, res) => {
       res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: i === 0 ? { role: 'assistant', content: 'Mu' } : { content: ` w${i}` } }] })}\n\n`);
     }
     if (aborted) return;
+    // The slot's cache now holds the prompt AND the answer it just generated, so a follow-up that repeats both reuses both
+    // (approximation: real llama.cpp compares token sequences, and chat-template tokens between turns can differ slightly).
+    slot.prompt = lastPrompt = prompt + '\nassistant:' + Array.from({ length: n }, (_, i) => (i === 0 ? 'Mu' : ` w${i}`)).join('');
     res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: total, completion_tokens: n }, timings: { predicted_per_second: GEN_TPS, prompt_per_second: PP_TPS, predicted_ms: Date.now() - t0 } })}\n\n`);
     res.write('data: [DONE]\n\n'); res.end();
   } finally { release(); }
