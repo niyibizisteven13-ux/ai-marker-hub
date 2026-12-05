@@ -2,6 +2,7 @@ import { MANUAL_PAYMENT, paymentOptions, startManualPayment } from '../services/
 import { Router, type Request, type Response } from 'express';
 import { pauseMessage, salesState } from '../services/billing/sales.js';
 import { z } from 'zod';
+import logger from '../utils/logger.js';
 import { prisma } from '../db.js';
 import { requireAuth } from '../../production/auth.js';
 import { PLANS, SOLD_PLANS, currentGoPacks, fxUsdRwf, refreshBillingSettings } from '../services/billing/plans.js';
@@ -106,10 +107,20 @@ export default router;
 
 /** MTN callback (no user session): re-checks the payment with MTN; the request body is not trusted. */
 export const momoCallbackRouter = Router();
+/** Re-checks with MTN after the 200 acknowledgement. A failure is logged (never the body or phone number) so it is not lost. */
+const recheck = (id: string) => void checkPayment(id).catch((error: unknown) => {
+  if (error instanceof BillingError && error.status === 404) return; // unknown ids are expected from probes
+  logger.error('[billing] MoMo callback re-check failed', { paymentId: id, errorType: (error as Error)?.name });
+});
 momoCallbackRouter.post('/:id', async (req, res) => {
   const id = String(req.params.id);
   if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).end();
-  void checkPayment(id).catch(() => undefined);
+  recheck(id);
   res.status(200).json({ received: true });
 });
-momoCallbackRouter.put('/:id', (req, res) => { void checkPayment(String(req.params.id)).catch(() => undefined); res.status(200).json({ received: true }); });
+momoCallbackRouter.put('/:id', (req, res) => {
+  const id = String(req.params.id);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).end();
+  recheck(id);
+  res.status(200).json({ received: true });
+});

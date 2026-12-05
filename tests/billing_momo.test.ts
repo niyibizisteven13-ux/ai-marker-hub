@@ -236,6 +236,9 @@ test('the MTN callback is only a hint: the body is ignored and status is re-chec
     mtn.statuses.set(payment.id, { status: 'SUCCESSFUL', financialTransactionId: 'real-1' });
     res = await fetch(`${base}/${payment.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     assert.ok(res.ok);
+    // The callback acknowledges at once and re-checks with MTN afterwards, so wait for the re-check to land.
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && (await db.billingPayment.findUnique({ where: { id: payment.id } })).status !== 'SUCCESSFUL') await new Promise((r) => setTimeout(r, 25));
     const row = await db.billingPayment.findUnique({ where: { id: payment.id } });
     assert.equal(row.status, 'SUCCESSFUL');
     assert.equal(row.financialTransactionId, 'real-1');

@@ -1,4 +1,6 @@
 # IFA private chat deployment
+> **Status note (2026-12-05).** The model and alias below describe the first pilot. The production model is reported (by the operator; not verifiable from this repository) to be AfriqueQwen3.5-4B (Q4_K_M, GGUF), served as alias `ifa-afrique-4b` by `ifa-afrique.service` on loopback port 18080 (one slot, 4,096 context). The application only accepts aliases matching `ifa-afrique-4b` (see `isIfaModel` in `server/services/ai/router/ifaPolicy.ts`); set `IFA_LOCAL_MODEL_ID=ifa-afrique-4b`. Where this page says Qwen2.5-1.5B or `ifa-mini-qwen-baseline`, treat it as historical. Figures here have not been re-measured on the 4B model; see `docs/IFA_PERFORMANCE.md` for what has been measured.
+
 Routes: /IFA (or /ifa) for administrator-only daily chat, /ifa/studio for training. Uses the platform's existing authentication. The local model is the original Qwen2.5-1.5B GGUF baseline, not a trained IFA checkpoint. The production chat includes a compact IFA identity prompt and bounded recent chat; full IFA Brain retrieval from the separate model repository is not yet ported.
 
 1. Verify CI (typecheck, tests, production build) before deployment. Use the existing manual Deploy workflow with the reviewed commit/ref. Deploy when no batch jobs are running.

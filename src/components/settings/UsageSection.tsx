@@ -8,7 +8,7 @@ import StorageCard from './StorageCard';
 interface Meter { used: number; limit: number; resetsAt: string }
 interface UsageData {
   plan: { id: 'FREE' | 'GO' | 'STARTER' | 'PRO' | 'PLUS' | 'INSTITUTION'; name: string; priceUsd: number | null; listPriceUsd: number | null; priceRwf: number | null; priceNote: string };
-  ifaFreePromotion?: { expiresAt: string; hourlyRequests: number; limits: { monthly: number } } | null;
+  ifaLocal?: { chargesCredits: false; hourlyRequests: number } | null;
   credits: { fiveHours?: Meter; day: Meter; week: Meter; month: Meter };
   wallet?: { credits: number; available: number; fiveHours: Meter; week: Meter };
   features: Array<{ kind: 'tool' | 'vision' | 'artifact' | 'marking'; label: string; used: number; limit: number }>;
@@ -99,10 +99,10 @@ export default function UsageSection() {
         </span>
       </div>
 
-      {usage.ifaFreePromotion && (
+      {usage.ifaLocal && (
         <p className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm text-[var(--text)]">
-          <b>Temporary IFA chat bonus.</b> Up to {n(usage.ifaFreePromotion.limits.monthly)} credits per month for text chat, with {n(usage.ifaFreePromotion.hourlyRequests)} requests per hour.
-          {' '}Ends {new Date(usage.ifaFreePromotion.expiresAt).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', dateStyle: 'medium', timeStyle: 'short' })} Kigali time.
+          <b>IFA chat uses no credits.</b> Everyday text chat with IFA is free, up to {n(usage.ifaLocal.hourlyRequests)} requests per hour.
+          {' '}Credits are used only when you choose a premium model, or for files, images and tools.
         </p>
       )}
 

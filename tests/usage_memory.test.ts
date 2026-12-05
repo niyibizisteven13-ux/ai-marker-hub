@@ -9,7 +9,8 @@ import express from 'express';
 
 const { prisma } = await import('../server/db.js');
 const { PLANS, planFor, toRwf, currentGoPacks, applyBillingSettings } = await import('../server/services/billing/plans.js');
-const { periods, creditsFor, checkUsage, recordUsage, usageSummary } = await import('../server/services/billing/usage.js');
+const { periods, creditsFor, checkUsage, recordUsage, usageSummary, localHourlyRequests } = await import('../server/services/billing/usage.js');
+const { guardState, resetGuard, saveGuardSettings } = await import('../server/services/billing/aiGuard.js');
 const { MemoryService, MemoryUpgradeRequired, extractFacts } = await import('../server/services/MemoryService.js');
 const { default: memoryRoutes } = await import('../server/routes/memoryRoutes.js');
 const db = prisma as any;
@@ -337,4 +338,51 @@ test('local IFA inference records zero credits without debiting wallet', async (
   assert.equal((await usageSummary(user)).wallet.credits,100);
   const row=await db.usageRecord.findFirst({where:{userId:user,model:'ifa-afrique-4b'}});
   assert.equal(row?.credits,0);
+});
+
+test('local IFA hourly cap is configurable and ignores invalid values', () => {
+  assert.equal(localHourlyRequests({}), 15);
+  assert.equal(localHourlyRequests({ IFA_LOCAL_HOURLY_REQUESTS: '40' }), 40);
+  for (const bad of ['0', '-3', 'abc', '1.5', '200000', '']) assert.equal(localHourlyRequests({ IFA_LOCAL_HOURLY_REQUESTS: bad }), 15, bad);
+});
+
+test('usage summary tells the truth about local IFA chat: no credits, with the hourly cap', async (t) => {
+  const previous = { ...process.env };
+  t.after(() => { for (const k of ['AI_IFA_ROUTING', 'IFA_LOCAL_CHAT_ENABLED', 'IFA_LOCAL_HOURLY_REQUESTS', 'AI_IFA_CANARY_USER_IDS']) { if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k]; } });
+  const user = await newUser();
+  delete process.env.AI_IFA_CANARY_USER_IDS;
+  Object.assign(process.env, { AI_IFA_ROUTING: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_HOURLY_REQUESTS: '25' });
+  assert.deepEqual((await usageSummary(user)).ifaLocal, { chargesCredits: false, hourlyRequests: 25 });
+  process.env.IFA_LOCAL_CHAT_ENABLED = '0';
+  assert.equal((await usageSummary(user)).ifaLocal, null, 'not advertised while the local worker is off');
+});
+
+test('zero-cost local IFA chat is not stopped by the profit guard, but is stopped by the admin pause', async (t) => {
+  const previous = { ...process.env };
+  const costId = randomUUID();
+  t.after(async () => {
+    await db.usageRecord.delete({ where: { id: costId } }).catch(() => undefined);
+    await saveGuardSettings({ paused: false }, 'test').catch(() => undefined);
+    resetGuard();
+    for (const k of ['AI_IFA_ROUTING', 'IFA_LOCAL_CHAT_ENABLED', 'AI_IFA_CANARY_USER_IDS']) { if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k]; }
+  });
+  delete process.env.AI_IFA_CANARY_USER_IDS;
+  Object.assign(process.env, { AI_IFA_ROUTING: 'on', IFA_LOCAL_CHAT_ENABLED: '1' });
+  const user = await newUser();
+  const spender = await newUser();
+  // Free users have already cost far more than the free budget this month, so the guard blocks free paid-model answers.
+  await db.usageRecord.create({ data: { id: costId, userId: spender, kind: 'chat', credits: 1, model: 'claude-haiku-5-5', inputTokens: 1, outputTokens: 1, costUsd: 500, channel: 'web', createdAt: new Date() } });
+  await saveGuardSettings({ paused: false, lossGuard: { enabled: true, freeBudgetUsd: 10, mode: 'free_only' } }, 'test');
+  assert.equal((await guardState(true)).block, 'free');
+
+  const local = await checkUsage(user, { kind: 'chat', ifaTextPromo: true });
+  assert.equal(local.allowed, true, 'local chat costs no provider money');
+  const paidPath = await checkUsage(user, { kind: 'chat' });
+  assert.equal(paidPath.allowed, false);
+  assert.equal(paidPath.code, 'PROTECTED', 'anything that can reach a paid model is still guarded');
+
+  await saveGuardSettings({ paused: true }, 'test');
+  const paused = await checkUsage(user, { kind: 'chat', ifaTextPromo: true });
+  assert.equal(paused.allowed, false);
+  assert.equal(paused.code, 'PAUSED', 'the admin pause stops local chat too');
 });
