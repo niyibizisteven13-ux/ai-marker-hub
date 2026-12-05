@@ -210,11 +210,6 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
   }
   if ((req.chars ?? 0) > L.maxMessageChars) return deny('MESSAGE_TOO_LONG', `Your message is ${req.chars!.toLocaleString('en-US')} characters; the ${plan.name} plan allows ${L.maxMessageChars.toLocaleString('en-US')}. Attach long text as a file instead.`);
   if ((req.attachments ?? 0) > L.maxAttachments) return deny('TOO_MANY_ATTACHMENTS', `The ${plan.name} plan allows ${L.maxAttachments} attachments per message.`);
-  const usage = await usedTotals(userId, now);
-  const { p, used, perDay, walletUsed } = usage;
-  const balance = await walletBalance(userId);
-  const need = Math.max(1, Math.ceil(req.minCredits ?? 1));
-  const { planLeft, walletLeft, limit } = creditRoom(plan, req.kind, usage, balance);
   // Local chat has a separate request budget; it never needs purchased credit balance.
   if (req.ifaTextPromo && req.kind === 'chat' && ifaRoutingForUser(userId)) {
     const { totalHits, resetTime } = await countPromoRequest(userId, now);
@@ -224,6 +219,11 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
     };
     return { allowed: true, plan };
   }
+  const usage = await usedTotals(userId, now);
+  const { p, used, perDay, walletUsed } = usage;
+  const balance = await walletBalance(userId);
+  const need = Math.max(1, Math.ceil(req.minCredits ?? 1));
+  const { planLeft, walletLeft, limit } = creditRoom(plan, req.kind, usage, balance);
   if (planLeft >= need) return { allowed: true, plan };
   if (planLeft + walletLeft >= need) return { allowed: true, plan, wallet: true };
   if (balance > walletLeft) {

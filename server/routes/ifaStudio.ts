@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { ifaMetricsSnapshot } from '../services/ai/providers/ifaMetrics.js';
+import { ifaModelId, ifaRoutingForUser, ifaToolsEnabled } from '../services/ai/router/ifaPolicy.js';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db.js';
 import {voiceConfigured,validateVoiceTurn,runVoiceTurn,runtimeRequest,runtimeStatus} from '../services/ifaVoiceTurn.js';
@@ -148,6 +150,32 @@ const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const owner=(req:any)=>String(req.user?.userId ?? '');
 const publicRun=(value:any)=>{const {tokenHash,expiresAt,...rest}=value;return rest;};
 export const ifaStudioRouter = Router();
+ifaStudioRouter.get('/performance', (_req,res)=>{res.setHeader('Cache-Control','no-store');res.json(ifaMetricsSnapshot());});
+ifaStudioRouter.get('/capabilities',async(req,res)=>{
+ if(!owner(req)){res.sendStatus(403);return;}
+ res.set('Cache-Control','no-store');
+ const flag=(name:string)=>process.env[name]==='on';
+ const localEnabled=process.env.IFA_LOCAL_CHAT_ENABLED==='1'&&ifaRoutingForUser(owner(req));
+ let localReady=false;
+ try{
+  if(localEnabled){
+   const reply=await fetch('http://127.0.0.1:18080/v1/models',{signal:AbortSignal.timeout(2000),redirect:'error'});
+   const value=reply.ok?await reply.json():null;
+   localReady=Array.isArray(value?.data)&&value.data.some((m:any)=>m?.id===ifaModelId());
+  }
+ }catch{/* report not ready, no inference */}
+ // Runtime health checks must not start inference or disclose credentials or filesystem paths.
+ let nativeReady=false,visionReady=false;
+ const port=Number(process.env.IFA_RUNTIME_PORT||8765);
+ if(typeof process.env.IFA_RUNTIME_TOKEN==='string'&&process.env.IFA_RUNTIME_TOKEN.length>=32&&Number.isInteger(port)&&port>=1024&&port<=65535){
+  try{
+   const reply=await fetch('http://127.0.0.1:'+port+'/health',{signal:AbortSignal.timeout(2000),redirect:'error',headers:{Authorization:'Bearer '+process.env.IFA_RUNTIME_TOKEN}});
+   const value=reply.ok?await reply.json():null;
+   nativeReady=value?.ready===true;visionReady=nativeReady&&value?.vqa===true;
+  }catch{/* report not ready */}
+ }
+ return res.json({localEnabled,localReady,fast:localReady&&flag('IFA_FAST_ENGINE'),tools:localReady&&ifaToolsEnabled(),knowledge:localEnabled&&flag('IFA_LOCAL_KNOWLEDGE'),memory:localEnabled&&flag('IFA_LOCAL_MEMORY'),research:localEnabled&&flag('IFA_FAST_ENGINE')&&flag('IFA_PUBLIC_RESEARCH'),voiceConfigured:voiceConfigured(),nativeReady,visionReady,checkedAt:new Date().toISOString()});
+});
 export const ifaReportRouter = Router();
 ifaStudioRouter.get('/voice/status',async(req,res)=>{
  if(!owner(req)){res.sendStatus(403);return;}

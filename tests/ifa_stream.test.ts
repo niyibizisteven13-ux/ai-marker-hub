@@ -23,3 +23,20 @@ test('ordinary local chat trims complete old pairs and preserves latest exchange
  assert.equal(messages.length,6);
  assert.equal(req.fallbackModel,null);
 });
+
+import {recallIfaHistory} from '../server/services/ai/providers/ifaRecall.js';
+test('recall preserves older relevant facts and newest pair within budget',()=>{
+ const messages:ProviderRequest['messages']=[
+  {role:'system',content:'system'},
+  {role:'user',content:'My astronomy project is called Kivu.'},{role:'assistant',content:'Noted: astronomy project Kivu.'},
+  {role:'user',content:'irrelevant '.repeat(500)},{role:'assistant',content:'unrelated answer'},
+  {role:'user',content:'hello'},{role:'assistant',content:'hi'},
+  {role:'user',content:'What is my astronomy project called?'}
+ ];
+ assert.deepEqual(recallIfaHistory(messages,420),[messages[0],...messages.slice(1,3),...messages.slice(-3)]);
+ assert.equal(messages.length,8);
+});
+test('recall does not rewrite tool history or system messages',()=>{
+ const messages:ProviderRequest['messages']=[{role:'system',content:'system'},{role:'user',content:'x'},{role:'assistant',content:null,tool_calls:[{id:'1',type:'function',function:{name:'calculate_arithmetic',arguments:'{}'}}]},{role:'tool',content:'4',tool_call_id:'1'},{role:'assistant',content:'4'},{role:'user',content:'again'}];
+ assert.equal(recallIfaHistory(messages,10),messages);
+});

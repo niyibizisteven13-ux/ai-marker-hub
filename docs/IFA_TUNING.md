@@ -62,7 +62,7 @@ The restart reloads the model (tens of seconds). While it reloads, IFA reports o
 # 5. Verify through the whole stack (not just llama.cpp), with real numbers:
 python3 scripts/ifa/runtime/benchmark.py                                   # direct to llama.cpp: first-token time, tokens/s
 JWT_SECRET=... node scripts/ifa/perf/bench-chat.mjs --user <a test user id> --base https://bwenge.space --reps 8 --label after
-curl -s -H "Authorization: Bearer <admin token>" "https://bwenge.space/api/admin/platform/ifa/performance?minutes=60"   # p50/p95/p99, queue wait, tokens/s from real traffic
+curl -s -H "Authorization: Bearer <admin token>" "https://bwenge.space/api/ifa/performance"   # first-token p50/p95/p99, queue wait, tokens/s, cache hit % from real traffic (also shown in IFA Studio)
 ```
 
 ### Rollback
@@ -101,6 +101,8 @@ These reduce work before the first token and are independent of llama.cpp flags.
 | Smaller model for lightweight requests | greetings, short Q&A, translation | a second `llama-server` (own port, RAM, CPU competing with the 4B); needs an evaluation of Kinyarwanda and French quality; **no paid fallback** | see section 5 |
 
 ### Fast lane for light requests (implemented, off by default)
+
+Not the same thing as `IFA_FAST_ENGINE` (instant deterministic replies, fast definitions and adaptive answer lengths, added in PR #274). That works without a second model; the fast *lane* below needs one. They can be used together.
 
 `IFA_FAST_MODEL_ID` (alias starting `ifa-fast`) enables a second local `llama-server` for greetings and short questions, chosen by the existing deterministic classifier (no extra model call). Files, images and tool turns always use the 4B model. Each lane has its own slot and queue. If the fast lane is busy, offline or not loaded **before it produces any output**, the same request runs on the main local model; it never goes to a paid model, and a failure after output has started is reported as it is. Both lanes record zero credits. Memory: the second model needs its own RAM and CPU time on the same machine, so check `inspect-llama.sh` memory and measure with `bench-chat.mjs` before enabling. Run `tune-llama.py` against the candidate small model first, and have a Kinyarwanda and French reader compare it with the 4B model on real light requests: a faster model is not automatically an acceptable one.
 

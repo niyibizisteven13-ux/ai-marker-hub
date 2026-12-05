@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ifaLaneFor, ifaOrigin, ifaFastModelId, isIfaModel } from '../server/services/ai/router/ifaPolicy.js';
 import { IfaAdapter, resetIfaModelCheck } from '../server/services/ai/providers/ifaAdapter.js';
-import { resetIfaMetrics, ifaMetricsSnapshot } from '../server/services/ai/providers/ifaMetrics.js';
+import { ifaMetricsSnapshot } from '../server/services/ai/providers/ifaMetrics.js';
 import { costUsd } from '../server/services/billing/usage.js';
 
 // The optional fast lane: a smaller local model for light requests. It must be opt-in, loopback-only, free of credits,
@@ -60,7 +60,7 @@ const withEnv = async (env: Record<string, string>, fn: () => Promise<void>) => 
 test('fast lane serves light requests; when it is down the request runs on the main local model, still free', async () => {
   const main = await llama('ifa-afrique-4b', 'ok'); const fast = await llama('ifa-fast-test', 'ok');
   await withEnv({ IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_MODEL_ID: 'ifa-afrique-4b', IFA_FAST_MODEL_ID: 'ifa-fast-test', IFA_LOCAL_ORIGIN: `http://127.0.0.1:${main.port}`, IFA_FAST_ORIGIN: `http://127.0.0.1:${fast.port}` }, async () => {
-    resetIfaMetrics(); const adapter = new IfaAdapter();
+    const adapter = new IfaAdapter();
     assert.equal(await collect(adapter, 'ifa-fast-test'), 'from ifa-fast-test');
     assert.deepEqual(main.seen, [], 'the main model was not used');
     fast.server.close(); fast.server.closeAllConnections(); resetIfaModelCheck();

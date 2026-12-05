@@ -801,7 +801,7 @@ export class AiService {
     onToken: (token: string) => void; onReset?: () => void; tools?: any[];
     temperature?: number; max_tokens?: number;
     signal?: AbortSignal;
-    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean; preferHaiku?: boolean;
+    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean; preferHaiku?: boolean; localMaxTokens?:number;
   }) {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
@@ -817,7 +817,7 @@ export class AiService {
       toolNames: [],
       temperature: options.temperature,
       // An explicit caller limit wins; the class cap applies only when none is given.
-      maxTokens: options.max_tokens ?? route.maxOutputTokens,
+      maxTokens: route.provider==='ifa' ? (options.localMaxTokens ?? options.max_tokens ?? route.maxOutputTokens) : (options.max_tokens ?? route.maxOutputTokens),
       model,
       fallbackModel: options.model ? null : route.fallbackModel,
       requestId: options.requestId,

@@ -1,56 +1,25 @@
-/**
- * Rolling performance metrics for local IFA requests. Numbers only: never prompts, answers or user ids.
- * Kept in memory for the last IFA_METRICS_WINDOW requests (default 500) and read by the admin performance endpoint.
- */
-export type IfaOutcome = 'ok' | 'error' | 'cancelled' | 'busy' | 'unavailable';
-export interface IfaSample {
-  at: number;
-  outcome: IfaOutcome;
-  /** Which local model served it: the main 4B model or the optional fast model. */
-  lane?: 'main' | 'fast';
-  /** Time spent waiting for the single inference slot. */
-  queueWaitMs: number;
-  /** Slot acquired to first generated token (model check, prompt processing, first token). */
-  ttftMs: number | null;
-  totalMs: number;
-  promptTokens: number;
-  completionTokens: number;
+export type IfaOutcome='ok'|'error'|'cancelled'|'busy'|'unavailable';
+type Sample={outcome?:IfaOutcome;lane?:'main'|'fast';path:'instant'|'model';firstMs?:number;totalMs:number;ok:boolean;queueMs?:number;inputTokens?:number;outputTokens?:number;cachedInput?:number;generationMs?:number};
+const recent:Sample[]=[];
+const startedAt=new Date().toISOString();
+export function recordIfaFastMetric(sample:Sample){
+ recent.push({...sample});
+ if(recent.length>200)recent.shift();
 }
-
-const window = () => { const n = Number(process.env.IFA_METRICS_WINDOW); return Number.isInteger(n) && n >= 10 && n <= 10_000 ? n : 500; };
-const samples: IfaSample[] = [];
-
-export function recordIfaSample(sample: IfaSample) {
-  samples.push(sample);
-  while (samples.length > window()) samples.shift();
+function percentile(values:number[],p:number):number|null{
+ if(!values.length)return null;
+ const sorted=[...values].sort((a,b)=>a-b);
+ return Math.round(sorted[Math.max(0,Math.ceil(sorted.length*p)-1)]);
 }
-export function resetIfaMetrics() { samples.length = 0; }
-
-export function percentile(values: number[], p: number): number | null {
-  if (!values.length) return null;
-  const s = [...values].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)];
-}
-const dist = (values: number[]) => ({ n: values.length, p50: percentile(values, 50), p95: percentile(values, 95), p99: percentile(values, 99) });
-
-export function ifaMetricsSnapshot(now = Date.now(), sinceMs = 3_600_000) {
-  const recent = samples.filter((s) => now - s.at <= sinceMs);
-  const ok = recent.filter((s) => s.outcome === 'ok');
-  const count = (o: IfaOutcome) => recent.filter((s) => s.outcome === o).length;
-  const tps = ok.filter((s) => s.ttftMs !== null && s.completionTokens > 1 && s.totalMs > s.ttftMs!)
-    .map((s) => (s.completionTokens - 1) / ((s.totalMs - s.ttftMs!) / 1000));
-  const pps = ok.filter((s) => s.ttftMs && s.promptTokens > 0).map((s) => s.promptTokens / (s.ttftMs! / 1000));
-  return {
-    windowMs: sinceMs, requests: recent.length,
-    lanes: { main: recent.filter((s) => (s.lane ?? 'main') === 'main').length, fast: recent.filter((s) => s.lane === 'fast').length },
-    outcomes: { ok: count('ok'), error: count('error'), cancelled: count('cancelled'), busy: count('busy'), unavailable: count('unavailable') },
-    queueWaitMs: dist(recent.map((s) => s.queueWaitMs)),
-    ttftMs: dist(ok.map((s) => s.ttftMs).filter((v): v is number => v !== null)),
-    totalMs: dist(ok.map((s) => s.totalMs)),
-    generationTokensPerSecond: dist(tps),
-    /** Prompt tokens divided by time to first token: a lower bound on prompt speed (includes the model check). */
-    promptTokensPerSecondLowerBound: dist(pps),
-    avgCompletionTokens: ok.length ? Math.round(ok.reduce((a, s) => a + s.completionTokens, 0) / ok.length) : null,
-    avgPromptTokens: ok.length ? Math.round(ok.reduce((a, s) => a + s.promptTokens, 0) / ok.length) : null,
-  };
+export function ifaMetricsSnapshot(){
+ const successful=recent.filter(s=>s.ok);
+ const model=successful.filter(s=>s.path==='model');
+ const first=model.flatMap(s=>s.firstMs===undefined?[]:[s.firstMs]);
+ const queue=recent.flatMap(s=>s.queueMs===undefined?[]:[s.queueMs]);
+ const speeds=model.flatMap(s=>s.outputTokens&&s.generationMs&&s.generationMs>0?[Math.max(0,s.outputTokens-1)*1000/s.generationMs]:[]);
+ const measuredCache=model.filter(s=>typeof s.cachedInput==='number'&&typeof s.inputTokens==='number'&&s.inputTokens>0&&s.cachedInput>=0&&s.cachedInput<=s.inputTokens);
+ const cacheInput=measuredCache.reduce((n,s)=>n+s.inputTokens!,0);
+ const cacheSaved=measuredCache.reduce((n,s)=>n+s.cachedInput!,0);
+ const count=(o:IfaOutcome)=>recent.filter(s=>s.outcome===o).length;
+ return {outcomes:{ok:count('ok'),error:count('error'),cancelled:count('cancelled'),busy:count('busy'),unavailable:count('unavailable')},lanes:{main:model.filter(s=>(s.lane??'main')==='main').length,fast:model.filter(s=>s.lane==='fast').length},firstTokenP99Ms:percentile(first,.99),queueP95Ms:percentile(queue,.95),cacheSamples:measuredCache.length,cachedInputPercent:cacheInput?Math.round(100*cacheSaved/cacheInput):null,startedAt,samples:recent.length,successful:successful.length,failed:recent.length-successful.length,instant:successful.filter(s=>s.path==='instant').length,model:model.length,firstTokenP50Ms:percentile(first,.5),firstTokenP95Ms:percentile(first,.95),queueP50Ms:percentile(queue,.5),totalP50Ms:percentile(model.map(s=>s.totalMs),.5),generationTokensPerSecondP50:speeds.length?Math.round(percentile(speeds.map(n=>n*100),.5)!)/100:null};
 }

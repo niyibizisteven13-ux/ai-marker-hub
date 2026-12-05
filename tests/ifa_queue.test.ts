@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { acquireIfa, tryAcquireIfa, ifaQueueState } from '../server/services/ai/providers/ifaCapacity.js';
-import { recordIfaSample, ifaMetricsSnapshot, resetIfaMetrics, percentile } from '../server/services/ai/providers/ifaMetrics.js';
+import { recordIfaFastMetric, ifaMetricsSnapshot } from '../server/services/ai/providers/ifaMetrics.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -60,21 +60,15 @@ test('release is idempotent and an already-aborted request never takes the slot'
   await assert.rejects(acquireIfa(ctl.signal, 100, 'x'), /aborted/);
 });
 
-test('percentiles and the rolling snapshot', () => {
-  assert.equal(percentile([], 50), null);
-  assert.equal(percentile([5, 1, 3, 2, 4], 50), 3);
-  assert.equal(percentile(Array.from({ length: 100 }, (_, i) => i + 1), 95), 95);
-  resetIfaMetrics();
-  const now = Date.now();
-  recordIfaSample({ at: now, outcome: 'ok', queueWaitMs: 0, ttftMs: 1000, totalMs: 7000, promptTokens: 100, completionTokens: 31 });
-  recordIfaSample({ at: now, outcome: 'busy', queueWaitMs: 15000, ttftMs: null, totalMs: 15000, promptTokens: 0, completionTokens: 0 });
-  recordIfaSample({ at: now - 7_200_000, outcome: 'ok', queueWaitMs: 0, ttftMs: 1, totalMs: 2, promptTokens: 1, completionTokens: 2 });
-  const snap = ifaMetricsSnapshot(now, 3_600_000);
-  assert.equal(snap.requests, 2, 'old samples are outside the window');
-  assert.deepEqual(snap.outcomes, { ok: 1, error: 0, cancelled: 0, busy: 1, unavailable: 0 });
-  assert.equal(snap.ttftMs.p50, 1000);
-  assert.equal(Math.round(snap.generationTokensPerSecond.p50!), 5, '30 tokens over 6 s');
-  assert.equal(snap.queueWaitMs.p95, 15000);
-  assert.ok(!JSON.stringify(snap).match(/user|prompt text|content/i), 'numbers only');
-  resetIfaMetrics();
+test('metrics count outcomes and lanes without storing request content', () => {
+  recordIfaFastMetric({ path: 'model', lane: 'main', outcome: 'ok', ok: true, queueMs: 10, firstMs: 1000, totalMs: 7000, inputTokens: 100, outputTokens: 31, generationMs: 6000 });
+  recordIfaFastMetric({ path: 'model', lane: 'fast', outcome: 'ok', ok: true, queueMs: 0, firstMs: 200, totalMs: 900, inputTokens: 40, outputTokens: 12, generationMs: 700 });
+  recordIfaFastMetric({ path: 'model', lane: 'main', outcome: 'busy', ok: false, queueMs: 15000, totalMs: 15000 });
+  recordIfaFastMetric({ path: 'model', lane: 'main', outcome: 'cancelled', ok: false, queueMs: 5, totalMs: 300 });
+  const snap = ifaMetricsSnapshot();
+  assert.deepEqual(snap.outcomes, { ok: 2, error: 0, cancelled: 1, busy: 1, unavailable: 0 });
+  assert.deepEqual(snap.lanes, { main: 1, fast: 1 }, 'lanes count successful model answers');
+  assert.equal(snap.queueP95Ms, 15000);
+  assert.equal(snap.generationTokensPerSecondP50, 5, 'two answers at 5.0 and 15.7 tokens/s: lower median');
+  assert.ok(!JSON.stringify(snap).match(/prompt|content|user/i), 'numbers only');
 });

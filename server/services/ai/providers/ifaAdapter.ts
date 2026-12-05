@@ -2,7 +2,8 @@ import { OpenAICompatibleAdapter } from './openaiCompatible.js';
 import { ProviderError,type ProviderAdapter,type ProviderRequest,type ProviderChunk } from './types.js';
 import { ifaModelId,ifaFastModelId,ifaOrigin,isIfaModel,IFA_LOCAL_TOOLS,type IfaLane } from '../router/ifaPolicy.js';
 import { acquireIfa } from './ifaCapacity.js';
-import { recordIfaSample, type IfaOutcome } from './ifaMetrics.js';
+import { recordIfaFastMetric,type IfaOutcome } from './ifaMetrics.js';
+import { recallIfaHistory } from './ifaRecall.js';
 import { isAiPaused,AiPausedError } from '../../billing/aiKillSwitch.js';
 function fail(message:string,status=400){const e=new ProviderError(message,status,false);e.exhausted=true;e.category=status===429?'PROVIDER_BUSY':status===503?'MODEL_UNAVAILABLE':'INVALID_REQUEST';return e;}
 export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequest {
@@ -10,7 +11,7 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  if(req.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.type!=='text')))throw fail('IFA currently supports text only');
  if(req.tools?.some(t=>!(IFA_LOCAL_TOOLS as readonly string[]).includes(t.name)))throw fail('Unsupported local tool');
  const maxTokens=Math.min(512,Math.max(1,req.maxTokens??512),Math.floor(context/4));
- const messages=[...req.messages];
+ let messages=[...req.messages];
  // Conservative byte-based bound, not an exact tokenizer count. Never truncate current input, system instructions,
  // tool calls or observations. Only remove intact oldest user/assistant pairs from ordinary chat.
  const bytes=()=>Buffer.byteLength(JSON.stringify({messages,tools:req.tools??[]}));
@@ -21,6 +22,7 @@ export function prepareIfaRequest(req:ProviderRequest,context=4096):ProviderRequ
  const historyBytes=()=>Buffer.byteLength(JSON.stringify(messages.slice(1,-1)));
  const historyLimit=Math.min(2400,Math.floor(budget/3));
  const removable=()=>messages.length>4&&messages[1]?.role==='user'&&messages[2]?.role==='assistant'&&!messages[2].tool_calls?.length;
+ if(plain&&process.env.IFA_FAST_ENGINE==='on')messages=recallIfaHistory(messages,historyLimit);
  while(plain&&historyBytes()>historyLimit&&removable())messages.splice(1,2);
  while(bytes()>budget&&removable())messages.splice(1,2);
  if(bytes()>budget)throw Object.assign(fail('IFA context is full. Shorten the request or start a new conversation.'),{code:'IFA_CONTEXT_FULL'});
@@ -83,41 +85,37 @@ export class IfaAdapter implements ProviderAdapter {
   // Reject an unknown or unconfigured alias before taking a slot or touching the network.
   if(!isIfaModel(req.model)||(req.model!==ifaModelId()&&req.model!==ifaFastModelId()))throw fail('IFA model configuration mismatch',503);
   const lane=laneOfModel(req.model);
-  const startedAt=Date.now();
-  let outcome:IfaOutcome='error',queueWaitMs=0,slotAt=0,firstTokenAt=0,promptTokens=0,completionTokens=0;
+  const started=Date.now();
+  const release=await acquireIfa(req.signal,undefined,req.userId,lane);
+  const queueMs=Date.now()-started;
+  if(!release){recordIfaFastMetric({path:'model',lane,outcome:'busy',queueMs,totalMs:queueMs,ok:false});throw fail('IFA is busy; retry shortly',429);}
+  let firstAt:number|undefined,inputTokens:number|undefined,outputTokens:number|undefined,cachedInput:number|undefined,ok=false;
+  let outcome:IfaOutcome='error';
   try{
-   const release=await acquireIfa(req.signal,undefined,req.userId,lane);
-   queueWaitMs=Date.now()-startedAt;
-   if(!release){outcome='busy';throw fail('IFA is busy; retry shortly',429);}
-   slotAt=Date.now();
-   try{
-    if(isAiPaused())throw new AiPausedError();
-    const context=await verifiedContext(req.model,req.signal);
-    const prepared=prepareIfaRequest(req,context);
-    let finished=false;
-    for await(const chunk of this.upstreamFor(lane).stream(prepared)){
-     // A no-tool turn must never trigger a second generation via a hallucinated tool call.
-     if(chunk.type==='tool_call'&&!prepared.tools?.length)throw fail('IFA returned an unexpected tool call',503);
-     if(chunk.type==='text'&&!firstTokenAt&&chunk.text)firstTokenAt=Date.now();
-     if(chunk.type==='usage'){promptTokens=chunk.input;completionTokens=chunk.output;}
-     if(chunk.type==='finish')finished=true;
-     yield chunk;
-    }
-    if(!finished)throw fail('IFA returned an incomplete response',503);
-    outcome='ok';
-   }catch(error){
-    if(outcome==='error'&&req.signal?.aborted)outcome='cancelled';
-    else if(outcome==='error'&&(error as ProviderError)?.category==='MODEL_UNAVAILABLE')outcome='unavailable';
-    modelChecks.delete(req.model); // re-verify the model on the next request after any failure
-    throw error;
-   }finally{release();}
+   if(isAiPaused())throw new AiPausedError();
+   const context=await verifiedContext(req.model,req.signal);
+   const prepared=prepareIfaRequest(req,context);
+   let finished=false;
+   for await(const chunk of this.upstreamFor(lane).stream(prepared)){
+    // A no-tool turn must never trigger a second generation via a hallucinated tool call.
+    if(chunk.type==='tool_call'&&!prepared.tools?.length)throw fail('IFA returned an unexpected tool call',503);
+    if(chunk.type==='text'&&chunk.text.trim()&&firstAt===undefined)firstAt=Date.now();
+    if(chunk.type==='usage'){inputTokens=chunk.input;outputTokens=chunk.output;cachedInput=chunk.cachedInput;}
+    if(chunk.type==='finish')finished=true;
+    yield chunk;
+   }
+   if(!finished)throw fail('IFA returned an incomplete response',503);
+   ok=true;outcome='ok';
   }catch(error){
-   if(outcome==='error'&&req.signal?.aborted)outcome='cancelled';
+   if(req.signal?.aborted)outcome='cancelled';
+   else if((error as ProviderError)?.category==='MODEL_UNAVAILABLE')outcome='unavailable';
+   modelChecks.delete(req.model); // re-verify the model on the next request after any failure
    throw error;
   }finally{
-   // A generator closed early by the consumer (client left) ends here without an error: count it as cancelled.
-   if(outcome==='error'&&req.signal?.aborted)outcome='cancelled';
-   recordIfaSample({at:Date.now(),outcome,lane,queueWaitMs,ttftMs:firstTokenAt&&slotAt?firstTokenAt-slotAt:null,totalMs:Date.now()-startedAt,promptTokens,completionTokens});
+   if(!ok&&req.signal?.aborted)outcome='cancelled'; // a consumer that stops reading also lands here without an error
+   const end=Date.now();
+   recordIfaFastMetric({path:'model',lane,outcome,queueMs,firstMs:firstAt===undefined?undefined:firstAt-started,totalMs:end-started,inputTokens,outputTokens,cachedInput,generationMs:firstAt===undefined?undefined:end-firstAt,ok});
+   release();
   }
  }
 }
