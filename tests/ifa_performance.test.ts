@@ -75,3 +75,13 @@ test('performance snapshot has measured values and excludes request content',()=
  assert.equal(snapshot.generationTokensPerSecondP50,10);
  assert.equal('prompt' in snapshot,false);
 });
+
+test('pre-cancelled local request does not occupy inference capacity',async()=>{
+ const {acquireIfa,tryAcquireIfa}=await import('../server/services/ai/providers/ifaCapacity.js');
+ const controller=new AbortController();
+ controller.abort(new Error('cancelled'));
+ await assert.rejects(acquireIfa(controller.signal),/cancelled/);
+ const release=tryAcquireIfa();
+ assert.ok(release);
+ release();
+});
