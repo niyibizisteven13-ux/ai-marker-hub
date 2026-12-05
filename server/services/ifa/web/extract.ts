@@ -41,6 +41,19 @@ const INJECTION: RegExp[] = [
 ];
 export const looksLikeInjection = (text: string) => INJECTION.some((re) => re.test(text));
 
+/**
+ * Removes only the sentences that read like instructions to an AI, keeping the rest. Used for PDFs and plain text: PDF text arrives with
+ * single line breaks, so a "paragraph" can be a whole page, and dropping all of it for one bad sentence would both lose real content and
+ * let an attacker erase a source by planting one line. Limitation: an instruction sentence that does not itself look like one can survive
+ * next to a flagged one. `removed` counts the sentences taken out.
+ */
+export function scrubInstructions(paragraph: string): { text: string; removed: number } {
+  if (!looksLikeInjection(paragraph)) return { text: paragraph, removed: 0 };
+  const sentences = paragraph.split(/(?<=[.!?…])\s+(?=[A-Z0-9"“(\[À-Ý])/);
+  const kept = sentences.filter((x) => !looksLikeInjection(x));
+  return { text: kept.join(' '), removed: sentences.length - kept.length };
+}
+
 const clean = (s: string | null | undefined, max = 300) => (s ?? '').replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const REMOVE = 'script,style,noscript,template,iframe,object,embed,svg,canvas,form,button,input,select,textarea,nav,footer,aside,dialog,[hidden],[aria-hidden="true"],[role="navigation"],[role="banner"],[role="contentinfo"],[role="search"],.cookie,.cookies,.advert,.ads,.sidebar,.share,.social,.newsletter,.related,.comments';
 const BLOCK = 'h1,h2,h3,h4,p,li,blockquote,pre,figcaption,td,th,dd,dt';
@@ -104,6 +117,8 @@ export function extractHtml(html: string, url: string, opts: { maxChars?: number
       const text = clean(el.textContent, 1500);
       const heading = /^H[1-4]$/.test(el.tagName);
       if (!text || text === last || (!heading && text.length < 25)) continue;
+      // An HTML block is a real paragraph: if any of it reads like an instruction to an AI, the whole block goes (its neighbouring
+      // sentences are usually the rest of the payload). PDFs and plain text, where a "paragraph" can be a whole page, are scrubbed per sentence.
       if (looksLikeInjection(text)) { neutralised++; continue; }
       last = text; parts.push(heading ? `## ${text}` : text);
     }
@@ -127,7 +142,7 @@ export function extractPlainText(text: string, url: string, opts: { maxChars?: n
   const maxChars = opts.maxChars ?? 12_000;
   const paragraphs = text.replace(/\r/g, '').split(/\n{2,}/).map((p) => clean(p, 1500)).filter(Boolean);
   let neutralised = 0;
-  const kept = paragraphs.filter((p) => { if (looksLikeInjection(p)) { neutralised++; return false; } return true; });
+  const kept = paragraphs.map((p) => { const r = scrubInstructions(p); if (r.removed) neutralised++; return r.text; }).filter(Boolean);
   let out = kept.join('\n\n'); const truncated = out.length > maxChars;
   if (truncated) out = out.slice(0, maxChars).replace(/\s+\S*$/, '') + ' …';
   return { url, title: new URL(url).hostname, kind: 'text', text: out, links: [], wordCount: out.split(/\s+/).filter(Boolean).length, neutralisedParagraphs: neutralised, truncated };
@@ -148,7 +163,7 @@ export async function extractPdf(data: Buffer, url: string, opts: { maxChars?: n
     for (let i = 0; i < pieces.length; i += 2) {
       const pageText = pieces[i]; const pageNo = pieces[i + 1] ?? String(Math.floor(i / 2) + 1);
       const paras = (pageText ?? '').split(/\n{2,}/).map((p) => clean(p, 1500)).filter((p) => p.length >= 20);
-      const kept = paras.filter((p) => { if (looksLikeInjection(p)) { neutralised++; return false; } return true; });
+      const kept = paras.map((p) => { const r = scrubInstructions(p); if (r.removed) neutralised++; return r.text; }).filter((p) => p.length >= 20);
       if (kept.length) out.push(`[page ${pageNo}]\n${kept.join('\n\n')}`);
     }
     let text = out.join('\n\n'); const truncated = text.length > maxChars || total > pageNumbers.length;
