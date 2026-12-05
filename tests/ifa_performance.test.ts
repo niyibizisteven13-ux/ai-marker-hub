@@ -40,3 +40,38 @@ test('shortcut cannot execute a tool excluded by the request allowlist',async()=
   assert.equal(calls,1);
   assert.equal(result.text,'normal');
 });
+
+import {ifaInstantReply,ifaFastDefinition,ifaAnswerBudget} from '../server/services/ai/router/ifaPerformance.js';
+import {recordIfaFastMetric,ifaMetricsSnapshot} from '../server/services/ai/providers/ifaMetrics.js';
+test('instant path is exact, multilingual, and respects arithmetic tool gate',()=>{
+ assert.match(ifaInstantReply('Muraho!',false)!,/Muraho/);
+ assert.match(ifaInstantReply('Bonjour',false)!,/Bonjour/);
+ assert.equal(ifaInstantReply('hello, mark this exam',true),null);
+ assert.equal(ifaInstantReply('2+3*4',false),null);
+ assert.equal(ifaInstantReply('2+3*4',true),'2+3*4 = 14');
+ assert.equal(ifaInstantReply('1/0',true),null);
+});
+test('fast definitions do not match follow-ups or platform requests',()=>{
+ assert.equal(ifaFastDefinition('What is photosynthesis?'),true);
+ assert.equal(ifaFastDefinition('What is my grade?'),false);
+ assert.equal(ifaFastDefinition('Explain photosynthesis and create a report'),false);
+ assert.equal(ifaFastDefinition('What is that?'),false);
+});
+test('adaptive budgets preserve requested detail and conversation context',()=>{
+ assert.equal(ifaAnswerBudget('What is gravity?'),192);
+ assert.equal(ifaAnswerBudget('Explain gravity in detail'),512);
+ assert.equal(ifaAnswerBudget('What is gravity?',true),512);
+ assert.equal(ifaAnswerBudget('Continue'),512);
+});
+test('performance snapshot has measured values and excludes request content',()=>{
+ recordIfaFastMetric({path:'model',firstMs:2000,totalMs:6000,queueMs:100,inputTokens:30,outputTokens:41,generationMs:4000,ok:true});
+ recordIfaFastMetric({path:'instant',firstMs:20,totalMs:25,ok:true});
+ recordIfaFastMetric({path:'model',queueMs:15000,totalMs:15000,ok:false});
+ const snapshot=ifaMetricsSnapshot();
+ assert.equal(snapshot.model,1);
+ assert.equal(snapshot.instant,1);
+ assert.equal(snapshot.failed,1);
+ assert.equal(snapshot.firstTokenP50Ms,2000);
+ assert.equal(snapshot.generationTokensPerSecondP50,10);
+ assert.equal('prompt' in snapshot,false);
+});
