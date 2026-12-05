@@ -4,6 +4,17 @@ Entries describe source changes. They do not imply a change is merged or deploye
 
 ## Unreleased (branch `claude/friendly-bardeen-2zmib4`)
 
+## Homepage Qwen latency fix (urgent)
+- **Cause (measured with a stub model that has a llama.cpp-style prompt cache):** the homepage kept a sliding 2,400-byte window of history, so once a conversation held two long answers the start of the prompt moved on every turn and llama.cpp reprocessed about 840 of 980 prompt tokens each time. `/IFA` sends the whole conversation, so its prompt only grows at the end and almost all of it is reused. The system prompt on `main` also began with a per-second timestamp.
+- History trimming is now hysteresis instead of a sliding window (`ifaHistory.ts`): it grows to a cap (`IFA_LOCAL_HISTORY_BYTES`, default 3,200) and, only when it passes it, is cut back to the newest `IFA_LOCAL_HISTORY_KEEP_BYTES` (default 1,000), found by replaying the conversation so it is stateless and deterministic. The start of the prompt stays unchanged on most turns, so llama.cpp can reuse its cache. Defaults come from a measured warm/cold trade-off (`docs/IFA_HOMEPAGE_LATENCY.md`).
+- **Behaviour change to flag:** relevance recall from the fast engine (#274) now needs `IFA_LOCAL_RECALL=on` in addition to `IFA_FAST_ENGINE=on`, because it reorders the prompt start each turn. Default is the stable trim.
+- Plain local chats (no files, no tools) now go through `server/services/ai/localChat.ts`, the shared fast local path, instead of the general agent runtime. Auth, plan, fair-use and billing checks are unchanged and run before it. The analytics trace is written after the answer.
+- The chat card for "this question needs a premium model" (a policy decision, not an outage) now says so and offers an explicit "Answer with Haiku 5.5 · uses credits" button for that one message instead of a Retry that could never succeed; nothing switches to a paid model unless the person presses it.
+- CI fix: `tests/written_marks_route.test.ts` (my earlier edit) opened a Redis client it never closed, which hung CI's database step whenever Redis was present; it now closes it.
+- `apply-tuning.sh` can now set `--slot-prompt-similarity` (with `-np`) for keeping several conversations cached.
+- `tests/ifa_stream.test.ts` updated for the new history policy (intent unchanged). New: `tests/ifa_history_stability.test.ts`, `tests/homepage_local_path.test.ts`.
+- Tools: `scripts/ifa/perf/bench-conversation.mjs` (identical conversations through homepage and /IFA, one or several users), `scripts/ifa/runtime/diagnose-latency.sh` (read-only production diagnosis).
+
 ### Security
 - File previews: escape file names, MIME types, deck titles and spreadsheet/CSV text, and sanitise Word output, before it is rendered as HTML (`src/utils/fileProcessor.ts`). Regression tests added.
 
@@ -12,6 +23,13 @@ Entries describe source changes. They do not imply a change is merged or deploye
 - New `IFA_LOCAL_HOURLY_REQUESTS` (default 15) replaces the hard-coded cap.
 - Usage summary exposes `ifaLocal`; the Usage page now says IFA chat uses no credits instead of advertising a credit bonus.
 - Failures to record usage, and failed MoMo callback re-checks, are logged instead of swallowed. The callback `PUT` now validates the payment id like `POST`.
+
+### IFA speed (batch 2)
+- Local system prompt cut from 1,904 to 473 bytes and made identical across requests on the same day, so llama.cpp can reuse its prompt cache. Removed the timestamp, database counts, a false "ACTIVE MODEL: claude-haiku" line, repeated language rules and knowledge-base boilerplate sent when nothing matched. Knowledge passages and operator-configured adapter text are kept, under configurable budgets.
+- The local route no longer runs database queries whose results it discarded (style examples, platform context, database snapshot).
+- Slot queue is now event driven, first come first served, one waiting request per user (hand-off p50 98 ms to under 1 ms in a micro-benchmark); the model check is cached for 10 s; the existing admin telemetry at `/api/ifa/performance` now also reports outcomes, lanes, queue p95 and first-token p99 (numbers only).
+- Optional fast lane (`IFA_FAST_MODEL_ID`, off by default) with its own slot, falling back to the main local model, never a paid one.
+- Tools: `scripts/ifa/perf/` (stub model and benchmark client), `scripts/ifa/runtime/inspect-llama.sh` (read-only), `tune-llama.py` (benchmarks llama.cpp settings on a separate port), `apply-tuning.sh` (backup, health check, automatic rollback), `merge-flags.py`, `build-native.sh` (side-by-side build). Runbook: `docs/IFA_TUNING.md`. Measurements so far: `docs/perf/IFA_SPEED_REPORT.md`.
 
 ### Configuration and docs
 - `.env.example`: `IFA_LOCAL_MODEL_ID` corrected to `ifa-afrique-4b`; cap documented; legacy promotion variable marked as such.

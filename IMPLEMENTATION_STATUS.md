@@ -51,3 +51,18 @@ Run the way CI runs them: the whole suite without a database (in-memory fallback
 New tests: `file_processor_xss` (3), `env_example_ifa` (2), `usage_memory` (+3). The first two files were also run against the original code and fail there.
 
 **Not CI verified.** GitHub Actions has not run on this branch. CI also provides Redis, which this container did not have; Redis-dependent paths were not exercised.
+
+## Batch 2: IFA response speed (this branch, after PR #275 was opened)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Lean, cache-stable local system prompt (−75% bytes) | LOCALLY TESTED | `tests/ifa_prompt_budget.test.ts`; stub measurement in `docs/perf/IFA_SPEED_REPORT.md`. Real prompt-speed effect on nexus-1 **not measured** |
+| Skip discarded database work on the local route | LOCALLY TESTED | end-to-end run with stub model; no dedicated test |
+| FIFO per-user queue, cached model check | LOCALLY TESTED | `tests/ifa_queue.test.ts`; hand-off 98 ms to under 1 ms (micro-benchmark) |
+| Admin IFA performance endpoint, rolling metrics | LOCALLY TESTED (metrics), IMPLEMENTED (endpoint) | metrics unit tests; the HTTP endpoint was not called in a test |
+| Optional fast lane, fallback to main local model | LOCALLY TESTED | `tests/ifa_fast_lane.test.ts` (two real local HTTP servers) and an end-to-end run; **no real small model was evaluated** |
+| llama.cpp inspection, tuning harness, apply with rollback, native build script | LOCALLY TESTED against a fake binary; NOT RUN on nexus-1 | `tests/ifa_tune_harness.test.ts`, `tests/ifa_merge_flags.test.ts`; `apply-tuning.sh` and `build-native.sh` only syntax-checked and dry-run |
+| Real llama.cpp tokens/s, thread/batch/flash/KV/speculative/native-build results | **BLOCKED** (no server access) | run `docs/IFA_TUNING.md` on nexus-1 |
+| Frontend per-token rendering cost | NOT STARTED | not measured |
+
+Tests after batch 2: 1,086 total, 1,046 pass, 0 fail, 40 skipped (need PostgreSQL); `npm run test:db`: 46 pass; typecheck clean.

@@ -14,7 +14,7 @@ import type { AgentEvent, AgentResult, AgentTraceRecord, ChatMessage, ToolServic
 
 const ephemeralTraceHashSecret = randomBytes(32);
 
-function hashTraceIdentifier(value: string, secret?: string): string {
+export function hashTraceIdentifier(value: string, secret?: string): string {
   return createHmac('sha256', secret ?? ephemeralTraceHashSecret).update(value).digest('hex');
 }
 

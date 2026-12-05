@@ -10,6 +10,8 @@ export interface ProviderRequest {
   signal?: AbortSignal;
   /** Correlation id for logs and metrics. Never sent upstream. */
   requestId?: string;
+  /** The requesting user, for fair queueing on shared local capacity. Never sent upstream. */
+  userId?: string;
   /** Per-request fallback model chosen by the routing policy. `null` disables fallback for this request. */
   fallbackModel?: string | null;
   /**

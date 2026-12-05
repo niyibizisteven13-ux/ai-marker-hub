@@ -73,7 +73,7 @@ import { uploadLimitBytes, uploadTooLargeMessage, type PlanId } from './server/s
 import { outputsRouter, sharedOutputsRouter } from './server/routes/outputRoutes.js';
 import { curationViewRouter, knowledgeAdminRouter, knowledgeSourcesRouter } from './server/routes/knowledgeRepositoryRoutes.js';
 import { shutdownOcr } from './server/services/documents/ocr.js';
-import { userChatAvailable, fileJobQueue } from './server/services/AiService.js';
+import { userChatAvailable, fileJobQueue, chatRunsLocally } from './server/services/AiService.js';
 import { ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
 import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget, ifaStatsReply } from './server/services/ai/router/ifaPerformance.js';
 import { recordIfaFastMetric } from './server/services/ai/providers/ifaMetrics.js';
@@ -1891,10 +1891,19 @@ ${augmentedQuery}`;
 
   try {
     const requestStartedAt = Date.now();
+    // The local model reads every prompt token on a CPU, so it gets a lean context (see buildLocalContext) and none of
+    // the database snapshots, style examples or platform text that only the paid models use.
+    const localRun = chatRunsLocally(chatPlan, query || '', {
+      hasFiles: serverVisualFiles.length > 0 || hasFile || Boolean(finalAttachmentText) || contextFiles.length > 0,
+      hasImages: serverVisualFiles.length > 0, tierRouting: isSmallTalk || (intent === 'general_assist' && service === 'general'),
+      userId, preferHaiku: requestedHaiku,
+    });
     let hydratedContext = '';
     if (!isSmallTalk && !fastDefinition) {
       try {
-        hydratedContext = await contextAwareService.buildHydratedPrompt(userId, activeFormId, query);
+        hydratedContext = localRun
+          ? await contextAwareService.buildLocalContext(userId, query)
+          : await contextAwareService.buildHydratedPrompt(userId, activeFormId, query);
       } catch (error) {
         logger.error('User-scoped chat context retrieval failed.', {
           errorType: error instanceof Error ? error.name : 'Error',
@@ -1907,7 +1916,7 @@ ${augmentedQuery}`;
 
     let styleExemplars: string | undefined;
     try {
-      if (!isSmallTalk && !fastDefinition) {
+      if (!isSmallTalk && !localRun && !fastDefinition) {
         const queryText = typeof query === 'string' ? query : '';
         const queryKeywords = queryText.split(/\s+/).filter(w => w.length > 3);
         let matchingExamples: any[] = [];
@@ -1960,7 +1969,7 @@ ${augmentedQuery}`;
     const languageDirective = answerLanguage && answerLanguage !== 'Auto'
       ? `\n\n[Response language preference]\n${buildLanguageBlock(answerLanguage === 'Kinyarwanda' ? 'rw' : answerLanguage === 'French' ? 'fr' : 'other')}\nAnswer in ${answerLanguage}. Keep quoted source material in its original language.`
       : `\n\n[Response language preference]\n${buildLanguageBlock(detectLanguage(query || ''))}\nAnswer naturally in the language the user wrote in. Keep quoted source material in its original language.`;
-    const platformBlock = isSmallTalk || fastDefinition ? '' : await platformContext(userId, 'web');
+    const platformBlock = isSmallTalk || localRun || fastDefinition ? '' : await platformContext(userId, 'web');
     const modeBlock = learningModePrompt(learning);
     const localMemory = process.env.IFA_LOCAL_MEMORY === 'on' && !requestedHaiku && ifaRoutingForUser(userId) && intent === 'general_assist' && service === 'general' && !isSmallTalk && !fastDefinition && !hasFile && !finalAttachmentText && !contextFiles.length ? (await memoryService.recall(userId,String(query || ''),{keywordOnly:true}).catch(()=> '')).slice(0,1200) : '';
     const systemWithContext = `${baseSystemWithContext}${platformBlock ? `\n\n${platformBlock}` : ''}${modeBlock ? `\n\n${modeBlock}` : ''}${languageDirective}`;
@@ -2021,7 +2030,7 @@ ${augmentedQuery}`;
     const generationStartedAt = Date.now();
     const completion = await aiService.streamUserChat(prompt, {
       tierRouting:isSmallTalk||(intent==='general_assist'&&service==='general'),
-      localSystem:`${answerLanguage && answerLanguage !== 'Auto' ? 'Answer in '+answerLanguage+'.' : 'Answer in the user’s language.'}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}${localMemory?'\n\n'+localMemory:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
+      localSystem:[answerLanguage && answerLanguage !== 'Auto' ? `Answer in ${answerLanguage}.` : '', modeBlock, hydratedContext, localMemory].filter(Boolean).join('\n\n'),
       hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
       preferHaiku: requestedHaiku,

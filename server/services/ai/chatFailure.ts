@@ -28,7 +28,7 @@ export function describeChatFailure(error: unknown): ChatFailureDetails {
   if (error instanceof AiPausedError || isAiPaused()) {
     return { code: 'AI_PAUSED', message: new AiPausedError().message, timeout: false, errorType: 'AiPausedError', category: 'AI_UNAVAILABLE', retryable: true };
   }
-  if(err?.code==='IFA_PREMIUM_REQUIRED')return {code:'IFA_PREMIUM_REQUIRED',category:'INVALID_REQUEST',message:'This request needs a premium model. Free chat currently uses IFA for text and supported local tools. Upgrade at /upgrade for advanced chat.',status:400,timeout:false,errorType:'ProviderError',retryable:false};
+  if(err?.code==='IFA_PREMIUM_REQUIRED')return {code:'IFA_PREMIUM_REQUIRED',category:'INVALID_REQUEST',message:'This request needs a premium model. IFA answers everyday text questions and supported local tools without using credits. For this message you can choose Haiku 5.5, which uses credits, or see /upgrade.',status:400,timeout:false,errorType:'ProviderError',retryable:false};
   if(err?.code==='IFA_CONTEXT_FULL')return {code:'IFA_CONTEXT_FULL',category:'INVALID_REQUEST',message:'IFA’s current context window is full. Start a new conversation or shorten the request.',status:400,timeout:false,errorType:'ProviderError',retryable:false};
   const status = typeof err?.status === 'number' ? err.status : undefined;
   const timeout = err?.timeout === true || /timeout|timed out/i.test(String(err?.message || ''));

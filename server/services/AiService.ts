@@ -19,8 +19,11 @@ import { createAiAgent, FileStore, OpenAICompatibleAdapter, AnthropicAdapter, lo
 import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
 import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
 import { IfaAdapter } from './ai/providers/ifaAdapter.js';
+import { streamLocalChat } from './ai/localChat.js';
+import { hashTraceIdentifier } from './ai/createAiAgent.js';
+import { randomUUID } from 'node:crypto';
 import { ifaArithmeticExpression } from './ai/router/ifaPerformance.js';
-import { ifaRoutingEnabled,ifaRoutingForUser,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
+import { ifaRoutingEnabled,ifaRoutingForUser,ifaModelId,ifaLaneFor,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
 import { extractJsonFragment, stripThinkingTags } from '../utils/textSanitizers.js';
@@ -223,6 +226,12 @@ export function readingTarget() {
 
 type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean; preferHaiku?: boolean };
 
+/** IFA identity, then only the extra text this turn needs. With no extras the system prompt is identical request to request, so llama.cpp can reuse its prompt cache. */
+export function composeLocalSystem(extra: string): string {
+  const e = extra.trim();
+  return e ? `${IFA_SYSTEM}\n\n${e}` : IFA_SYSTEM;
+}
+
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
   const route = chatRouter.route({ prompt, ...options });
   if (options.preferHaiku && plan !== 'FREE') {
@@ -235,12 +244,34 @@ export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOpti
     const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
     e.category='INVALID_REQUEST';e.exhausted=true;throw Object.assign(e,{code:'IFA_PREMIUM_REQUIRED'});
   }
-  if(decision==='local')return {...route,adapter:ifaAdapter,provider:'ifa' as const,model:ifaModelId(),fallbackModel:null,maxOutputTokens:512};
+  if(decision==='local'){
+    const {lane,model}=ifaLaneFor(route.taskClass,{hasTools:options.hasTools,hasFiles:options.hasFiles,hasImages:options.hasImages});
+    return {...route,adapter:ifaAdapter,provider:'ifa' as const,model,fallbackModel:null,maxOutputTokens:lane==='fast'?256:512};
+  }
   if (!claudeConfig) throw claudeUnavailable();
   return {
     ...route, adapter: claudeAdapter, provider: 'anthropic' as const,
     maxOutputTokens: plan === 'FREE' ? route.maxOutputTokens : chatPolicies.getPolicy('COMPLEX').maxOutputTokens,
   };
+}
+
+/** Whether a chat turn with these options will run on the local IFA model (so callers can skip context the local model never uses). */
+export function chatRunsLocally(plan: PlanId, prompt: string, o: { hasFiles?: boolean; hasImages?: boolean; tierRouting?: boolean; userId?: string; preferHaiku?: boolean }): boolean {
+  try {
+    return userChatTarget(plan, prompt, { hasFiles: o.hasFiles, hasImages: o.hasImages, preserveLegacy: !o.tierRouting, userId: o.userId, preferHaiku: o.preferHaiku }).provider === 'ifa';
+  } catch { return false; /* premium required or unavailable: the normal path reports it */ }
+}
+
+/** Writes the same analytics trace the agent runtime writes, for chats that skip the runtime. Best effort; never throws. */
+async function bwengeAgentTrace(t: { userId: string; model: string; usage: { input_tokens: number; output_tokens: number }; latencyMs: number }) {
+  if (process.env.NODE_ENV === 'test') return;
+  try {
+    await prisma.aiTrace.create({ data: {
+      id: randomUUID(), userIdHash: hashTraceIdentifier(t.userId, process.env.TRACE_HASH_SECRET || fileStoreSecret), chatIdHash: null, capability: 'UNCLASSIFIED',
+      model: t.model, provider: 'IFA', promptVersion: 'bwenge-general-v1', toolCalls: '[]', retries: 0, tokensIn: t.usage.input_tokens, tokensOut: t.usage.output_tokens,
+      finalStatus: 'ok', failureClass: null, latencyMs: t.latencyMs, costUsd: null, createdAt: new Date(),
+    } });
+  } catch (error) { logger.warn('[AI trace] local chat trace failed', { errorType: (error as Error)?.name }); }
 }
 
 export async function userAgentTarget(userId: string, prompt: string, options: UserAiOptions = {}) {
@@ -791,10 +822,25 @@ export class AiService {
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
     const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId,preferHaiku:options.preferHaiku });
     const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
+    // Ordinary local conversation: no uploads, no tools. It goes straight to the shared fast local path instead of the general
+    // agent runtime, which has nothing to do for such a turn. Billing, auth and limits were enforced by the caller before this point.
+    if (route.provider === 'ifa' && !uploads?.length && !options.tools?.length) {
+      const startedAt = performance.now();
+      const local = await streamLocalChat({
+        adapter: route.adapter, model, system: composeLocalSystem(options.localSystem ?? options.system ?? ''),
+        history: options.history, prompt: options.routingPrompt ?? prompt,
+        maxTokens: options.localMaxTokens ?? options.max_tokens ?? route.maxOutputTokens, temperature: options.temperature,
+        signal: options.signal, requestId: options.requestId, userId: options.userId || 'system', onToken: options.onToken,
+      });
+      logger.info('Chat inference completed', { provider: route.provider, model, inputTokens: local.usage.input_tokens, outputTokens: local.usage.output_tokens, firstTokenMs: local.timings.firstTokenMs, path: 'local-direct' });
+      // The analytics trace is written after the answer is complete, never before the first token.
+      void bwengeAgentTrace({ userId: options.userId || 'system', model, usage: local.usage, latencyMs: Math.round(performance.now() - startedAt) });
+      return { model, provider: route.provider, usage: local.usage };
+    }
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
       provider: route.adapter,
-      system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
+      system: route.provider==='ifa'?composeLocalSystem(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
       history: options.history,
       prompt: route.provider==='ifa' ? (options.routingPrompt ?? prompt) : prompt,
       uploads,

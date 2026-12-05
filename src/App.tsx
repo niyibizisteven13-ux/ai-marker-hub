@@ -973,7 +973,7 @@ export default function App() {
   const handleSendMessage = async (
     text: string,
     attachment?: File | ChatAttachment | Array<File | ChatAttachment>,
-    options?: { answerLanguage?: string; learning?: import('./lib/learning/presets').LearningSettings; marking?: import('./components/MarkPage').MarkRequest['marking'] },
+    options?: { answerLanguage?: string; learning?: import('./lib/learning/presets').LearningSettings; marking?: import('./components/MarkPage').MarkRequest['marking']; /** Set only by a person pressing the premium button for this one message. */ provider?: 'claude-haiku-5-5' },
   ) => {
     if ((!text.trim() && !attachment) || isAiLoading) return;
 
@@ -1153,7 +1153,7 @@ export default function App() {
             surfaceId: scanBatch?.examId && activeTab === 'marking_hub' ? scanBatch.examId : undefined,
             surfaceSubmissionId: scanBatch?.examId === markingContext?.examId ? markingContext?.submissionId : undefined,
             surfaceQuestionId: scanBatch?.examId === markingContext?.examId ? markingContext?.questionId : undefined,
-            provider: uploadLimit.canUseHaiku && selectedProvider === 'claude-haiku-5-5' ? selectedProvider : undefined,
+            provider: uploadLimit.canUseHaiku && (options?.provider === 'claude-haiku-5-5' || selectedProvider === 'claude-haiku-5-5') ? 'claude-haiku-5-5' : undefined,
             // The whole conversation (the server keeps recent turns word for word and condenses older ones).
             history: requestMessages.slice(-CHAT_HISTORY_MAX_TURNS - 1, -1).filter((message) => message.text?.trim()).map((message) => ({
               role: message.sender === 'assistant' ? 'assistant' : 'user',
@@ -1299,7 +1299,9 @@ export default function App() {
         ? 'The connection to Bwenge was lost. Please try again.'
         : stopped
           ? 'Generation was stopped.'
-          : error?.message || 'Bwenge could not complete your request. Please try again.';
+          : /IFA_PREMIUM_REQUIRED/.test(String(error?.message ?? ''))
+            ? 'IFA answers everyday questions for free. This one (for example current news, files or advanced tools) needs a premium model.'
+            : error?.message || 'Bwenge could not complete your request. Please try again.';
       if (!stopped) console.error('Send message error:', error);
       const failedAssistant: Message = {
         ...pendingAssistant,
@@ -1308,7 +1310,7 @@ export default function App() {
         isWaiting: false,
         ...(generatedAttachments.length ? { generatedAttachments: [...generatedAttachments] } : {}),
         stopped,
-        errorKind: stopped ? undefined : 'generic',
+        errorKind: stopped ? undefined : /IFA_PREMIUM_REQUIRED/.test(String(error?.message ?? '')) ? 'premium_required' : 'generic',
         ...(generatedAttachments.length ? { generatedAttachments: [...generatedAttachments] } : {}),
       };
       setMessages((current) => current.map((message) => (
@@ -1569,10 +1571,11 @@ export default function App() {
                     }}
                     selectedProvider={selectedProvider}
                     onProviderChange={setSelectedProvider}
-                    onRetry={() => {
+                    onRetry={(_messageId?: string, opts?: { premium?: boolean }) => {
+                      if (opts?.premium && !uploadLimit.canUseHaiku) { setUpgradeContext({ jobId: undefined, service: 'premium_model' }); setUpgradeModalOpen(true); return; }
                       const lastUserMessage = [...messages].reverse().find((message) => message.sender === 'user');
                       const retry = retryPromptRef.current;
-                      if (retry) void handleSendMessage(retry.text, retry.attachment, retry.options);
+                      if (retry) void handleSendMessage(retry.text, retry.attachment, opts?.premium ? { ...retry.options, provider: 'claude-haiku-5-5' } : retry.options);
                       else if (lastUserMessage) void handleSendMessage(lastUserMessage.text, lastUserMessage.attachments || lastUserMessage.attachment);
                     }}
                   />
@@ -1718,10 +1721,11 @@ export default function App() {
         prev.map((m) => (m.id === messageId ? { ...m, rating } : m))
       );
     },
-    onRetry: (messageId: string) => {
+    onRetry: (messageId: string, opts?: { premium?: boolean }) => {
+      if (opts?.premium && !uploadLimit.canUseHaiku) { setUpgradeContext({ jobId: undefined, service: 'premium_model' }); setUpgradeModalOpen(true); return; }
       const lastUserMessage = [...messages].reverse().find((message) => message.sender === 'user');
       const retry = retryPromptRef.current;
-      if (retry) void handleSendMessage(retry.text, retry.attachment, retry.options);
+      if (retry) void handleSendMessage(retry.text, retry.attachment, opts?.premium ? { ...retry.options, provider: 'claude-haiku-5-5' } : retry.options);
       else if (lastUserMessage) void handleSendMessage(lastUserMessage.text, lastUserMessage.attachments || lastUserMessage.attachment);
     },
     onUpgradeClick: (jobId: string, service: string) => {

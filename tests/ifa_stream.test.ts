@@ -16,8 +16,11 @@ test('stream history preserves long complete pairs and rejects system injection'
 import {prepareIfaRequest} from '../server/services/ai/providers/ifaAdapter.js';
 import {ifaModelId} from '../server/services/ai/router/ifaPolicy.js';
 import type {ProviderRequest} from '../server/services/ai/providers/types.js';
+// The history policy changed from a 2,400-byte sliding window to cache-stable hysteresis (8,000-byte cap, newest 1,600 bytes kept on a cut) (see ifaHistory.ts and tests/ifa_history_stability.test.ts):
+// the sliding window moved the start of the prompt every turn, so llama.cpp never reused its cache. This test keeps its original
+// intent (whole old exchanges are trimmed, the latest exchange and the current question are kept) with an old exchange above the new limit.
 test('ordinary local chat trims complete old pairs and preserves latest exchange and current query',()=>{
- const messages:ProviderRequest['messages']=[{role:'system',content:'system instruction'},{role:'user',content:'old'.repeat(600)},{role:'assistant',content:'old answer'.repeat(80)},{role:'user',content:'recent question'},{role:'assistant',content:'recent answer'},{role:'user',content:'current question'}];
+ const messages:ProviderRequest['messages']=[{role:'system',content:'system instruction'},{role:'user',content:'old'.repeat(2800)},{role:'assistant',content:'old answer'.repeat(160)},{role:'user',content:'recent question'},{role:'assistant',content:'recent answer'},{role:'user',content:'current question'}];
  const req=prepareIfaRequest({model:ifaModelId(),messages});
  assert.deepEqual(req.messages,[messages[0],...messages.slice(-3)]);
  assert.equal(messages.length,6);

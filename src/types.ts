@@ -130,7 +130,7 @@ export interface Message {
   isWaiting?: boolean;
   stopped?: boolean;
   rating?: 'up' | 'down';
-  errorKind?: 'service_unavailable' | 'network' | 'generic';
+  errorKind?: 'service_unavailable' | 'network' | 'generic' | 'premium_required';
   sources?: Array<{ filename: string; pageNumber?: number; tableNumber?: string; title?: string }>;
   citations?: Array<any>;
   actions?: Array<{
