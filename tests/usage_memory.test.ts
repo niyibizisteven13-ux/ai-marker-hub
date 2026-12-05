@@ -112,7 +112,7 @@ test('metering records real usage; the summary shows plan, meters, features and 
   assert.equal(s.credits.day.limit, 15);
   assert.equal(s.credits.month.limit, 50);
   assert.deepEqual(s.features.find((f) => f.kind === 'tool'), { kind: 'tool', label: 'data and tool answers', used: 1, limit: 3 });
-  assert.deepEqual(s.recent.map((r) => [r.kind, r.credits, r.channel]), [['chat', 1, 'telegram'], ['tool', 6, 'web']]);
+  assert.deepEqual(s.recent.map((r) => [r.kind, r.credits, r.channel]).sort(), [['chat', 1, 'telegram'], ['tool', 6, 'web']]);
   assert.equal(s.limits.memory, false);
   assert.deepEqual(s.pro, { id: 'PRO', name: 'Pro', priceUsd: 4.42, listPriceUsd: null, priceRwf: 6_500, daily: 290, monthly: 2_200, memory: true });
 });
@@ -295,36 +295,25 @@ test('wallet balance carries through the weekly cap without spending more until 
   assert.equal((await usageSummary(user, now)).wallet.credits, 700);
 });
 
-test('temporary IFA text chat credits expire and enforce the hourly cap', async (t) => {
+test('IFA has a separate hourly allowance and never spends plan or wallet credits', async () => {
   const now = Date.now();
-  const expiresAt = now + 24 * 3600_000;
-  t.mock.method(Date, 'now', () => now);
-  const env = {
-    AI_IFA_ROUTING: 'on',
-    IFA_LOCAL_CHAT_ENABLED: '1',
-    IFA_FREE_CREDITS_UNTIL: new Date(expiresAt).toISOString(),
-  };
-  const previous = { ...process.env };
-  Object.assign(process.env, env);
-  delete process.env.AI_IFA_CANARY_USER_IDS;
-  t.after(() => {
-    for (const key of [...Object.keys(env), 'AI_IFA_CANARY_USER_IDS']) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
-    }
-  });
-
   const user = await newUser();
   await addUsage(user, 16, new Date(now));
   assert.equal((await checkUsage(user, { kind: 'chat' }, now)).allowed, false);
-  const request = { kind: 'chat', ifaTextPromo: true } as const;
+  const request = { kind: 'chat', ifaChat: true } as const;
   const results = await Promise.all(Array.from({ length: 16 }, () => checkUsage(user, request, now)));
-  assert.equal(results.filter(r => r.allowed).length, 15, JSON.stringify(results[0]));
+  assert.equal(results.filter(r => r.allowed).length, 15);
   const blocked = results.find(r => !r.allowed);
   assert.equal(blocked?.code, 'HOURLY');
   assert.equal(blocked?.upgrade, undefined);
   assert.ok(blocked?.resetsAt);
-  assert.equal((await usageSummary(user, now)).ifaFreePromotion?.limits.monthly, 500);
-  assert.equal((await usageSummary(user, expiresAt)).ifaFreePromotion, null);
-  assert.equal((await checkUsage(user, request, expiresAt)).plan.limits.monthly, PLANS.FREE.limits.monthly);
+  assert.equal((await checkUsage(user, request, Date.parse(blocked!.resetsAt!))).allowed, true);
+
+  const payingUser = await newUser('PRO');
+  const ifa = 'ifa-afrique-4b';
+  assert.equal(creditsFor(ifa, 1000, 200), 0);
+  assert.equal(await recordUsage(payingUser, { kind: 'chat', model: ifa, inputTokens: 1000, outputTokens: 200 }), 0);
+  assert.equal((await usageSummary(payingUser)).credits.day.used, 0);
+  assert.equal(await recordUsage(payingUser, { kind: 'chat', model: 'claude-haiku-5-5', inputTokens: 1000, outputTokens: 200 }), 1);
+  assert.equal((await usageSummary(payingUser)).credits.day.used, 1);
 });

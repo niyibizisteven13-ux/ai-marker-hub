@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { storageSummary } from './storage.js';
 import { prisma } from '../../db.js';
 import { PLANS, currentGoPacks, planFor, walletBalance, type PlanId, type PlanInfo, type UsageKind } from './plans.js';
-import { ifaRoutingForUser, isIfaModel } from '../ai/router/ifaPolicy.js';
+import { isIfaModel } from '../ai/router/ifaPolicy.js';
 import { BATCH_PRICE_FACTOR } from '../ai/batchMode.js';
 import { getRedis } from '../cache/redis.js';
 import { guardFor } from './aiGuard.js';
@@ -11,7 +11,7 @@ import { calibration, familyOf, loadCalibration, type Family } from './costCalib
 
 /**
  * Usage metering and plan limits. Every AI action is recorded with its real token usage and priced in
- * credits (1 credit = $0.001 of model cost, at least 1). Before an action, the user's day, ISO week and
+ * credits (1 credit = $0.001 of model cost, at least 1 for metered calls). Before an action, the user's day, ISO week and
  * month totals and the per-feature daily counts are checked against their plan. Periods follow Kigali time.
  */
 
@@ -39,7 +39,7 @@ function pricePerMTok(model?: string | null): [number, number] {
 }
 
 export function costUsd(model: string | null | undefined, inputTokens: number, outputTokens: number): number {
-  // Reserved loopback model IDs have no external token invoice; plan action credits still apply.
+  // Reserved loopback model IDs have no external token invoice; local chat uses its own hourly request allowance.
   if(isIfaModel(model))return 0;
   const [i, o] = pricePerMTok(model);
   return ((Math.max(0, inputTokens) * i + Math.max(0, outputTokens) * o) / 1_000_000) * calibration().multiplier;
@@ -47,7 +47,7 @@ export function costUsd(model: string | null | undefined, inputTokens: number, o
 
 /** Credits for a model call; batch (overnight) calls cost half, like the API price. */
 export const creditsFor = (model: string | null | undefined, inputTokens: number, outputTokens: number, batch = false) =>
-  Math.max(1, Math.ceil((costUsd(model, inputTokens, outputTokens) * (batch ? BATCH_PRICE_FACTOR : 1)) / USD_PER_CREDIT - 1e-9));
+  isIfaModel(model) ? 0 : Math.max(1, Math.ceil((costUsd(model, inputTokens, outputTokens) * (batch ? BATCH_PRICE_FACTOR : 1)) / USD_PER_CREDIT - 1e-9));
 
 /** Start of the current day, ISO week (Monday) and month in Kigali time, and when each resets. */
 export function periods(now = Date.now()) {
@@ -103,42 +103,29 @@ function creditRoom(plan: PlanInfo, kind: UsageKind, usage: Awaited<ReturnType<t
   return { planLeft, walletLeft, limit };
 }
 
-const PROMO_HOURLY_REQUESTS = 15;
-const PROMO_WINDOW_MS = 3_600_000;
-let localPromoHour = 0;
-const localPromoRequests = new Map<string, number>();
+const IFA_HOURLY_REQUESTS = 15;
+const IFA_WINDOW_MS = 3_600_000;
+let localIfaHour = 0;
+const localIfaRequests = new Map<string, number>();
 
-function freeIfaPromotion(userId: string, plan: PlanInfo, now: number) {
-  const expires = Date.parse(process.env.IFA_FREE_CREDITS_UNTIL ?? '');
-  if (!(expires > now) || plan.id !== 'FREE' || !ifaRoutingForUser(userId) ||
-    process.env.IFA_LOCAL_CHAT_ENABLED !== '1') return null;
-  const limits = { ...plan.limits,
-    fiveHours: Math.max(plan.limits.fiveHours, 75),
-    daily: Math.max(plan.limits.daily, 120),
-    weekly: Math.max(plan.limits.weekly, 350),
-    monthly: Math.max(plan.limits.monthly, 500),
-  };
-  return { plan: { ...plan, limits }, expiresAt: new Date(expires).toISOString() };
-}
-
-async function countPromoRequest(userId: string, now: number) {
-  const hour = Math.floor(now / PROMO_WINDOW_MS);
-  const resetTime = new Date((hour + 1) * PROMO_WINDOW_MS);
+async function countIfaRequest(userId: string, now: number) {
+  const hour = Math.floor(now / IFA_WINDOW_MS);
+  const resetTime = new Date((hour + 1) * IFA_WINDOW_MS);
   const redis = getRedis();
   if (redis) {
-    const key = `ifa-free-promo:${hour}:${userId}`;
+    const key = `ifa-chat:${hour}:${userId}`;
     const hits = await redis.eval(
       "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('PEXPIREAT', KEYS[1], ARGV[1]); end; return n",
       1, key, resetTime.getTime(),
     );
     return { totalHits: Number(hits), resetTime };
   }
-  if (localPromoHour !== hour) {
-    localPromoHour = hour;
-    localPromoRequests.clear();
+  if (localIfaHour !== hour) {
+    localIfaHour = hour;
+    localIfaRequests.clear();
   }
-  const totalHits = (localPromoRequests.get(userId) ?? 0) + 1;
-  localPromoRequests.set(userId, totalHits);
+  const totalHits = (localIfaRequests.get(userId) ?? 0) + 1;
+  localIfaRequests.set(userId, totalHits);
   return { totalHits, resetTime };
 }
 
@@ -177,11 +164,9 @@ function upsell(plan: PlanInfo): string {
 }
 
 /** Checks the plan limits before an AI action. Totals are compared before the action is charged. */
-export async function checkUsage(userId: string, req: { kind: UsageKind; chars?: number; attachments?: number; minCredits?: number; ifaTextPromo?: boolean }, now = Date.now()): Promise<GateResult> {
+export async function checkUsage(userId: string, req: { kind: UsageKind; chars?: number; attachments?: number; minCredits?: number; ifaChat?: boolean }, now = Date.now()): Promise<GateResult> {
   await loadCalibration().catch(() => undefined);
-  const basePlan = await planFor(userId);
-  const promo = req.ifaTextPromo && req.kind === 'chat' ? freeIfaPromotion(userId, basePlan, now) : null;
-  const plan = promo?.plan ?? basePlan;
+  const plan = await planFor(userId);
   const L = plan.limits;
   const next = nextPlan(plan);
   const deny = (code: LimitCode, message: string, resetsAt?: Date): GateResult => ({
@@ -193,7 +178,7 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
     const role = (await db.user.findUnique({ where: { id: userId } }).catch(() => null))?.role ?? null;
     const paying = plan.id !== 'FREE' || (await walletBalance(userId)) > 0;
     const g = await guardFor(userId, { role, paying });
-    if ('code' in g) {
+    if ('code' in g && (g.code === 'PAUSED' || !req.ifaChat)) {
       return g.code === 'PAUSED' || paying
         ? { allowed: false, plan, code: g.code === 'PAUSED' ? 'PAUSED' : 'PROTECTED', message: g.message }
         : deny('PROTECTED', g.message);
@@ -201,21 +186,20 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
   }
   if ((req.chars ?? 0) > L.maxMessageChars) return deny('MESSAGE_TOO_LONG', `Your message is ${req.chars!.toLocaleString('en-US')} characters; the ${plan.name} plan allows ${L.maxMessageChars.toLocaleString('en-US')}. Attach long text as a file instead.`);
   if ((req.attachments ?? 0) > L.maxAttachments) return deny('TOO_MANY_ATTACHMENTS', `The ${plan.name} plan allows ${L.maxAttachments} attachments per message.`);
+  if (req.ifaChat) {
+    const { totalHits, resetTime } = await countIfaRequest(userId, now);
+    if (totalHits > IFA_HOURLY_REQUESTS) return {
+      allowed: false, plan, code: 'HOURLY', resetsAt: resetTime.toISOString(),
+      message: `IFA chat allows ${IFA_HOURLY_REQUESTS} requests per hour. Try again when your hourly allowance resets.`,
+    };
+    return { allowed: true, plan };
+  }
   const usage = await usedTotals(userId, now);
   const { p, used, perDay, walletUsed } = usage;
   const balance = await walletBalance(userId);
   const need = Math.max(1, Math.ceil(req.minCredits ?? 1));
   const { planLeft, walletLeft, limit } = creditRoom(plan, req.kind, usage, balance);
-  if (planLeft >= need) {
-    if (promo) {
-      const { totalHits, resetTime } = await countPromoRequest(userId, now);
-      if (totalHits > PROMO_HOURLY_REQUESTS) return {
-        allowed: false, plan, code: 'HOURLY', resetsAt: resetTime.toISOString(),
-        message: `Free IFA chat allows ${PROMO_HOURLY_REQUESTS} requests per hour. Try again when your hourly allowance resets.`,
-      };
-    }
-    return { allowed: true, plan };
-  }
+  if (planLeft >= need) return { allowed: true, plan };
   if (planLeft + walletLeft >= need) return { allowed: true, plan, wallet: true };
   if (balance > walletLeft) {
     if (limit.week - walletUsed.week <= limit.fiveHours - walletUsed.fiveHours) {
@@ -239,7 +223,8 @@ export async function recordUsage(userId: string, u: { kind: UsageKind; model?: 
   const input = Math.max(0, Math.round(u.inputTokens ?? 0));
   const output = Math.max(0, Math.round(u.outputTokens ?? 0));
   const extra = (u.extra ?? []).filter((x) => x.inputTokens > 0 || x.outputTokens > 0);
-  const credits = Math.max(u.minCredits ?? 1, creditsFor(u.model, input, output, u.batch)) + extra.reduce((a, x) => a + creditsFor(x.model, x.inputTokens, x.outputTokens, u.batch), 0);
+  const primaryCredits = isIfaModel(u.model) ? 0 : Math.max(u.minCredits ?? 1, creditsFor(u.model, input, output, u.batch));
+  const credits = primaryCredits + extra.reduce((a, x) => a + creditsFor(x.model, x.inputTokens, x.outputTokens, u.batch), 0);
   try {
     const plan = await planFor(userId);
     const createdAt = new Date();
@@ -281,13 +266,7 @@ export async function usageSummary(userId: string, now = Date.now()) {
       fiveHours: { used: walletUsed.fiveHours, limit: room.limit.fiveHours, resetsAt: p.resets.fiveHours.toISOString() },
       week: { used: walletUsed.week, limit: room.limit.week, resetsAt: p.resets.week.toISOString() },
     },
-    ifaFreePromotion: (() => {
-      const promo = freeIfaPromotion(userId, plan, now);
-      return promo && { expiresAt: promo.expiresAt, hourlyRequests: PROMO_HOURLY_REQUESTS, limits: {
-        fiveHours: promo.plan.limits.fiveHours, daily: promo.plan.limits.daily,
-        weekly: promo.plan.limits.weekly, monthly: promo.plan.limits.monthly,
-      } };
-    })(),
+    ifaChatHourlyRequests: IFA_HOURLY_REQUESTS,
     plan: { id: plan.id, name: plan.name, priceUsd: plan.priceUsd, listPriceUsd: plan.listPriceUsd ?? null, priceRwf: plan.priceRwf, priceNote: plan.priceNote },
     credits: {
       fiveHours: { used: used.fiveHours, limit: L.fiveHours, resetsAt: p.resets.fiveHours.toISOString() },

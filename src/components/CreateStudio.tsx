@@ -823,7 +823,7 @@ export default function CreateStudio({
                   onChange={(event) => onProviderChange?.(event.target.value)}
                   className="h-9 max-w-[5.5rem] shrink-0 rounded-lg border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 text-xs font-medium text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:max-w-none"
                 >
-                  <option value="auto">Auto model</option>
+                  <option value="auto">IFA 4B</option>
                   <option value="claude-haiku-5-5">Haiku 5.5</option>
                 </select>
               )}
@@ -902,7 +902,7 @@ export default function CreateStudio({
               <p className="text-xs text-[var(--app-muted)]">
                 {selectedProvider === 'claude-haiku-5-5'
                   ? 'Haiku 5.5 requests use your AI credits.'
-                  : 'For larger tasks, choose Haiku 5.5. Requests use your AI credits.'}
+                  : 'IFA uses no credits. Choose Haiku 5.5 for larger tasks.'}
               </p>
             )}
           </div>

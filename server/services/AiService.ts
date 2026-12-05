@@ -221,7 +221,7 @@ export function readingTarget() {
   return { ...agentTarget(), adapter: readingAdapter, model: claudeConfig?.readingModel ?? claudeModel };
 }
 
-type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean; preferHaiku?: boolean };
+type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean; preferHaiku?: boolean; forceIfa?: boolean };
 
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
   const route = chatRouter.route({ prompt, ...options });
@@ -230,9 +230,11 @@ export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOpti
     return { ...route, adapter: claudeAdapter, provider: 'anthropic' as const, model: DEFAULT_CLAUDE_MODEL,
       fallbackModel: null, maxOutputTokens: chatPolicies.getPolicy('COMPLEX').maxOutputTokens };
   }
-  const decision=selectIfaRoute(plan,route.taskClass,{...options,promptLength:prompt.length},!options.preserveLegacy&&ifaRoutingForUser(options.userId));
+  const decision = options.forceIfa
+    ? selectIfaRoute('FREE', route.taskClass, options, true)
+    : selectIfaRoute(plan, route.taskClass, {...options,promptLength:prompt.length}, !options.preserveLegacy&&ifaRoutingForUser(options.userId));
   if(decision==='premium_required') {
-    const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
+    const e=new ProviderError('IFA supports text and selected local tools. Choose Haiku 5.5 to use this feature with AI credits.',400);
     e.category='INVALID_REQUEST';e.exhausted=true;throw Object.assign(e,{code:'IFA_PREMIUM_REQUIRED'});
   }
   if(decision==='local')return {...route,adapter:ifaAdapter,provider:'ifa' as const,model:ifaModelId(),fallbackModel:null,maxOutputTokens:512};
@@ -785,11 +787,11 @@ export class AiService {
     onToken: (token: string) => void; onReset?: () => void; tools?: any[];
     temperature?: number; max_tokens?: number;
     signal?: AbortSignal;
-    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean; preferHaiku?: boolean;
+    userId?: string; requestId?: string; routingPrompt?: string; planId?: PlanId; tierRouting?:boolean; localSystem?:string; hasContextFiles?:boolean; preferHaiku?: boolean; forceIfa?: boolean;
   }) {
     const uploads = options.images?.map(img => ({ type: 'image' as const, base64: img.base64, mediaType: img.mediaType }));
     const plan = options.planId ?? (options.tierRouting&&options.userId?(await planFor(options.userId)).id:'FREE');
-    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId,preferHaiku:options.preferHaiku });
+    const route = userChatTarget(plan, options.routingPrompt ?? prompt, { hasFiles: !!uploads?.length||options.hasContextFiles, hasImages: !!uploads?.length,preserveLegacy:!options.tierRouting,userId:options.userId,preferHaiku:options.preferHaiku,forceIfa:options.forceIfa });
     const model = route.provider==='ifa'?route.model:(options.model ?? route.model);
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
@@ -1075,6 +1077,7 @@ export class AiService {
     /** Effective plan from the server-side usage check. Other callers look up the plan. */
     planId?: PlanId;
     preferHaiku?: boolean;
+    forceIfa?: boolean;
     messages: Anthropic.MessageParam[];
     files?: { type: 'image' | 'document'; base64: string; mediaType: string; name?: string }[];
     pinnedSyllabus?: string | null;
@@ -1111,7 +1114,7 @@ export class AiService {
     const memoryService = MemoryService.getInstance();
     const currentQuery = extractPlainText(options.messages[options.messages.length - 1]?.content || '');
     const dataTurnP = options.extractSchema ? Promise.resolve(false)
-      : assignmentTurn || needsPlatformTools(userText) || needsResearch(userText) ? Promise.resolve(true) : asksAboutDatasets(userText, ifaRoutingForUser(options.userId)&&planId==='FREE'&&!options.unattended&&!options.extractSchema?undefined:options.userId).catch(() => false);
+      : assignmentTurn || needsPlatformTools(userText) || needsResearch(userText) ? Promise.resolve(true) : asksAboutDatasets(userText, options.forceIfa || (ifaRoutingForUser(options.userId)&&planId==='FREE'&&!options.unattended&&!options.extractSchema) ? undefined : options.userId).catch(() => false);
     // Memory across chats (PRO): save what the user states or asks to keep (facts and the episode trace are saved
     // in the background), then recall what is relevant.
     const memoryP = (async () => {
@@ -1130,7 +1133,7 @@ export class AiService {
     const arithmeticRequest=ifaArithmeticExpression(userText)!==null;
     const localTools=localToolNames(textFileRequest,undefined,arithmeticRequest);
     const requiresPremium=!!(options.extractSchema||options.unattended||options.pinnedSyllabus||earlierFiles.length||dataTurn||((toolTurn||textFileRequest||arithmeticRequest)&&!localTools.length));
-    const route = userChatTarget(planId,userText,{userId:options.userId,hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema),preferHaiku:options.preferHaiku});
+    const route = userChatTarget(planId,userText,{userId:options.userId,hasFiles:!!options.files?.length,hasImages:visualUpload,requiresPremium,hasTools:toolTurn||textFileRequest||arithmeticRequest,localSafeTools:localTools.length>0,preserveLegacy:!!(options.unattended||options.extractSchema),preferHaiku:options.preferHaiku,forceIfa:options.forceIfa});
     const local=route.provider==='ifa';
     const vision = !local;
     // The compact local system does not use platform context; do not build and discard it.

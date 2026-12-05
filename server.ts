@@ -1135,6 +1135,8 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const hasFile = !!req.file || !!attachmentBase64 || attachments.length > 0;
 
   const requestedHaiku = req.body.provider === 'claude-haiku-5-5';
+  const standardChat = !req.body.surface || req.body.surface === 'chat';
+  const useIfaChat = standardChat && !requestedHaiku;
   let chatPlan: PlanId = 'FREE';
   // ── PLAN LIMITS (daily / weekly / monthly credits, per-feature daily caps, message size) ──
   {
@@ -1143,8 +1145,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     const kind = visual ? 'vision' : earlyPlan.artifact ? 'artifact' : earlyPlan.needsComputation ? 'tool' : 'chat';
     const gate = await checkUsage(userId, {
       kind, chars: String(query || '').length, attachments: attachments.length + (req.file ? 1 : 0),
-      ifaTextPromo: !requestedHaiku && !hasFile && !attachmentText && !attachmentIds?.length && !rawContextFiles?.length &&
-        !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext,
+      ifaChat: useIfaChat,
     }).catch(() => null);
     if (!gate) return res.status(503).json({ error: 'Bwenge could not verify your plan. Please try again.' });
     chatPlan = gate.plan.id;
@@ -1403,7 +1404,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     serverVisualCount: serverVisualFiles.length,
   });
 
-  if (service !== 'general') {
+  if (!useIfaChat && service !== 'general') {
     const access = await paywallService.checkAccess(userId, service as any, jobId);
     if (!access.allowed) {
       rememberBlocked(userId, req.body, service === 'grading' ? 'marking' : 'your request');
@@ -1483,7 +1484,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
         const recs = await prisma.fileRecord.findMany({ where: { id: { in: finalAttachmentIds }, userId }, select: { name: true, path: true, mimeType: true } });
         for (const r of recs) if (r.path) { try { examFiles.push({ name: r.name, buffer: await fs.readFile(r.path), mime: r.mimeType }); } catch { /* file gone */ } }
       }
-      const examReply = surface === 'form' ? null : await examChat.handle(userId, query || '', examFiles, { onStatus: examStatus, submissionId: surface === 'exam' ? req.body.surfaceSubmissionId : undefined, questionId: surface === 'exam' ? req.body.surfaceQuestionId : undefined, history: parsedHistory, onExam: (examId) => openExamStream().send('exam', { examId }), marking: req.body.marking });
+      const examReply = useIfaChat || surface === 'form' ? null : await examChat.handle(userId, query || '', examFiles, { onStatus: examStatus, submissionId: surface === 'exam' ? req.body.surfaceSubmissionId : undefined, questionId: surface === 'exam' ? req.body.surfaceQuestionId : undefined, history: parsedHistory, onExam: (examId) => openExamStream().send('exam', { examId }), marking: req.body.marking });
       if (examReply) {
         const em = openExamStream();
         if (examStep) em.status(examStep.id, examStep.label, 'done');
@@ -1508,13 +1509,13 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const turnPlan = planOutput({ message: planQuery, attachments: attachments.map((a: any) => ({ name: String(a?.name ?? ''), mime: a?.mimeType })), hasDataset: attachments.some((a: any) => /\.(csv|tsv|xlsx|xls|json)$/i.test(String(a?.name ?? ''))) });
 
   const hasVisualFiles = serverVisualFiles.length > 0 || contextFiles.length > 0 || Boolean(req.file && /^image\/|application\/pdf/.test(req.file.mimetype));
-  const usePaidAgent = chatPlan !== 'FREE' && intent === 'general_assist' && service === 'general' &&
+  const usePaidAgent = (requestedHaiku || !useIfaChat) && chatPlan !== 'FREE' && intent === 'general_assist' && service === 'general' &&
     (Boolean(extractSchema) || planQuery.trim().length >= 6000);
   const useLocalArithmetic = ifaRoutingForUser(userId) && ifaToolsEnabled() && agentReadsFiles && intent === 'general_assist' && service === 'general' && !hasFile && !hasVisualFiles && !surfaceNote && !extractSchema && !pinnedSyllabus && ifaArithmeticExpression(planQuery) !== null;
-  if (useLocalArithmetic || usePaidAgent || useToolAgent({
+  if (useLocalArithmetic || (useIfaChat && (turnPlan.artifact || turnPlan.needsComputation || hasVisualFiles || !!extractSchema)) || usePaidAgent || useToolAgent({
     intent, service, isSmallTalk, requestedProvider: null, hasClaudeKey: false, aiProvider: 'anthropic',
     agentAvailable: agentReadsFiles, plan: turnPlan, hasVisualFiles,
-    asksAboutDatasets: intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', ifaRoutingForUser(userId)&&chatPlan==='FREE'?undefined:userId).catch(() => false)),
+    asksAboutDatasets: intent === 'general_assist' && !isSmallTalk && (needsPlatformTools(planQuery) || needsResearch(query || '') || await asksAboutDatasets(query || '', (useIfaChat || (ifaRoutingForUser(userId)&&chatPlan==='FREE')) ? undefined : userId).catch(() => false)),
   })) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -1522,7 +1523,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     // The emitter sends a heartbeat every 15 s, so long tool calls are never cut by a proxy as idle.
     const emitter = makeEmitter(res, { progress: true });
     const keepAlive: ReturnType<typeof setInterval> | undefined = undefined;
-    const sentimentPromise = isSmallTalk || (ifaRoutingForUser(userId)&&chatPlan==='FREE') ? Promise.resolve(null) : sentimentService.analyze(query || '').catch(() => null);
+    const sentimentPromise = isSmallTalk || useIfaChat || (ifaRoutingForUser(userId)&&chatPlan==='FREE') ? Promise.resolve(null) : sentimentService.analyze(query || '').catch(() => null);
     announceFiles(emitter);
 
     try {
@@ -1582,6 +1583,7 @@ ${augmentedQuery}`;
         userId,
         planId: chatPlan,
         preferHaiku: requestedHaiku,
+        forceIfa: useIfaChat,
         learning,
         messages: [...parsedHistory.map((h) => ({ role: h.role, content: h.text })), { role: 'user', content: augmentedQuery }],
         files: finalFiles,
@@ -1902,7 +1904,7 @@ ${augmentedQuery}`;
     const languageDirective = answerLanguage && answerLanguage !== 'Auto'
       ? `\n\n[Response language preference]\n${buildLanguageBlock(answerLanguage === 'Kinyarwanda' ? 'rw' : answerLanguage === 'French' ? 'fr' : 'other')}\nAnswer in ${answerLanguage}. Keep quoted source material in its original language.`
       : `\n\n[Response language preference]\n${buildLanguageBlock(detectLanguage(query || ''))}\nAnswer naturally in the language the user wrote in. Keep quoted source material in its original language.`;
-    const platformBlock = isSmallTalk ? '' : await platformContext(userId, 'web');
+    const platformBlock = isSmallTalk || useIfaChat ? '' : await platformContext(userId, 'web');
     const modeBlock = learningModePrompt(learning);
     const systemWithContext = `${baseSystemWithContext}${platformBlock ? `\n\n${platformBlock}` : ''}${modeBlock ? `\n\n${modeBlock}` : ''}${languageDirective}`;
 
@@ -1966,6 +1968,7 @@ ${augmentedQuery}`;
       hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
       preferHaiku: requestedHaiku,
+      forceIfa: useIfaChat,
       system: systemWithContext,
       history: parsedHistory,
       images: serverVisualFiles.length > 0 ? serverVisualFiles.map(f => ({ base64: f.base64, mediaType: f.mediaType })) : undefined,
