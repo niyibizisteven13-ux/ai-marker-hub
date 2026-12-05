@@ -2,6 +2,7 @@ import { OpenAICompatibleAdapter } from './openaiCompatible.js';
 import { ProviderError,type ProviderAdapter,type ProviderRequest,type ProviderChunk } from './types.js';
 import { ifaModelId,isIfaModel,IFA_LOCAL_TOOLS } from '../router/ifaPolicy.js';
 import { acquireIfa } from './ifaCapacity.js';
+import { recordIfaFastMetric } from './ifaMetrics.js';
 import { isAiPaused,AiPausedError } from '../../billing/aiKillSwitch.js';
 const ORIGIN='http://127.0.0.1:18080';
 function fail(message:string,status=400){const e=new ProviderError(message,status,false);e.exhausted=true;e.category=status===429?'PROVIDER_BUSY':status===503?'MODEL_UNAVAILABLE':'INVALID_REQUEST';return e;}
@@ -32,8 +33,11 @@ export class IfaAdapter implements ProviderAdapter {
  async *stream(req:ProviderRequest):AsyncGenerator<ProviderChunk>{
   if(isAiPaused())throw new AiPausedError();
   if(process.env.IFA_LOCAL_CHAT_ENABLED!=='1')throw fail('IFA inference is not enabled',503);
+  const started=Date.now();
   const release=await acquireIfa(req.signal);
-  if(!release)throw fail('IFA is busy; retry shortly',429);
+  const queueMs=Date.now()-started;
+  if(!release){recordIfaFastMetric({path:'model',queueMs,totalMs:queueMs,ok:false});throw fail('IFA is busy; retry shortly',429);}
+  let firstAt:number|undefined,inputTokens:number|undefined,outputTokens:number|undefined,ok=false;
   try{
    if(isAiPaused())throw new AiPausedError();
    const signal=req.signal?AbortSignal.any([req.signal,AbortSignal.timeout(5000)]):AbortSignal.timeout(5000);
@@ -48,10 +52,13 @@ export class IfaAdapter implements ProviderAdapter {
    for await(const chunk of this.upstream.stream(prepared)){
     // A no-tool turn must never trigger a second generation via a hallucinated tool call.
     if(chunk.type==='tool_call'&&!prepared.tools?.length)throw fail('IFA returned an unexpected tool call',503);
+    if(chunk.type==='text'&&chunk.text.trim()&&firstAt===undefined)firstAt=Date.now();
+    if(chunk.type==='usage'){inputTokens=chunk.input;outputTokens=chunk.output;}
     if(chunk.type==='finish')finished=true;
     yield chunk;
    }
    if(!finished)throw fail('IFA returned an incomplete response',503);
-  }finally{release();}
+   ok=true;
+  }finally{const end=Date.now();recordIfaFastMetric({path:'model',queueMs,firstMs:firstAt===undefined?undefined:firstAt-started,totalMs:end-started,inputTokens,outputTokens,generationMs:firstAt===undefined?undefined:end-firstAt,ok});release();}
  }
 }
