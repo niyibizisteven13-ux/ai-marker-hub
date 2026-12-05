@@ -4,6 +4,29 @@ import { retrieveKnowledgeChunks } from './KnowledgeRetrievalService.js';
 import { isExecutionTraceExample } from './DatasetQualityService.js';
 import { buildOwnedFormWhere, buildUserContextScope } from './ai/dataScope.js';
 
+
+/** Cuts text to at most `max` bytes of UTF-8 without splitting a character, marking the cut. */
+export function clipBytes(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) return text;
+  let out = text.slice(0, Math.max(0, max));
+  while (out && Buffer.byteLength(out) > max - 3) out = out.slice(0, -1);
+  return `${out.trimEnd()}…`;
+}
+
+let adminPromptCache: { at: number; value: string } | null = null;
+/** The active production admin prompt directives, cached for a minute: they change rarely and every chat asks. */
+async function activeAdminPrompts(): Promise<string> {
+  if (adminPromptCache && Date.now() - adminPromptCache.at < 60_000) return adminPromptCache.value;
+  let value = '';
+  try {
+    const rows = await prisma.promptVersion.findMany({ where: { active: true, environment: 'production' }, orderBy: { createdAt: 'desc' }, take: 2 });
+    value = rows.map((p: any) => p.text).join('\n');
+  } catch { /* none configured, or unavailable: no directives */ }
+  adminPromptCache = { at: Date.now(), value };
+  return value;
+}
+export function resetAdminPromptCache() { adminPromptCache = null; }
+
 export class ContextAwareService {
   private static instance: ContextAwareService;
 
@@ -14,6 +37,42 @@ export class ContextAwareService {
       ContextAwareService.instance = new ContextAwareService();
     }
     return ContextAwareService.instance;
+  }
+
+  /**
+   * Context for the small local model. A CPU model spends most of its time reading the prompt, so this keeps only
+   * what that model can use: knowledge-base passages that matched (with the citation rule), plus operator-configured
+   * admin directives and dataset adapter text, capped. It leaves out the clock, database counts, the model name and
+   * the "no passage matched" boilerplate that buildHydratedPrompt adds for the paid models. Passages keep the
+   * `[EVIDENCE ID: ...]` format so citation checking is unchanged.
+   *
+   * Budgets (bytes of text, not tokens): IFA_LOCAL_EVIDENCE_CHUNKS (default 3), IFA_LOCAL_EVIDENCE_CHARS per passage
+   * (default 700), IFA_LOCAL_CONTEXT_MAX_BYTES for admin and adapter text together (default 1200).
+   */
+  public async buildLocalContext(userId: string, userQuery?: string, env: Record<string, string | undefined> = process.env): Promise<string> {
+    const positive = (v: string | undefined, d: number) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : d);
+    const chunkLimit = positive(env.IFA_LOCAL_EVIDENCE_CHUNKS, 3);
+    const chunkChars = positive(env.IFA_LOCAL_EVIDENCE_CHARS, 700);
+    const textBudget = positive(env.IFA_LOCAL_CONTEXT_MAX_BYTES, 1200);
+    const [chunks, ft, admin] = await Promise.all([
+      userQuery ? retrieveKnowledgeChunks(userQuery, { limit: chunkLimit, userId }) : Promise.resolve([]),
+      this.getActiveFineTunedModelContext(userId).catch(() => null),
+      activeAdminPrompts(),
+    ]);
+    const guidance: string[] = [];
+    if (admin) guidance.push(`[ACTIVE ADMIN SYSTEM PROMPT DIRECTIVES]\n${admin}`);
+    if (ft?.adapterPrompt) guidance.push(`[DATASET-GROUNDED AI KNOWLEDGE ADAPTER]\n${ft.adapterPrompt}`);
+    if (ft?.fewShotBlock) guidance.push(`[APPROVED DATASET EXAMPLES]\n${ft.fewShotBlock}`);
+    const sections: string[] = [];
+    if (guidance.length) sections.push(clipBytes(guidance.join('\n\n'), textBudget));
+    if (chunks.length > 0) {
+      sections.push(`[READY KNOWLEDGE BASE SOURCES — use only for claims they support]\n${chunks
+        .slice(0, chunkLimit)
+        .map(({ chunk, score }) => `[EVIDENCE ID: ${chunk.chunkId}] [${chunk.sourceFilename}${chunk.section ? `, ${chunk.section}` : ''}; relevance ${score}]: ${String(chunk.text || '').slice(0, chunkChars)}`)
+        .join('\n\n')}`);
+      sections.push('For knowledge-base facts, use only these source passages and cite each claim with its exact [EVIDENCE:chunk-id]. Never invent citations. If they do not support the answer, say so.');
+    }
+    return sections.join('\n\n');
   }
 
   /**

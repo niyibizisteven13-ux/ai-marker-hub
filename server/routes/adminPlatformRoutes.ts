@@ -7,6 +7,9 @@ import { auditAction } from '../services/platform/audit.js';
 import { clientIp } from '../services/platform/security.js';
 import { usageSummary } from '../services/billing/usage.js';
 import { storageState } from '../services/billing/storage.js';
+import os from 'node:os';
+import { ifaMetricsSnapshot } from '../services/ai/providers/ifaMetrics.js';
+import { ifaQueueState } from '../services/ai/providers/ifaCapacity.js';
 
 /**
  * The administrator's platform controls (mounted at /api/admin/platform, ADMIN only): switches and maintenance, the audit log, one person's
@@ -29,6 +32,19 @@ const retentionInfo = (mysebDays: number | null) => [
   { id: 'classes', label: 'Classes (courses)', value: '5 years', editable: false, source: 'built in' },
   { id: 'failedSignIns', label: 'Failed sign-in records', value: '30 days', editable: false, source: 'built in' },
 ];
+
+/* ------------------------------------------------------------------ local IFA performance (numbers only, no conversation content) */
+router.get('/ifa/performance', wrap(async (req, res) => {
+  const minutes = Math.min(1440, Math.max(1, Number(req.query.minutes) || 60));
+  const mem = process.memoryUsage();
+  res.json({
+    success: true,
+    scope: 'this server process only; resets on restart',
+    ...ifaMetricsSnapshot(Date.now(), minutes * 60_000),
+    queue: { main: ifaQueueState('main'), fast: ifaQueueState('fast') },
+    host: { cpus: os.cpus().length, loadAvg: os.loadavg(), freeMemMb: Math.round(os.freemem() / 1048576), totalMemMb: Math.round(os.totalmem() / 1048576), appRssMb: Math.round(mem.rss / 1048576) },
+  });
+}));
 
 router.get('/settings', wrap(async (_req, res) => {
   const s = await loadPlatformSettings(true);

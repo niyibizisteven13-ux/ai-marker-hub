@@ -20,7 +20,7 @@ import { DEFAULT_CLAUDE_MODEL } from './ai/router/agentProvider.js';
 import { ProviderError,type ProviderAdapter } from './ai/providers/types.js';
 import { IfaAdapter } from './ai/providers/ifaAdapter.js';
 import { ifaArithmeticExpression } from './ai/router/ifaPerformance.js';
-import { ifaRoutingEnabled,ifaRoutingForUser,ifaModelId,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
+import { ifaRoutingEnabled,ifaRoutingForUser,ifaModelId,ifaLaneFor,selectIfaRoute,localToolNames,IFA_SYSTEM } from './ai/router/ifaPolicy.js';
 import { prisma } from '../db.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
 import { extractJsonFragment, stripThinkingTags } from '../utils/textSanitizers.js';
@@ -223,6 +223,12 @@ export function readingTarget() {
 
 type UserAiOptions = { userId?: string; hasImages?: boolean; hasFiles?: boolean; requiresPremium?: boolean; hasTools?: boolean; localSafeTools?:boolean; preserveLegacy?:boolean; preferHaiku?: boolean };
 
+/** IFA identity, then only the extra text this turn needs. With no extras the system prompt is identical request to request, so llama.cpp can reuse its prompt cache. */
+export function composeLocalSystem(extra: string): string {
+  const e = extra.trim();
+  return e ? `${IFA_SYSTEM}\n\n${e}` : IFA_SYSTEM;
+}
+
 export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOptions = {}) {
   const route = chatRouter.route({ prompt, ...options });
   if (options.preferHaiku && plan !== 'FREE') {
@@ -235,12 +241,22 @@ export function userChatTarget(plan: PlanId, prompt: string, options: UserAiOpti
     const e=new ProviderError('This feature requires a premium model. IFA currently supports text and selected local tools.',400);
     e.category='INVALID_REQUEST';e.exhausted=true;throw Object.assign(e,{code:'IFA_PREMIUM_REQUIRED'});
   }
-  if(decision==='local')return {...route,adapter:ifaAdapter,provider:'ifa' as const,model:ifaModelId(),fallbackModel:null,maxOutputTokens:512};
+  if(decision==='local'){
+    const {lane,model}=ifaLaneFor(route.taskClass,{hasTools:options.hasTools,hasFiles:options.hasFiles,hasImages:options.hasImages});
+    return {...route,adapter:ifaAdapter,provider:'ifa' as const,model,fallbackModel:null,maxOutputTokens:lane==='fast'?256:512};
+  }
   if (!claudeConfig) throw claudeUnavailable();
   return {
     ...route, adapter: claudeAdapter, provider: 'anthropic' as const,
     maxOutputTokens: plan === 'FREE' ? route.maxOutputTokens : chatPolicies.getPolicy('COMPLEX').maxOutputTokens,
   };
+}
+
+/** Whether a chat turn with these options will run on the local IFA model (so callers can skip context the local model never uses). */
+export function chatRunsLocally(plan: PlanId, prompt: string, o: { hasFiles?: boolean; hasImages?: boolean; tierRouting?: boolean; userId?: string; preferHaiku?: boolean }): boolean {
+  try {
+    return userChatTarget(plan, prompt, { hasFiles: o.hasFiles, hasImages: o.hasImages, preserveLegacy: !o.tierRouting, userId: o.userId, preferHaiku: o.preferHaiku }).provider === 'ifa';
+  } catch { return false; /* premium required or unavailable: the normal path reports it */ }
 }
 
 export async function userAgentTarget(userId: string, prompt: string, options: UserAiOptions = {}) {
@@ -794,7 +810,7 @@ export class AiService {
     const result = await bwengeAgent.run({
       userId: options.userId || 'system',
       provider: route.adapter,
-      system: route.provider==='ifa'?IFA_SYSTEM+'\n\n'+(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
+      system: route.provider==='ifa'?composeLocalSystem(options.localSystem??options.system??''):(options.system || BWENGE_GENERAL_SYSTEM_PROMPT),
       history: options.history,
       prompt: route.provider==='ifa' ? (options.routingPrompt ?? prompt) : prompt,
       uploads,

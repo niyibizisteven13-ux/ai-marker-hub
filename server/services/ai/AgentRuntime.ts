@@ -139,6 +139,7 @@ export class AgentRuntime {
           maxTokens: opts.maxTokens,
           signal: opts.ctx.signal,
           requestId: opts.requestId,
+          userId: opts.ctx.userId,
           fallbackModel: opts.fallbackModel,
         });
         for await (const c of stream) {
