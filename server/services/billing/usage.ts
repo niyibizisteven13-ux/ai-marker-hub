@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { storageSummary } from './storage.js';
 import { prisma } from '../../db.js';
 import { PLANS, currentGoPacks, planFor, walletBalance, type PlanId, type PlanInfo, type UsageKind } from './plans.js';
-import { isIfaModel } from '../ai/router/ifaPolicy.js';
+import { ifaRoutingForUser, isIfaModel } from '../ai/router/ifaPolicy.js';
 import { BATCH_PRICE_FACTOR } from '../ai/batchMode.js';
+import { getRedis } from '../cache/redis.js';
 import { guardFor } from './aiGuard.js';
 import { markingEntitled } from './entitlements.js';
 import { calibration, familyOf, loadCalibration, type Family } from './costCalibration.js';
@@ -102,7 +103,46 @@ function creditRoom(plan: PlanInfo, kind: UsageKind, usage: Awaited<ReturnType<t
   return { planLeft, walletLeft, limit };
 }
 
-export type LimitCode = 'FIVE_HOURS' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'FEATURE' | 'MESSAGE_TOO_LONG' | 'TOO_MANY_ATTACHMENTS' | 'PAUSED' | 'PROTECTED';
+const PROMO_HOURLY_REQUESTS = 15;
+const PROMO_WINDOW_MS = 3_600_000;
+let localPromoHour = 0;
+const localPromoRequests = new Map<string, number>();
+
+function freeIfaPromotion(userId: string, plan: PlanInfo, now: number) {
+  const expires = Date.parse(process.env.IFA_FREE_CREDITS_UNTIL ?? '');
+  if (!(expires > now) || plan.id !== 'FREE' || !ifaRoutingForUser(userId) ||
+    process.env.IFA_LOCAL_CHAT_ENABLED !== '1') return null;
+  const limits = { ...plan.limits,
+    fiveHours: Math.max(plan.limits.fiveHours, 75),
+    daily: Math.max(plan.limits.daily, 120),
+    weekly: Math.max(plan.limits.weekly, 350),
+    monthly: Math.max(plan.limits.monthly, 500),
+  };
+  return { plan: { ...plan, limits }, expiresAt: new Date(expires).toISOString() };
+}
+
+async function countPromoRequest(userId: string, now: number) {
+  const hour = Math.floor(now / PROMO_WINDOW_MS);
+  const resetTime = new Date((hour + 1) * PROMO_WINDOW_MS);
+  const redis = getRedis();
+  if (redis) {
+    const key = `ifa-free-promo:${hour}:${userId}`;
+    const hits = await redis.eval(
+      "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('PEXPIREAT', KEYS[1], ARGV[1]); end; return n",
+      1, key, resetTime.getTime(),
+    );
+    return { totalHits: Number(hits), resetTime };
+  }
+  if (localPromoHour !== hour) {
+    localPromoHour = hour;
+    localPromoRequests.clear();
+  }
+  const totalHits = (localPromoRequests.get(userId) ?? 0) + 1;
+  localPromoRequests.set(userId, totalHits);
+  return { totalHits, resetTime };
+}
+
+export type LimitCode = 'HOURLY' | 'FIVE_HOURS' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'FEATURE' | 'MESSAGE_TOO_LONG' | 'TOO_MANY_ATTACHMENTS' | 'PAUSED' | 'PROTECTED';
 export interface GateResult {
   allowed: boolean;
   plan: PlanInfo;
@@ -137,9 +177,11 @@ function upsell(plan: PlanInfo): string {
 }
 
 /** Checks the plan limits before an AI action. Totals are compared before the action is charged. */
-export async function checkUsage(userId: string, req: { kind: UsageKind; chars?: number; attachments?: number; minCredits?: number }, now = Date.now()): Promise<GateResult> {
+export async function checkUsage(userId: string, req: { kind: UsageKind; chars?: number; attachments?: number; minCredits?: number; ifaTextPromo?: boolean }, now = Date.now()): Promise<GateResult> {
   await loadCalibration().catch(() => undefined);
-  const plan = await planFor(userId);
+  const basePlan = await planFor(userId);
+  const promo = req.ifaTextPromo && req.kind === 'chat' ? freeIfaPromotion(userId, basePlan, now) : null;
+  const plan = promo?.plan ?? basePlan;
   const L = plan.limits;
   const next = nextPlan(plan);
   const deny = (code: LimitCode, message: string, resetsAt?: Date): GateResult => ({
@@ -164,7 +206,16 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
   const balance = await walletBalance(userId);
   const need = Math.max(1, Math.ceil(req.minCredits ?? 1));
   const { planLeft, walletLeft, limit } = creditRoom(plan, req.kind, usage, balance);
-  if (planLeft >= need) return { allowed: true, plan };
+  if (planLeft >= need) {
+    if (promo) {
+      const { totalHits, resetTime } = await countPromoRequest(userId, now);
+      if (totalHits > PROMO_HOURLY_REQUESTS) return {
+        allowed: false, plan, code: 'HOURLY', resetsAt: resetTime.toISOString(),
+        message: `Free IFA chat allows ${PROMO_HOURLY_REQUESTS} requests per hour. Try again when your hourly allowance resets.`,
+      };
+    }
+    return { allowed: true, plan };
+  }
   if (planLeft + walletLeft >= need) return { allowed: true, plan, wallet: true };
   if (balance > walletLeft) {
     if (limit.week - walletUsed.week <= limit.fiveHours - walletUsed.fiveHours) {
@@ -230,6 +281,13 @@ export async function usageSummary(userId: string, now = Date.now()) {
       fiveHours: { used: walletUsed.fiveHours, limit: room.limit.fiveHours, resetsAt: p.resets.fiveHours.toISOString() },
       week: { used: walletUsed.week, limit: room.limit.week, resetsAt: p.resets.week.toISOString() },
     },
+    ifaFreePromotion: (() => {
+      const promo = freeIfaPromotion(userId, plan, now);
+      return promo && { expiresAt: promo.expiresAt, hourlyRequests: PROMO_HOURLY_REQUESTS, limits: {
+        fiveHours: promo.plan.limits.fiveHours, daily: promo.plan.limits.daily,
+        weekly: promo.plan.limits.weekly, monthly: promo.plan.limits.monthly,
+      } };
+    })(),
     plan: { id: plan.id, name: plan.name, priceUsd: plan.priceUsd, listPriceUsd: plan.listPriceUsd ?? null, priceRwf: plan.priceRwf, priceNote: plan.priceNote },
     credits: {
       fiveHours: { used: used.fiveHours, limit: L.fiveHours, resetsAt: p.resets.fiveHours.toISOString() },

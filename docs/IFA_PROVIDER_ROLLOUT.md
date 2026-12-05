@@ -9,3 +9,17 @@ Rollback: set AI_IFA_ROUTING=off and AI_IFA_TOOL_CALLS=off, restart nexus. Exist
 
 ## Selected-account rollout
 Before setting AI_IFA_ROUTING=on in production, configure AI_IFA_CANARY_USER_IDS to a comma-separated list of actual authenticated database user IDs (not email addresses). All other users keep their previous provider routing. A configured empty list disables routing for everyone. Removing the variable entirely allows global rollout, which should only happen after representative load tests. Start with AI_IFA_TOOL_CALLS=off; enable it only after tool smoke testing. Admin-only /IFA remains independent. Existing API keys and service settings are unchanged. Check both a selected FREE account and a nonselected account; inspect provider and usage logs, not just answer wording. Never print .env or session tokens.
+
+
+## Temporary free chat credits
+
+With IFA routing enabled for the account and `IFA_LOCAL_CHAT_ENABLED=1`, set
+`IFA_FREE_CREDITS_UNTIL` to the campaign end time in ISO 8601 format with a timezone.
+Use the deployed model alias `IFA_LOCAL_MODEL_ID=ifa-afrique-4b`.
+Eligible signed-in Free accounts can use up to 500 credits a month for regular text chat,
+with 350 per week, 120 per day, 75 per five hours, and 15 admitted requests per hourly window.
+Higher existing admin-configured credit allowances are preserved. The hourly request cap uses
+Redis when configured, or per-process counts for single-instance deployments without Redis.
+If configured Redis is unavailable, these requests fail closed until it returns.
+It counts requests admitted by the billing gate, even if generation fails later. Standard
+limits apply after expiry. Leave the setting empty to disable the bonus.

@@ -8,6 +8,7 @@ import StorageCard from './StorageCard';
 interface Meter { used: number; limit: number; resetsAt: string }
 interface UsageData {
   plan: { id: 'FREE' | 'GO' | 'STARTER' | 'PRO' | 'PLUS' | 'INSTITUTION'; name: string; priceUsd: number | null; listPriceUsd: number | null; priceRwf: number | null; priceNote: string };
+  ifaFreePromotion?: { expiresAt: string; hourlyRequests: number; limits: { monthly: number } } | null;
   credits: { fiveHours?: Meter; day: Meter; week: Meter; month: Meter };
   wallet?: { credits: number; available: number; fiveHours: Meter; week: Meter };
   features: Array<{ kind: 'tool' | 'vision' | 'artifact' | 'marking'; label: string; used: number; limit: number }>;
@@ -97,6 +98,13 @@ export default function UsageSection() {
           <Sparkles size={13} className="text-[var(--accent)]" /> {usage.plan.name} plan
         </span>
       </div>
+
+      {usage.ifaFreePromotion && (
+        <p className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm text-[var(--text)]">
+          <b>Temporary IFA chat bonus.</b> Up to {n(usage.ifaFreePromotion.limits.monthly)} credits per month for text chat, with {n(usage.ifaFreePromotion.hourlyRequests)} requests per hour.
+          {' '}Ends {new Date(usage.ifaFreePromotion.expiresAt).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', dateStyle: 'medium', timeStyle: 'short' })} Kigali time.
+        </p>
+      )}
 
       {usage.upgrade && (
         <div className="flex flex-col gap-3 rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] p-4 sm:flex-row sm:items-center sm:justify-between">

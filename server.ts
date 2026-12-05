@@ -1134,27 +1134,36 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   if (!userId) return res.status(401).json({ error: 'Authentication required.' });
   const hasFile = !!req.file || !!attachmentBase64 || attachments.length > 0;
 
+  const requestedHaiku = req.body.provider === 'claude-haiku-5-5';
   let chatPlan: PlanId = 'FREE';
   // ── PLAN LIMITS (daily / weekly / monthly credits, per-feature daily caps, message size) ──
   {
     const earlyPlan = planOutput({ message: query || '' });
     const visual = Boolean(req.file && /^image\/|application\/pdf/.test(req.file.mimetype)) || attachments.some((a: any) => /^image\/|application\/pdf/.test(String(a?.mimeType ?? a?.type ?? '')));
     const kind = visual ? 'vision' : earlyPlan.artifact ? 'artifact' : earlyPlan.needsComputation ? 'tool' : 'chat';
-    const gate = await checkUsage(userId, { kind, chars: String(query || '').length, attachments: attachments.length + (req.file ? 1 : 0) }).catch(() => null);
+    const gate = await checkUsage(userId, {
+      kind, chars: String(query || '').length, attachments: attachments.length + (req.file ? 1 : 0),
+      ifaTextPromo: !requestedHaiku && !hasFile && !attachmentText && !attachmentIds?.length && !rawContextFiles?.length &&
+        !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext,
+    }).catch(() => null);
     if (!gate) return res.status(503).json({ error: 'Bwenge could not verify your plan. Please try again.' });
     chatPlan = gate.plan.id;
     if (!gate.allowed) {
-      rememberBlocked(userId, req.body, 'your request');
+      if (gate.code !== 'HOURLY') rememberBlocked(userId, req.body, 'your request');
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
       const limitEmitter = makeEmitter(res);
       limitEmitter.send('limit', { code: gate.code, plan: gate.plan.id, resetsAt: gate.resetsAt, upgrade: gate.upgrade });
       const unavailable = gate.code === 'PAUSED' || gate.code === 'PROTECTED';
-      limitEmitter.send('text', { text: `**${unavailable ? 'Temporarily unavailable.' : 'Limit reached.'}** ${gate.message}${gate.upgrade ? `\n\n[See plans and upgrade](${gate.upgrade.url})` : ''}\n\n${gate.code === 'PAUSED' ? 'When it is back, say **"continue"** and I will finish this request without re-uploading.' : 'After upgrading or buying credits, say **"continue"** and I will finish this request without re-uploading.'}` });
+      limitEmitter.send('text', { text: `**${unavailable ? 'Temporarily unavailable.' : 'Limit reached.'}** ${gate.message}${gate.upgrade ? `\n\n[See plans and upgrade](${gate.upgrade.url})` : ''}\n\n${gate.code === 'HOURLY' ? '' : gate.code === 'PAUSED' ? 'When it is back, say **"continue"** and I will finish this request without re-uploading.' : 'After upgrading or buying credits, say **"continue"** and I will finish this request without re-uploading.'}` });
       limitEmitter.done();
       return;
     }
+  }
+
+  if (requestedHaiku && chatPlan === 'FREE') {
+    return res.status(403).json({ error: 'Claude Haiku 5.5 is available with an upgraded plan or credit top-up.' });
   }
 
   // ── SAFETY SCAN (instant, pre-LLM) ──────────────────────────────────────────────
@@ -1572,6 +1581,7 @@ ${augmentedQuery}`;
 
         userId,
         planId: chatPlan,
+        preferHaiku: requestedHaiku,
         learning,
         messages: [...parsedHistory.map((h) => ({ role: h.role, content: h.text })), { role: 'user', content: augmentedQuery }],
         files: finalFiles,
@@ -1955,6 +1965,7 @@ ${augmentedQuery}`;
       localSystem:`${languageDirective}${modeBlock?'\n\n'+modeBlock:''}${hydratedContext?'\n\n'+hydratedContext:''}\nAnswer in plain text. Do not claim to have executed a tool or generated an artifact.`,
       hasContextFiles:hasFile||Boolean(finalAttachmentText)||contextFiles.length>0,
       planId: chatPlan,
+      preferHaiku: requestedHaiku,
       system: systemWithContext,
       history: parsedHistory,
       images: serverVisualFiles.length > 0 ? serverVisualFiles.map(f => ({ base64: f.base64, mediaType: f.mediaType })) : undefined,

@@ -343,7 +343,7 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState<boolean>(() => window.location.pathname === '/admin');
   // /admin/datasets: Datasets & Curations. Administrators get the full section; everyone else a view-only page.
   const [curationOpen, setCurationOpen] = useState<boolean>(() => /^\/(admin\/)?datasets\/?$/.test(window.location.pathname));
-  const [selectedProvider, setSelectedProvider] = useState<string>('anthropic');
+  const [selectedProvider, setSelectedProvider] = useState<string>('auto');
   const retryPromptRef = React.useRef<{
     text: string;
     attachment?: File | ChatAttachment | Array<File | ChatAttachment>;
@@ -369,13 +369,13 @@ export default function App() {
   const [attachmentError, setAttachmentError] = useState('');
   const [temporaryChatMode, setTemporaryChatMode] = useState(false);
   // The largest file the user's plan uploads (100 MB; Pro Plus and Institution 200 MB), refreshed with the plan.
-  const [uploadLimit, setUploadLimit] = useState<{ bytes: number; plan: string }>({ bytes: CHAT_MAX_FILE_BYTES, plan: '' });
+  const [uploadLimit, setUploadLimit] = useState<{ bytes: number; plan: string; canUseHaiku: boolean }>({ bytes: CHAT_MAX_FILE_BYTES, plan: '', canUseHaiku: false });
   useEffect(() => {
     if (!authenticatedUser) return;
     let live = true;
     const load = () => authFetch('/api/usage').then((r) => (r.ok ? r.json() : null)).then((u) => {
       const mb = Number(u?.limits?.maxUploadMb);
-      if (live && mb > 0) setUploadLimit({ bytes: mb * 1024 * 1024, plan: String(u?.planName ?? u?.plan?.name ?? '') });
+      if (live && mb > 0) setUploadLimit({ bytes: mb * 1024 * 1024, plan: String(u?.planName ?? u?.plan?.name ?? ''), canUseHaiku: Boolean(u?.plan?.id && u.plan.id !== 'FREE') });
     }).catch(() => undefined);
     void load();
     window.addEventListener('bwenge:usage', load);
@@ -896,7 +896,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query: prompt,
-          provider: selectedProvider === 'auto' ? undefined : selectedProvider,
+          provider: uploadLimit.canUseHaiku && selectedProvider === 'claude-haiku-5-5' ? selectedProvider : undefined,
         }),
       });
       if (!res.ok) throw new Error('Grading failed');
@@ -1153,7 +1153,7 @@ export default function App() {
             surfaceId: scanBatch?.examId && activeTab === 'marking_hub' ? scanBatch.examId : undefined,
             surfaceSubmissionId: scanBatch?.examId === markingContext?.examId ? markingContext?.submissionId : undefined,
             surfaceQuestionId: scanBatch?.examId === markingContext?.examId ? markingContext?.questionId : undefined,
-            provider: selectedProvider === 'auto' ? undefined : selectedProvider,
+            provider: uploadLimit.canUseHaiku && selectedProvider === 'claude-haiku-5-5' ? selectedProvider : undefined,
             // The whole conversation (the server keeps recent turns word for word and condenses older ones).
             history: requestMessages.slice(-CHAT_HISTORY_MAX_TURNS - 1, -1).filter((message) => message.text?.trim()).map((message) => ({
               role: message.sender === 'assistant' ? 'assistant' : 'user',
@@ -1689,6 +1689,7 @@ export default function App() {
     isTyping: isAiThinking,
     onAbort: () => abortController?.abort(),
     selectedProvider,
+    canUseHaiku: uploadLimit.canUseHaiku,
     onProviderChange: setSelectedProvider,
     stagedAttachments,
     onStageAttachments: handleStageAttachments,
