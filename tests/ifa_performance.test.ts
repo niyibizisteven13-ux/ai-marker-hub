@@ -105,3 +105,20 @@ test('extractive knowledge output quotes only matching passages and escapes mark
  assert.equal(result.split('known-id').length,2);
  assert.match(formatIfaKnowledge([],'en'),/No matching approved passage/);
 });
+
+import {ifaPaperQuery,parseIfaPapers,formatIfaPapers} from '../server/services/ai/router/ifaResearch.js';
+test('public scholarly search requires explicit command and validates metadata',()=>{
+ assert.equal(ifaPaperQuery('Search public papers: Rwanda education'),'Rwanda education');
+ assert.equal(ifaPaperQuery('Search my private records'),null);
+ const raw={message:{items:[
+  {DOI:'10.1000/example',title:['Study of education'],publisher:'Publisher',published:{'date-parts':[[2025]]}},
+  {DOI:'10.1000/example',title:['Duplicate']},
+  {DOI:'javascript:alert(1)',title:['Invalid DOI']},
+ ]}};
+ const papers=parseIfaPapers(raw);
+ assert.equal(papers.length,1);
+ assert.equal(papers[0].year,2025);
+ assert.match(formatIfaPapers(papers),/https:\/\/doi\.org\/10\.1000\/example/);
+ assert.match(formatIfaPapers(papers),/not full-text reviews/);
+ assert.throws(()=>parseIfaPapers({}),/Invalid research response/);
+});
