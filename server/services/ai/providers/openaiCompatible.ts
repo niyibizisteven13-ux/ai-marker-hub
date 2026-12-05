@@ -69,6 +69,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const controller = new AbortController();
     const onAbort = () => controller.abort(req.signal?.reason ?? new Error('aborted'));
     req.signal?.addEventListener('abort', onAbort, { once: true });
+    if (req.signal?.aborted) onAbort();
     let timedOut: 'connect' | 'idle' | 'request' | null = null;
     const connectTimer = setTimeout(() => { timedOut = 'connect'; controller.abort(); }, this.opts.connectTimeoutMs ?? 30_000);
     const requestTimer = setTimeout(() => { timedOut = 'request'; controller.abort(); }, this.opts.requestTimeoutMs ?? 60_000);
