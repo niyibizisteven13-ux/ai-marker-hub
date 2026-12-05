@@ -75,7 +75,7 @@ import { curationViewRouter, knowledgeAdminRouter, knowledgeSourcesRouter } from
 import { shutdownOcr } from './server/services/documents/ocr.js';
 import { userChatAvailable, fileJobQueue } from './server/services/AiService.js';
 import { ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
-import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget } from './server/services/ai/router/ifaPerformance.js';
+import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget, ifaStatsReply } from './server/services/ai/router/ifaPerformance.js';
 import { recordIfaFastMetric } from './server/services/ai/providers/ifaMetrics.js';
 import { ifaKnowledgeQuery, formatIfaKnowledge } from './server/services/ai/router/ifaKnowledge.js';
 import { ifaPaperQuery, searchIfaPapers, formatIfaPapers } from './server/services/ai/router/ifaResearch.js';
@@ -1141,7 +1141,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   const requestedHaiku = req.body.provider === 'claude-haiku-5-5';
   const fastStarted = Date.now();
   const fastCandidate = process.env.IFA_FAST_ENGINE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
-  const instantReply = fastCandidate ? ifaInstantReply(query, ifaToolsEnabled()) : null;
+  const instantReply = fastCandidate ? (ifaInstantReply(query, ifaToolsEnabled()) ?? (ifaToolsEnabled() ? ifaStatsReply(query) : null)) : null;
   const localKnowledge = process.env.IFA_LOCAL_KNOWLEDGE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && !rawLearning ? ifaKnowledgeQuery(query) : null;
   const publicPaperQuery = fastCandidate && process.env.IFA_PUBLIC_RESEARCH === 'on' ? ifaPaperQuery(query) : null;
   let chatPlan: PlanId = 'FREE';
