@@ -76,7 +76,6 @@ import { shutdownOcr } from './server/services/documents/ocr.js';
 import { userChatAvailable, fileJobQueue } from './server/services/AiService.js';
 import { ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
 import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget } from './server/services/ai/router/ifaPerformance.js';
-import { ifaModelId } from './server/services/ai/router/ifaPolicy.js';
 import { recordIfaFastMetric } from './server/services/ai/providers/ifaMetrics.js';
 import { planOutput } from './server/services/outputs/planner.js';
 import { asksAboutDatasets } from './server/services/knowledge/published.js';
@@ -1222,7 +1221,7 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
     const em = makeEmitter(res, { progress: true });
     em.send('text', { text: instantReply });
     const firstMs = Date.now() - fastStarted;
-    await recordUsage(userId, {kind:'chat',model:ifaModelId(),inputTokens:0,outputTokens:0});
+    await recordUsage(userId, {kind:'chat',model:'ifa-afrique-4b-instant',inputTokens:0,outputTokens:0});
     recordIfaFastMetric({path:'instant', firstMs, totalMs:Date.now()-fastStarted, ok:true});
     em.done();
     return;
