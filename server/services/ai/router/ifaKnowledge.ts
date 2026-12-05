@@ -19,5 +19,5 @@ export function formatIfaKnowledge(hits:Hit[],language:'en'|'rw'|'fr'):string{
  const seen=new Set<string>();
  const rows=hits.filter(h=>{if(!h.chunk.text?.trim()||seen.has(h.chunk.chunkId))return false;seen.add(h.chunk.chunkId);return true;}).slice(0,3);
  if(!rows.length)return copy.empty;
- return ['**'+copy.title+'**',...rows.map(({chunk})=>'**'+copy.source+':** '+escapeMarkdown(clean(chunk.sourceFilename||chunk.chunkId,180))+(chunk.section?' — '+escapeMarkdown(clean(chunk.section,100)):'')+'\n\n> '+escapeMarkdown(clean(chunk.text!,650))+(clean(chunk.text!,10000).length>650?'…':'')+'\n\nID: '+escapeMarkdown(clean(chunk.chunkId,150)),copy.note].join('\n\n');
+ return ['**'+copy.title+'**',...rows.map(({chunk})=>'**'+copy.source+':** '+escapeMarkdown(clean(chunk.sourceFilename||chunk.chunkId,180))+(chunk.section?' — '+escapeMarkdown(clean(chunk.section,100)):'')+'\n\n> '+escapeMarkdown(clean(chunk.text!,650))+(clean(chunk.text!,10000).length>650?'…':'')+'\n\nID: '+escapeMarkdown(clean(chunk.chunkId,150))),copy.note].join('\n\n');
 }
