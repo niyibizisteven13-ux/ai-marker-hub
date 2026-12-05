@@ -8,6 +8,7 @@ import { getRedis } from '../cache/redis.js';
 import { guardFor } from './aiGuard.js';
 import { markingEntitled } from './entitlements.js';
 import { calibration, familyOf, loadCalibration, type Family } from './costCalibration.js';
+import logger from '../../utils/logger.js';
 
 /**
  * Usage metering and plan limits. Every AI action is recorded with its real token usage and priced in
@@ -103,7 +104,12 @@ function creditRoom(plan: PlanInfo, kind: UsageKind, usage: Awaited<ReturnType<t
   return { planLeft, walletLeft, limit };
 }
 
-const PROMO_HOURLY_REQUESTS = 15;
+const DEFAULT_LOCAL_HOURLY_REQUESTS = 15;
+/** Fair-use cap on zero-credit local IFA chat requests per hour. Set IFA_LOCAL_HOURLY_REQUESTS (1 to 100000) to change it. */
+export function localHourlyRequests(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.IFA_LOCAL_HOURLY_REQUESTS);
+  return Number.isInteger(n) && n >= 1 && n <= 100_000 ? n : DEFAULT_LOCAL_HOURLY_REQUESTS;
+}
 const PROMO_WINDOW_MS = 3_600_000;
 let localPromoHour = 0;
 const localPromoRequests = new Map<string, number>();
@@ -193,7 +199,10 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
     const role = (await db.user.findUnique({ where: { id: userId } }).catch(() => null))?.role ?? null;
     const paying = plan.id !== 'FREE' || (await walletBalance(userId)) > 0;
     const g = await guardFor(userId, { role, paying });
-    if ('code' in g) {
+    // Zero-credit local IFA chat spends no provider money, so the profit guard (BUDGET) must not stop it.
+    // The admin pause switch still applies to everything.
+    const localChat = req.ifaTextPromo === true && req.kind === 'chat' && ifaRoutingForUser(userId);
+    if ('code' in g && (g.code === 'PAUSED' || !localChat)) {
       return g.code === 'PAUSED' || paying
         ? { allowed: false, plan, code: g.code === 'PAUSED' ? 'PAUSED' : 'PROTECTED', message: g.message }
         : deny('PROTECTED', g.message);
@@ -209,9 +218,9 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
   // Local chat has a separate request budget; it never needs purchased credit balance.
   if (req.ifaTextPromo && req.kind === 'chat' && ifaRoutingForUser(userId)) {
     const { totalHits, resetTime } = await countPromoRequest(userId, now);
-    if (totalHits > PROMO_HOURLY_REQUESTS) return {
+    if (totalHits > localHourlyRequests()) return {
       allowed: false, plan, code: 'HOURLY', resetsAt: resetTime.toISOString(),
-      message: `IFA chat allows ${PROMO_HOURLY_REQUESTS} requests per hour. Try again when your hourly allowance resets.`,
+      message: `IFA chat allows ${localHourlyRequests()} requests per hour. Try again when your hourly allowance resets.`,
     };
     return { allowed: true, plan };
   }
@@ -262,8 +271,10 @@ export async function recordUsage(userId: string, u: { kind: UsageKind; model?: 
         if ((error as { code?: string })?.code !== 'P2034' || attempt >= 3) throw error;
       }
     }
-  } catch {
-    /* Metering is best-effort. The provider cost is never a reason to debit past a wallet cap. */
+  } catch (error) {
+    // Metering stays best-effort (a failure must not break a reply, and the provider cost is never a reason
+    // to debit past a wallet cap), but a lost record is now visible instead of silent.
+    logger.error('[billing] usage record failed', { kind: u.kind, model: u.model ?? null, credits, errorType: (error as Error)?.name, code: (error as { code?: string })?.code });
   }
   return credits;
 }
@@ -282,9 +293,12 @@ export async function usageSummary(userId: string, now = Date.now()) {
       fiveHours: { used: walletUsed.fiveHours, limit: room.limit.fiveHours, resetsAt: p.resets.fiveHours.toISOString() },
       week: { used: walletUsed.week, limit: room.limit.week, resetsAt: p.resets.week.toISOString() },
     },
+    /** Local IFA chat is free of credits for everyone; only a fair-use request cap applies. */
+    ifaLocal: ifaRoutingForUser(userId) && process.env.IFA_LOCAL_CHAT_ENABLED === '1'
+      ? { chargesCredits: false, hourlyRequests: localHourlyRequests() } : null,
     ifaFreePromotion: (() => {
       const promo = freeIfaPromotion(userId, plan, now);
-      return promo && { expiresAt: promo.expiresAt, hourlyRequests: PROMO_HOURLY_REQUESTS, limits: {
+      return promo && { expiresAt: promo.expiresAt, hourlyRequests: localHourlyRequests(), limits: {
         fiveHours: promo.plan.limits.fiveHours, daily: promo.plan.limits.daily,
         weekly: promo.plan.limits.weekly, monthly: promo.plan.limits.monthly,
       } };

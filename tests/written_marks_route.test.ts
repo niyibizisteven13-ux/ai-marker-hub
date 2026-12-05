@@ -38,9 +38,12 @@ test('marking by hand updates the score, grade and pass; strangers and wrong que
     assert.deepEqual([b.quiz.score, b.quiz.maxScore, b.quiz.percent, b.quiz.pending, b.quiz.mark, b.quiz.outOf, b.quiz.grade, b.quiz.passed], [8.5, 10, 85, 0, 17, 20, 'A', true]);
     assert.deepEqual([b.written.q2.marks, b.written.q2.by, b.written.q2.feedback], [4.5, 'lecturer', 'Good start.']);
     const saved = JSON.parse((await db.formSubmission.findUnique({ where: { id: sub.id } })).data); assert.equal(saved._quiz.score, 8.5); assert.equal(saved._written.q2.by, 'lecturer');
-    // the AI batch needs the switch on
-    const off = await db.applicationForm.create({ data: { id: randomUUID(), userId: owner, title: 'Plain', schema: JSON.stringify({ title: 'Plain', isQuiz: true, fields: [] }) } });
+    // The AI batch needs the switch on. aiMarking defaults to ON when a quiz does not say (see normalizeAssessment),
+    // so the "off" case must be explicit; a quiz that leaves it unset reaches the plan check, and Free has no AI marking.
+    const off = await db.applicationForm.create({ data: { id: randomUUID(), userId: owner, title: 'Plain', schema: JSON.stringify({ title: 'Plain', isQuiz: true, assessment: { aiMarking: false }, fields: [] }) } });
     assert.equal((await fetch(`${base}/${off.id}/marks/ai`, { method: 'POST', headers: bearer(owner) })).status, 409);
+    const unset = await db.applicationForm.create({ data: { id: randomUUID(), userId: owner, title: 'Unset', schema: JSON.stringify({ title: 'Unset', isQuiz: true, fields: [] }) } });
+    assert.equal((await fetch(`${base}/${unset.id}/marks/ai`, { method: 'POST', headers: bearer(owner) })).status, 402, 'default is on, and the Free plan has no AI marking');
   } finally {
     srv.close();
     await db.formSubmission.deleteMany({ where: { form: { userId: owner } } }).catch(() => undefined);
