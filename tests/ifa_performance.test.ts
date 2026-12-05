@@ -122,3 +122,16 @@ test('public scholarly search requires explicit command and validates metadata',
  assert.match(formatIfaPapers(papers),/not full-text reviews/);
  assert.throws(()=>parseIfaPapers({}),/Invalid research response/);
 });
+
+import {ifaStatsReply} from '../server/services/ai/router/ifaPerformance.js';
+test('numeric analysis is explicit and bounded, with no code evaluation',()=>{
+ const result=ifaStatsReply('Analyze numbers: 2, 4, 6, 8')!;
+ assert.match(result,/Count: 4/);
+ assert.match(result,/Sum: 20/);
+ assert.match(result,/Mean: 5/);
+ assert.match(result,/Median: 5/);
+ assert.equal(ifaStatsReply('Analyze numbers: 1, Infinity'),null);
+ assert.equal(ifaStatsReply('Analyze numbers: 1, 2+2'),null);
+ assert.equal(ifaStatsReply('Analyze numbers: 1, 1000000000001'),null);
+ assert.equal(ifaStatsReply('Analyze numbers: '+Array(101).fill('1').join(',')),null);
+});
