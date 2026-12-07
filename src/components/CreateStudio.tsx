@@ -122,6 +122,7 @@ export default function CreateStudio({
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [showSources, setShowSources] = useState(true);
   // The answer language follows the language you write in; there is no picker for it any more.
   const answerLanguage = 'Auto';
@@ -376,6 +377,9 @@ export default function CreateStudio({
   const canSend = Boolean(inputValue.trim() || stagedAttachments.length > 0 || isTyping);
   // Slim once there is a conversation and you are not writing: just the line, the plus, the mic and send.
 
+  // Floating composer: full width while you write or Bwenge answers, a compact pill when idle in a conversation.
+  const compactComposer = messages.length > 0 && !isTyping && !composerFocused && !inputValue && stagedAttachments.length === 0 && !speech.listening;
+
   return (
     <div
       className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-text)]"
@@ -624,7 +628,7 @@ export default function CreateStudio({
         onKeyDown={markUserScroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-hidden relative"
       >
-        <div className={`mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6 ${messages.length === 0 ? 'min-h-full justify-center' : ''}`}>
+        <div className={`mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pt-6 pb-48 ${messages.length === 0 ? 'min-h-full justify-center' : ''}`}>
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-4 text-center sm:py-10 lg:py-16 animate-in fade-in duration-300">
               {/* Logo Mark */}
@@ -672,7 +676,7 @@ export default function CreateStudio({
 
         {/* New Response Pill */}
         {showNewResponsePill && (
-          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20">
+          <div className="absolute bottom-40 left-1/2 -translate-x-1/2 z-20">
             <button
               type="button"
               onClick={() => {
@@ -738,11 +742,13 @@ export default function CreateStudio({
       )}
 
       {/* Composer Footer */}
-      <footer className="shrink-0 bg-[var(--app-bg)] px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">
-        <div className="mx-auto w-full max-w-2xl relative">
+      <footer className="bw-float-footer pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pt-10 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">
+        <div className={`pointer-events-auto relative mx-auto w-full transition-[max-width] duration-300 ease-out ${compactComposer ? 'max-w-md' : 'max-w-2xl'}`}>
           <LearningModeBanner value={learning} onExit={() => setLearning({ mode: 'normal' })} speak={speakReplies} onToggleSpeak={() => { setSpeakReplies((v) => !v); window.speechSynthesis?.cancel(); }}
             onFeedback={() => onSendMessage('End the roleplay and give me my feedback.', [], { answerLanguage, learning })} />
           <div
+            onFocusCapture={() => setComposerFocused(true)}
+            onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerFocused(false); }}
             className="bw-glass-composer rounded-[26px] border border-[var(--app-line)] bg-[var(--app-panel)] px-3 pb-2.5 pt-2 shadow-[0_2px_12px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow] focus-within:border-[color-mix(in_srgb,var(--app-text)_28%,var(--app-line))] focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.2)] sm:px-4"
           >
             {stagedAttachments.length > 0 && (
@@ -772,7 +778,7 @@ export default function CreateStudio({
               placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply…' : 'Ask Bwenge'}
               aria-label="Message Bwenge"
               aria-describedby={suggestion && !inputValue && !isTyping ? 'next-prompt-hint' : undefined}
-              className="block min-h-[3.25rem] max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]"
+              className={`block ${compactComposer ? 'min-h-[2.5rem]' : 'min-h-[3.25rem]'} max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]`}
             />
 
             <div className="mt-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -828,6 +834,9 @@ export default function CreateStudio({
 
               {/* Mic & Send Buttons */}
               <div className="ml-auto flex shrink-0 items-center gap-1">
+                {suggestion && !inputValue && !isTyping && (
+                  <kbd title="Press Tab to use the suggestion" className="mr-1 hidden h-6 items-center rounded-md border border-[var(--app-line)] px-1.5 text-[11px] text-[var(--app-muted)] sm:inline-flex">Tab</kbd>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -868,12 +877,11 @@ export default function CreateStudio({
 
           </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-1">
-            <LearningModePicker value={learning} onChange={setLearning} />
-          </div>
 
           {/* Credits left (plan) and disclaimer */}
-          <div className="mt-2 flex items-center justify-between gap-3 px-1 text-[10.5px] text-[var(--app-faint)] select-none">
+          <div className="mt-1.5 flex items-center justify-between gap-3 px-1 text-[11.5px] text-[var(--app-muted)] select-none">
+            <div className="flex min-w-0 items-center gap-2.5">
+            {!compactComposer && <LearningModePicker value={learning} onChange={setLearning} />}
             {billing ? (
               <span className="flex min-w-0 items-center gap-1.5">
                 <Coins size={11} className="shrink-0 text-[var(--brand)]" />
@@ -884,6 +892,7 @@ export default function CreateStudio({
                 {(billing.plan === 'FREE' || billing.plan === 'GO') && <a href="/upgrade" className="shrink-0 font-semibold text-[var(--brand)] hover:underline">Upgrade</a>}
               </span>
             ) : <span />}
+            </div>
             <span className="hidden shrink-0 sm:inline">{zipping ? 'Packing folder…' : 'Bwenge can make mistakes.'}</span>
             {zipping && <span className="shrink-0 sm:hidden">Packing folder…</span>}
           </div>

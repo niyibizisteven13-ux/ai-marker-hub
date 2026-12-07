@@ -439,7 +439,7 @@ export default function ChatMessage({
               </div>
             )}
 
-            <div className="flex items-center gap-1">
+            <div className="bw-actions flex items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
               <ActionButton title="Copy" onClick={handleCopy}>
                 {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
               </ActionButton>
