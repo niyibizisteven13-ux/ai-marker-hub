@@ -1314,9 +1314,12 @@ export default function App() {
         errorKind: stopped ? undefined : /IFA_PREMIUM_REQUIRED/.test(String(error?.message ?? '')) ? 'premium_required' : 'generic',
         ...(generatedAttachments.length ? { generatedAttachments: [...generatedAttachments] } : {}),
       };
-      setMessages((current) => current.map((message) => (
-        message.id === assistantId ? failedAssistant : message
-      )));
+      setMessages((current) => current.map((message) => {
+        if (message.id !== assistantId) return message;
+        // Stopping keeps what was already written: it becomes a normal (shorter) answer with its usual actions, not an error card.
+        if (stopped && message.text?.trim()) return { ...message, isStreaming: false, isWaiting: false, stopped: false, errorKind: undefined };
+        return failedAssistant;
+      }));
     } finally {
       if (idleTimeout) clearTimeout(idleTimeout);
       setIsAiThinking(false);

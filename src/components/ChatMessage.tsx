@@ -14,6 +14,10 @@ import {
   Lock,
   FileText,
   Flag,
+  Volume2,
+  Square,
+  Share2,
+  MoreHorizontal,
 } from 'lucide-react';
 import BwengeLoader from './BwengeLoader';
 import ActivityLine from './ActivityLine';
@@ -26,6 +30,7 @@ const MarkdownRenderer = (props: any) => <LazyBoundary fallback={null}><Markdown
 import { AttachmentCards } from './AttachmentCards';
 import { AttachmentCard, attachmentSource } from './FilePreview';
 import { copyToClipboard } from '../utils/copyToClipboard';
+import { speakText, speechLang } from './LearningMode';
 import type { ResponseFeedbackDetails } from '../types';
 
 interface ChatMessageProps {
@@ -185,6 +190,25 @@ export default function ChatMessage({
     return newId;
   };
 
+  // Read aloud (toggle), share, and the "more" menu.
+  const [speaking, setSpeaking] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [shareNote, setShareNote] = useState('');
+  const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const toggleSpeak = () => {
+    if (!canSpeak) return;
+    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
+    speakText(cleanText, speechLang(undefined, undefined));
+    setSpeaking(true);
+    const poll = window.setInterval(() => { if (!window.speechSynthesis.speaking) { window.clearInterval(poll); setSpeaking(false); } }, 400);
+  };
+  const handleShare = async () => {
+    if (onShare) { onShare(messageId, cleanText); return; }
+    try {
+      if (typeof navigator !== 'undefined' && (navigator as any).share) await (navigator as any).share({ text: cleanText });
+      else { await navigator.clipboard.writeText(cleanText); setShareNote('Copied to share'); window.setTimeout(() => setShareNote(''), 1600); }
+    } catch { /* cancelled */ }
+  };
   const handleCopy = () => {
     navigator.clipboard.writeText(cleanText);
     setCopied(true);
@@ -467,19 +491,30 @@ export default function ChatMessage({
               >
                 <ThumbsDown className="h-4 w-4" />
               </ActionButton>
-              <button
-                type="button"
-                onClick={() => {
-                  setFeedbackOpen(true);
-                  setFeedbackReason('Other');
-                  setFeedbackError('');
-                }}
-                className="ml-1 grid h-8 w-8 place-items-center rounded-lg text-neutral-400 hover:text-amber-400 hover:bg-white/5 transition-colors"
-                aria-label="Report or correct"
-                title="Report or correct"
-              >
-                <Flag className="h-4 w-4" />
-              </button>
+              {canSpeak && (
+                <ActionButton title={speaking ? 'Stop reading' : 'Read aloud'} active={speaking} activeClass="text-sky-300 bg-sky-400/10" onClick={toggleSpeak}>
+                  {speaking ? <Square className="h-3.5 w-3.5" fill="currentColor" /> : <Volume2 className="h-4 w-4" />}
+                </ActionButton>
+              )}
+              <ActionButton title="Share" onClick={() => void handleShare()}>
+                <Share2 className="h-4 w-4" />
+              </ActionButton>
+              <div className="relative">
+                <ActionButton title="More options" active={moreOpen} activeClass="bg-white/10" onClick={() => setMoreOpen((o) => !o)}>
+                  <MoreHorizontal className="h-4 w-4" />
+                </ActionButton>
+                {moreOpen && (
+                  <div role="menu" aria-label="More options" className="absolute left-0 top-full z-30 mt-1 w-48 rounded-xl border border-white/15 bg-[var(--app-panel-2)] py-1 text-sm shadow-xl"
+                    onKeyDown={(e) => { if (e.key === 'Escape') setMoreOpen(false); }}>
+                    <button type="button" role="menuitem" autoFocus
+                      onClick={() => { setMoreOpen(false); setFeedbackOpen(true); setFeedbackReason('Other'); setFeedbackError(''); }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-neutral-200 hover:bg-white/5 focus:bg-white/10 focus:outline-none">
+                      <Flag className="h-4 w-4 text-amber-400" /> Report or correct
+                    </button>
+                  </div>
+                )}
+              </div>
+              {shareNote && <span role="status" className="ml-2 text-xs text-neutral-400">{shareNote}</span>}
             </div>
             {feedbackThankYou && (
               <p role="status" className="text-xs text-emerald-400">Thanks for helping us improve Bwenge.</p>

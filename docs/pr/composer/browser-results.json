@@ -1,0 +1,172 @@
+[
+ {
+  "name": "composer width about 768 on desktop",
+  "pass": true,
+  "info": "768px"
+ },
+ {
+  "name": "home: composer sits below the greeting, in the middle of the pane",
+  "pass": true,
+  "info": "greeting y=362 composer y=500"
+ },
+ {
+  "name": "mode empty and dictation mic shown",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "typing replaces mic with send",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "input cleared immediately after submit",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "user message displayed at once",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "after first message the composer is at the bottom",
+  "pass": true,
+  "info": "bottom edge 860 of 900"
+ },
+ {
+  "name": "stop button while generating",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "Enter during generation keeps the draft",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "still only one request started",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "scroll-to-bottom button appears when scrolled away",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "manual scroll position is respected while streaming",
+  "pass": true,
+  "info": "0 -> 0"
+ },
+ {
+  "name": "button returns to the bottom",
+  "pass": true,
+  "info": "0px from bottom"
+ },
+ {
+  "name": "stop propagates: server saw the connection abort",
+  "pass": true,
+  "info": "{\"aborted\":1,\"started\":1}"
+ },
+ {
+  "name": "composer restored after stop (send shown for the kept draft)",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "partial answer preserved after stop",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "composer back to normal when generation finishes",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "response actions present",
+  "pass": true,
+  "info": "{\"Copy\":true,\"Good response\":true,\"Bad response\":true,\"Read aloud\":true,\"Share\":true,\"More options\":true,\"Try again\":true}"
+ },
+ {
+  "name": "offline shows a notice and disables send",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "back online: send enabled again",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "after an API failure the composer is usable",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "viewport 320: no horizontal overflow",
+  "pass": true,
+  "info": "320/320"
+ },
+ {
+  "name": "viewport 320: composer inside the screen",
+  "pass": true,
+  "info": "x=12 w=296"
+ },
+ {
+  "name": "viewport 375: no horizontal overflow",
+  "pass": true,
+  "info": "375/375"
+ },
+ {
+  "name": "viewport 375: composer inside the screen",
+  "pass": true,
+  "info": "x=12 w=351"
+ },
+ {
+  "name": "viewport 390: no horizontal overflow",
+  "pass": true,
+  "info": "390/390"
+ },
+ {
+  "name": "viewport 390: composer inside the screen",
+  "pass": true,
+  "info": "x=12 w=366"
+ },
+ {
+  "name": "viewport 768: no horizontal overflow",
+  "pass": true,
+  "info": "768/768"
+ },
+ {
+  "name": "viewport 768: composer inside the screen",
+  "pass": true,
+  "info": "x=12 w=744"
+ },
+ {
+  "name": "viewport 1024: no horizontal overflow",
+  "pass": true,
+  "info": "1024/1024"
+ },
+ {
+  "name": "viewport 1024: composer inside the screen",
+  "pass": true,
+  "info": "x=294 w=718"
+ },
+ {
+  "name": "viewport 1440: no horizontal overflow",
+  "pass": true,
+  "info": "1440/1440"
+ },
+ {
+  "name": "viewport 1440: composer inside the screen",
+  "pass": true,
+  "info": "x=477 w=768"
+ },
+ {
+  "name": "no uncaught page errors",
+  "pass": true,
+  "info": ""
+ }
+]
