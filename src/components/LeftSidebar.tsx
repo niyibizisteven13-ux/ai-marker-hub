@@ -261,10 +261,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
 
         {/* Chat and Agents, as in Claude */}
-        <div role="tablist" aria-label="Sidebar" className={`bw-tabs shrink-0 mx-3 mb-2 mt-1 ${c ? 'lg:flex lg:flex-col lg:items-center lg:gap-1' : 'grid grid-cols-2 gap-1 rounded-xl p-[3px]'}`}>
+        <div role="tablist" aria-label="Sidebar" className={`${c ? '' : 'bw-tabs'} shrink-0 mx-3 mb-2 mt-1 ${c ? 'lg:flex lg:flex-col lg:items-center lg:gap-1' : 'grid grid-cols-2 gap-1 rounded-xl p-[3px]'}`}>
           {([['chat', 'Chat', MessageSquare], ['agents', 'Agents', Bot]] as const).map(([id, text, Icon]) => (
             <div key={id} className="group relative">
-              <button type="button" role="tab" aria-selected={mode === id} aria-label={text} onClick={() => setMode(id)}
+              <button type="button" role="tab" aria-selected={mode === id} aria-label={text} title={c ? text : undefined} onClick={() => setMode(id)}
                 className={`flex h-9 items-center justify-center gap-2 rounded-lg text-[13px] font-medium transition-colors ${FOCUS_RING} ${c ? 'w-full lg:w-10' : 'w-full'} ${mode === id ? 'bg-white/[0.09] text-white' : 'text-[var(--app-faint)] hover:bg-white/[0.04] hover:text-white'}`}>
                 <Icon size={15} aria-hidden="true" /><span className={c ? 'lg:hidden' : ''}>{text}</span>
               </button>
@@ -292,6 +292,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         onClick={go(item.onClick)}
                         aria-current={item.active ? 'page' : undefined}
                         aria-label={item.label}
+                        title={c ? item.label : undefined}
                         className={`${rowBase} ${rowSize} ${c ? '' : 'lg:w-full'} ${
                           item.active ? 'bg-white/[0.07] font-medium text-white' : 'text-[var(--app-muted)] hover:bg-white/[0.04] hover:text-white'
                         }`}

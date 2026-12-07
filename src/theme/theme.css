@@ -56,8 +56,8 @@ html:not(.theme-light):not(.has-app-image) .app-shell { background-color: #04070
 html:not(.theme-light):not(.has-app-image) .app-shell::before {
   content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    radial-gradient(520px 420px at 8% 0%, rgb(76 229 214 / 0.20), transparent 70%),
-    radial-gradient(560px 460px at 100% 100%, rgb(233 162 59 / 0.17), transparent 70%),
+    radial-gradient(560px 460px at 6% 0%, rgb(76 229 214 / 0.16), transparent 70%),
+    radial-gradient(680px 520px at 90% 100%, rgb(233 162 59 / 0.22), transparent 70%),
     radial-gradient(380px 300px at 72% 12%, rgb(76 229 214 / 0.07), transparent 70%);
 }
 html:not(.theme-light):not(.has-app-image) .app-shell .bg-\[var\(--app-bg\)\] { background-color: transparent; }
@@ -92,3 +92,10 @@ html:not(.theme-light) .bw-tabs { background-color: rgb(0 0 0 / 0.35); }
 }
 
 html:not(.theme-light) .bw-chip { background-color: rgb(255 255 255 / 0.04); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+
+/* Floating composer: messages scroll under it; a soft fade keeps the last lines readable. */
+.bw-float-footer { isolation: isolate; }
+.bw-float-footer::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to top, rgb(4 7 11 / 0.82) 35%, transparent); }
+html.theme-light .bw-float-footer::before { background: linear-gradient(to top, var(--app-bg) 35%, transparent); }
+/* Reply actions: smaller, quieter until hovered. */
+.bw-actions button svg { width: 15px; height: 15px; }
