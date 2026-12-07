@@ -1127,3 +1127,48 @@ model FormVersion {
   @@unique([formId, version])
   @@index([formId, createdAt])
 }
+
+/// Claude connector (MCP) sign-in. Secrets are never stored, only their SHA-256.
+model McpOAuthClient {
+  id           String   @id
+  name         String
+  redirectUris String[]
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// A pending or approved authorization request. `codeHash` is set once the user approves; the code works once.
+model McpOAuthRequest {
+  id            String    @id
+  clientId      String
+  redirectUri   String
+  state         String?
+  codeChallenge String
+  scope         String
+  resource      String?
+  expiresAt     DateTime
+  userId        String?
+  codeHash      String?   @unique
+  codeExpiresAt DateTime?
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+model McpOAuthToken {
+  id               String    @id
+  userId           String
+  clientId         String
+  accessHash       String    @unique
+  refreshHash      String    @unique
+  scope            String
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  lastUsedAt       DateTime?
+
+  @@index([userId, revokedAt])
+}

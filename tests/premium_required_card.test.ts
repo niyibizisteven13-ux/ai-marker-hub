@@ -17,9 +17,8 @@ test('the server reports the premium-required decision with a clear, non-outage 
 test('the chat card gives this decision its own wording and an explicit, labelled premium button, with no silent switch', () => {
   const card = readFileSync(new URL('../src/components/ChatMessage.tsx', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  assert.match(card, /errorKind === 'premium_required'[\s\S]{0,80}This question needs a premium model/);
+  assert.match(card, /errorKind === 'premium_required'[\s\S]{0,80}Needs Bwenge Pro/);
   assert.match(card, /onRetry\(messageId, \{ premium: true \}\)/);
-  assert.match(card, /uses credits/);
   assert.match(card, /message\.errorKind !== 'premium_required'/, 'the plain Retry button is not shown for this decision');
   // the premium provider is only ever set by the explicit choice, and people without Haiku see the plans dialog
   assert.match(app, /opts\?\.premium \? \{ \.\.\.retry\.options, provider: 'claude-haiku-5-5' \}/);

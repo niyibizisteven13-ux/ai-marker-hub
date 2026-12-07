@@ -69,6 +69,7 @@ function lazyPage<P extends object>(load: () => Promise<{ default: React.Compone
 }
 const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
 const UpgradePage = lazyPage(() => import('./pages/UpgradePage'));
+const ConnectClaudePage = lazyPage(() => import('./pages/ConnectClaudePage'));
 const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
 const ModelPage = lazyPage(() => import('./pages/ModelPage'));
@@ -1794,6 +1795,10 @@ export default function App() {
 
   if (authenticatedUser && /^\/exams(\/|$)/.test(window.location.pathname)) {
     return <ExamReviewPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} />;
+  }
+
+  if (authenticatedUser && window.location.pathname === '/connect-claude') {
+    return <ConnectClaudePage onBack={() => { window.history.replaceState({}, '', '/'); window.location.reload(); }} />;
   }
 
   if (upgradePageOpen && !authenticatedUser && authStatus === 'anonymous') {
