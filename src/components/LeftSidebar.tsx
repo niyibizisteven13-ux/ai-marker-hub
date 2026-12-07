@@ -203,7 +203,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   return (
     <aside
       aria-label="Main navigation"
-      className={`fixed lg:relative inset-y-0 left-0 z-50 flex flex-col h-dvh lg:h-screen transition-[width,transform] duration-300 ease-in-out motion-reduce:transition-none border-r shrink-0 select-none ${
+      className={`bw-glass-side fixed lg:relative inset-y-0 left-0 z-50 flex flex-col h-dvh lg:h-[calc(100dvh-1.25rem)] lg:my-2.5 lg:ml-2.5 lg:rounded-2xl transition-[width,transform] duration-300 ease-in-out motion-reduce:transition-none border-r lg:border shrink-0 select-none ${
         isMobileOpen ? 'translate-x-0 shadow-2xl shadow-black/50 lg:shadow-none' : '-translate-x-full lg:translate-x-0'
       } ${c ? 'lg:w-[68px]' : 'lg:w-[272px]'} w-[86vw] max-w-[300px]`}
       style={{ backgroundColor: tokens.bgSidebar, borderColor: tokens.border }}
@@ -251,7 +251,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               type="button"
               onClick={go(onNewChat)}
               aria-label="New chat"
-              className={`${rowBase} ${rowSize} ${c ? '' : 'lg:w-full'} font-medium text-white hover:bg-white/[0.04]`}
+              className={`bw-newchat ${rowBase} ${rowSize} ${c ? '' : 'lg:w-full'} font-medium text-white`}
             >
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--brand)] text-white shadow-sm shadow-[var(--brand)]/30"><SquarePen size={13} aria-hidden="true" /></span>
               <span className={label}>New chat</span>
@@ -261,7 +261,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
 
         {/* Chat and Agents, as in Claude */}
-        <div role="tablist" aria-label="Sidebar" className={`shrink-0 px-3 pb-2 pt-1 ${c ? 'lg:flex lg:flex-col lg:items-center lg:gap-1' : 'grid grid-cols-2 gap-1'}`}>
+        <div role="tablist" aria-label="Sidebar" className={`bw-tabs shrink-0 mx-3 mb-2 mt-1 ${c ? 'lg:flex lg:flex-col lg:items-center lg:gap-1' : 'grid grid-cols-2 gap-1 rounded-xl p-[3px]'}`}>
           {([['chat', 'Chat', MessageSquare], ['agents', 'Agents', Bot]] as const).map(([id, text, Icon]) => (
             <div key={id} className="group relative">
               <button type="button" role="tab" aria-selected={mode === id} aria-label={text} onClick={() => setMode(id)}

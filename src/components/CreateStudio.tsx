@@ -729,7 +729,7 @@ export default function CreateStudio({
           <LearningModeBanner value={learning} onExit={() => setLearning({ mode: 'normal' })} speak={speakReplies} onToggleSpeak={() => { setSpeakReplies((v) => !v); window.speechSynthesis?.cancel(); }}
             onFeedback={() => onSendMessage('End the roleplay and give me my feedback.', [], { answerLanguage, learning })} />
           <div
-            className="rounded-[22px] border border-[var(--app-line)] bg-[var(--app-panel)] px-2.5 pb-2.5 pt-1 shadow-[0_6px_24px_rgba(0,0,0,0.18)] transition-colors focus-within:border-[color-mix(in_srgb,var(--brand)_45%,var(--app-line))] sm:px-3"
+            className="bw-glass-composer rounded-[26px] border border-[var(--app-line)] bg-[var(--app-panel)] px-3 pb-2.5 pt-2 shadow-[0_2px_12px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow] focus-within:border-[color-mix(in_srgb,var(--app-text)_28%,var(--app-line))] focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.2)] sm:px-4"
           >
             {stagedAttachments.length > 0 && (
               <div className="mb-2.5 flex gap-2.5 overflow-x-auto px-1 pb-1 pt-2">
@@ -758,7 +758,7 @@ export default function CreateStudio({
               placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply to Bwenge…' : 'Ask Bwenge anything…'}
               aria-label="Message Bwenge"
               aria-describedby={suggestion && !inputValue && !isTyping ? 'next-prompt-hint' : undefined}
-              className="block min-h-11 w-full resize-none border-0 bg-transparent px-2 py-2.5 text-base leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]"
+              className="block min-h-[3.25rem] max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]"
             />
 
             <div className="mt-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -771,7 +771,7 @@ export default function CreateStudio({
                   aria-expanded={plusMenuOpen}
                   aria-label="Add files and more"
                   onClick={() => setPlusMenuOpen((prev) => !prev)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--app-line)] text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
                   title="Add files and more"
                 >
                   <Plus size={18} className={`transition-transform duration-150 ${plusMenuOpen ? 'rotate-45' : ''}`} />
@@ -812,35 +812,8 @@ export default function CreateStudio({
                 )}
               </div>
 
-              {canUseHaiku && (
-                <select
-                  aria-label="Chat model"
-                  title="Switch to Claude Haiku 5.5 for larger tasks. Requests use your credits."
-                  value={selectedProvider}
-                  onChange={(event) => onProviderChange?.(event.target.value)}
-                  className="h-9 max-w-28 shrink-0 rounded-lg border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 text-xs font-medium text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:max-w-none"
-                >
-                  <option value="auto">Auto model</option>
-                  <option value="claude-haiku-5-5">Haiku 5.5</option>
-                </select>
-              )}
-
-              {suggestion && !inputValue && !isTyping && (
-                <button
-                  type="button"
-                  id="next-prompt-hint"
-                  onClick={() => { setInputValue(suggestion); window.setTimeout(() => textareaRef.current?.focus(), 0); }}
-                  className="ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
-                  title="Use the suggested message (Tab)"
-                  aria-label="Use the suggested message"
-                >
-                  <kbd className="hidden rounded border border-[var(--app-line)] px-1 text-[10px] sm:inline">Tab</kbd>
-                  Use
-                </button>
-              )}
-
               {/* Mic & Send Buttons */}
-              <div className={`flex shrink-0 items-center gap-1.5 ${suggestion && !inputValue && !isTyping ? '' : 'ml-auto'}`}>
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -848,10 +821,10 @@ export default function CreateStudio({
                     beforeVoice.current = inputValue;
                     if (!speech.start()) { beforeVoice.current = null; setVoiceUnsupported(true); }
                   }}
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
                     speech.listening
-                      ? 'border-rose-500 bg-rose-500/20 text-rose-400 animate-pulse'
-                      : 'border-[var(--app-line)] text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)]'
+                      ? 'bg-rose-500/20 text-rose-400 animate-pulse'
+                      : 'text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)]'
                   }`}
                   title={speech.listening ? 'Stop listening' : 'Speak your message'}
                   aria-pressed={speech.listening}
@@ -867,14 +840,14 @@ export default function CreateStudio({
                     else handleSend();
                   }}
                   disabled={!canSend}
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                     canSend
                       ? 'bg-[var(--brand)] text-[var(--brand-on)] hover:bg-[var(--brand-soft)]'
                       : 'cursor-not-allowed bg-[var(--app-panel-hover)] text-[var(--app-faint)]'
                   }`}
                   aria-label={isTyping ? 'Stop generating' : 'Send message'}
                 >
-                  {isTyping ? <Square size={16} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.5} />}
+                  {isTyping ? <Square size={16} fill="currentColor" /> : <ArrowUp size={17} strokeWidth={2.5} />}
                 </button>
               </div>
             </div>
@@ -883,13 +856,6 @@ export default function CreateStudio({
 
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-1">
             <LearningModePicker value={learning} onChange={setLearning} />
-            {canUseHaiku && (
-              <p className="text-xs text-[var(--app-muted)]">
-                {selectedProvider === 'claude-haiku-5-5'
-                  ? 'Haiku 5.5 requests use your AI credits.'
-                  : 'For larger tasks, choose Haiku 5.5. Requests use your AI credits.'}
-              </p>
-            )}
           </div>
 
           {/* Credits left (plan) and disclaimer */}
