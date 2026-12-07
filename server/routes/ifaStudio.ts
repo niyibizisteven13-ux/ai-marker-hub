@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { ifaMetricsSnapshot } from '../services/ai/providers/ifaMetrics.js';
-import { ifaModelId, ifaRoutingForUser, ifaToolsEnabled } from '../services/ai/router/ifaPolicy.js';
+import { ifaLocalEnabled, ifaModelId, ifaRoutingForUser, ifaToolsEnabled } from '../services/ai/router/ifaPolicy.js';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db.js';
 import {voiceConfigured,validateVoiceTurn,runVoiceTurn,runtimeRequest,runtimeStatus} from '../services/ifaVoiceTurn.js';
@@ -155,7 +155,7 @@ ifaStudioRouter.get('/capabilities',async(req,res)=>{
  if(!owner(req)){res.sendStatus(403);return;}
  res.set('Cache-Control','no-store');
  const flag=(name:string)=>process.env[name]==='on';
- const localEnabled=process.env.IFA_LOCAL_CHAT_ENABLED==='1'&&ifaRoutingForUser(owner(req));
+ const localEnabled=ifaLocalEnabled()&&ifaRoutingForUser(owner(req));
  let localReady=false;
  try{
   if(localEnabled){

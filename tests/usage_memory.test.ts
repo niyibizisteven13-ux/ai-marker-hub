@@ -302,7 +302,7 @@ test('temporary IFA text chat credits expire and enforce the hourly cap', async 
   t.mock.method(Date, 'now', () => now);
   const env = {
     AI_IFA_ROUTING: 'on',
-    IFA_LOCAL_CHAT_ENABLED: '1',
+    IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1',
     IFA_FREE_CREDITS_UNTIL: new Date(expiresAt).toISOString(),
   };
   const previous = { ...process.env };
@@ -348,10 +348,10 @@ test('local IFA hourly cap is configurable and ignores invalid values', () => {
 
 test('usage summary tells the truth about local IFA chat: no credits, with the hourly cap', async (t) => {
   const previous = { ...process.env };
-  t.after(() => { for (const k of ['AI_IFA_ROUTING', 'IFA_LOCAL_CHAT_ENABLED', 'IFA_LOCAL_HOURLY_REQUESTS', 'AI_IFA_CANARY_USER_IDS']) { if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k]; } });
+  t.after(() => { for (const k of ['IFA_ALLOW_LOCAL_MODEL', 'AI_IFA_ROUTING', 'IFA_LOCAL_CHAT_ENABLED', 'IFA_LOCAL_HOURLY_REQUESTS', 'AI_IFA_CANARY_USER_IDS']) { if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k]; } });
   const user = await newUser();
   delete process.env.AI_IFA_CANARY_USER_IDS;
-  Object.assign(process.env, { AI_IFA_ROUTING: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_HOURLY_REQUESTS: '25' });
+  Object.assign(process.env, { AI_IFA_ROUTING: 'on', IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_HOURLY_REQUESTS: '25' });
   assert.deepEqual((await usageSummary(user)).ifaLocal, { chargesCredits: false, hourlyRequests: 25 });
   process.env.IFA_LOCAL_CHAT_ENABLED = '0';
   assert.equal((await usageSummary(user)).ifaLocal, null, 'not advertised while the local worker is off');
@@ -364,10 +364,10 @@ test('zero-cost local IFA chat is not stopped by the profit guard, but is stoppe
     await db.usageRecord.delete({ where: { id: costId } }).catch(() => undefined);
     await saveGuardSettings({ paused: false }, 'test').catch(() => undefined);
     resetGuard();
-    for (const k of ['AI_IFA_ROUTING', 'IFA_LOCAL_CHAT_ENABLED', 'AI_IFA_CANARY_USER_IDS']) { if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k]; }
+    for (const k of ['IFA_ALLOW_LOCAL_MODEL', 'AI_IFA_ROUTING', 'IFA_LOCAL_CHAT_ENABLED', 'AI_IFA_CANARY_USER_IDS']) { if (previous[k] === undefined) delete process.env[k]; else process.env[k] = previous[k]; }
   });
   delete process.env.AI_IFA_CANARY_USER_IDS;
-  Object.assign(process.env, { AI_IFA_ROUTING: 'on', IFA_LOCAL_CHAT_ENABLED: '1' });
+  Object.assign(process.env, { AI_IFA_ROUTING: 'on', IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1' });
   const user = await newUser();
   const spender = await newUser();
   // Free users have already cost far more than the free budget this month, so the guard blocks free paid-model answers.

@@ -1,6 +1,12 @@
 import type { PlanId } from '../../billing/plans.js';
 import type { TaskClass } from './taskClassifier.js';
-export const ifaRoutingEnabled=(env=process.env)=>env.AI_IFA_ROUTING==='on';
+/**
+ * The local IFA model (AfriqueQwen 4B) is BLOCKED. Chat is answered by the Claude API. Nothing the settings AI_IFA_ROUTING or
+ * IFA_LOCAL_CHAT_ENABLED say can start it: only the separate, deliberate IFA_ALLOW_LOCAL_MODEL=on lifts the block.
+ */
+export const ifaBlocked=(env=process.env)=>env.IFA_ALLOW_LOCAL_MODEL!=='on';
+export const ifaLocalEnabled=(env=process.env)=>!ifaBlocked(env)&&env.IFA_LOCAL_CHAT_ENABLED==='1';
+export const ifaRoutingEnabled=(env=process.env)=>!ifaBlocked(env)&&env.AI_IFA_ROUTING==='on';
 /** Optional server-side account allowlist. Empty configured list denies everyone; unset preserves the existing global rollout. */
 export function ifaRoutingForUser(userId: string | undefined, env = process.env): boolean {
   if (!ifaRoutingEnabled(env)) return false;

@@ -44,7 +44,7 @@ test('the local prompt is small, stable and carries the conversation unchanged',
 
 test('a plain homepage chat reaches the local model directly, streams tokens as they arrive, and uses no tools or paid model', async (t) => {
   const model = await llama({ delayMs: 400 });
-  await withEnv({ AI_IFA_ROUTING: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_MODEL_ID: 'ifa-afrique-4b', IFA_LOCAL_ORIGIN: model.origin, AI_IFA_CANARY_USER_IDS: undefined, IFA_FAST_MODEL_ID: undefined, NODE_ENV: 'test' }, async () => {
+  await withEnv({ AI_IFA_ROUTING: 'on', IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_MODEL_ID: 'ifa-afrique-4b', IFA_LOCAL_ORIGIN: model.origin, AI_IFA_CANARY_USER_IDS: undefined, IFA_FAST_MODEL_ID: undefined, NODE_ENV: 'test' }, async () => {
     const { AiService, bwengeAgent } = await import('../server/services/AiService.js');
     const ai = AiService.getInstance ? (AiService as any).getInstance() : new (AiService as any)();
     const agentCalls: unknown[] = [];
@@ -71,7 +71,7 @@ test('a plain homepage chat reaches the local model directly, streams tokens as 
 });
 
 test('when the local model is unavailable the request fails clearly; it is never sent to a paid model', async () => {
-  await withEnv({ AI_IFA_ROUTING: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_ORIGIN: 'http://127.0.0.1:9', AI_IFA_CANARY_USER_IDS: undefined, NODE_ENV: 'test' }, async () => {
+  await withEnv({ AI_IFA_ROUTING: 'on', IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_ORIGIN: 'http://127.0.0.1:9', AI_IFA_CANARY_USER_IDS: undefined, NODE_ENV: 'test' }, async () => {
     resetIfaModelCheck();
     const { AiService } = await import('../server/services/AiService.js');
     const ai = AiService.getInstance ? (AiService as any).getInstance() : new (AiService as any)();
