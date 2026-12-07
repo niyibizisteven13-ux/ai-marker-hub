@@ -13,6 +13,7 @@ import {
   Zap,
   Lock,
   FileText,
+  Flag,
 } from 'lucide-react';
 import BwengeLoader from './BwengeLoader';
 import ActivityLine from './ActivityLine';
@@ -232,12 +233,12 @@ export default function ChatMessage({
   if (isServiceError && !isUser) {
     return (
       <div className="flex w-full justify-start animate-in fade-in slide-in-from-bottom-1 duration-200">
-        <div className="max-w-full rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] p-4 text-[var(--app-text)] sm:max-w-[min(90%,42rem)]">
+        <div className="bw-glass-warn max-w-full rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] p-4 text-[var(--app-text)] sm:max-w-[min(90%,42rem)]">
           <p className="text-sm font-semibold text-amber-200">
             {message.stopped
               ? 'Stopped'
               : message.errorKind === 'premium_required'
-                ? 'This question needs a premium model'
+                ? 'Needs Bwenge Pro'
                 : message.errorKind === 'service_unavailable'
                   ? 'Bwenge is experiencing high demand'
                   : 'Bwenge could not reach the AI service'}
@@ -246,14 +247,13 @@ export default function ChatMessage({
           {onRetry && message.errorKind === 'premium_required' && (
             <>
               <button type="button" onClick={() => onRetry(messageId, { premium: true })} className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-neutral-900">
-                Answer with Haiku 5.5 · uses credits
+                <Sparkles className="h-4 w-4" /> Bwenge Pro
               </button>
-              <p className="mt-2 text-xs text-[var(--app-muted)]">Nothing is charged unless you choose this.</p>
             </>
           )}
           {onRetry && message.errorKind !== 'premium_required' && (
             <button type="button" onClick={() => onRetry(messageId)} className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-neutral-900 transition hover:bg-neutral-200">
-              <RotateCcw className="h-4 w-4" /> Retry generation
+              <RotateCcw className="h-4 w-4" /> Retry
             </button>
           )}
         </div>
@@ -278,7 +278,7 @@ export default function ChatMessage({
         )}
 
         {isUser ? (
-          <div className="rounded-3xl bg-[var(--app-sunken)] px-4 py-2.5 text-base leading-[1.6] text-[var(--app-text)] shadow-[0_1px_0_rgba(255,255,255,0.03)_inset]">
+          <div className="bw-glass-bubble rounded-3xl bg-[var(--app-sunken)] px-4 py-2.5 text-base leading-[1.6] text-[var(--app-text)] shadow-[0_1px_0_rgba(255,255,255,0.03)_inset]">
             {toolCallMatch && !toolOutputMatch ? null : cleanText}
           </div>
         ) : (
@@ -474,9 +474,11 @@ export default function ChatMessage({
                   setFeedbackReason('Other');
                   setFeedbackError('');
                 }}
-                className="ml-2 px-2.5 py-1 rounded-lg text-[11px] text-neutral-400 hover:text-amber-400 hover:bg-white/5 transition-colors"
+                className="ml-1 grid h-8 w-8 place-items-center rounded-lg text-neutral-400 hover:text-amber-400 hover:bg-white/5 transition-colors"
+                aria-label="Report or correct"
+                title="Report or correct"
               >
-                Report or correct
+                <Flag className="h-4 w-4" />
               </button>
             </div>
             {feedbackThankYou && (
