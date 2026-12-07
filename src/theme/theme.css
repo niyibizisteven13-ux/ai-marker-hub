@@ -90,3 +90,5 @@ html:not(.theme-light) .bw-tabs { background-color: rgb(0 0 0 / 0.35); }
 @media (prefers-reduced-transparency: reduce) {
   html .bw-glass-side, html .bw-glass-composer, html .bw-glass-bubble, html .bw-glass-warn { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--app-panel) !important; }
 }
+
+html:not(.theme-light) .bw-chip { background-color: rgb(255 255 255 / 0.04); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }

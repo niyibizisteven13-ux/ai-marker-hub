@@ -13,6 +13,7 @@ import {
   Zap,
   Lock,
   FileText,
+  Flag,
 } from 'lucide-react';
 import BwengeLoader from './BwengeLoader';
 import ActivityLine from './ActivityLine';
@@ -237,7 +238,7 @@ export default function ChatMessage({
             {message.stopped
               ? 'Stopped'
               : message.errorKind === 'premium_required'
-                ? 'This question needs Bwenge Pro'
+                ? 'Needs Bwenge Pro'
                 : message.errorKind === 'service_unavailable'
                   ? 'Bwenge is experiencing high demand'
                   : 'Bwenge could not reach the AI service'}
@@ -246,14 +247,13 @@ export default function ChatMessage({
           {onRetry && message.errorKind === 'premium_required' && (
             <>
               <button type="button" onClick={() => onRetry(messageId, { premium: true })} className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-neutral-900">
-                Answer with Bwenge Pro · uses credits
+                <Sparkles className="h-4 w-4" /> Bwenge Pro
               </button>
-              <p className="mt-2 text-xs text-[var(--app-muted)]">Nothing is charged unless you choose this.</p>
             </>
           )}
           {onRetry && message.errorKind !== 'premium_required' && (
             <button type="button" onClick={() => onRetry(messageId)} className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-neutral-900 transition hover:bg-neutral-200">
-              <RotateCcw className="h-4 w-4" /> Retry generation
+              <RotateCcw className="h-4 w-4" /> Retry
             </button>
           )}
         </div>
@@ -474,9 +474,11 @@ export default function ChatMessage({
                   setFeedbackReason('Other');
                   setFeedbackError('');
                 }}
-                className="ml-2 px-2.5 py-1 rounded-lg text-[11px] text-neutral-400 hover:text-amber-400 hover:bg-white/5 transition-colors"
+                className="ml-1 grid h-8 w-8 place-items-center rounded-lg text-neutral-400 hover:text-amber-400 hover:bg-white/5 transition-colors"
+                aria-label="Report or correct"
+                title="Report or correct"
               >
-                Report or correct
+                <Flag className="h-4 w-4" />
               </button>
             </div>
             {feedbackThankYou && (

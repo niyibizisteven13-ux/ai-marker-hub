@@ -217,7 +217,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
             <div className="min-w-0 leading-tight">
               <div className="font-display text-[17px] font-medium tracking-tight text-white">Bwenge</div>
-              <div className="text-[11px] text-[var(--app-faint)]">Education · Research · Data</div>
+              
             </div>
           </div>
 
@@ -324,7 +324,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       type="search"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search chats"
+                      placeholder="Search"
                       aria-label="Search chats"
                       className="min-w-0 flex-1 bg-transparent text-[13px] text-white placeholder:text-[var(--app-faint)]/70 focus:outline-none [&::-webkit-search-cancel-button]:appearance-none"
                     />

@@ -25,7 +25,7 @@ import {
   HelpCircle,
   ExternalLink,
   LogOut,
-  Copy, X, FolderUp, Coins, Monitor, ClipboardPaste,
+  Copy, X, FolderUp, Coins, Monitor, ClipboardPaste, PenLine, GraduationCap, ClipboardCheck,
 } from 'lucide-react';
 import { creditMeter, useBillingMe } from './PlanStatus';
 import { useNextPrompt } from '../hooks/useNextPrompt';
@@ -633,8 +633,22 @@ export default function CreateStudio({
               </div>
 
               <h1 className="font-display text-[26px] font-normal tracking-tight text-[var(--app-text)] sm:text-[32px]">
-                What’s on your mind?
+                How can I help?
               </h1>
+              <div className="mt-7 flex max-w-xl flex-wrap items-center justify-center gap-2">
+                {([
+                  { icon: PenLine, label: 'Write', prompt: 'Help me write ' },
+                  { icon: GraduationCap, label: 'Learn', prompt: 'Teach me about ' },
+                  { icon: ClipboardCheck, label: 'Mark', prompt: 'Help me mark ' },
+                  { icon: FileText, label: 'Summarize', prompt: 'Summarize ' },
+                  { icon: Globe, label: 'Research', prompt: 'Research ' },
+                ] as const).map(({ icon: Icon, label, prompt }) => (
+                  <button key={label} type="button" onClick={() => { setInputValue(prompt); window.setTimeout(() => textareaRef.current?.focus(), 0); }}
+                    className="bw-chip inline-flex h-9 items-center gap-2 rounded-full border border-[var(--app-line)] px-3.5 text-[13px] text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]">
+                    <Icon size={15} aria-hidden="true" />{label}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             messages.map((msg, idx) => (
@@ -755,7 +769,7 @@ export default function CreateStudio({
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handleComposerPaste}
-              placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply to Bwenge…' : 'Ask Bwenge anything…'}
+              placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply…' : 'Ask Bwenge'}
               aria-label="Message Bwenge"
               aria-describedby={suggestion && !inputValue && !isTyping ? 'next-prompt-hint' : undefined}
               className="block min-h-[3.25rem] max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]"
@@ -870,7 +884,7 @@ export default function CreateStudio({
                 {(billing.plan === 'FREE' || billing.plan === 'GO') && <a href="/upgrade" className="shrink-0 font-semibold text-[var(--brand)] hover:underline">Upgrade</a>}
               </span>
             ) : <span />}
-            <span className="hidden shrink-0 sm:inline">{zipping ? 'Packing folder…' : 'Bwenge can make mistakes. Check important information.'}</span>
+            <span className="hidden shrink-0 sm:inline">{zipping ? 'Packing folder…' : 'Bwenge can make mistakes.'}</span>
             {zipping && <span className="shrink-0 sm:hidden">Packing folder…</span>}
           </div>
         </div>
