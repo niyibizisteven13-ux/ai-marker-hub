@@ -25,7 +25,7 @@ import {
   HelpCircle,
   ExternalLink,
   LogOut,
-  Copy, X, FolderUp, Coins, Monitor, ClipboardPaste,
+  Copy, X, FolderUp, Coins, Monitor, ClipboardPaste, PenLine, GraduationCap, ClipboardCheck,
 } from 'lucide-react';
 import { creditMeter, useBillingMe } from './PlanStatus';
 import { useNextPrompt } from '../hooks/useNextPrompt';
@@ -122,6 +122,7 @@ export default function CreateStudio({
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [showSources, setShowSources] = useState(true);
   // The answer language follows the language you write in; there is no picker for it any more.
   const answerLanguage = 'Auto';
@@ -376,6 +377,9 @@ export default function CreateStudio({
   const canSend = Boolean(inputValue.trim() || stagedAttachments.length > 0 || isTyping);
   // Slim once there is a conversation and you are not writing: just the line, the plus, the mic and send.
 
+  // Floating composer: full width while you write or Bwenge answers, a compact pill when idle in a conversation.
+  const compactComposer = messages.length > 0 && !isTyping && !composerFocused && !inputValue && stagedAttachments.length === 0 && !speech.listening;
+
   return (
     <div
       className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-text)]"
@@ -624,7 +628,7 @@ export default function CreateStudio({
         onKeyDown={markUserScroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-hidden relative"
       >
-        <div className={`mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6 ${messages.length === 0 ? 'min-h-full justify-center' : ''}`}>
+        <div className={`mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pt-6 pb-48 ${messages.length === 0 ? 'min-h-full justify-center' : ''}`}>
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-4 text-center sm:py-10 lg:py-16 animate-in fade-in duration-300">
               {/* Logo Mark */}
@@ -633,8 +637,22 @@ export default function CreateStudio({
               </div>
 
               <h1 className="font-display text-[26px] font-normal tracking-tight text-[var(--app-text)] sm:text-[32px]">
-                What’s on your mind?
+                How can I help?
               </h1>
+              <div className="mt-7 flex max-w-xl flex-wrap items-center justify-center gap-2">
+                {([
+                  { icon: PenLine, label: 'Write', prompt: 'Help me write ' },
+                  { icon: GraduationCap, label: 'Learn', prompt: 'Teach me about ' },
+                  { icon: ClipboardCheck, label: 'Mark', prompt: 'Help me mark ' },
+                  { icon: FileText, label: 'Summarize', prompt: 'Summarize ' },
+                  { icon: Globe, label: 'Research', prompt: 'Research ' },
+                ] as const).map(({ icon: Icon, label, prompt }) => (
+                  <button key={label} type="button" onClick={() => { setInputValue(prompt); window.setTimeout(() => textareaRef.current?.focus(), 0); }}
+                    className="bw-chip inline-flex h-9 items-center gap-2 rounded-full border border-[var(--app-line)] px-3.5 text-[13px] text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]">
+                    <Icon size={15} aria-hidden="true" />{label}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             messages.map((msg, idx) => (
@@ -658,7 +676,7 @@ export default function CreateStudio({
 
         {/* New Response Pill */}
         {showNewResponsePill && (
-          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20">
+          <div className="absolute bottom-40 left-1/2 -translate-x-1/2 z-20">
             <button
               type="button"
               onClick={() => {
@@ -724,12 +742,14 @@ export default function CreateStudio({
       )}
 
       {/* Composer Footer */}
-      <footer className="shrink-0 bg-[var(--app-bg)] px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">
-        <div className="mx-auto w-full max-w-2xl relative">
+      <footer className="bw-float-footer pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pt-10 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">
+        <div className={`pointer-events-auto relative mx-auto w-full transition-[max-width] duration-300 ease-out ${compactComposer ? 'max-w-md' : 'max-w-2xl'}`}>
           <LearningModeBanner value={learning} onExit={() => setLearning({ mode: 'normal' })} speak={speakReplies} onToggleSpeak={() => { setSpeakReplies((v) => !v); window.speechSynthesis?.cancel(); }}
             onFeedback={() => onSendMessage('End the roleplay and give me my feedback.', [], { answerLanguage, learning })} />
           <div
-            className="rounded-[22px] border border-[var(--app-line)] bg-[var(--app-panel)] px-2.5 pb-2.5 pt-1 shadow-[0_6px_24px_rgba(0,0,0,0.18)] transition-colors focus-within:border-[color-mix(in_srgb,var(--brand)_45%,var(--app-line))] sm:px-3"
+            onFocusCapture={() => setComposerFocused(true)}
+            onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerFocused(false); }}
+            className="bw-glass-composer rounded-[26px] border border-[var(--app-line)] bg-[var(--app-panel)] px-3 pb-2.5 pt-2 shadow-[0_2px_12px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow] focus-within:border-[color-mix(in_srgb,var(--app-text)_28%,var(--app-line))] focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.2)] sm:px-4"
           >
             {stagedAttachments.length > 0 && (
               <div className="mb-2.5 flex gap-2.5 overflow-x-auto px-1 pb-1 pt-2">
@@ -755,10 +775,10 @@ export default function CreateStudio({
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handleComposerPaste}
-              placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply to Bwenge…' : 'Ask Bwenge anything…'}
+              placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply…' : 'Ask Bwenge'}
               aria-label="Message Bwenge"
               aria-describedby={suggestion && !inputValue && !isTyping ? 'next-prompt-hint' : undefined}
-              className="block min-h-11 w-full resize-none border-0 bg-transparent px-2 py-2.5 text-base leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]"
+              className={`block ${compactComposer ? 'min-h-[2.5rem]' : 'min-h-[3.25rem]'} max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]`}
             />
 
             <div className="mt-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -771,7 +791,7 @@ export default function CreateStudio({
                   aria-expanded={plusMenuOpen}
                   aria-label="Add files and more"
                   onClick={() => setPlusMenuOpen((prev) => !prev)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--app-line)] text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--app-muted)] transition-colors hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
                   title="Add files and more"
                 >
                   <Plus size={18} className={`transition-transform duration-150 ${plusMenuOpen ? 'rotate-45' : ''}`} />
@@ -812,35 +832,11 @@ export default function CreateStudio({
                 )}
               </div>
 
-              {canUseHaiku && (
-                <select
-                  aria-label="Chat model"
-                  title="Switch to Claude Haiku 5.5 for larger tasks. Requests use your credits."
-                  value={selectedProvider}
-                  onChange={(event) => onProviderChange?.(event.target.value)}
-                  className="h-9 max-w-28 shrink-0 rounded-lg border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 text-xs font-medium text-[var(--app-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] sm:max-w-none"
-                >
-                  <option value="auto">Auto model</option>
-                  <option value="claude-haiku-5-5">Haiku 5.5</option>
-                </select>
-              )}
-
-              {suggestion && !inputValue && !isTyping && (
-                <button
-                  type="button"
-                  id="next-prompt-hint"
-                  onClick={() => { setInputValue(suggestion); window.setTimeout(() => textareaRef.current?.focus(), 0); }}
-                  className="ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
-                  title="Use the suggested message (Tab)"
-                  aria-label="Use the suggested message"
-                >
-                  <kbd className="hidden rounded border border-[var(--app-line)] px-1 text-[10px] sm:inline">Tab</kbd>
-                  Use
-                </button>
-              )}
-
               {/* Mic & Send Buttons */}
-              <div className={`flex shrink-0 items-center gap-1.5 ${suggestion && !inputValue && !isTyping ? '' : 'ml-auto'}`}>
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                {suggestion && !inputValue && !isTyping && (
+                  <kbd title="Press Tab to use the suggestion" className="mr-1 hidden h-6 items-center rounded-md border border-[var(--app-line)] px-1.5 text-[11px] text-[var(--app-muted)] sm:inline-flex">Tab</kbd>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -848,10 +844,10 @@ export default function CreateStudio({
                     beforeVoice.current = inputValue;
                     if (!speech.start()) { beforeVoice.current = null; setVoiceUnsupported(true); }
                   }}
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
                     speech.listening
-                      ? 'border-rose-500 bg-rose-500/20 text-rose-400 animate-pulse'
-                      : 'border-[var(--app-line)] text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)]'
+                      ? 'bg-rose-500/20 text-rose-400 animate-pulse'
+                      : 'text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)]'
                   }`}
                   title={speech.listening ? 'Stop listening' : 'Speak your message'}
                   aria-pressed={speech.listening}
@@ -867,33 +863,25 @@ export default function CreateStudio({
                     else handleSend();
                   }}
                   disabled={!canSend}
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                     canSend
                       ? 'bg-[var(--brand)] text-[var(--brand-on)] hover:bg-[var(--brand-soft)]'
                       : 'cursor-not-allowed bg-[var(--app-panel-hover)] text-[var(--app-faint)]'
                   }`}
                   aria-label={isTyping ? 'Stop generating' : 'Send message'}
                 >
-                  {isTyping ? <Square size={16} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.5} />}
+                  {isTyping ? <Square size={16} fill="currentColor" /> : <ArrowUp size={17} strokeWidth={2.5} />}
                 </button>
               </div>
             </div>
 
           </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-1">
-            <LearningModePicker value={learning} onChange={setLearning} />
-            {canUseHaiku && (
-              <p className="text-xs text-[var(--app-muted)]">
-                {selectedProvider === 'claude-haiku-5-5'
-                  ? 'Haiku 5.5 requests use your AI credits.'
-                  : 'For larger tasks, choose Haiku 5.5. Requests use your AI credits.'}
-              </p>
-            )}
-          </div>
 
           {/* Credits left (plan) and disclaimer */}
-          <div className="mt-2 flex items-center justify-between gap-3 px-1 text-[10.5px] text-[var(--app-faint)] select-none">
+          <div className="mt-1.5 flex items-center justify-between gap-3 px-1 text-[11.5px] text-[var(--app-muted)] select-none">
+            <div className="flex min-w-0 items-center gap-2.5">
+            {!compactComposer && <LearningModePicker value={learning} onChange={setLearning} />}
             {billing ? (
               <span className="flex min-w-0 items-center gap-1.5">
                 <Coins size={11} className="shrink-0 text-[var(--brand)]" />
@@ -904,7 +892,8 @@ export default function CreateStudio({
                 {(billing.plan === 'FREE' || billing.plan === 'GO') && <a href="/upgrade" className="shrink-0 font-semibold text-[var(--brand)] hover:underline">Upgrade</a>}
               </span>
             ) : <span />}
-            <span className="hidden shrink-0 sm:inline">{zipping ? 'Packing folder…' : 'Bwenge can make mistakes. Check important information.'}</span>
+            </div>
+            <span className="hidden shrink-0 sm:inline">{zipping ? 'Packing folder…' : 'Bwenge can make mistakes.'}</span>
             {zipping && <span className="shrink-0 sm:hidden">Packing folder…</span>}
           </div>
         </div>

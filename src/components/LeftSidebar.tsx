@@ -203,7 +203,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   return (
     <aside
       aria-label="Main navigation"
-      className={`fixed lg:relative inset-y-0 left-0 z-50 flex flex-col h-dvh lg:h-screen transition-[width,transform] duration-300 ease-in-out motion-reduce:transition-none border-r shrink-0 select-none ${
+      className={`bw-glass-side fixed lg:relative inset-y-0 left-0 z-50 flex flex-col h-dvh lg:h-[calc(100dvh-1.25rem)] lg:my-2.5 lg:ml-2.5 lg:rounded-2xl transition-[width,transform] duration-300 ease-in-out motion-reduce:transition-none border-r lg:border shrink-0 select-none ${
         isMobileOpen ? 'translate-x-0 shadow-2xl shadow-black/50 lg:shadow-none' : '-translate-x-full lg:translate-x-0'
       } ${c ? 'lg:w-[68px]' : 'lg:w-[272px]'} w-[86vw] max-w-[300px]`}
       style={{ backgroundColor: tokens.bgSidebar, borderColor: tokens.border }}
@@ -217,7 +217,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
             <div className="min-w-0 leading-tight">
               <div className="font-display text-[17px] font-medium tracking-tight text-white">Bwenge</div>
-              <div className="text-[11px] text-[var(--app-faint)]">Education · Research · Data</div>
+              
             </div>
           </div>
 
@@ -251,7 +251,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               type="button"
               onClick={go(onNewChat)}
               aria-label="New chat"
-              className={`${rowBase} ${rowSize} ${c ? '' : 'lg:w-full'} font-medium text-white hover:bg-white/[0.04]`}
+              className={`bw-newchat ${rowBase} ${rowSize} ${c ? '' : 'lg:w-full'} font-medium text-white`}
             >
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--brand)] text-white shadow-sm shadow-[var(--brand)]/30"><SquarePen size={13} aria-hidden="true" /></span>
               <span className={label}>New chat</span>
@@ -261,10 +261,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
 
         {/* Chat and Agents, as in Claude */}
-        <div role="tablist" aria-label="Sidebar" className={`shrink-0 px-3 pb-2 pt-1 ${c ? 'lg:flex lg:flex-col lg:items-center lg:gap-1' : 'grid grid-cols-2 gap-1'}`}>
+        <div role="tablist" aria-label="Sidebar" className={`${c ? '' : 'bw-tabs'} shrink-0 mx-3 mb-2 mt-1 ${c ? 'lg:flex lg:flex-col lg:items-center lg:gap-1' : 'grid grid-cols-2 gap-1 rounded-xl p-[3px]'}`}>
           {([['chat', 'Chat', MessageSquare], ['agents', 'Agents', Bot]] as const).map(([id, text, Icon]) => (
             <div key={id} className="group relative">
-              <button type="button" role="tab" aria-selected={mode === id} aria-label={text} onClick={() => setMode(id)}
+              <button type="button" role="tab" aria-selected={mode === id} aria-label={text} title={c ? text : undefined} onClick={() => setMode(id)}
                 className={`flex h-9 items-center justify-center gap-2 rounded-lg text-[13px] font-medium transition-colors ${FOCUS_RING} ${c ? 'w-full lg:w-10' : 'w-full'} ${mode === id ? 'bg-white/[0.09] text-white' : 'text-[var(--app-faint)] hover:bg-white/[0.04] hover:text-white'}`}>
                 <Icon size={15} aria-hidden="true" /><span className={c ? 'lg:hidden' : ''}>{text}</span>
               </button>
@@ -292,6 +292,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         onClick={go(item.onClick)}
                         aria-current={item.active ? 'page' : undefined}
                         aria-label={item.label}
+                        title={c ? item.label : undefined}
                         className={`${rowBase} ${rowSize} ${c ? '' : 'lg:w-full'} ${
                           item.active ? 'bg-white/[0.07] font-medium text-white' : 'text-[var(--app-muted)] hover:bg-white/[0.04] hover:text-white'
                         }`}
@@ -324,7 +325,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       type="search"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search chats"
+                      placeholder="Search"
                       aria-label="Search chats"
                       className="min-w-0 flex-1 bg-transparent text-[13px] text-white placeholder:text-[var(--app-faint)]/70 focus:outline-none [&::-webkit-search-cancel-button]:appearance-none"
                     />

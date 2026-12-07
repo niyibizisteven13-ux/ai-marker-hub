@@ -187,7 +187,7 @@ Use one of the quick actions below to get started immediately.`
     if (!item.isStreaming && !item.isWaiting) return item;
     return {
       ...item,
-      text: item.text || 'Generation was interrupted. Please try again.',
+      text: item.text || 'Generation was interrupted. Try again.',
       isStreaming: false,
       isWaiting: false,
       stopped: true,
