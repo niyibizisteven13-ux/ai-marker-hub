@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { storageSummary } from './storage.js';
 import { prisma } from '../../db.js';
 import { PLANS, currentGoPacks, planFor, walletBalance, type PlanId, type PlanInfo, type UsageKind } from './plans.js';
-import { ifaRoutingForUser, isIfaModel } from '../ai/router/ifaPolicy.js';
+import { ifaLocalEnabled, ifaRoutingForUser, isIfaModel } from '../ai/router/ifaPolicy.js';
 import { BATCH_PRICE_FACTOR } from '../ai/batchMode.js';
 import { getRedis } from '../cache/redis.js';
 import { guardFor } from './aiGuard.js';
@@ -117,7 +117,7 @@ const localPromoRequests = new Map<string, number>();
 function freeIfaPromotion(userId: string, plan: PlanInfo, now: number) {
   const expires = Date.parse(process.env.IFA_FREE_CREDITS_UNTIL ?? '');
   if (!(expires > now) || plan.id !== 'FREE' || !ifaRoutingForUser(userId) ||
-    process.env.IFA_LOCAL_CHAT_ENABLED !== '1') return null;
+    !ifaLocalEnabled()) return null;
   const limits = { ...plan.limits,
     fiveHours: Math.max(plan.limits.fiveHours, 75),
     daily: Math.max(plan.limits.daily, 120),
@@ -294,7 +294,7 @@ export async function usageSummary(userId: string, now = Date.now()) {
       week: { used: walletUsed.week, limit: room.limit.week, resetsAt: p.resets.week.toISOString() },
     },
     /** Local IFA chat is free of credits for everyone; only a fair-use request cap applies. */
-    ifaLocal: ifaRoutingForUser(userId) && process.env.IFA_LOCAL_CHAT_ENABLED === '1'
+    ifaLocal: ifaRoutingForUser(userId) && ifaLocalEnabled()
       ? { chargesCredits: false, hourlyRequests: localHourlyRequests() } : null,
     ifaFreePromotion: (() => {
       const promo = freeIfaPromotion(userId, plan, now);

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { tryAcquireIfa } from '../services/ai/providers/ifaCapacity.js';
 import { IfaSseParser } from '../../shared/ifaSse.js';
+import { ifaLocalEnabled } from '../services/ai/router/ifaPolicy.js';
 
 // The worker must be on this host or reached through a loopback-only SSH tunnel.
 // No user-provided URL, external inference fallback, or production GPU allocation.
@@ -37,7 +38,7 @@ export function boundedIfaHistory(value:unknown):Turn[] {
 }
 export const ifaLocalChatRouter=Router();
 ifaLocalChatRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
-const enabled=()=>process.env.IFA_LOCAL_CHAT_ENABLED==='1';
+const enabled=ifaLocalEnabled;
 
 ifaLocalChatRouter.get('/status',async(_req,res)=>{
  if(!enabled()){res.json({state:'disabled',trained:false,profile:activeProfile()});return;}

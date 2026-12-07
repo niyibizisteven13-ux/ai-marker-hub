@@ -59,7 +59,7 @@ const withEnv = async (env: Record<string, string>, fn: () => Promise<void>) => 
 
 test('fast lane serves light requests; when it is down the request runs on the main local model, still free', async () => {
   const main = await llama('ifa-afrique-4b', 'ok'); const fast = await llama('ifa-fast-test', 'ok');
-  await withEnv({ IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_MODEL_ID: 'ifa-afrique-4b', IFA_FAST_MODEL_ID: 'ifa-fast-test', IFA_LOCAL_ORIGIN: `http://127.0.0.1:${main.port}`, IFA_FAST_ORIGIN: `http://127.0.0.1:${fast.port}` }, async () => {
+  await withEnv({ IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_LOCAL_MODEL_ID: 'ifa-afrique-4b', IFA_FAST_MODEL_ID: 'ifa-fast-test', IFA_LOCAL_ORIGIN: `http://127.0.0.1:${main.port}`, IFA_FAST_ORIGIN: `http://127.0.0.1:${fast.port}` }, async () => {
     const adapter = new IfaAdapter();
     assert.equal(await collect(adapter, 'ifa-fast-test'), 'from ifa-fast-test');
     assert.deepEqual(main.seen, [], 'the main model was not used');
@@ -74,7 +74,7 @@ test('fast lane serves light requests; when it is down the request runs on the m
 
 test('a failure after the fast model started answering is reported, not silently re-run elsewhere', async () => {
   const main = await llama('ifa-afrique-4b', 'ok'); const fast = await llama('ifa-fast-test', 'dies-after-first-token');
-  await withEnv({ IFA_LOCAL_CHAT_ENABLED: '1', IFA_FAST_MODEL_ID: 'ifa-fast-test', IFA_LOCAL_ORIGIN: `http://127.0.0.1:${main.port}`, IFA_FAST_ORIGIN: `http://127.0.0.1:${fast.port}` }, async () => {
+  await withEnv({ IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_FAST_MODEL_ID: 'ifa-fast-test', IFA_LOCAL_ORIGIN: `http://127.0.0.1:${main.port}`, IFA_FAST_ORIGIN: `http://127.0.0.1:${fast.port}` }, async () => {
     await assert.rejects(collect(new IfaAdapter(), 'ifa-fast-test'));
     assert.deepEqual(main.seen, [], 'no second generation after output had started');
   });
@@ -82,7 +82,7 @@ test('a failure after the fast model started answering is reported, not silently
 });
 
 test('a fast model that is not configured is refused, not guessed', async () => {
-  await withEnv({ IFA_LOCAL_CHAT_ENABLED: '1', IFA_FAST_MODEL_ID: '' }, async () => {
+  await withEnv({ IFA_ALLOW_LOCAL_MODEL: 'on', IFA_LOCAL_CHAT_ENABLED: '1', IFA_FAST_MODEL_ID: '' }, async () => {
     await assert.rejects(collect(new IfaAdapter(), 'ifa-fast-test'), /configuration mismatch/);
   });
 });

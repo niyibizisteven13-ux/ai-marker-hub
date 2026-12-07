@@ -74,7 +74,7 @@ import { outputsRouter, sharedOutputsRouter } from './server/routes/outputRoutes
 import { curationViewRouter, knowledgeAdminRouter, knowledgeSourcesRouter } from './server/routes/knowledgeRepositoryRoutes.js';
 import { shutdownOcr } from './server/services/documents/ocr.js';
 import { userChatAvailable, fileJobQueue, chatRunsLocally } from './server/services/AiService.js';
-import { ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
+import { ifaLocalEnabled, ifaRoutingForUser, ifaToolsEnabled } from './server/services/ai/router/ifaPolicy.js';
 import { ifaArithmeticExpression, ifaInstantReply, ifaFastDefinition, ifaAnswerBudget, ifaStatsReply } from './server/services/ai/router/ifaPerformance.js';
 import { recordIfaFastMetric } from './server/services/ai/providers/ifaMetrics.js';
 import { ifaKnowledgeQuery, formatIfaKnowledge } from './server/services/ai/router/ifaKnowledge.js';
@@ -1156,11 +1156,11 @@ app.post('/api/ai/chat', requireAuth, upload.single('attachment'), validate(chat
   // Who may get a deterministic instant reply (a first plain message on the local model). The fast engine adds more kinds of instant
   // reply; exact greetings are always safe to answer without the model, so they have their own switch (IFA_INSTANT_GREETINGS, on unless set to 'off')
   // and keep working while the model is slow or down.
-  const localInstantEligible = process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
+  const localInstantEligible = ifaLocalEnabled() && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && (!answerLanguage || answerLanguage === 'Auto') && !rawLearning && (history == null || history === '' || history === '[]' || (Array.isArray(history) && history.length === 0));
   const fastCandidate = process.env.IFA_FAST_ENGINE === 'on' && localInstantEligible;
   const greetingCandidate = !fastCandidate && process.env.IFA_INSTANT_GREETINGS !== 'off' && localInstantEligible;
   const instantReply = fastCandidate ? (ifaInstantReply(query, ifaToolsEnabled()) ?? (ifaToolsEnabled() ? ifaStatsReply(query) : null)) : greetingCandidate ? ifaInstantReply(query, false) : null;
-  const localKnowledge = process.env.IFA_LOCAL_KNOWLEDGE === 'on' && process.env.IFA_LOCAL_CHAT_ENABLED === '1' && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && !rawLearning ? ifaKnowledgeQuery(query) : null;
+  const localKnowledge = process.env.IFA_LOCAL_KNOWLEDGE === 'on' && ifaLocalEnabled() && ifaRoutingForUser(userId) && !requestedHaiku && typeof query === 'string' && !hasFile && !attachmentText && !attachmentName && !attachmentIds?.length && !rawContextFiles?.length && !req.body.surface && !extractSchema && !pinnedSyllabus && !examContext && !activeFormId && !selectedEvidence?.length && (!bodyService || bodyService === 'general') && !rawLearning ? ifaKnowledgeQuery(query) : null;
   const publicPaperQuery = fastCandidate && process.env.IFA_PUBLIC_RESEARCH === 'on' ? ifaPaperQuery(query) : null;
   let chatPlan: PlanId = 'FREE';
   // ── PLAN LIMITS (daily / weekly / monthly credits, per-feature daily caps, message size) ──

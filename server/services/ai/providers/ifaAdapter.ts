@@ -1,6 +1,6 @@
 import { OpenAICompatibleAdapter } from './openaiCompatible.js';
 import { ProviderError,type ProviderAdapter,type ProviderRequest,type ProviderChunk } from './types.js';
-import { ifaModelId,ifaFastModelId,ifaOrigin,isIfaModel,IFA_LOCAL_TOOLS,type IfaLane } from '../router/ifaPolicy.js';
+import { ifaLocalEnabled,ifaModelId,ifaFastModelId,ifaOrigin,isIfaModel,IFA_LOCAL_TOOLS,type IfaLane } from '../router/ifaPolicy.js';
 import { acquireIfa } from './ifaCapacity.js';
 import { recordIfaFastMetric,type IfaOutcome } from './ifaMetrics.js';
 import { recallIfaHistory } from './ifaRecall.js';
@@ -87,7 +87,7 @@ export class IfaAdapter implements ProviderAdapter {
  }
  private async *run(req:ProviderRequest):AsyncGenerator<ProviderChunk>{
   if(isAiPaused())throw new AiPausedError();
-  if(process.env.IFA_LOCAL_CHAT_ENABLED!=='1')throw fail('IFA inference is not enabled',503);
+  if(!ifaLocalEnabled())throw fail('IFA inference is not enabled',503);
   // Reject an unknown or unconfigured alias before taking a slot or touching the network.
   if(!isIfaModel(req.model)||(req.model!==ifaModelId()&&req.model!==ifaFastModelId()))throw fail('IFA model configuration mismatch',503);
   const lane=laneOfModel(req.model);

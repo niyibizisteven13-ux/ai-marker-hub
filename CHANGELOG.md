@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: local IFA model blocked
+
+- The local IFA model (AfriqueQwen 4B) is blocked in code. `AI_IFA_ROUTING` and `IFA_LOCAL_CHAT_ENABLED` no longer start it; only `IFA_ALLOW_LOCAL_MODEL=on` lifts the block. Chat uses the Claude API route. The IFA code stays in the repository.
+
 ## Unreleased: Claude connector (off by default)
 
 - Read-only MCP server (`POST /mcp`) with assignment tools returning counts only, OAuth 2.1 sign-in with PKCE and a consent page at `/connect-claude`, connected-apps list with disconnect. New tables `McpOAuth*` (migration `20261201000100_mcp_oauth`). Enabled only with `MCP_CONNECTOR_ENABLED=on`. Not tested with a real Claude client; needs a security review before real users.

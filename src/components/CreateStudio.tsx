@@ -743,7 +743,7 @@ export default function CreateStudio({
 
       {/* Composer Footer */}
       <footer className="bw-float-footer pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pt-10 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">
-        <div className={`pointer-events-auto relative mx-auto w-full transition-[max-width] duration-300 ease-out ${compactComposer ? 'max-w-md' : 'max-w-2xl'}`}>
+        <div className={`pointer-events-auto relative mx-auto w-full transition-[max-width] duration-300 ease-out ${compactComposer ? 'max-w-sm' : 'max-w-xl'}`}>
           <LearningModeBanner value={learning} onExit={() => setLearning({ mode: 'normal' })} speak={speakReplies} onToggleSpeak={() => { setSpeakReplies((v) => !v); window.speechSynthesis?.cancel(); }}
             onFeedback={() => onSendMessage('End the roleplay and give me my feedback.', [], { answerLanguage, learning })} />
           <div
