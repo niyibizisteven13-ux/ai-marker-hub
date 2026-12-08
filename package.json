@@ -130,6 +130,7 @@
     "uuid": "$uuid",
     "image-size": "^2.0.4",
     "dompurify": "3.5.1",
-    "tar": "8.1.0"
+    "tar": "8.1.0",
+    "unzipper": "0.12.5"
   }
 }
