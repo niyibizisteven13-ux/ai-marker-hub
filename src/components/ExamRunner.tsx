@@ -5,6 +5,7 @@ import DynamicForm from './DynamicForm';
 import { FaceWatch, frameStatus, normalizeExam, type FrameStatus, type WatchState } from '../../shared/examRules';
 import { createFaceDetector, type FaceDetector } from '../lib/faceDetector';
 import { cameraErrorMessage } from '../utils/cameraErrors';
+import { browserStores, clearHandle, createAutosaver, loadHandle, readDraft, saveHandle, writeDraft, type SaveState } from '../utils/examDraft';
 
 /**
  * A timed test on the student's side. The clock belongs to the server: this page asks for the time left every few
@@ -26,10 +27,13 @@ type Props = { schema: any; uploadFile?: React.ComponentProps<typeof DynamicForm
 
 const BASE = '/api/form-exams/public';
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 3600) ? Math.floor(s / 3600) + ':' : '')}${String(Math.floor((s % 3600) / 60)).padStart(Math.floor(s / 3600) ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; };
+/** The session is remembered in local storage too, so a closed tab or a browser crash does not lock the student out of their own attempt. */
 const store = {
-  get(id: string): { sid: string; secret: string } | null { try { return JSON.parse(sessionStorage.getItem(`exam:${id}`) || 'null'); } catch { return null; } },
-  set(id: string, v: { sid: string; secret: string }) { try { sessionStorage.setItem(`exam:${id}`, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+  get(id: string) { return loadHandle(browserStores(), id); },
+  set(id: string, v: { sid: string; secret: string }) { saveHandle(browserStores(), id, v); },
+  clear(id: string) { clearHandle(browserStores(), id); },
 };
+const draftKeyOf = (sid: string) => `exam-draft:${sid}`;
 const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6';
 const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-[15px] text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300';
 const FRAME_HELP: Record<FrameStatus, string> = { ok: 'Your face is in the frame.', no_face: 'No face found. Look at the camera.', partial: 'Move back so your whole face is in the frame.', multiple: 'Only you should be in the frame.' };
@@ -50,6 +54,7 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
   const [camTry, setCamTry] = useState(0);
   const [fsOut, setFsOut] = useState(false);
 
+  const [saveState, setSaveState] = useState<SaveState>('idle');
   const sess = useRef<{ sid: string; secret: string } | null>(null);
   const offset = useRef(0);
   const controlRef = useRef<{ submitNow: () => Promise<void> } | null>(null);
@@ -65,18 +70,57 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
     return body;
   }, []);
   const accept = useCallback((v: SessionView) => { offset.current = v.serverNow - Date.now(); setView((cur) => ({ ...(cur ?? {}), ...v } as SessionView)); return v; }, []);
+  // Answers are saved on the server while the student works, retried until it works, so nothing depends on this page staying open.
+  const saver = useRef<ReturnType<typeof createAutosaver> | null>(null);
+  useEffect(() => {
+    const s = createAutosaver({
+      save: (answers) => { const cur = sess.current; if (!cur) return Promise.resolve(); return call(`/session/${cur.sid}/answers`, { method: 'POST', body: JSON.stringify({ answers }), keepalive: true }); },
+      onState: setSaveState,
+    });
+    saver.current = s;
+    const flush = () => { void s.flush(); };
+    const onHide = () => { if (document.hidden) flush(); };
+    window.addEventListener('online', flush); window.addEventListener('pagehide', flush); document.addEventListener('visibilitychange', onHide);
+    return () => { window.removeEventListener('online', flush); window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', onHide); s.stop(); if (saver.current === s) saver.current = null; };
+  }, [call]);
+  /** Puts the server's copy of the answers where the form looks for them, if it is newer than this device's copy. */
+  const restoreFromServer = useCallback(async (sid: string) => {
+    try {
+      const srv = await call(`/session/${sid}/draft`);
+      if (!srv?.savedAt || !srv.answers || !Object.keys(srv.answers).length) return;
+      const key = draftKeyOf(sid);
+      const local = readDraft(localStorage, key);
+      const serverAtOnThisClock = srv.savedAt - offset.current;
+      if (!local || serverAtOnThisClock > local.at) writeDraft(localStorage, key, srv.answers, serverAtOnThisClock);
+    } catch { /* offline: this device's own copy is used */ }
+  }, [call]);
   const sendEvent = useCallback((type: string, seconds?: number) => {
     if (!sess.current) return;
     void call(`/session/${sess.current.sid}/event`, { method: 'POST', body: JSON.stringify({ type, seconds }) }).then(accept).catch(() => undefined);
   }, [call, accept]);
 
-  // Back on the page after a refresh: the session is still there (the clock never stopped).
+  // Back on the page after a refresh, a closed tab or a crash: the session is still there (the clock never stopped). If the connection is
+  // down or the server is busy, it keeps trying; only a session the server no longer knows is forgotten.
   useEffect(() => {
     const saved = store.get(formId);
     if (!saved) return;
+    let cancelled = false, timer = 0;
     sess.current = saved;
-    call(`/session/${saved.sid}`).then((v: SessionView) => { accept(v); setPhase(v.status === 'paused' && v.pause?.reason === 'setup' ? 'setup' : 'running'); }).catch(() => { sess.current = null; });
-  }, [formId, call, accept]);
+    const attempt = () => {
+      call(`/session/${saved.sid}`).then(async (v: SessionView) => {
+        if (cancelled) return;
+        accept(v); await restoreFromServer(saved.sid);
+        if (!cancelled) setPhase(v.status === 'paused' && v.pause?.reason === 'setup' ? 'setup' : 'running');
+      }).catch((e) => {
+        if (cancelled) return;
+        if (e?.status === undefined || e.status >= 500 || e.status === 429) { timer = window.setTimeout(attempt, 3000); return; }
+        sess.current = null;
+        if (e.status === 404) store.clear(formId);
+      });
+    };
+    attempt();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [formId, call, accept, restoreFromServer]);
 
   const start = async () => {
     setBusy(true); setError(null);
@@ -203,7 +247,12 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
   };
 
   const examSchema = useMemo(() => ({ ...schema, allowMultipleResponses: false }), [schema]);
-  const submitAnswers = useCallback((answers: any) => onSubmit({ ...answers, _exam: sess.current ? { sid: sess.current.sid, token: sess.current.secret } : undefined }), [onSubmit]);
+  const submitAnswers = useCallback(async (answers: any) => {
+    const res = await onSubmit({ ...answers, _exam: sess.current ? { sid: sess.current.sid, token: sess.current.secret } : undefined });
+    // Handed in and confirmed by the server: the saved copies are not needed any more.
+    saver.current?.stop(); store.clear(formId);
+    return res;
+  }, [onSubmit, formId]);
 
   /* ------------------------------------------------------------ views */
   // Tests that need Safe Exam Browser cannot be started in a normal browser.
@@ -285,7 +334,7 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
         <Clock size={18} className={low ? 'text-rose-600' : 'text-slate-500'} />
         <div className="min-w-0 flex-1">
           <p role="timer" aria-live="off" className={`text-xl font-bold tabular-nums ${low ? 'text-rose-600' : 'text-slate-900'}`}>{mmss(remainingMs)}</p>
-          <p className="truncate text-xs text-slate-500">{view?.studentName}{view?.accommodations && view.accommodations.extraTimePercent > 0 ? ` · +${view.accommodations.extraTimePercent}% time` : ''}</p>
+          <p className="truncate text-xs text-slate-500" role="status" aria-live="polite">{saveState === 'saved' ? 'Answers saved · ' : saveState === 'saving' ? 'Saving… · ' : saveState === 'offline' ? 'Not saved yet, your answers are kept on this device and we keep trying · ' : ''}{view?.studentName}{view?.accommodations && view.accommodations.extraTimePercent > 0 ? ` · +${view.accommodations.extraTimePercent}% time` : ''}</p>
         </div>
         {camera !== 'off' && (
           <div className="flex items-center gap-2">
@@ -312,7 +361,7 @@ export default function ExamRunner({ schema, uploadFile, onSubmit }: Props) {
       {view?.camera === 'off' && view.accommodations?.cameraExempt && <p className="mb-3 flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-2.5 text-sm text-slate-700"><ShieldCheck size={16} />You are sitting this test without the camera check.</p>}
       <div className="relative">
         <Suspense fallback={null}>
-          <DynamicForm schema={examSchema} uploadFile={uploadFile} onSubmit={submitAnswers} controlRef={controlRef} locked={paused} draftKey={`exam-${formId}`}
+          <DynamicForm schema={examSchema} uploadFile={uploadFile} onSubmit={submitAnswers} controlRef={controlRef} locked={paused} draftKey={`exam-${formId}`} persistKey={view?.id ? draftKeyOf(view.id) : undefined} onAnswersChange={(a) => saver.current?.change(a)}
             poolSeed={view?.id} timeFactor={1 + (view?.accommodations?.extraTimePercent ?? 0) / 100} />
         </Suspense>
         {paused && (

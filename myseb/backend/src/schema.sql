@@ -75,6 +75,8 @@ END $$;
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS allow_web boolean NOT NULL DEFAULT false;
 -- Strict rules for students in a browser (iPhones): leaving the page, closing the tab, losing the camera or the face ends the test at once.
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS web_strict boolean NOT NULL DEFAULT true;
+-- New exams use standard browser rules (the lecturer's "If a student leaves" rule applies); strict is an explicit choice. Existing exams keep their setting.
+ALTER TABLE exams ALTER COLUMN web_strict SET DEFAULT false;
 -- More than one face in the camera (browsers): off, warn (a warning, recorded) or end (disqualified after a few seconds).
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS multi_face text NOT NULL DEFAULT 'warn';
 -- Student card check at the start (browsers): the lecturer approves or refuses. The picture itself is never stored in the database: it waits in server memory until the decision.

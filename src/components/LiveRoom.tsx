@@ -746,10 +746,10 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
           <option value="any">Any device</option><option value="ios">iPhone and iPad only</option>
         </select>
       </Setting>
-      <Setting label="Browser rules" hint="Strict (recommended): a student in a browser is rejected at once if they leave the page, close the tab, turn the camera off or their face leaves the camera. They get one attempt. Gentler: your 'If a student leaves' rule applies.">
+      <Setting label="Browser rules" hint="Standard (default): your 'If a student leaves' rule applies, so a phone call or a notification never ends a test by itself, and you review what was recorded. Strict: a student in a browser is rejected at once if they leave the page, close the tab, turn the camera off or their face leaves the camera. A phone call or notification can trigger this. Their answers are kept and you can let them back in.">
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold md:min-h-9">
           <input type="checkbox" className="h-5 w-5 accent-blue-500" checked={room?.exam?.web_strict !== false} disabled={busy || !open || !room?.exam?.allow_web} onChange={(e) => void post({ webStrict: e.target.checked })} />
-          Strict for browsers
+          Strict for browsers (optional)
         </label>
       </Setting>
       <Setting label="Faces in the camera" hint="Browsers only. If more than one person is in the camera: do nothing, warn the student (recorded), or disqualify them after 5 seconds.">

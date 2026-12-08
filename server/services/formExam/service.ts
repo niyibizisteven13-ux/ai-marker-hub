@@ -32,6 +32,8 @@ export interface ExamSession {
   events: ExamEvent[];
   /** The lecturer let this student back in: the next start returns this session with a new secret. */
   reentry?: boolean;
+  /** The student's latest answers, saved while they work, so a closed tab, a crash or a lost connection never loses them. */
+  draft?: { answers: Record<string, unknown>; at: number };
 }
 
 export class ExamError extends Error {
@@ -41,6 +43,8 @@ export class ExamError extends Error {
 const EVENT_TYPES = new Set(['shortcut_blocked', 'fullscreen_exit', 'fullscreen_back', 'face_lost', 'face_back', 'multiple_faces', 'camera_denied', 'camera_stopped', 'camera_ok', 'tab_hidden', 'tab_back', 'offline', 'online']);
 const MAX_EVENTS = 600;
 const SUBMIT_GRACE_MS = 90_000;
+/** Largest set of answers kept on the server for one student (text only; files are uploaded separately). */
+const DRAFT_MAX_CHARS = 200_000;
 const clean = (s: unknown, max: number) => (typeof s === 'string' ? s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max) : '');
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -233,6 +237,30 @@ export function createFormExamService(deps: {
         await write(r);
         return publicView(r);
       });
+    },
+
+    /**
+     * Keeps the student's answers on the server while they work. It never changes the clock, the status or any mark, and it is allowed
+     * in every state except "submitted" (a student who was stopped keeps what they had written, and a lecturer can reinstate them).
+     */
+    async saveDraft(sid: string, token: unknown, answers: unknown) {
+      return locked(sid, async () => {
+        const r = await mine(sid, token);
+        if (r.status === 'submitted') throw new ExamError('ALREADY_SUBMITTED', 'You have already handed in this test.', 409);
+        if (!answers || typeof answers !== 'object' || Array.isArray(answers)) throw new ExamError('BAD_DRAFT', 'Nothing to save.');
+        const clean: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(answers as Record<string, unknown>)) { if (k.length <= 100 && !k.startsWith('_') && v !== undefined) clean[k] = v; }
+        if (JSON.stringify(clean).length > DRAFT_MAX_CHARS) throw new ExamError('DRAFT_TOO_LARGE', 'Your answers are too large to save automatically. Submit them when you are ready.', 413);
+        r.draft = { answers: clean, at: now() };
+        await write(r);
+        return { savedAt: r.draft.at };
+      });
+    },
+
+    /** What the student had saved, for restoring after a crash or a closed tab (only the student's own secret opens it). */
+    async getDraft(sid: string, token: unknown) {
+      const r = await mine(sid, token);
+      return { answers: r.draft?.answers ?? {}, savedAt: r.draft?.at ?? null };
     },
 
     /** A break (students with that accommodation): the clock stops until they come back. */
