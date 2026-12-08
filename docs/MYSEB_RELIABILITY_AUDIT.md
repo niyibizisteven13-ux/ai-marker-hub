@@ -12,6 +12,10 @@ Checked by reading the code and running it (unit tests, a real PostgreSQL for th
 | **Automatic ending for losing focus** (MySEB browser mode) | New browser exams defaulted to "strict": a phone call or notification ended the test on the spot. | New exams default to standard rules: the lecturer's "if a student leaves" rule applies and the incident is recorded. Strict is an explicit, labelled opt-in. Existing exams keep their setting. | `myseb/backend/test/web.test.js`: new default test; the three strict tests now opt in. 85 of 85 MySEB tests pass. |
 | **Extra time for one student cancelled** | (earlier batch) | Fixed in #284. | `myseb/backend/test/extend-one.test.js` |
 
+## Fixed next: time lost to a technical problem (MySEB server)
+
+A student's deadline was a fixed clock time, so a lecturer pause or a dropped connection silently used up their time, and a long enough pause ended them as "time up". Now a lecturer pause (`teacher`) or a lost connection (`heartbeat_lost`) stops their clock: the lost time is added back when they return, **at most 15 minutes per interruption and 30 minutes per exam**, and a student paused for longer than their remaining time is not ended while the lecturer has them paused (within those limits). Time lost to the student's own violation (leaving the page and so on) is **not** given back. It is one database rule (a trigger), so every way of resuming is covered, and the lecturer's monitor shows `given_back_seconds` per student. Tests: `myseb/backend/test/pause-giveback.test.js` (6; five fail with the rule switched off). Judgement call to review: a student who is offline on purpose gets up to 15 minutes back per drop, up to 30 in total; the caps and the incident log are the limit on that.
+
 ## Checked and fine
 
 - **Randomised options cannot change marks.** Answers are submitted and matched by wording, never by position (tested with shuffled order and tick order).
@@ -24,7 +28,6 @@ Checked by reading the code and running it (unit tests, a real PostgreSQL for th
 
 ## Not done, needs a decision or more work
 
-- **Time lost while paused or disconnected** is still not given back automatically.
 - **No account needed:** public exams already open without a Bwenge account; PIN, institutional login and registered-student modes were not reviewed.
 - **Integrity vs academic marks as separate statuses** (exam, marking, integrity) are not modelled as three separate fields; the marks are not touched by integrity events today, but this was not verified end to end.
 - **Re-marking after a key correction** (preview, apply, audit history): written but parked as an advanced feature, not included.

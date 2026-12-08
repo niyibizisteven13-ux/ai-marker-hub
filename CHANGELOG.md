@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: MySEB gives back time lost to technical problems
+
+- A lecturer pause or a dropped connection now stops the student's clock: the lost time is added back on return (max 15 min per interruption, 30 per exam). Their own violations are not given back. A paused student is no longer ended as "time up" while the lecturer has them paused (within the limits). `given_back_seconds` appears in the lecturer's monitor.
+
 ## Unreleased: exam reliability
 
 - Form exams: answers are saved on the server while the student works (retried until it works), kept on the device under the student's own session, and the session survives a closed tab or crash. A visible "Answers saved" status.

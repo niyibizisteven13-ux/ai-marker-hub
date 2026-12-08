@@ -185,7 +185,7 @@ async function buildMonitor(id, withFrames) {
   if (!ex) return null;
   const { rows } = await q(
     `SELECT s.id, s.student_name, s.status, s.preparing, s.auth_pending, s.client_type, s.platform, s.violation_count, s.pause_reason, s.end_reason,
-            s.started_at, s.deadline_at, s.id_status, s.reinstated_count, (s.partial_at IS NOT NULL) AS has_partial, EXTRACT(EPOCH FROM (now() - s.last_heartbeat))::int AS seen_ago,
+            s.started_at, s.deadline_at, s.given_back_seconds, s.id_status, s.reinstated_count, (s.partial_at IS NOT NULL) AS has_partial, EXTRACT(EPOCH FROM (now() - s.last_heartbeat))::int AS seen_ago,
             (SELECT type FROM violations v WHERE v.session_id=s.id ORDER BY v.id DESC LIMIT 1) AS last_violation
        FROM exam_sessions s WHERE s.exam_id=$1 ORDER BY s.started_at`, [id]);
   const counts = { IN_EXAM: 0, PAUSED: 0, LEFT: 0, ENDED: 0, PREPARING: 0 };
@@ -527,7 +527,7 @@ api.get('/web/me', wrap(async (req, res) => {
   const a = await authSession(req, { allowCookie: true });
   if (a.error || a.session.client_type !== 'web') return res.status(401).json({ active: false });
   res.json({ active: true, status: a.session.status, title: a.session.title, heartbeatSeconds: 5, strict: !!a.session.web_strict, restore: a.session.reinstated_count > 0 && a.session.partial_answers ? { key: a.session.partial_answers.key, answers: a.session.partial_answers.answers } : null, multi: a.session.multi_face ?? 'warn', idCheck: !!a.session.id_check, idStatus: a.session.id_status, reason: a.session.status === 'ENDED' ? a.session.end_reason : null,
-    remainingSeconds: Math.max(0, Math.floor((new Date(a.session.deadline_at) - Date.now()) / 1000)) });
+    remainingSeconds: Math.max(0, Math.floor((new Date(a.session.deadline_at) - Date.now()) / 1000) + (a.session.giveback_now || 0)) });
 }));
 
 /** The student card picture (browsers, when the lecturer turned the check on). One small JPEG, kept only until the lecturer decides. */
@@ -621,7 +621,8 @@ api.post('/heartbeat', wrap(async (req, res) => {
   let { session } = a;
   if (typeof req.body?.aside === 'number') setAside(session.id, req.body.aside);
   if (session.status === 'ENDED') return res.json({ status: 'ENDED', reason: session.end_reason, remainingSeconds: 0 });
-  if (new Date(session.deadline_at) < new Date() || session.exam_status === 'ended') {
+  // Time lost to a lecturer pause or a dropped connection is not counted against the student (see the pause clock in schema.sql).
+  if (new Date(session.deadline_at).getTime() + (session.giveback_now || 0) * 1000 < Date.now() || session.exam_status === 'ended') {
     await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason=$2 WHERE id=$1 AND status<>'ENDED'`, [session.id,session.preparing ? 'setup_timeout' : 'time_up']);
     notify(session.exam_id, 'status');
     return res.json({ status: 'ENDED', reason: session.preparing ? 'setup_timeout' : 'time_up', remainingSeconds: 0 });
@@ -637,7 +638,7 @@ api.post('/heartbeat', wrap(async (req, res) => {
     notify(session.exam_id, 'status');
   } else markAlive(session.id);                                                                             // "still here" is written in a batch
   res.json({ status, idStatus: session.id_status, reason: status === 'IN_EXAM' ? null : session.pause_reason,
-    remainingSeconds: Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000)), notice: noticeFor(session.exam_id, session.id) });
+    remainingSeconds: Math.max(0, Math.floor((new Date(session.deadline_at) - Date.now()) / 1000) + (session.giveback_now || 0)), notice: noticeFor(session.exam_id, session.id) });
 }));
 
 api.post('/violation', wrap(async (req, res) => {

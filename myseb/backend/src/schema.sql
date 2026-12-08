@@ -143,5 +143,36 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS win_block text[] NOT NULL DEFAULT '{t
 -- Opt-in preparation for updated native clients; legacy sessions retain their existing deadlines.
 ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS preparing boolean NOT NULL DEFAULT false;
 
+-- Time lost to a technical problem is given back. When a student is PAUSED by the lecturer or LEFT because their connection dropped, the
+-- clock they lose is added back to their deadline when they return (at most 15 minutes per interruption and 30 per exam). Time lost
+-- because of the student's own violation (leaving the page and so on) is not given back. One database rule covers every way a student
+-- can be resumed (resume, resume all, reconnecting), so no path can forget it.
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS paused_at timestamptz;
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS given_back_seconds integer NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION myseb_giveback_seconds(st text, why text, since timestamptz, already integer) RETURNS integer AS $$
+  SELECT CASE
+    WHEN since IS NULL OR st NOT IN ('PAUSED','LEFT') OR why IS NULL OR why NOT IN ('teacher','heartbeat_lost') THEN 0
+    ELSE GREATEST(0, LEAST(floor(extract(epoch FROM (now() - since)))::integer, 900, 1800 - COALESCE(already, 0)))
+  END
+$$ LANGUAGE sql STABLE;
+CREATE OR REPLACE FUNCTION myseb_pause_clock() RETURNS trigger AS $$
+DECLARE back integer;
+BEGIN
+  IF NEW.status IN ('PAUSED','LEFT') AND OLD.status NOT IN ('PAUSED','LEFT') THEN
+    NEW.paused_at := now();
+  ELSIF NEW.status NOT IN ('PAUSED','LEFT') AND OLD.status IN ('PAUSED','LEFT') THEN
+    IF NEW.status = 'IN_EXAM' THEN
+      back := myseb_giveback_seconds(OLD.status, OLD.pause_reason, OLD.paused_at, OLD.given_back_seconds);
+      NEW.deadline_at := NEW.deadline_at + make_interval(secs => back);
+      NEW.given_back_seconds := COALESCE(OLD.given_back_seconds, 0) + back;
+    END IF;
+    NEW.paused_at := NULL;
+  END IF;
+  RETURN NEW;
+END
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS myseb_pause_clock ON exam_sessions;
+CREATE TRIGGER myseb_pause_clock BEFORE UPDATE OF status ON exam_sessions FOR EACH ROW EXECUTE FUNCTION myseb_pause_clock();
+
 -- Private provider authentication before capture and exam activation.
 ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS auth_pending boolean NOT NULL DEFAULT false;
