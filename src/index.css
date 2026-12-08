@@ -490,3 +490,35 @@ button.bw-line:hover { color: #f5f5f4; }
 .doc-preview td, .doc-preview th { border: 1px solid #d4d4d4; padding: 4px 8px; vertical-align: top; }
 .doc-preview img { max-width: 100%; height: auto; margin: 0.5em auto; }
 .doc-preview a { color: #b4532a; text-decoration: underline; }
+
+/* ── Black glass for the lecturer's form studio (builder, results, quiz tools) ─────────────────────────────
+   Same look as the chat: a black canvas with a soft teal and gold glow behind frosted panels. Blur is only on the
+   few top-level panels (many cards each blurring would be slow); inner tiles are plain translucent glass. */
+.form-dark.studio-glass {
+  background-color: #04070B;
+  background-image:
+    radial-gradient(560px 460px at 6% 0%, rgb(76 229 214 / 0.16), transparent 70%),
+    radial-gradient(680px 520px at 92% 100%, rgb(233 162 59 / 0.20), transparent 70%),
+    radial-gradient(380px 300px at 72% 12%, rgb(76 229 214 / 0.07), transparent 70%);
+  background-attachment: fixed;
+}
+.studio-glass > header {
+  background-color: rgb(6 10 15 / 0.62) !important; border-color: rgb(255 255 255 / 0.10) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
+}
+.studio-glass section.rounded-2xl, .studio-glass details.rounded-2xl, .studio-glass div.rounded-2xl.bg-white {
+  background-color: rgb(255 255 255 / 0.045) !important; border-color: rgb(255 255 255 / 0.12) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 40px rgb(0 0 0 / 0.45);
+}
+.studio-glass section.rounded-2xl, .studio-glass details.rounded-2xl { -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%); }
+.studio-glass .bg-\[\#F8F9FA\], .studio-glass .bg-\[\#F1F3F4\] { background-color: rgb(255 255 255 / 0.05) !important; }
+.studio-glass a.bg-white, .studio-glass button.bg-white { background-color: rgb(255 255 255 / 0.06) !important; border-color: rgb(255 255 255 / 0.14) !important; }
+.studio-glass a.bg-white:hover, .studio-glass button.bg-white:hover { background-color: rgb(255 255 255 / 0.11) !important; }
+.studio-glass .qt-tabs { background-color: rgb(0 0 0 / 0.38) !important; border-color: rgb(255 255 255 / 0.10) !important; }
+.studio-glass .qt-tabs [aria-selected="true"] { background-color: rgb(255 255 255 / 0.12) !important; box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.18); }
+.studio-glass .qt-bar { background-image: linear-gradient(to top, rgb(233 162 59 / 0.35), rgb(233 162 59 / 0.9)); box-shadow: 0 0 14px rgb(233 162 59 / 0.25); }
+@media (prefers-reduced-transparency: reduce) {
+  .studio-glass > header, .studio-glass section.rounded-2xl, .studio-glass details.rounded-2xl { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .studio-glass > header { background-color: #0b1017 !important; }
+  .studio-glass section.rounded-2xl, .studio-glass details.rounded-2xl, .studio-glass div.rounded-2xl.bg-white { background-color: #10161e !important; }
+}

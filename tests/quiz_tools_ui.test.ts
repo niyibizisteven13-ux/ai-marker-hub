@@ -29,3 +29,13 @@ test('emailing students is opt-in: unticked by default and sent only with the ch
   assert.match(src, /confirm: true, reason: reason\.trim\(\), notify/);
   assert.match(src, /setNotify\(false\)/, 'the choice resets after use');
 });
+
+test('the lecturer studio uses the black-glass look, with a solid fallback for people who ask for less transparency', () => {
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  assert.match(page, /form-dark studio-glass h-\[100dvh\]/);
+  assert.match(css, /\.form-dark\.studio-glass \{[^}]*#04070B/s, 'a black canvas');
+  assert.match(css, /\.studio-glass section\.rounded-2xl[^{]*\{[^}]*rgb\(255 255 255 \/ 0\.045\)/s, 'frosted panels');
+  const fallback = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce) {\n  .studio-glass'));
+  assert.match(fallback, /backdrop-filter: none/); assert.match(fallback, /#10161e/, 'solid panels instead of blur');
+  assert.match(src, /aria-label=\{label\}/, 'short tab labels keep their full accessible name');
+});
