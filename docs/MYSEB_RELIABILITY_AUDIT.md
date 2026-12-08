@@ -35,3 +35,7 @@ When the lecturer finds a wrong answer key after students have sat the quiz, the
 - **Integrity vs academic marks as separate statuses** (exam, marking, integrity) are not modelled as three separate fields; the marks are not touched by integrity events today, but this was not verified end to end.
 - **A warning ladder** (3 warnings, then review) for strict browser mode, and a lecturer-visible quiz-check panel in the form builder: not built; the API exists.
 - **Lost session handle** (cleared browser data, or a different device): the student must be let back in by the lecturer (existing "allow re-entry"); their server-saved answers are kept.
+
+## Marks and integrity are independent (verified)
+
+A student's recorded behaviour (`_exam`, `_integrity`, flags, being stopped) never changes their marks: tested in `tests/integrity_vs_marks.test.ts` for marking, re-marking and the question analysis. They are not stored as three separate status fields; that remains a modelling choice, not a correctness risk.
