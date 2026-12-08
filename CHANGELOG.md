@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: black-glass look for the lecturer studio
+
+- The form studio (builder, results, Quiz tools) uses the chat's black-glass look: black canvas with teal and gold glow, frosted panels, glass tabs, glowing chart bars; solid panels when the system asks for reduced transparency; short tab labels on phones.
+
 ## Unreleased: export the question analysis, optionally tell students after a re-mark
 
 - Question analysis downloads as Excel (Summary, Questions, Options) or CSV, with spreadsheet-formula text neutralised.

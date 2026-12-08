@@ -20,7 +20,8 @@ type Preview = { total: number; marked: number; unchanged: number; raised: numbe
   byQuestion: Array<{ id: string; title: string; raised: number; lowered: number }>;
   rows: Array<{ id: string; respondent: string | null; before: { score: number; maxScore: number } | null; after: { score: number; maxScore: number }; questions: Array<{ id: string; change: 'raised' | 'lowered' }> }> };
 
-const TABS = [['key', 'Answer key check'], ['analysis', 'Question analysis'], ['remark', 'Re-mark']] as const;
+/** id, full name (also the accessible name), short name for narrow screens */
+const TABS = [['key', 'Answer key check', 'Key'], ['analysis', 'Question analysis', 'Analysis'], ['remark', 'Re-mark', 'Re-mark']] as const;
 type Tab = typeof TABS[number][0];
 
 const pct = (n: number | null) => (n === null ? '—' : `${Math.round(n * 100)}%`);
@@ -80,10 +81,10 @@ export default function QuizTools({ formId, responses, onChanged }: { formId: st
     <section className="rounded-2xl border border-[#E0E0E0] bg-white p-5" aria-label="Quiz tools">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="flex-1 font-semibold">Quiz tools</h3>
-        <div role="tablist" aria-label="Quiz tools" className="inline-flex rounded-xl border border-[#DADCE0] bg-[#F8F9FA] p-0.5 text-sm">
-          {TABS.map(([id, label]) => (
-            <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)}
-              className={`rounded-lg px-3 py-1.5 font-medium ${tab === id ? 'bg-white text-[#202124] shadow-sm' : 'text-[#5F6368] hover:text-[#202124]'}`}>{label}</button>
+        <div role="tablist" aria-label="Quiz tools" className="qt-tabs flex w-full rounded-xl border border-[#DADCE0] bg-[#F8F9FA] p-0.5 text-sm sm:inline-flex sm:w-auto">
+          {TABS.map(([id, label, short]) => (
+            <button key={id} role="tab" type="button" aria-selected={tab === id} aria-label={label} onClick={() => setTab(id)}
+              className={`flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 font-medium sm:flex-none ${tab === id ? 'bg-white text-[#202124] shadow-sm' : 'text-[#5F6368] hover:text-[#202124]'}`}><span className="sm:hidden" aria-hidden="true">{short}</span><span className="hidden sm:inline" aria-hidden="true">{label}</span></button>
           ))}
         </div>
       </div>
@@ -130,7 +131,7 @@ export default function QuizTools({ formId, responses, onChanged }: { formId: st
               {analysis.test.distribution.length > 0 && (
                 <div className="mt-3" aria-label="How marks were spread">
                   <div className="flex h-24 items-end gap-1" role="img" aria-label={`Marks spread: ${analysis.test.distribution.map((b) => `${b.from} to ${b.to}: ${b.students}`).join('; ')}`}>
-                    {analysis.test.distribution.map((b, n) => <div key={n} className="flex-1 rounded-t bg-[#B4502F]/70" style={{ height: `${Math.max(2, (b.students / maxBin) * 100)}%` }} title={`${b.from}–${b.to}: ${b.students} student${b.students === 1 ? '' : 's'}`} />)}
+                    {analysis.test.distribution.map((b, n) => <div key={n} className="qt-bar flex-1 rounded-t bg-[#B4502F]/70" style={{ height: `${Math.max(2, (b.students / maxBin) * 100)}%` }} title={`${b.from}–${b.to}: ${b.students} student${b.students === 1 ? '' : 's'}`} />)}
                   </div>
                   <div className="mt-1 flex justify-between text-[11px] text-[#5F6368]"><span>0</span><span>marks</span><span>{analysis.test.maxScore}</span></div>
                 </div>
