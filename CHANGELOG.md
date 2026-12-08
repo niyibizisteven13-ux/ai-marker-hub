@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: 3D Lab
+
+- New `/lab`: animated 3D lessons (heart, solar system, water, house) with lesson steps, layers, quiz, drawing, real-photo pictures and 360° backgrounds, VR/cardboard views and video recording (MP4 where supported) with the person's own voice and camera.
+- AI builds a scene on any topic, optionally after a web search, with sources shown. Scenes are validated data, never code or links.
+
 ## Unreleased: black-glass look for the lecturer studio
 
 - The form studio (builder, results, Quiz tools) uses the chat's black-glass look: black canvas with teal and gold glow, frosted panels, glass tabs, glowing chart bars; solid panels when the system asks for reduced transparency; short tab labels on phones.

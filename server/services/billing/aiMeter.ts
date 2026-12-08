@@ -73,4 +73,4 @@ export async function chargeAi(userId: string, o: { kind?: UsageKind; input?: st
 }
 
 /** Fair prices, in credits, for the actions that have no token count of their own. */
-export const AI_PRICE = { quizFromFile: 6, formFromDescription: 3, markOneWrittenAnswer: 1, summary: 1, translation: 1 } as const;
+export const AI_PRICE = { quizFromFile: 6, labScene: 5, formFromDescription: 3, markOneWrittenAnswer: 1, summary: 1, translation: 1 } as const;
