@@ -66,6 +66,10 @@ export function planRegrade(schema: any, responses: StoredResponse[]): RegradePl
   return plan;
 }
 
+/** One response whose mark changed, with what is needed to tell the student (the email, when they gave one). */
+export interface RegradeChange { id: string; respondent: string | null; email: string | null; before: { score: number; maxScore: number } | null; after: { score: number; maxScore: number } }
+const emailOf = (d: any): string | null => { const e = typeof d?._respondentEmail === 'string' ? d._respondentEmail.trim() : ''; return /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(e) && e.length <= 254 ? e : null; };
+
 export interface RegradeDb {
   formSubmission: {
     findMany(args: any): Promise<StoredResponse[]>;
@@ -74,10 +78,11 @@ export interface RegradeDb {
 }
 
 /** Marks again every response of a form and saves the changes. Safe to repeat: a second run changes nothing. */
-export async function applyRegrade(db: RegradeDb, formId: string, schema: any, who: { by: string; reason: string }, now = () => new Date()): Promise<{ changed: number; skipped: number; total: number }> {
+export async function applyRegrade(db: RegradeDb, formId: string, schema: any, who: { by: string; reason: string }, now = () => new Date()): Promise<{ changed: number; skipped: number; total: number; changes: RegradeChange[] }> {
   const reason = who.reason.trim().slice(0, 300);
   if (!reason) throw new Error('A reason is required');
   let changed = 0, skipped = 0, total = 0;
+  const changes: RegradeChange[] = [];
   for (let cursor: string | undefined; ;) {
     const batch = await db.formSubmission.findMany({ where: { formId }, orderBy: { id: 'asc' }, take: 500, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     if (!batch.length) break;
@@ -91,10 +96,15 @@ export async function applyRegrade(db: RegradeDb, formId: string, schema: any, w
       const next = { ...data, _quiz: one.record, _quizHistory: [...(Array.isArray(data._quizHistory) ? data._quizHistory : []), { at: now().toISOString(), by: who.by, reason, previous }].slice(-20) };
       // Only if the response was not changed meanwhile (a student's later edit or a lecturer's written mark).
       const r = await db.formSubmission.updateMany({ where: { id: row.id, data: row.data }, data: { data: JSON.stringify(next) } });
-      if (r.count) changed++; else skipped++;
+      if (r.count) {
+        changed++;
+        changes.push({ id: row.id, respondent: respondentOf(data), email: emailOf(data),
+          before: previous && Number.isFinite(Number(previous.score)) ? { score: Number(previous.score), maxScore: Number(previous.maxScore) } : null,
+          after: { score: one.quiz.score, maxScore: one.quiz.maxScore } });
+      } else skipped++;
     }
     cursor = batch[batch.length - 1].id;
     if (batch.length < 500) break;
   }
-  return { changed, skipped, total };
+  return { changed, skipped, total, changes };
 }

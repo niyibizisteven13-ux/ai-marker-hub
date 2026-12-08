@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: export the question analysis, optionally tell students after a re-mark
+
+- Question analysis downloads as Excel (Summary, Questions, Options) or CSV, with spreadsheet-formula text neutralised.
+- Re-marking can optionally email each student whose mark changed (off by default; old and new mark only; capped; the lecturer sees how many were sent, failed or had no address).
+
 ## Unreleased: quiz tools for lecturers
 
 - A **Quiz tools** panel on a quiz's Results page: answer-key check, question analysis (difficulty, separation, option counts, reliability, flags) and re-marking with a preview and a required reason. The live exam monitor shows time given back to a student.

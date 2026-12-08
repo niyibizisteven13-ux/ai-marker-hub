@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CircleCheck, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CircleCheck, Download, Loader2, RefreshCw } from 'lucide-react';
 import { authFetch } from '../utils/authFetch';
 
 /**
@@ -33,6 +33,16 @@ async function getJson(path: string, init?: RequestInit) {
   return b;
 }
 
+/** Downloads a file the server builds for the signed-in lecturer (a plain link could not carry the sign-in). */
+async function saveFile(path: string, fallbackName: string) {
+  const r = await authFetch(path);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not download the file.');
+  const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export default function QuizTools({ formId, responses, onChanged }: { formId: string; responses: number; onChanged?: () => void }) {
   const base = `/api/forms/${encodeURIComponent(formId)}`;
   const [tab, setTab] = useState<Tab>('key');
@@ -43,6 +53,7 @@ export default function QuizTools({ formId, responses, onChanged }: { formId: st
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reason, setReason] = useState('');
   const [done, setDone] = useState('');
+  const [notify, setNotify] = useState(false);
 
   const run = useCallback(async <T,>(fn: () => Promise<T>, set: (v: T) => void) => {
     setBusy(true); setError('');
@@ -51,8 +62,13 @@ export default function QuizTools({ formId, responses, onChanged }: { formId: st
   const loadKey = useCallback(() => run(() => getJson(`${base}/quiz-check`), (b: any) => setKey(b.isQuiz === false ? null : b)), [base, run]);
   const loadAnalysis = useCallback(() => run(() => getJson(`${base}/item-analysis`), (b: Analysis) => setAnalysis(b)), [base, run]);
   const loadPreview = () => { setDone(''); return run(() => getJson(`${base}/regrade/preview`, { method: 'POST' }), (b: Preview) => setPreview(b)); };
-  const apply = () => run(() => getJson(`${base}/regrade/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, reason: reason.trim() }) }),
-    (b: { changed: number }) => { setDone(`Re-marked ${b.changed} response${b.changed === 1 ? '' : 's'}. The earlier marks are kept in each response's history.`); setPreview(null); setReason(''); onChanged?.(); });
+  const apply = () => run(() => getJson(`${base}/regrade/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, reason: reason.trim(), notify }) }),
+    (b: { changed: number; notices?: { sent: number; failed: number; withoutEmail: number } }) => {
+      const n = b.notices;
+      setDone(`Re-marked ${b.changed} response${b.changed === 1 ? '' : 's'}. The earlier marks are kept in each response's history.${n ? ` Emailed ${n.sent} student${n.sent === 1 ? '' : 's'}${n.failed ? `; ${n.failed} could not be reached` : ''}${n.withoutEmail ? `; ${n.withoutEmail} had no email address` : ''}.` : ''}`);
+      setPreview(null); setReason(''); setNotify(false); onChanged?.();
+    });
+  const download = (ext: 'xlsx' | 'csv') => run(() => saveFile(`${base}/item-analysis/export.${ext}`, `question-analysis.${ext}`), () => undefined);
 
   useEffect(() => { void loadKey(); }, [loadKey]);
   useEffect(() => { if (tab === 'analysis' && !analysis && responses > 0) void loadAnalysis(); }, [tab, analysis, responses, loadAnalysis]);
@@ -142,7 +158,11 @@ export default function QuizTools({ formId, responses, onChanged }: { formId: st
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2 text-[11px] text-[#5F6368]">These are leads, not verdicts. Written answers still waiting for a mark are left out.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void download('xlsx')} disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg border border-[#DADCE0] px-3 py-1.5 text-sm hover:bg-[#F8F9FA] disabled:opacity-50"><Download size={14} /> Excel</button>
+                <button type="button" onClick={() => void download('csv')} disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg border border-[#DADCE0] px-3 py-1.5 text-sm hover:bg-[#F8F9FA] disabled:opacity-50"><Download size={14} /> CSV</button>
+                <span className="text-[11px] text-[#5F6368]">These are leads, not verdicts. Written answers still waiting for a mark are left out.</span>
+              </div>
             </>
           )}
         </div>
@@ -169,10 +189,11 @@ export default function QuizTools({ formId, responses, onChanged }: { formId: st
                 <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-3">
                   <label className="block text-sm font-medium text-amber-900" htmlFor="remark-reason">Why are you re-marking? (kept with each student's history)</label>
                   <input id="remark-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="For example: question 5 had the wrong answer key" className="mt-1 w-full rounded-lg border border-[#DADCE0] bg-white px-3 py-2 text-sm" />
+                  <label className="mt-2 flex items-start gap-2 text-sm text-amber-900"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="mt-0.5 h-4 w-4" /><span>Email each student whose mark changes (only those who gave an email address). The email gives their old and new mark, not your reason.</span></label>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <button type="button" onClick={() => void apply()} disabled={busy || reason.trim().length < 3} className="rounded-lg bg-[#B4502F] px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-40">Re-mark {preview.affected} response{preview.affected === 1 ? '' : 's'}</button>
                     <button type="button" onClick={() => setPreview(null)} className="rounded-lg border border-[#DADCE0] bg-white px-3 py-2 text-sm">Cancel</button>
-                    <span className="text-xs text-amber-900">Students are not told automatically. Published results will show the new marks.</span>
+                    <span className="text-xs text-amber-900">{notify ? 'Students with an email address will be told.' : 'Students are not told unless you tick the box. Published results will show the new marks.'}</span>
                   </div>
                 </div>
               )}

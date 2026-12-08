@@ -23,3 +23,9 @@ test('the live monitor shows time given back', () => {
   assert.match(room, /given_back_seconds/);
   assert.match(room, /min given back/);
 });
+
+test('emailing students is opt-in: unticked by default and sent only with the choice', () => {
+  assert.match(src, /const \[notify, setNotify\] = useState\(false\)/);
+  assert.match(src, /confirm: true, reason: reason\.trim\(\), notify/);
+  assert.match(src, /setNotify\(false\)/, 'the choice resets after use');
+});

@@ -22,6 +22,10 @@ const out = []; const ok = (n, p, i = '') => { out.push({ n, p, i }); console.lo
   await panel.getByText('Who chose what').first().click();
   ok('option counts can be opened', (await panel.getByText(/Kigali: 34/).count()) === 1);
   await p.screenshot({ path: 'shots-analysis.png', fullPage: true });
+  const [xlsx] = await Promise.all([p.waitForEvent('download'), panel.getByRole('button', { name: 'Excel' }).click()]);
+  ok('the Excel download keeps the server\'s file name', xlsx.suggestedFilename() === 'Entrepreneurship CAT question analysis.xlsx', xlsx.suggestedFilename());
+  const [csv] = await Promise.all([p.waitForEvent('download'), panel.getByRole('button', { name: 'CSV' }).click()]);
+  ok('the CSV download works too', csv.suggestedFilename().endsWith('.csv'));
   // 3. re-mark: preview first, nothing applied yet
   await panel.getByRole('tab', { name: 'Re-mark' }).click();
   await panel.getByRole('button', { name: /See who would be affected/ }).click();
@@ -29,16 +33,21 @@ const out = []; const ok = (n, p, i = '') => { out.push({ n, p, i }); console.lo
   ok('the preview says how many gain and lose', (await panel.getByText(/8 gain/).count()) >= 1 && (await panel.getByText(/4 lose/).count()) >= 1);
   ok('the preview lists students before and after', (await panel.getByText('Uwase Aline').count()) === 1 && (await panel.getByText('Unnamed').count()) === 1);
   let calls = await (await fetch('http://127.0.0.1:3000/__calls')).json();
-  ok('previewing changed nothing', calls.length === 1 && calls[0] === 'preview');
+  ok('previewing changed nothing', calls.filter((x) => Array.isArray(x)).length === 0 && calls.includes('preview'));
   const apply = panel.getByRole('button', { name: /Re-mark 12 responses/ });
   ok('re-marking is disabled until a reason is written', await apply.isDisabled());
   await panel.getByLabel(/Why are you re-marking/).fill('Question 5 had the wrong answer key');
   ok('and enabled once there is one', await apply.isEnabled());
+  ok('students are not emailed unless the box is ticked', !(await panel.getByLabel(/Email each student/).isChecked()));
+  await panel.getByLabel(/Email each student/).check();
+  ok('the note changes when emailing is chosen', (await panel.getByText(/will be told/).count()) === 1);
   await p.screenshot({ path: 'shots-remark.png', fullPage: true });
   await apply.click();
   await panel.getByText(/Re-marked 12 responses/).waitFor({ timeout: 10000 });
   calls = await (await fetch('http://127.0.0.1:3000/__calls')).json();
-  ok('apply was sent once with confirmation and the reason', calls.length === 2 && calls[1][1].confirm === true && calls[1][1].reason === 'Question 5 had the wrong answer key', JSON.stringify(calls[1]));
+  const ap = calls.filter((x) => Array.isArray(x) && x[0] === 'apply');
+  ok('apply was sent once with confirmation, the reason and the email choice', ap.length === 1 && ap[0][1].confirm === true && ap[0][1].reason === 'Question 5 had the wrong answer key' && ap[0][1].notify === true, JSON.stringify(ap));
+  ok('the lecturer is told how many were emailed and how many could not be', (await panel.getByText(/Emailed 7 students; 1 could not be reached; 4 had no email address/).count()) === 1);
   // 4. after the re-mark the panel reflects the new state
   await panel.getByRole('tab', { name: 'Answer key check' }).click();
   await p.waitForTimeout(500);
