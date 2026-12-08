@@ -24,11 +24,11 @@ test('lab: returns a valid scene and sets sources itself', async () => {
   assert.deepEqual(r.json.scene.sources.map((x: any) => x.url), ['https://example.org/h']);
 });
 
-test('lab: retries once with the errors, then gives up honestly', async () => {
+test('lab: retries with the errors, then gives up honestly', async () => {
   let calls = 0;
   const s = await boot({ ai: { json: async () => { calls++; return { title: 'x' }; } }, meter: okMeter, search: { configured: false, find: async () => [] } });
   const r = await post(s.base, { topic: 'anything' }); s.close();
-  assert.equal(r.status, 422); assert.equal(calls, 2);
+  assert.equal(r.status, 422); assert.equal(calls, 3);
 });
 
 test('lab: says when search is not configured and still answers', async () => {

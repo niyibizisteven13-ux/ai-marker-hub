@@ -67,7 +67,7 @@ export class LabEngine {
     this.rig.add(this.camera); this.three.add(this.rig);
     this.three.add(new THREE.HemisphereLight(0xffffff, 0x1b2a3a, 0.95));
     const key = new THREE.DirectionalLight(0xffffff, 2.1); key.position.set(4, 6, 6); this.three.add(key);
-    const rim = new THREE.DirectionalLight(0x4ce5d6, 1.1); rim.position.set(-6, 2, -5); this.three.add(rim);
+    const rim = new THREE.DirectionalLight(0x4ce5d6, 0.55); rim.position.set(-6, 2, -5); this.three.add(rim);
     const warm = new THREE.PointLight(0xe9a23b, 40, 30); warm.position.set(5, -2, 4); this.three.add(warm);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true; this.controls.dampingFactor = 0.08; this.controls.enablePan = false; this.controls.minDistance = 1.2; this.controls.maxDistance = 60;
@@ -94,7 +94,7 @@ export class LabEngine {
     { const tx = spec.background ? this.texture(spec.background.panorama) : null; if (tx) { const g = new THREE.SphereGeometry(90, 64, 40); g.scale(-1, 1, 1); this.pano = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tx, toneMapped: false })); this.three.add(this.pano); } }
     for (const p of spec.parts) {
       const color = new THREE.Color(p.kind === 'image' ? '#ffffff' : p.color);
-      const mat = new THREE.MeshPhysicalMaterial({ color, roughness: 0.4, metalness: 0.04, clearcoat: 0.45, clearcoatRoughness: 0.4, transparent: (p.opacity ?? 1) < 1, opacity: p.opacity ?? 1,
+      const mat = new THREE.MeshPhysicalMaterial({ color, roughness: p.rough ?? 0.4, metalness: p.metal ?? 0.04, clearcoat: (p.metal ?? 0) > 0.5 ? 0.1 : 0.45, clearcoatRoughness: 0.4, transparent: (p.opacity ?? 1) < 1, opacity: p.opacity ?? 1,
         emissive: color, emissiveIntensity: p.glow ?? 0, side: p.kind === 'plane' || p.kind === 'image' ? THREE.DoubleSide : THREE.FrontSide });
       if (p.kind === 'image') { const tx = p.asset ? this.texture(p.asset) : null; if (tx) { mat.map = tx; mat.emissiveMap = tx; mat.color.set('#ffffff'); mat.emissive.set('#ffffff'); mat.roughness = 0.8; mat.clearcoat = 0; } }
       const mesh = new THREE.Mesh(geometryFor(p), mat);
@@ -111,6 +111,8 @@ export class LabEngine {
     }
     this.visibleLayers = new Set(spec.parts.map((p) => p.layer).concat(spec.flows.map((f) => f.layer)));
     for (const h of spec.hiddenLayers) this.visibleLayers.delete(h);
+    if (spec.backdrop) this.renderer.setClearColor(new THREE.Color(spec.backdrop), 1); else this.renderer.setClearColor(0x000000, 0);
+    this.controls.autoRotate = (spec.turntable ?? 0) > 0; this.controls.autoRotateSpeed = (spec.turntable ?? 0) * 2;
     set3(this.camera.position, spec.camera.pos); set3(this.controls.target, spec.camera.target); this.controls.update(); this.camGoal = null;
   }
 

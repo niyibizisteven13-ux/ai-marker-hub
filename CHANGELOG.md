@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: 3D Lab builds any topic reliably
+
+- AI scenes are repaired instead of rejected (safe ids, clamped numbers, colour names, nearest shape, shortened text) and retried up to 3 times; failures say why.
+- Symmetric objects: `mirror` builds the other half. New `metal`/`rough` materials, `backdrop` colour and `turntable`. Longer topics (700 characters) are accepted.
+- New built-in: a sci-fi starship (hard-surface, mirrored, brushed titanium and matte armour, ion plume).
+
 ## Unreleased: 3D Lab
 
 - New `/lab`: animated 3D lessons (heart, solar system, water, house) with lesson steps, layers, quiz, drawing, real-photo pictures and 360° backgrounds, VR/cardboard views and video recording (MP4 where supported) with the person's own voice and camera.

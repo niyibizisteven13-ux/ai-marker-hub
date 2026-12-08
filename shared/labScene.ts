@@ -32,6 +32,9 @@ export const PartSchema = z.object({
   color: hex,
   opacity: n(0.05, 1).optional(),
   glow: n(0, 1).optional(),
+  /** Surface: metal 0 to 1 (1 = bare metal), rough 0 to 1 (0 = mirror, 1 = matte). */
+  metal: n(0, 1).optional(),
+  rough: n(0, 1).optional(),
   layer: txt(30).default('main'),
   label: txt(40).optional(),
   info: txt(300).optional(),
@@ -97,6 +100,10 @@ export const SceneSchema = z.object({
   camera: z.object({ pos: vec3, target: vec3 }).default({ pos: [0, 0.5, 6], target: [0, 0, 0] }),
   /** Layers hidden when the scene opens. */
   hiddenLayers: z.array(txt(30)).max(12).default([]),
+  /** A solid backdrop colour behind the scene (for product-style views). */
+  backdrop: hex.optional(),
+  /** Slow automatic turning of the view, 0 = off. Good for showing an object from every side. */
+  turntable: n(0, 3).default(0),
   /** A real 360° photograph (by uploaded id) that surrounds the scene, so it can be explored in VR. */
   background: z.object({ panorama: ident }).optional(),
   /** Where the facts came from, set by the server after a web search (never by the model). */
