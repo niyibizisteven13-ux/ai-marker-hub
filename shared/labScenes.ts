@@ -202,6 +202,24 @@ const starship = (() => {
   };
 })();
 
+/** A flower in a designed setting: pale sky gradient, green ground, warm light and a few blades of grass. */
+const flower = (() => {
+  const parts: any[] = [
+    { id: 'stem', label: 'Stem', kind: 'tube', path: [[0, -2.6, 0], [0.12, -1.4, 0.05], [-0.05, -0.3, 0], [0, 0.35, 0]], radius: 0.085, color: '#3f8a3c', layer: 'Plant', info: 'Carries water and sugars between roots and flower.' },
+    { id: 'leaf', label: 'Leaf', kind: 'sphere', size: [1], scale: [0.9, 0.06, 0.38], pos: [0.7, -1.5, 0.05], rot: [0, 0, 0.55], color: '#4d9f45', layer: 'Plant', mirror: 'x', info: 'Leaves make food from sunlight (photosynthesis).' },
+    { id: 'centre', label: 'Pistil and stamens', kind: 'sphere', size: [0.3], pos: [0, 0.45, 0.1], scale: [1, 0.7, 1], color: '#f2b632', layer: 'Flower', info: 'The reproductive parts: pollen is made here.' },
+    { id: 'seeds', kind: 'torus', size: [0.25, 0.05], pos: [0, 0.52, 0.12], rot: [1.45, 0, 0], color: '#a8641d', layer: 'Flower' },
+    { id: 'sepal', label: 'Sepals', kind: 'cone', size: [0.34, 0.4], pos: [0, 0.2, 0], rot: [3.14159, 0, 0], color: '#3f8a3c', layer: 'Flower', info: 'Protect the bud before it opens.' },
+  ];
+  const ring = (n: number, r: number, y: number, len: number, col: string, tilt: number, tag: string, offset = 0) => { for (let i = 0; i < n; i++) { const a = offset + (i / n) * Math.PI * 2; parts.push({ id: `${tag}${i}`, kind: 'sphere', size: [1], scale: [0.2, 0.05, len], pos: [Math.sin(a) * r, y, Math.cos(a) * r + 0.1], rot: [tilt, a, 0], color: col, layer: 'Flower', label: tag === 'p1_' && i === 0 ? 'Petals' : undefined, info: tag === 'p1_' && i === 0 ? 'Bright petals attract bees and other pollinators.' : undefined, rough: 0.5 }); } };
+  ring(10, 0.78, 0.42, 0.62, '#e0457b', -0.28, 'p1_'); ring(9, 0.55, 0.52, 0.5, '#f06a9a', -0.45, 'p2_', 0.3); ring(7, 0.34, 0.62, 0.36, '#ff9bbd', -0.7, 'p3_', 0.1);
+  for (let i = 0; i < 14; i++) { const x = (i - 6.5) * 0.9 + (i % 3) * 0.2, z = -2.5 + (i % 5) * 0.9; parts.push({ id: `grass${i}`, kind: 'cone', size: [0.06, 0.9 + (i % 4) * 0.25], pos: [x, -2.15, z - 1], rot: [0, 0, ((i % 5) - 2) * 0.08], color: i % 2 ? '#5aa84d' : '#478f3f', layer: 'Setting' }); }
+  return { title: 'Pink flower in a meadow', topic: 'Biology', duration: 6, turntable: 0.3, camera: { pos: [2.8, 2.6, 4.8], target: [0, -0.2, 0] }, stage: { top: '#bfe0f5', bottom: '#fbf3e4', floor: '#7fb069', light: 'warm', fog: 0.45 }, parts,
+    tracks: [{ target: 'stem', prop: 'rot', keys: [{ t: 0, v: [0, 0, 0] }, { t: 3, v: [0, 0, 0.015] }, { t: 6, v: [0, 0, 0] }] }],
+    steps: [{ title: 'The flower', caption: 'Petals, the colourful signal to pollinators, surround the pistil and stamens.', seconds: 6, highlight: ['centre', 'p1_0', 'p2_0', 'p3_0'], camera: { pos: [1.6, 1.2, 3], target: [0, 0.4, 0] } }, { title: 'Stem and leaves', caption: 'The stem carries water up; leaves make food from sunlight.', seconds: 6, highlight: ['stem', 'leaf', 'leaf_m'], camera: { pos: [3, -0.8, 4], target: [0, -1.3, 0] } }, { title: 'Pollination', caption: 'A bee lands, picks up pollen from the stamens and carries it to another flower so seeds can form.', seconds: 8, highlight: ['centre'], camera: { pos: [0.5, 1.6, 2.6], target: [0, 0.45, 0] } }],
+    quiz: [{ q: 'Why are petals brightly coloured?', options: ['To attract pollinators', 'To store water', 'To make seeds'], answer: 0, explain: 'Colour and scent draw bees and butterflies, which move pollen.' }] };
+})();
+
 const build = (raw: unknown, name: string): Scene => {
   const r = parseScene(sanitizeScene(raw));
   if (r.ok === false) throw new Error(`built-in scene "${name}" is invalid: ${r.errors.join('; ')}`);
@@ -210,6 +228,6 @@ const build = (raw: unknown, name: string): Scene => {
 };
 
 export const BUILTIN_SCENES: Record<string, Scene> = {
-  heart: build(heart, 'heart'), solar: build(solar, 'solar'), water: build(water, 'water'), house: build(building, 'house'), starship: build(starship, 'starship'),
+  heart: build(heart, 'heart'), solar: build(solar, 'solar'), water: build(water, 'water'), house: build(building, 'house'), starship: build(starship, 'starship'), flower: build(flower, 'flower'),
 };
 export const BUILTIN_LIST: Array<{ id: string; title: string; topic: string }> = Object.entries(BUILTIN_SCENES).map(([id, s]) => ({ id, title: s.title, topic: s.topic }));

@@ -43,3 +43,9 @@ test('sanitize: hostile and odd input stays safe', () => {
   assert.equal(r.scene.parts.length, 150); assert.equal(r.scene.flows.length, 0); assert.equal(r.scene.parts[0].color, '#9aa0a8');
   assert.equal(colour('#abc'), '#aabbcc'); assert.equal(colour('javascript:1'), '#9aa0a8');
 });
+
+test('sanitize: a designed stage is kept and cleaned', () => {
+  const r = parseScene(sanitizeScene({ title: 'x', parts: [{ id: 'a', kind: 'sphere', color: '#fff' }], stage: { sky: 'blue', horizon: '#fff', ground: 'green', light: 'golden', fog: 4 } }));
+  assert.equal(r.ok, true); if (r.ok !== true) return;
+  assert.deepEqual(r.scene.stage, { top: '#4a7de0', bottom: '#ffffff', floor: '#3fa66a', light: 'neutral', fog: 1 });
+});

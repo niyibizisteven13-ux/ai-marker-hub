@@ -49,6 +49,7 @@ export function sanitizeScene(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object') return raw;
   const r = raw as Obj; const ids = makeIds();
   const out: Obj = { title: str(r.title, 80) || 'Untitled scene', topic: str(r.topic ?? r.subject, 60) ?? '', duration: num(r.duration, 1, 600, 6), hiddenLayers: [] as string[], sources: [] };
+  if (r.stage && typeof r.stage === 'object') { const g = r.stage; out.stage = { top: colour(g.top ?? g.sky, '#cfe3f4'), bottom: colour(g.bottom ?? g.horizon, '#f4efe6'), floor: g.floor === undefined && g.ground === undefined ? undefined : colour(g.floor ?? g.ground, '#8a9a78'), light: ['warm', 'cool', 'neutral'].includes(g.light) ? g.light : 'neutral', fog: num(g.fog, 0, 1, 0.5) }; }
   if (r.backdrop) out.backdrop = colour(r.backdrop, '#6b6f75');
   if (r.turntable !== undefined) out.turntable = num(r.turntable, 0, 3, 0);
   else if (r.turntable === undefined && typeof r.autoRotate === 'boolean') out.turntable = r.autoRotate ? 1 : 0;

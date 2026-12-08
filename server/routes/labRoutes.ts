@@ -46,6 +46,7 @@ HOW TO MODEL WELL (this is what makes it look good):
 - For anything symmetrical add "mirror":"x" to one half; the other half is made for you. Model only the right side.
 - Use "metal" (0 to 1) and "rough" (0 to 1): bare metal is metal 0.9 rough 0.35, matte armour is metal 0.1 rough 0.85, glass is opacity 0.5 rough 0.05.
 - Pick a material palette and vary it: main hull, darker armour, bright accent, glowing parts (glow 0.6 to 1). Use opacity below 1 for glass.
+- Design the background too: "stage":{"top":"#RRGGBB","bottom":"#RRGGBB","floor":"#RRGGBB","light":"warm|cool|neutral","fog":0.5} chosen to flatter the subject like a professional photograph (a flower: pale sky to cream gradient over green ground with warm light; a spaceship: dark gradient, cool light). Put scenery props in layer "Setting".
 - Keep it inside a box about 8 units wide, centred, front facing +Z. Put the camera about 9 units away, slightly above, and use turntable 0.4 for objects, with "backdrop" for a studio look.
 - Group parts into named layers (Hull, Engines, Sensors, Interior...).
 - Use "info" on key parts and "label" on only the 6 to 14 most important ones.

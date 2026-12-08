@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: the AI designs a fitting background
+
+- The plan now designs a `stage` for the subject (sky gradient, ground that fades into fog, soft contact shadow, warm/cool light) and optional scenery in a `Setting` layer; a flower gets a pale sky, green ground and grass, a spaceship a dark studio. A named background in the request is followed.
+- New built-in: pink flower in a meadow.
+
 ## Unreleased: 3D Lab builds every detail you ask for, with live progress
 
 - `POST /api/lab/build` streams progress: it lists every requirement in your request, builds the model one assembly at a time (the 3D draft grows live), builds any requirement nobody covered, then adds animation, lesson and quiz.

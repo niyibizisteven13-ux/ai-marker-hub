@@ -7,7 +7,7 @@ const part = (over: object = {}) => ({ id: 'a', kind: 'sphere', size: [1], color
 const scene = (over: object = {}) => ({ title: 'T', parts: [part()], ...over });
 
 test('every built-in scene is valid and needed no repairs', () => {
-  assert.deepEqual(BUILTIN_LIST.map((s) => s.topic).sort(), ['Architecture', 'Astronomy', 'Biology', 'Chemistry', 'Design']);
+  assert.deepEqual(BUILTIN_LIST.map((s) => s.topic).sort(), ['Architecture', 'Astronomy', 'Biology', 'Biology', 'Chemistry', 'Design']);
   for (const [name, s] of Object.entries(BUILTIN_SCENES)) {
     assert.ok(s.parts.length >= 6, name); assert.ok(s.steps.length >= 3, `${name} has a narrated story`); assert.ok(s.quiz.length >= 1, `${name} has a quiz`);
     assert.equal(new Set(s.parts.map((p) => p.id)).size, s.parts.length, `${name}: unique ids`);

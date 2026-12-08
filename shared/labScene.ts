@@ -100,6 +100,8 @@ export const SceneSchema = z.object({
   camera: z.object({ pos: vec3, target: vec3 }).default({ pos: [0, 0.5, 6], target: [0, 0, 0] }),
   /** Layers hidden when the scene opens. */
   hiddenLayers: z.array(txt(30)).max(12).default([]),
+  /** A designed setting behind the subject: sky/backdrop gradient, a ground that fades into fog, a soft contact shadow and the light's mood. */
+  stage: z.object({ top: hex, bottom: hex, floor: hex.optional(), light: z.enum(['warm', 'cool', 'neutral']).default('neutral'), fog: n(0, 1).default(0.5) }).optional(),
   /** A solid backdrop colour behind the scene (for product-style views). */
   backdrop: hex.optional(),
   /** Slow automatic turning of the view, 0 = off. Good for showing an object from every side. */

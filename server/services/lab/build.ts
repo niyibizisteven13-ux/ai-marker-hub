@@ -23,9 +23,11 @@ kind: sphere [radius], box [w,h,d], cylinder [radius,height], cone [radius,heigh
 Modelling rules: build from many primitives; add real detail (panels, plates, vents, lights, rivets, trim). For symmetry model ONE side and add "mirror":"x". Use metal/rough for materials (bare metal: metal 0.9 rough 0.35; matte armour: metal 0.1 rough 0.85; glass: opacity 0.5 rough 0.05; glowing: glow 0.6 to 1). Whole model fits in a box about 8 units wide, centred, front facing +Z.`;
 
 const PLAN = `You plan a 3D model. ${COMMON}
-Return {"title","topic","camera":{"pos":[x,y,z],"target":[x,y,z]},"backdrop":"#RRGGBB"?,"turntable":0.4?,"details":[{"id":"d1","text":"..."}],"groups":[{"name","brief","covers":["d1"]}]}.
+Return {"title","topic","camera":{"pos":[x,y,z],"target":[x,y,z]},"backdrop":"#RRGGBB"?,"turntable":0.4?,"stage":{"top","bottom","floor"?,"light":"warm|cool|neutral","fog":0.5},"setting":"brief"?,"details":[{"id":"d1","text":"..."}],"groups":[{"name","brief","covers":["d1"]}]}.
 "details": EVERY separate requirement in the person's request as its own short item (each material, colour, shape, feature, finish, background, mood, style). Do not merge or drop any. Up to 18.
-"groups": 3 to 6 assemblies to build in order (for example Hull, Wings, Engines, Sensors, Surface detail). Each "brief" says exactly what to model, with sizes/positions that fit one coherent whole. "covers" lists the detail ids it satisfies. If the request names a background, set "backdrop". If it is an object to admire, set turntable.`;
+"groups": 3 to 6 assemblies to build in order (for example Hull, Wings, Engines, Sensors, Surface detail). Each "brief" says exactly what to model, with sizes/positions that fit one coherent whole. "covers" lists the detail ids it satisfies. If it is an object to admire, set turntable.
+"stage" DESIGNS THE BACKGROUND like a professional photographer or set designer would, to suit and flatter the subject: "top" and "bottom" are the sky/backdrop gradient colours, "floor" the ground colour (leave out for things that float in space or air), "light" the mood. Choose colours that contrast with the subject and fit where it belongs in the real world: a flower gets a soft pale sky-to-cream gradient over green ground with warm light; a spaceship a deep dark gradient with cool light and no floor or a dark metal floor; a house a blue sky and grass; a molecule a deep navy gradient and no floor; an animal its habitat; a product a clean studio gradient. If the request names a background, follow it exactly.
+"setting" (optional) briefly describes extra scenery props that belong in that environment (grass blades, leaves, rocks, clouds, trees, a table, planets) kept simple, behind or below the subject and outside its footprint, so the subject stays the hero.`;
 
 const BUILD = `You model ONE assembly of a 3D scene. ${COMMON}
 Return {"parts":[...]} with 8 to 40 parts for ONLY the assembly asked. Every id must start with the given prefix. Set "layer" to the assembly name. Each part may include "covers": detail ids it helps satisfy. Line up with the existing parts (positions and sizes) so it joins up. Put "label" on at most 3 parts and "info" (one sentence) on the important ones.`;
@@ -50,7 +52,7 @@ export async function buildScene(ai: BuildAi, request: string, opts: { notes?: s
   let details: Detail[] = (Array.isArray(plan?.details) ? plan.details : []).slice(0, 18).map((d: any, i: number) => ({ id: String(d?.id ?? `d${i + 1}`).slice(0, 12), text: cap(d?.text ?? d, 140), done: false })).filter((d: Detail) => d.text);
   emit({ type: 'details', details }); emit({ type: 'stage', key: 'plan', label: 'Planning every detail', state: 'done', pct: 12 });
 
-  const base: any = { title: cap(plan?.title, 80) || cap(request, 60), topic: cap(plan?.topic, 60), camera: plan?.camera, backdrop: plan?.backdrop, turntable: plan?.turntable ?? 0.4, parts: [] as any[] };
+  const base: any = { title: cap(plan?.title, 80) || cap(request, 60), topic: cap(plan?.topic, 60), camera: plan?.camera, backdrop: plan?.stage ? undefined : plan?.backdrop, stage: plan?.stage ?? { top: '#2b3038', bottom: '#0d0f13', floor: '#1b1e24', light: 'cool', fog: 0.5 }, turntable: plan?.turntable ?? 0.4, parts: [] as any[] };
   const claimed = new Set<string>();
   const preview = () => { const p = parseScene(sanitizeScene({ ...base })); if (p.ok === true) emit({ type: 'preview', scene: p.scene, parts: p.scene.parts.length }); };
 
@@ -72,12 +74,16 @@ export async function buildScene(ai: BuildAi, request: string, opts: { notes?: s
     emit({ type: 'details', details }); preview();
     emit({ type: 'stage', key, label: `Building ${g.name}`, state: 'done', pct: 12 + Math.round(((ix + 1) / total) * 68) });
   };
-  for (const [i, g] of groups.entries()) await buildGroup(g, i, groups.length + 1, `g${i}`);
+  for (const [i, g] of groups.entries()) await buildGroup(g, i, groups.length + 2, `g${i}`);
+
+  // Scenery that belongs to the subject's world, built last so it is placed around what already exists.
+  const settingBrief = cap(plan?.setting, 500);
+  if (settingBrief) await buildGroup({ name: 'Setting', brief: `${settingBrief}. Keep it outside the subject's footprint, mostly below and behind it, simple shapes, muted colours so the subject stays the hero.` }, groups.length, groups.length + 2, 'setting');
 
   // Requirements nobody built yet get their own pass.
   const missing = details.filter((d) => !d.done);
   if (missing.length && base.parts.length < 150) {
-    await buildGroup({ name: 'Details', brief: `Model exactly these missing requirements and nothing else: ${missing.map((d) => `${d.id}=${d.text}`).join('; ')}. Attach them to the existing model.` }, groups.length, groups.length + 1, 'gaps');
+    await buildGroup({ name: 'Details', brief: `Model exactly these missing requirements and nothing else: ${missing.map((d) => `${d.id}=${d.text}`).join('; ')}. Attach them to the existing model.` }, groups.length + 1, groups.length + 2, 'gaps');
     for (const d of details) if (!d.done && claimed.has(d.id)) d.done = true;
     emit({ type: 'details', details });
   }
