@@ -29,7 +29,12 @@ http.createServer((req, res) => {
     if (url === '/api/forms/F1/regrade/preview') { calls.push('preview'); return json({ success: true, total: 42, marked: 42, unchanged: 30, raised: 8, lowered: 4, unreadable: 0, affected: 12, shown: 3,
       byQuestion: [{ id: 'q5', title: 'Largest lake?', raised: 8, lowered: 4 }],
       rows: [{ id: 'a', respondent: 'Uwase Aline', before: { score: 2, maxScore: 5 }, after: { score: 5, maxScore: 5 }, questions: [] }, { id: 'b', respondent: 'Mugisha Eric', before: { score: 5, maxScore: 5 }, after: { score: 2, maxScore: 5 }, questions: [] }, { id: 'c', respondent: null, before: null, after: { score: 3, maxScore: 5 }, questions: [] }] }); }
-    if (url === '/api/forms/F1/regrade/apply') { calls.push(['apply', b]); if (b.confirm !== true || !b.reason) return json({ error: 'Confirm with a reason.' }, 400); remarked = true; return json({ success: true, changed: 12, skipped: 0, total: 42 }); }
+    if (url === '/api/forms/F1/regrade/apply') { calls.push(['apply', b]); if (b.confirm !== true || !b.reason) return json({ error: 'Confirm with a reason.' }, 400); remarked = true; return json({ success: true, changed: 12, skipped: 0, total: 42, ...(b.notify ? { notices: { sent: 7, failed: 1, withoutEmail: 4, unchangedScore: 0, skippedOverLimit: 0 } } : {}) }); }
+    if (url === '/api/forms/F1/item-analysis/export.xlsx' || url === '/api/forms/F1/item-analysis/export.csv') {
+      const csv = url.endsWith('.csv'); calls.push(csv ? 'csv' : 'xlsx');
+      res.writeHead(200, { 'Content-Type': csv ? 'text/csv' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="Entrepreneurship CAT question analysis.${csv ? 'csv' : 'xlsx'}"; filename*=UTF-8''Entrepreneurship%20CAT%20question%20analysis.${csv ? 'csv' : 'xlsx'}` });
+      return res.end(csv ? '\uFEFF"#","Question"\r\n"1","Easy"' : 'PK-fake-xlsx');
+    }
     if (url === '/api/forms/F1/responses') return json({ submissions: [] });
     if (url === '/api/forms/F1/class-review') return json({ flags: {} });
     json({});

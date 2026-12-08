@@ -52,7 +52,7 @@ function fakeDb(rows: Array<{ id: string; data: string }>, hook?: () => void): R
 test('apply: marks are rewritten, the original is kept in the history with who, when and why', async () => {
   const db = fakeDb(class_());
   const out = await applyRegrade(db, 'F1', NEW, { by: 'lecturer-1', reason: 'Q5 key was wrong' }, () => new Date('2026-12-08T12:00:00Z'));
-  assert.deepEqual(out, { changed: 3, skipped: 0, total: 4 });
+  assert.deepEqual([out.changed, out.skipped, out.total, out.changes.length], [3, 0, 4, 3]);
   const a = JSON.parse(db.rows.find((r) => r.id === 'a')!.data);
   assert.equal(a._quiz.score, 2); assert.equal(a._quizHistory.length, 1);
   assert.equal(a._quizHistory[0].previous.score, 5, 'the original mark is preserved');
@@ -94,7 +94,8 @@ test('unreadable responses are counted, not crashed on, and a non-quiz changes n
   assert.equal(plan.unreadable, 1);
   assert.equal(planRegrade({ title: 'plain form', fields: [] }, class_()).marked, 0);
   const db = fakeDb([{ id: 'x', data: 'not json' }]);
-  assert.deepEqual(await applyRegrade(db, 'F1', NEW, { by: 'l', reason: 'r' }), { changed: 0, skipped: 1, total: 1 });
+  const un = await applyRegrade(db, 'F1', NEW, { by: 'l', reason: 'r' });
+  assert.deepEqual([un.changed, un.skipped, un.total, un.changes], [0, 1, 1, []]);
 });
 
 test('many responses are processed in batches', async () => {
@@ -102,4 +103,15 @@ test('many responses are processed in batches', async () => {
   const db = fakeDb(rows);
   const out = await applyRegrade(db, 'F1', NEW, { by: 'l', reason: 'big class' });
   assert.deepEqual([out.total, out.changed], [1203, 1203]);
+});
+
+test('apply reports who changed, with their email only when it is a real address', async () => {
+  const rows = [
+    stored('a', OLD, { q1: 'Kigali', q5: 'Muhazi' }, { _respondentEmail: 'aline@example.org' }),
+    stored('b', OLD, { q1: 'Kigali', q5: 'Kivu' }, { _respondentEmail: 'not an address <x>' }),
+  ];
+  const out = await applyRegrade(fakeDb(rows), 'F1', NEW, { by: 'l', reason: 'fix' });
+  const a = out.changes.find((c) => c.id === 'a')!, b = out.changes.find((c) => c.id === 'b')!;
+  assert.deepEqual([a.email, a.before?.score, a.after.score], ['aline@example.org', 5, 2]);
+  assert.equal(b.email, null, 'a malformed address is never used');
 });

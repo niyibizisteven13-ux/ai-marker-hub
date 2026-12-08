@@ -27,5 +27,16 @@ test('item analysis over HTTP: the owner gets it, others and visitors do not, an
     assert.equal((await fetch(`${base}/${form.id}/item-analysis`, { headers: bearer(other) })).status, 404, 'another lecturer: looks like it does not exist');
     assert.equal((await fetch(`${base}/${form.id}/item-analysis`)).status, 401);
     assert.equal((await fetch(`${base}/${plain.id}/item-analysis`, { headers: bearer(owner) })).status, 409);
+    // downloads: owner only
+    const xlsx = await fetch(`${base}/${form.id}/item-analysis/export.xlsx`, { headers: bearer(owner) });
+    assert.equal(xlsx.status, 200); assert.match(xlsx.headers.get('content-type') ?? '', /spreadsheetml/); assert.match(xlsx.headers.get('content-disposition') ?? '', /question analysis\.xlsx/);
+    assert.equal((await xlsx.arrayBuffer()).byteLength > 1000, true);
+    const csv = await fetch(`${base}/${form.id}/item-analysis/export.csv`, { headers: bearer(owner) });
+    assert.equal(csv.status, 200); assert.match(csv.headers.get('content-type') ?? '', /text\/csv/); assert.equal((await csv.text()).split('\r\n').length, 3);
+    for (const ext of ['xlsx', 'csv']) {
+      assert.equal((await fetch(`${base}/${form.id}/item-analysis/export.${ext}`, { headers: bearer(other) })).status, 404);
+      assert.equal((await fetch(`${base}/${form.id}/item-analysis/export.${ext}`)).status, 401);
+      assert.equal((await fetch(`${base}/${plain.id}/item-analysis/export.${ext}`, { headers: bearer(owner) })).status, 409);
+    }
   } finally { srv.close(); }
 });

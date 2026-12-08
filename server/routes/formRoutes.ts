@@ -24,6 +24,9 @@ import logger from '../utils/logger.js';
 import { prisma } from '../db.js';
 import { FormError, formDataset, formLinks, ownForm, saveForm, setOpen } from '../services/forms/service.js';
 import { analyzeItems } from '../services/forms/itemAnalysis.js';
+import { itemAnalysisCsv, itemAnalysisWorkbook } from '../services/forms/itemAnalysisExport.js';
+import { notifyChanged } from '../services/forms/regradeNotice.js';
+import { EmailService } from '../services/EmailService.js';
 import { reviewForm } from '../services/forms/review.js';
 import { codebook } from '../services/forms/model.js';
 import { summarize } from '../services/forms/analysis.js';
@@ -331,7 +334,12 @@ router.post('/:id/regrade/apply', requireAuth, async (req, res) => {
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (req.body?.confirm !== true || !reason) return res.status(400).json({ error: 'Review the preview, then confirm with a reason (for example "question 5 had the wrong answer").' });
     logger.info('[forms] regrade', { formId: req.params.id });
-    res.json({ success: true, ...(await applyRegrade(prisma as any, req.params.id, schema, { by: String(userId), reason })) });
+    const out = await applyRegrade(prisma as any, req.params.id, schema, { by: String(userId), reason });
+    // Telling students is the lecturer's explicit choice; it never changes the re-marking and its failures are reported, not hidden.
+    const notices = req.body?.notify === true
+      ? await notifyChanged(out.changes, { title: String(schema.title || 'your quiz'), send: (mail) => EmailService.getInstance().sendEmail({ to: mail.to, subject: mail.subject, text: mail.text, html: mail.html }) })
+      : undefined;
+    res.json({ success: true, changed: out.changed, skipped: out.skipped, total: out.total, ...(notices ? { notices } : {}) });
   } catch (e) { studioFail(res, e); }
 });
 
@@ -687,19 +695,50 @@ router.get('/:id/results/pdf', requireAuth, async (req, res) => {
  * After a quiz: how each question worked (difficulty, discrimination, distractors) and how reliable the test was. Read only. Written answers
  * and pending marks are left out, so they never look like wrong answers.
  */
+async function analysisFor(userId: string, formId: string) {
+  const { schema, row } = await ownForm(userId, formId);
+  if (!schema.isQuiz) return null;
+  const responses: Array<{ data: string }> = [];
+  for (let cursor: string | undefined; responses.length < 20_000;) {
+    const page = await prisma.formSubmission.findMany({ where: { formId }, orderBy: { id: 'asc' }, take: 500, select: { id: true, data: true }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    responses.push(...page);
+    if (page.length < 500) break;
+    cursor = page[page.length - 1].id;
+  }
+  return { title: String(schema.title || (row as any).title || 'Quiz'), analysis: analyzeItems(schema, responses) };
+}
+
 router.get('/:id/item-analysis', requireAuth, async (req, res) => {
   try {
-    const userId = (req as any).user?.userId;
-    const { schema } = await ownForm(userId, req.params.id);
-    if (!schema.isQuiz) return res.status(409).json({ error: 'Only quizzes with an answer key can be analysed.' });
-    const responses: Array<{ data: string }> = [];
-    for (let cursor: string | undefined; responses.length < 20_000;) {
-      const page = await prisma.formSubmission.findMany({ where: { formId: req.params.id }, orderBy: { id: 'asc' }, take: 500, select: { id: true, data: true }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
-      responses.push(...page);
-      if (page.length < 500) break;
-      cursor = page[page.length - 1].id;
-    }
-    res.json({ success: true, ...analyzeItems(schema, responses) });
+    const found = await analysisFor((req as any).user?.userId, req.params.id);
+    if (!found) return res.status(409).json({ error: 'Only quizzes with an answer key can be analysed.' });
+    res.json({ success: true, ...found.analysis });
+  } catch (e) { studioFail(res, e); }
+});
+
+/** The same analysis as an Excel file (Summary, Questions, Options). */
+router.get('/:id/item-analysis/export.xlsx', requireAuth, async (req, res) => {
+  try {
+    const found = await analysisFor((req as any).user?.userId, req.params.id);
+    if (!found) return res.status(409).json({ error: 'Only quizzes with an answer key can be analysed.' });
+    const file = await itemAnalysisWorkbook(found);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(file.data);
+  } catch (e) { studioFail(res, e); }
+});
+
+/** The Questions table as CSV. */
+router.get('/:id/item-analysis/export.csv', requireAuth, async (req, res) => {
+  try {
+    const found = await analysisFor((req as any).user?.userId, req.params.id);
+    if (!found) return res.status(409).json({ error: 'Only quizzes with an answer key can be analysed.' });
+    const file = itemAnalysisCsv(found);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(file.data);
   } catch (e) { studioFail(res, e); }
 });
 
