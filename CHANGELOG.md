@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: re-marking after an answer-key correction
+
+- `POST /api/forms/:id/regrade/preview` and `/regrade/apply`: see who gains or loses marks when a key is corrected, then re-mark with a reason. Original marks are kept in a per-response history; repeating changes nothing; written marks are kept. No screen yet, and students are not notified.
+
 ## Unreleased: exam reliability
 
 - Form exams: answers are saved on the server while the student works (retried until it works), kept on the device under the student's own session, and the session survives a closed tab or crash. A visible "Answers saved" status.
