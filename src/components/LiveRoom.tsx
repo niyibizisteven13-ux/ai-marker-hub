@@ -15,7 +15,7 @@ interface Alert { id: string; name: string; text: string; ended: boolean }
 interface Student {
   id: string; student_name: string; status: Status; client_type: string; platform: string | null; violation_count: number;
   last_violation: string | null; pause_reason: string | null; end_reason: string | null; seen_ago: number;
-  preparing?: boolean; auth_pending?: boolean; aside_seconds?: number; reinstated_count?: number; id_status?: string; has_partial?: boolean;
+  preparing?: boolean; auth_pending?: boolean; aside_seconds?: number; reinstated_count?: number; given_back_seconds?: number; id_status?: string; has_partial?: boolean;
   live: { question: { index: number | null; total: number | null; label: string } | null; camera: string; screen_state?: string; screen_stopped_at?: number; frame: string | null; frame_age: number | null; screen?: string | null; screen_age?: number | null } | null;
 }
 interface Room { exam: { title: string; status: string; live_faces: boolean; live_mode?: 'off' | 'pictures' | 'live'; live_sound?: boolean; live_source?: Source; leave_action?: string; allow_web?: boolean; web_strict?: boolean; multi_face?: 'off' | 'warn' | 'end'; id_check?: boolean; web_devices?: 'any' | 'ios'; automatic_origins?: string[]; extra_origins?: string[] }; counts: Record<Status, number> & { PREPARING?: number }; students: Student[] }
@@ -1108,6 +1108,7 @@ export default function LiveRoom({ kind, id, onBack }: { kind: 'form' | 'task'; 
                       {s.id_status === 'pending' && s.status !== 'ENDED' && <p className="text-xs font-semibold text-sky-300">Showing their student card</p>}
                       {(s.aside_seconds ?? 0) >= 10 && s.status !== 'ENDED' && <p className="text-xs text-slate-400" title="How long their face was turned well away from the camera. Only a number for you to judge: it never disqualifies anyone.">Looked aside {s.aside_seconds} s</p>}
                       {(s.reinstated_count ?? 0) > 0 && <p className="text-xs text-slate-400">Let back in {s.reinstated_count === 1 ? 'once' : `${s.reinstated_count} times`}</p>}
+                      {(s.given_back_seconds ?? 0) > 0 && <p className="text-xs text-sky-300" title="Time lost to a pause or a dropped connection was added back to this student's clock (never for their own violations).">+{Math.max(1, Math.round((s.given_back_seconds ?? 0) / 60))} min given back</p>}
                       <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
                         {(s.status === 'PAUSED' || s.status === 'LEFT') && <button type="button" className={`${act2} bg-blue-500 font-bold text-white hover:bg-blue-400`} disabled={busy} onClick={() => act(() => call(`/sessions/${s.id}/resume`, 'POST'))}>Resume</button>}
                         {sound && streams[s.id] && <ListenButton stream={streams[s.id]} on={listen === s.id} className={`${listen === s.id ? 'bg-white text-slate-950' : 'border border-white/15 bg-white/5 text-slate-100 hover:bg-white/10'} ${act2}`} onClick={() => setListen(listen === s.id ? null : s.id)} />}

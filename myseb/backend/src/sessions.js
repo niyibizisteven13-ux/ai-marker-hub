@@ -41,6 +41,7 @@ export async function authSession(req, { allowCookie = false } = {}) {
 
   const { rows } = await q(
     `SELECT s.*, e.title, e.exam_url, e.duration_minutes, e.live_mode, e.live_source, e.live_sound, e.require_myseb, e.allow_extension, e.allow_web, e.web_strict, e.web_devices, e.multi_face, e.id_check, e.leave_action,
+            myseb_giveback_seconds(s.status, s.pause_reason, s.paused_at, s.given_back_seconds) AS giveback_now,
             -- The exam counts as still open for a student whose OWN deadline was extended past the exam's scheduled end (extra time for one student).
             CASE WHEN e.status = 'ended' AND e.ends_at IS NOT NULL AND s.deadline_at > e.ends_at AND s.deadline_at > now() THEN 'active' ELSE e.status END AS exam_status
        FROM exam_sessions s JOIN exams e ON e.id = s.exam_id WHERE s.token_hash = $1`, [tokenHash(key)]);
@@ -114,7 +115,7 @@ export async function sweep() {
     // A transport outage is shown as LEFT, not counted as misconduct.
     // Existing lecturer pause/resume controls still apply.
   }
-  const timedOut = await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason=CASE WHEN preparing THEN 'setup_timeout' ELSE 'time_up' END WHERE status <> 'ENDED' AND deadline_at < now() RETURNING id, exam_id`);
+  const timedOut = await q(`UPDATE exam_sessions SET status='ENDED', ended_at=now(), end_reason=CASE WHEN preparing THEN 'setup_timeout' ELSE 'time_up' END WHERE status <> 'ENDED' AND deadline_at + make_interval(secs => myseb_giveback_seconds(status, pause_reason, paused_at, given_back_seconds)) < now() RETURNING id, exam_id`);
   timedOut.rows.forEach((r) => { forgetLive(r.id); notify(r.exam_id, 'status'); });
   sweepLive(); sweepEvidence();
   sweepSignals();

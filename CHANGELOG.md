@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased: quiz tools for lecturers
+
+- A **Quiz tools** panel on a quiz's Results page: answer-key check, question analysis (difficulty, separation, option counts, reliability, flags) and re-marking with a preview and a required reason. The live exam monitor shows time given back to a student.
+
+## Unreleased: MySEB gives back time lost to technical problems
+
+- A lecturer pause or a dropped connection now stops the student's clock: the lost time is added back on return (max 15 min per interruption, 30 per exam). Their own violations are not given back. A paused student is no longer ended as "time up" while the lecturer has them paused (within the limits). `given_back_seconds` appears in the lecturer's monitor.
+## Unreleased: re-marking after an answer-key correction
+
+- `POST /api/forms/:id/regrade/preview` and `/regrade/apply`: see who gains or loses marks when a key is corrected, then re-mark with a reason. Original marks are kept in a per-response history; repeating changes nothing; written marks are kept. No screen yet, and students are not notified.
+## Unreleased: item analysis
+
+- `GET /api/forms/:id/item-analysis`: per-question difficulty, discrimination, distractor counts and flags (including a likely wrong key), and test reliability (Cronbach's alpha, SEM, distribution). Read only; API only for now.
+
 ## Unreleased: exam reliability
 
 - Form exams: answers are saved on the server while the student works (retried until it works), kept on the device under the student's own session, and the session survives a closed tab or crash. A visible "Answers saved" status.
