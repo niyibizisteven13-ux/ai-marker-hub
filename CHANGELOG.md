@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: quiz tools for lecturers
+
+- A **Quiz tools** panel on a quiz's Results page: answer-key check, question analysis (difficulty, separation, option counts, reliability, flags) and re-marking with a preview and a required reason. The live exam monitor shows time given back to a student.
+
 ## Unreleased: MySEB gives back time lost to technical problems
 
 - A lecturer pause or a dropped connection now stops the student's clock: the lost time is added back on return (max 15 min per interruption, 30 per exam). Their own violations are not given back. A paused student is no longer ended as "time up" while the lecturer has them paused (within the limits). `given_back_seconds` appears in the lecturer's monitor.

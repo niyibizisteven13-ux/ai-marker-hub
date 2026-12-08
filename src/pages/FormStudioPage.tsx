@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import FormResponses from '../components/FormResponses';
 import ExamMonitor from '../components/ExamMonitor';
+import QuizTools from '../components/QuizTools';
 import { AlertTriangle, ArrowLeft, CircleCheck, Download, FileSpreadsheet, Loader2 } from 'lucide-react';
 import FormBuilder from '../components/FormBuilder';
 import AskBwengeDrawer from '../components/AskBwengeDrawer';
@@ -124,6 +125,8 @@ export default function FormStudioPage({ formId, onBack }: { formId: string; onB
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<'build' | 'results'>(() => (new URLSearchParams(window.location.search).get('tab') === 'results' ? 'results' : 'build'));
   const [rev, setRev] = useState(0);
+  /** Bumped after a re-mark, so the individual responses reload with the new marks. */
+  const [marksRev, setMarksRev] = useState(0);
   const [saving, setSaving] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const timer = useRef<number | undefined>(undefined);
   const lastSaved = useRef('');
@@ -250,7 +253,9 @@ export default function FormStudioPage({ formId, onBack }: { formId: string; onB
             ? <p className="rounded-2xl border border-dashed border-[#DADCE0] bg-white p-6 text-center text-sm text-[#5F6368]">No responses yet. {data.form.open ? 'Share the form link to start collecting.' : 'Publish the form to start collecting.'}</p>
             : data.summaries.map((s) => <SummaryCard key={s.variable} s={s} />)}
 
-          {data.responses > 0 && <FormResponses formId={formId} aiMarking={!!data.form.schema?.isQuiz && !!data.form.schema?.assessment?.aiMarking} questions={(data.form.schema?.fields ?? data.form.schema?.questions ?? [])} />}
+          {data.form.schema?.isQuiz && <QuizTools formId={formId} responses={data.responses} onChanged={() => { setMarksRev((n) => n + 1); void load(false); }} />}
+
+          {data.responses > 0 && <FormResponses key={marksRev} formId={formId} aiMarking={!!data.form.schema?.isQuiz && !!data.form.schema?.assessment?.aiMarking} questions={(data.form.schema?.fields ?? data.form.schema?.questions ?? [])} />}
 
           <details className="rounded-2xl border border-[#E0E0E0] bg-white p-5">
             <summary className="cursor-pointer font-semibold">Data dictionary ({data.codebook.length} variables)</summary>
