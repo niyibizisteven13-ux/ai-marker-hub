@@ -23,6 +23,7 @@ import { requireAuth } from '../../production/auth.js';
 import logger from '../utils/logger.js';
 import { prisma } from '../db.js';
 import { FormError, formDataset, formLinks, ownForm, saveForm, setOpen } from '../services/forms/service.js';
+import { analyzeItems } from '../services/forms/itemAnalysis.js';
 import { reviewForm } from '../services/forms/review.js';
 import { codebook } from '../services/forms/model.js';
 import { summarize } from '../services/forms/analysis.js';
@@ -635,6 +636,26 @@ router.get('/:id/results/pdf', requireAuth, async (req, res) => {
     logger.error('PDF generation failed', error);
     res.status(500).json({ error: error.message });
   }
+});
+
+/**
+ * After a quiz: how each question worked (difficulty, discrimination, distractors) and how reliable the test was. Read only. Written answers
+ * and pending marks are left out, so they never look like wrong answers.
+ */
+router.get('/:id/item-analysis', requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).user?.userId;
+    const { schema } = await ownForm(userId, req.params.id);
+    if (!schema.isQuiz) return res.status(409).json({ error: 'Only quizzes with an answer key can be analysed.' });
+    const responses: Array<{ data: string }> = [];
+    for (let cursor: string | undefined; responses.length < 20_000;) {
+      const page = await prisma.formSubmission.findMany({ where: { formId: req.params.id }, orderBy: { id: 'asc' }, take: 500, select: { id: true, data: true }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+      responses.push(...page);
+      if (page.length < 500) break;
+      cursor = page[page.length - 1].id;
+    }
+    res.json({ success: true, ...analyzeItems(schema, responses) });
+  } catch (e) { studioFail(res, e); }
 });
 
 export default router;

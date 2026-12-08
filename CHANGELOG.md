@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: item analysis
+
+- `GET /api/forms/:id/item-analysis`: per-question difficulty, discrimination, distractor counts and flags (including a likely wrong key), and test reliability (Cronbach's alpha, SEM, distribution). Read only; API only for now.
+
 ## Unreleased: exam reliability
 
 - Form exams: answers are saved on the server while the student works (retried until it works), kept on the device under the student's own session, and the session survives a closed tab or crash. A visible "Answers saved" status.
