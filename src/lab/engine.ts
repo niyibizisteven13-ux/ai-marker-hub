@@ -49,6 +49,8 @@ export class LabEngine {
   private camGoal: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private ray = new THREE.Raycaster();
   private lastFrame = 0;
+  private key!: THREE.DirectionalLight;
+  private stageObjs: THREE.Object3D[] = [];
   private rig = new THREE.Group();
   private assets: Record<string, string> = {};
   private textures = new Map<string, THREE.Texture>();
@@ -66,13 +68,35 @@ export class LabEngine {
     { const pm = new THREE.PMREMGenerator(this.renderer); this.three.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.three.environmentIntensity = 0.55; pm.dispose(); }
     this.rig.add(this.camera); this.three.add(this.rig);
     this.three.add(new THREE.HemisphereLight(0xffffff, 0x1b2a3a, 0.95));
-    const key = new THREE.DirectionalLight(0xffffff, 2.1); key.position.set(4, 6, 6); this.three.add(key);
-    const rim = new THREE.DirectionalLight(0x4ce5d6, 1.1); rim.position.set(-6, 2, -5); this.three.add(rim);
+    const key = this.key = new THREE.DirectionalLight(0xffffff, 2.1); key.position.set(4, 6, 6); this.three.add(key);
+    const rim = new THREE.DirectionalLight(0x4ce5d6, 0.55); rim.position.set(-6, 2, -5); this.three.add(rim);
     const warm = new THREE.PointLight(0xe9a23b, 40, 30); warm.position.set(5, -2, 4); this.three.add(warm);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true; this.controls.dampingFactor = 0.08; this.controls.enablePan = false; this.controls.minDistance = 1.2; this.controls.maxDistance = 60;
     this.controls.addEventListener('start', () => { this.camGoal = null; });
     this.load(spec);
+  }
+
+  /** Gradient sky, a ground that melts into fog and a soft contact shadow, so the subject sits in a designed setting. */
+  private buildStage(spec: Scene) {
+    for (const o of this.stageObjs) { this.three.remove(o); (o as THREE.Mesh).geometry?.dispose(); const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { (m as any).map?.dispose?.(); (m as any).alphaMap?.dispose?.(); m.dispose(); } }
+    this.stageObjs = []; this.three.background = null; this.three.fog = null; this.key.color.set(0xffffff);
+    const st = spec.stage; if (!st) return;
+    const g = document.createElement('canvas'); g.width = 4; g.height = 256; const c = g.getContext('2d')!; const gr = c.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, st.top); gr.addColorStop(1, st.bottom); c.fillStyle = gr; c.fillRect(0, 0, 4, 256);
+    const bg = new THREE.CanvasTexture(g); bg.colorSpace = THREE.SRGBColorSpace; this.three.background = bg;
+    if (st.light === 'warm') this.key.color.set(0xffe0b0); else if (st.light === 'cool') this.key.color.set(0xcfe2ff);
+    const box = new THREE.Box3(); for (const b of this.built.values()) if (b.spec.layer !== 'Setting') box.expandByObject(b.mesh);
+    if (box.isEmpty()) return;
+    const y = box.min.y - 0.02, size = Math.max(box.max.x - box.min.x, box.max.z - box.min.z, 2), cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+    const radial = (inner: string, outer: string) => { const r = document.createElement('canvas'); r.width = r.height = 256; const x = r.getContext('2d')!; const rg = x.createRadialGradient(128, 128, 0, 128, 128, 128); rg.addColorStop(0, inner); rg.addColorStop(1, outer); x.fillStyle = rg; x.fillRect(0, 0, 256, 256); const t = new THREE.CanvasTexture(r); t.colorSpace = THREE.SRGBColorSpace; return t; };
+    if (st.floor) {
+      const R = Math.max(14, size * 3), fade = radial('#ffffff', '#000000');
+      const floor = new THREE.Mesh(new THREE.CircleGeometry(R, 64), new THREE.MeshStandardMaterial({ color: st.floor, roughness: 0.75, metalness: 0.05, transparent: true, alphaMap: fade, depthWrite: false }));
+      floor.rotation.x = -Math.PI / 2; floor.position.set(cx, y - 0.01, cz); this.three.add(floor); this.stageObjs.push(floor);
+    }
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(size * 1.5, size * 1.5), new THREE.MeshBasicMaterial({ map: radial('rgba(0,0,0,0.55)', 'rgba(0,0,0,0)'), transparent: true, depthWrite: false }));
+    sh.rotation.x = -Math.PI / 2; sh.position.set(cx, y, cz); this.three.add(sh); this.stageObjs.push(sh);
+    if (st.fog > 0) this.three.fog = new THREE.Fog(new THREE.Color(st.bottom), 12, 12 + 70 * (1.1 - st.fog));
   }
 
   /** Uploaded photos by id, as object/blob URLs. Call before load(). Scenes only ever name an id, never an address. */
@@ -85,7 +109,7 @@ export class LabEngine {
   }
 
   /** Replaces the scene. */
-  load(spec: Scene) {
+  load(spec: Scene, keepView = false) {
     for (const b of this.built.values()) { b.mesh.geometry.dispose(); (b.mesh.material as THREE.Material).dispose(); this.three.remove(b.mesh); }
     for (const f of this.flows) { f.mesh.geometry.dispose(); (f.mesh.material as THREE.Material).dispose(); this.three.remove(f.mesh); }
     this.built.clear(); this.flows = []; this.selected = null; this.highlight.clear();
@@ -94,7 +118,7 @@ export class LabEngine {
     { const tx = spec.background ? this.texture(spec.background.panorama) : null; if (tx) { const g = new THREE.SphereGeometry(90, 64, 40); g.scale(-1, 1, 1); this.pano = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tx, toneMapped: false })); this.three.add(this.pano); } }
     for (const p of spec.parts) {
       const color = new THREE.Color(p.kind === 'image' ? '#ffffff' : p.color);
-      const mat = new THREE.MeshPhysicalMaterial({ color, roughness: 0.4, metalness: 0.04, clearcoat: 0.45, clearcoatRoughness: 0.4, transparent: (p.opacity ?? 1) < 1, opacity: p.opacity ?? 1,
+      const mat = new THREE.MeshPhysicalMaterial({ color, roughness: p.rough ?? 0.4, metalness: p.metal ?? 0.04, clearcoat: (p.metal ?? 0) > 0.5 ? 0.1 : 0.45, clearcoatRoughness: 0.4, transparent: (p.opacity ?? 1) < 1, opacity: p.opacity ?? 1,
         emissive: color, emissiveIntensity: p.glow ?? 0, side: p.kind === 'plane' || p.kind === 'image' ? THREE.DoubleSide : THREE.FrontSide });
       if (p.kind === 'image') { const tx = p.asset ? this.texture(p.asset) : null; if (tx) { mat.map = tx; mat.emissiveMap = tx; mat.color.set('#ffffff'); mat.emissive.set('#ffffff'); mat.roughness = 0.8; mat.clearcoat = 0; } }
       const mesh = new THREE.Mesh(geometryFor(p), mat);
@@ -109,9 +133,12 @@ export class LabEngine {
       const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(f.size, 14, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(f.color), toneMapped: false }), f.count);
       mesh.frustumCulled = false; this.three.add(mesh); this.flows.push({ spec: f, mesh, path, length: pathLength(path) });
     }
+    this.buildStage(spec);
     this.visibleLayers = new Set(spec.parts.map((p) => p.layer).concat(spec.flows.map((f) => f.layer)));
     for (const h of spec.hiddenLayers) this.visibleLayers.delete(h);
-    set3(this.camera.position, spec.camera.pos); set3(this.controls.target, spec.camera.target); this.controls.update(); this.camGoal = null;
+    if (spec.backdrop) this.renderer.setClearColor(new THREE.Color(spec.backdrop), 1); else this.renderer.setClearColor(0x000000, 0);
+    this.controls.autoRotate = (spec.turntable ?? 0) > 0; this.controls.autoRotateSpeed = (spec.turntable ?? 0) * 2;
+    if (!keepView) { set3(this.camera.position, spec.camera.pos); set3(this.controls.target, spec.camera.target); this.controls.update(); this.camGoal = null; }
   }
 
   setLayers(layers: Iterable<string>) { this.visibleLayers = new Set(layers); }

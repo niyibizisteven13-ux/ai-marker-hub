@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: the AI designs a fitting background
+
+- The plan now designs a `stage` for the subject (sky gradient, ground that fades into fog, soft contact shadow, warm/cool light) and optional scenery in a `Setting` layer; a flower gets a pale sky, green ground and grass, a spaceship a dark studio. A named background in the request is followed.
+- New built-in: pink flower in a meadow.
+
+## Unreleased: 3D Lab builds every detail you ask for, with live progress
+
+- `POST /api/lab/build` streams progress: it lists every requirement in your request, builds the model one assembly at a time (the 3D draft grows live), builds any requirement nobody covered, then adds animation, lesson and quiz.
+- The left panel shows a progress bar, the current stage and a checklist that ticks off each requested detail; the right panel keeps the checklist (e.g. 7/9).
+
+## Unreleased: 3D Lab builds any topic reliably
+
+- AI scenes are repaired instead of rejected (safe ids, clamped numbers, colour names, nearest shape, shortened text) and retried up to 3 times; failures say why.
+- Symmetric objects: `mirror` builds the other half. New `metal`/`rough` materials, `backdrop` colour and `turntable`. Longer topics (700 characters) are accepted.
+- New built-in: a sci-fi starship (hard-surface, mirrored, brushed titanium and matte armour, ion plume).
+
 ## Unreleased: 3D Lab
 
 - New `/lab`: animated 3D lessons (heart, solar system, water, house) with lesson steps, layers, quiz, drawing, real-photo pictures and 360° backgrounds, VR/cardboard views and video recording (MP4 where supported) with the person's own voice and camera.

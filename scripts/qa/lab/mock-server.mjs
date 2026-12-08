@@ -15,6 +15,15 @@ http.createServer((req, res) => {
     if (url === '/api/auth/me') return json({ user: { id: 'u1', name: 'Teacher', email: 't@example.org', role: 'INSTRUCTOR' } });
     if (url === '/api/billing/me') return json({ plan: 'PRO', planName: 'Pro', wallet: 0, subscription: null, usage: { day: { used: 1, limit: 475 } } });
     if (url === '/api/lab/scene') { calls.push(JSON.parse(body || '{}')); return json({ scene: { ...scene, sources: [{ title: 'Pumps explained', url: 'https://example.org/pumps' }] }, warnings: [], search: 'used' }); }
+    if (url === '/api/lab/build') {
+      calls.push(JSON.parse(body || '{}')); res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      const det = [{ id: 'd1', text: 'steel body', done: false }, { id: 'd2', text: 'moving piston', done: false }];
+      const evs = [{ type: 'stage', key: 'plan', label: 'Planning every detail', state: 'active', pct: 3 }, { type: 'details', details: det }, { type: 'stage', key: 'plan', label: 'Planning every detail', state: 'done', pct: 12 },
+        { type: 'stage', key: 'g0', label: 'Building Body', state: 'active', pct: 20 }, { type: 'preview', scene: { ...scene, parts: [scene.parts[0]], tracks: [], steps: [], quiz: [] }, parts: 1 }, { type: 'details', details: [{ ...det[0], done: true }, det[1]] },
+        { type: 'stage', key: 'g1', label: 'Building Piston', state: 'active', pct: 50 }, { type: 'preview', scene: { ...scene, tracks: [], steps: [], quiz: [] }, parts: 2 }, { type: 'details', details: det.map((d) => ({ ...d, done: true })) },
+        { type: 'done', scene: { ...scene, sources: [{ title: 'Pumps explained', url: 'https://example.org/pumps' }] }, details: det.map((d) => ({ ...d, done: true })), search: 'used' }];
+      let i = 0; const t = setInterval(() => { if (i >= evs.length) { clearInterval(t); return res.end(); } res.write(JSON.stringify(evs[i++]) + '\n'); }, 450); return;
+    }
     json({});
   });
 }).listen(3000, '127.0.0.1', () => console.log('lab mock on 3000'));

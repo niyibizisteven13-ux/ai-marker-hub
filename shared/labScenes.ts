@@ -1,3 +1,4 @@
+import { sanitizeScene } from './labSanitize';
 import { parseScene, type Scene, type Vec3 } from './labScene';
 
 /**
@@ -158,14 +159,75 @@ const building = {
   quiz: [{ q: 'Why does a house need a foundation?', options: ['To look nice', 'To spread its weight onto the ground', 'To keep it warm', 'To hold the windows'], answer: 1, explain: 'A foundation spreads the weight so the house does not sink or crack.' }],
 };
 
+
+/** A hard-surface starship built from primitives; the right half is mirrored. Shows how to model objects, not only processes. */
+const starship = (() => {
+  const Ti = '#8d939a', Dk = '#23262b', Ar = '#3a3e45', Bl = '#4cc8ff';
+  const parts: any[] = [
+    { id: 'hull', label: 'Hull', kind: 'sphere', size: [1], scale: [0.95, 0.34, 3.4], pos: [0, 0, 0], color: Ti, layer: 'Hull', info: 'Brushed titanium pressure hull, long and narrow to cut drag in atmosphere.' },
+    { id: 'nose', label: 'Nose', kind: 'cone', size: [0.42, 2.2], pos: [0, 0, 3.7], rot: [1.5708, 0, 0], color: Ti, layer: 'Hull', info: 'Needle nose that splits the airflow.' },
+    { id: 'canopy', label: 'Cockpit', kind: 'sphere', size: [1], scale: [0.42, 0.26, 1.1], pos: [0, 0.3, 1.5], color: '#0b1a2a', opacity: 0.85, glow: 0.25, layer: 'Hull', info: 'Tinted glass canopy over the flight deck.' },
+    { id: 'spine', kind: 'box', size: [0.34, 0.12, 3.2], pos: [0, 0.34, -0.3], color: Dk, layer: 'Armour' },
+    { id: 'dorsal', label: 'Dorsal fin', kind: 'box', size: [0.08, 0.7, 1.3], pos: [0, 0.6, -2.2], rot: [-0.35, 0, 0], color: Ar, layer: 'Hull', info: 'Keeps the ship straight in flight.' },
+    { id: 'wing', label: 'Wing', kind: 'box', size: [3.0, 0.07, 1.7], pos: [1.9, -0.05, -0.9], rot: [0, 0.55, -0.06], color: Ar, layer: 'Hull', mirror: 'x', info: 'Swept delta wing for lift and stability.' },
+    { id: 'wing_edge', kind: 'box', size: [3.1, 0.05, 0.12], pos: [2.15, -0.02, 0.15], rot: [0, 0.55, -0.06], color: Ti, layer: 'Hull', mirror: 'x' },
+    { id: 'wing_tip', label: 'Wing tip light', kind: 'sphere', size: [0.09], pos: [3.35, -0.1, -1.55], color: Bl, glow: 1, layer: 'Sensors', mirror: 'x' },
+    { id: 'tail', kind: 'box', size: [0.9, 0.06, 0.9], pos: [1.0, 0.0, -3.1], rot: [0, 0.2, 0], color: Ar, layer: 'Hull', mirror: 'x' },
+    { id: 'engine', label: 'Ion thruster', kind: 'cylinder', size: [0.45, 1.5], pos: [0.85, 0, -3.1], rot: [1.5708, 0, 0], color: Dk, layer: 'Engines', mirror: 'x', info: 'Ion engine: ionised gas is accelerated by electric fields and pushed out the back.' },
+    { id: 'engine_ring', kind: 'torus', size: [0.47, 0.06], pos: [0.85, 0, -3.8], color: Ti, layer: 'Engines', mirror: 'x' },
+    { id: 'exhaust', kind: 'cylinder', size: [0.34, 0.06], pos: [0.85, 0, -3.85], rot: [1.5708, 0, 0], color: Bl, glow: 1, layer: 'Engines', mirror: 'x' },
+    { id: 'plume', label: 'Ion plume', kind: 'cone', size: [0.3, 1.8], pos: [0.85, 0, -4.8], rot: [-1.5708, 0, 0], color: Bl, opacity: 0.45, glow: 1, layer: 'Engines', mirror: 'x', info: 'The glowing blue exhaust of accelerated ions.' },
+    { id: 'plume_core', kind: 'cone', size: [0.14, 1.2], pos: [0.85, 0, -4.5], rot: [-1.5708, 0, 0], color: '#d8f3ff', opacity: 0.8, glow: 1, layer: 'Engines', mirror: 'x' },
+    { id: 'dish', label: 'Sensor dish', kind: 'cone', size: [0.35, 0.18], pos: [0, 0.5, -0.4], rot: [0.3, 0, 0], color: Ti, layer: 'Sensors', info: 'Long-range radar and comms.' },
+    { id: 'dish_stem', kind: 'cylinder', size: [0.04, 0.3], pos: [0, 0.4, -0.4], color: Dk, layer: 'Sensors' },
+    { id: 'antenna', label: 'Antenna', kind: 'cylinder', size: [0.015, 1.4], pos: [0.3, 0.9, -1.6], rot: [0.25, 0, 0.1], color: Ti, layer: 'Sensors', mirror: 'x' },
+    { id: 'sensor_eye', label: 'Forward sensor', kind: 'sphere', size: [0.1], pos: [0.18, -0.05, 3.0], color: Bl, glow: 0.9, layer: 'Sensors', mirror: 'x', info: 'Optical and infrared sensor cluster.' },
+    { id: 'intake', kind: 'box', size: [0.4, 0.16, 0.9], pos: [0.95, -0.28, 0.9], rot: [0, 0, 0.2], color: Dk, layer: 'Hull', mirror: 'x' },
+  ];
+  // armour plates along the hull, matte dark gray, mirrored left and right
+  for (let i = 0; i < 6; i++) parts.push({ id: `plate${i}`, kind: 'box', size: [0.72 - i * 0.05, 0.05, 0.42], pos: [0.5, 0.25 - i * 0.012, 2.3 - i * 0.78], rot: [0, 0, -0.5], color: i % 2 ? Dk : '#3a3f46', layer: 'Armour', mirror: 'x', label: i === 2 ? 'Armour plating' : undefined, info: i === 2 ? 'Matte dark ceramic-composite armour over the titanium frame.' : undefined });
+  // thin panel lines
+  for (let i = 0; i < 7; i++) parts.push({ id: `line${i}`, kind: 'box', size: [1.5, 0.012, 0.025], pos: [0, 0.335 - Math.abs(i - 3) * 0.012, 2.6 - i * 0.8], color: '#16181c', layer: 'Armour' });
+  for (const q of parts) { if (q.glow) continue; if (q.color === Ti) Object.assign(q, { metal: 0.9, rough: 0.38 }); else if (q.color === Ar || q.color === Dk || q.color === '#3a3f46') Object.assign(q, { metal: 0.15, rough: 0.85 }); }
+  return {
+    title: 'Sci-fi starship', topic: 'Design', duration: 4, turntable: 0.35, backdrop: '#6e7278', camera: { pos: [6.8, 2.8, 8], target: [0, 0, -0.3] }, parts,
+    tracks: ['plume', 'plume_core', 'plume_m', 'plume_core_m'].map((t) => ({ target: t, prop: 'scale', keys: [{ t: 0, v: [1, 1, 1] }, { t: 1, v: [1.12, 1.12, 1.35] }, { t: 2, v: [0.95, 0.95, 0.85] }, { t: 3, v: [1.08, 1.08, 1.25] }, { t: 4, v: [1, 1, 1] }] })),
+    steps: [
+      { title: 'Overview', caption: 'A symmetrical interceptor: narrow hull, swept wings, two ion engines.', seconds: 5, camera: { pos: [6.8, 2.8, 8], target: [0, 0, -0.4] } },
+      { title: 'Hull and armour', caption: 'Brushed titanium frame with matte dark armour plates and fine panel lines.', seconds: 6, highlight: ['hull', 'plate0', 'plate1', 'plate2', 'plate3', 'plate4', 'plate5'], camera: { pos: [2.5, 3.5, 5], target: [0, 0.2, 1] } },
+      { title: 'Sensors', caption: 'Forward sensors, a radar dish and antennas give it long-range awareness.', seconds: 6, highlight: ['dish', 'antenna', 'sensor_eye', 'canopy'], camera: { pos: [1.8, 1.4, 6.5], target: [0, 0.2, 2.2] } },
+      { title: 'Ion thrusters', caption: 'Ions accelerated by electric fields leave as a blue plume, pushing the ship forward.', seconds: 6, highlight: ['engine', 'exhaust', 'plume', 'plume_core', 'engine_m', 'exhaust_m', 'plume_m', 'plume_core_m'], camera: { pos: [3.5, 1.2, -9], target: [0, 0, -3.5] } },
+    ],
+    quiz: [{ q: 'What makes the blue glow at the back?', options: ['Burning fuel', 'Accelerated ions', 'Reflected sunlight'], answer: 1, explain: 'Ion engines push charged gas out very fast with electric fields.' }],
+  };
+})();
+
+/** A flower in a designed setting: pale sky gradient, green ground, warm light and a few blades of grass. */
+const flower = (() => {
+  const parts: any[] = [
+    { id: 'stem', label: 'Stem', kind: 'tube', path: [[0, -2.6, 0], [0.12, -1.4, 0.05], [-0.05, -0.3, 0], [0, 0.35, 0]], radius: 0.085, color: '#3f8a3c', layer: 'Plant', info: 'Carries water and sugars between roots and flower.' },
+    { id: 'leaf', label: 'Leaf', kind: 'sphere', size: [1], scale: [0.9, 0.06, 0.38], pos: [0.7, -1.5, 0.05], rot: [0, 0, 0.55], color: '#4d9f45', layer: 'Plant', mirror: 'x', info: 'Leaves make food from sunlight (photosynthesis).' },
+    { id: 'centre', label: 'Pistil and stamens', kind: 'sphere', size: [0.3], pos: [0, 0.45, 0.1], scale: [1, 0.7, 1], color: '#f2b632', layer: 'Flower', info: 'The reproductive parts: pollen is made here.' },
+    { id: 'seeds', kind: 'torus', size: [0.25, 0.05], pos: [0, 0.52, 0.12], rot: [1.45, 0, 0], color: '#a8641d', layer: 'Flower' },
+    { id: 'sepal', label: 'Sepals', kind: 'cone', size: [0.34, 0.4], pos: [0, 0.2, 0], rot: [3.14159, 0, 0], color: '#3f8a3c', layer: 'Flower', info: 'Protect the bud before it opens.' },
+  ];
+  const ring = (n: number, r: number, y: number, len: number, col: string, tilt: number, tag: string, offset = 0) => { for (let i = 0; i < n; i++) { const a = offset + (i / n) * Math.PI * 2; parts.push({ id: `${tag}${i}`, kind: 'sphere', size: [1], scale: [0.2, 0.05, len], pos: [Math.sin(a) * r, y, Math.cos(a) * r + 0.1], rot: [tilt, a, 0], color: col, layer: 'Flower', label: tag === 'p1_' && i === 0 ? 'Petals' : undefined, info: tag === 'p1_' && i === 0 ? 'Bright petals attract bees and other pollinators.' : undefined, rough: 0.5 }); } };
+  ring(10, 0.78, 0.42, 0.62, '#e0457b', -0.28, 'p1_'); ring(9, 0.55, 0.52, 0.5, '#f06a9a', -0.45, 'p2_', 0.3); ring(7, 0.34, 0.62, 0.36, '#ff9bbd', -0.7, 'p3_', 0.1);
+  for (let i = 0; i < 14; i++) { const x = (i - 6.5) * 0.9 + (i % 3) * 0.2, z = -2.5 + (i % 5) * 0.9; parts.push({ id: `grass${i}`, kind: 'cone', size: [0.06, 0.9 + (i % 4) * 0.25], pos: [x, -2.15, z - 1], rot: [0, 0, ((i % 5) - 2) * 0.08], color: i % 2 ? '#5aa84d' : '#478f3f', layer: 'Setting' }); }
+  return { title: 'Pink flower in a meadow', topic: 'Biology', duration: 6, turntable: 0.3, camera: { pos: [2.8, 2.6, 4.8], target: [0, -0.2, 0] }, stage: { top: '#bfe0f5', bottom: '#fbf3e4', floor: '#7fb069', light: 'warm', fog: 0.45 }, parts,
+    tracks: [{ target: 'stem', prop: 'rot', keys: [{ t: 0, v: [0, 0, 0] }, { t: 3, v: [0, 0, 0.015] }, { t: 6, v: [0, 0, 0] }] }],
+    steps: [{ title: 'The flower', caption: 'Petals, the colourful signal to pollinators, surround the pistil and stamens.', seconds: 6, highlight: ['centre', 'p1_0', 'p2_0', 'p3_0'], camera: { pos: [1.6, 1.2, 3], target: [0, 0.4, 0] } }, { title: 'Stem and leaves', caption: 'The stem carries water up; leaves make food from sunlight.', seconds: 6, highlight: ['stem', 'leaf', 'leaf_m'], camera: { pos: [3, -0.8, 4], target: [0, -1.3, 0] } }, { title: 'Pollination', caption: 'A bee lands, picks up pollen from the stamens and carries it to another flower so seeds can form.', seconds: 8, highlight: ['centre'], camera: { pos: [0.5, 1.6, 2.6], target: [0, 0.45, 0] } }],
+    quiz: [{ q: 'Why are petals brightly coloured?', options: ['To attract pollinators', 'To store water', 'To make seeds'], answer: 0, explain: 'Colour and scent draw bees and butterflies, which move pollen.' }] };
+})();
+
 const build = (raw: unknown, name: string): Scene => {
-  const r = parseScene(raw);
+  const r = parseScene(sanitizeScene(raw));
   if (r.ok === false) throw new Error(`built-in scene "${name}" is invalid: ${r.errors.join('; ')}`);
   if (r.warnings.length) throw new Error(`built-in scene "${name}" needed repairs: ${r.warnings.join('; ')}`);
   return r.scene;
 };
 
 export const BUILTIN_SCENES: Record<string, Scene> = {
-  heart: build(heart, 'heart'), solar: build(solar, 'solar'), water: build(water, 'water'), house: build(building, 'house'),
+  heart: build(heart, 'heart'), solar: build(solar, 'solar'), water: build(water, 'water'), house: build(building, 'house'), starship: build(starship, 'starship'), flower: build(flower, 'flower'),
 };
 export const BUILTIN_LIST: Array<{ id: string; title: string; topic: string }> = Object.entries(BUILTIN_SCENES).map(([id, s]) => ({ id, title: s.title, topic: s.topic }));

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Box, Camera, Circle, Download, Eraser, Globe, ImagePlus, Loader2, Mic, Pause, Pencil, Play, Redo2, Sparkles, Square, Undo2, Volume2, Glasses, Smartphone, Trash2, Layers, ListChecks, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Box, Camera, Circle, Download, Eraser, Globe, ImagePlus, Loader2, Mic, Pause, Pencil, Play, Redo2, Sparkles, Square, Undo2, Volume2, Glasses, Smartphone, Trash2, Layers, ListChecks, ChevronRight, Check } from 'lucide-react';
 import { LabEngine, type Pin } from '../lab/engine';
 import { LabRecorder, pickVideoType } from '../lab/recorder';
 import { BUILTIN_SCENES } from '../../shared/labScenes';
@@ -24,6 +24,7 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
   const engineRef = useRef<LabEngine | null>(null);
   const [scenes, setScenes] = useState<Scene[]>(Object.values(BUILTIN_SCENES));
   const [sceneIx, setSceneIx] = useState(0);
+  const countRef = useRef(scenes.length); countRef.current = scenes.length;
   const scene = scenes[sceneIx] ?? scenes[0];
   const [assets, setAssets] = useState<Asset[]>([]);
   const [playing, setPlaying] = useState(true);
@@ -40,6 +41,8 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
   const [web, setWeb] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [progress, setProgress] = useState<{ pct: number; stages: Array<{ key: string; label: string; state: string }>; details: Array<{ id: string; text: string; done: boolean }> } | null>(null);
+  const [detailsOf, setDetailsOf] = useState<Record<string, Array<{ id: string; text: string; done: boolean }>>>({});
   const [vr, setVr] = useState(false);
   const [inVr, setInVr] = useState(false);
   const [cardboard, setCardboard] = useState(false);
@@ -51,7 +54,7 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<'lesson' | 'make' | 'video' | 'quiz'>('lesson');
   const show = (t: string) => (tab === t ? '' : 'hidden lg:block');
   const [answers, setAnswers] = useState<Record<number, number>>({});
-  const st = useRef({ clock: 0, playing: true, story: false, speed: 1, speak: false, lastStep: -1, strokes: [] as Array<{ c: string; w: number; pts: Array<[number, number]> }>, redo: [] as any[], recorder: null as LabRecorder | null, mic: null as MediaStream | null, cam: null as MediaStream | null, caption: null as { title: string; text: string } | null, tool: 'orbit' as string });
+  const st = useRef({ clock: 0, playing: true, story: false, speed: 1, speak: false, lastStep: -1, strokes: [] as Array<{ c: string; w: number; pts: Array<[number, number]> }>, redo: [] as any[], building: false, recorder: null as LabRecorder | null, mic: null as MediaStream | null, cam: null as MediaStream | null, caption: null as { title: string; text: string } | null, tool: 'orbit' as string });
   Object.assign(st.current, { playing, story, speed, speak, tool });
 
   const total = useMemo(() => totalStorySeconds(scene), [scene]);
@@ -84,7 +87,7 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneIx, scenes.length]);
   const scenesRef = useRef(scene); scenesRef.current = scene;
-  useEffect(() => { const e = engineRef.current; if (!e) return; e.setAssets(assetMap); e.load(scene); setLayers(e.layers().filter((l) => e.isLayerOn(l))); st.current.lastStep = -1; }, [assetMap, scene]);
+  useEffect(() => { const e = engineRef.current; if (!e) return; e.setAssets(assetMap); e.load(scene, st.current.building); setLayers(e.layers().filter((l) => e.isLayerOn(l))); st.current.lastStep = -1; }, [assetMap, scene]);
   useEffect(() => { engineRef.current?.setLayers(layers); }, [layers]);
 
   // Drawing on top of the view.
@@ -116,16 +119,28 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
   const gotoStep = (i: number) => { let t = 0; for (let k = 0; k < i; k++) t += scene.steps[k].seconds; setStory(true); st.current.story = true; seek(t + 0.01); setPlaying(true); };
 
   const makeScene = async () => {
-    if (topic.trim().length < 3 || busy) return; setBusy(true); setNote('');
+    if (topic.trim().length < 3 || busy) return; setBusy(true); setNote(''); setProgress({ pct: 0, stages: [], details: [] });
+    let draft = -1; st.current.building = true;
     try {
-      const r = await authFetch('/api/lab/scene', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic, search: web, assets: assets.map((a) => ({ id: a.id, name: a.name })) }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { setNote(j.error || 'The scene could not be made.'); return; }
-      const p = parseScene(j.scene); if (p.ok === false) { setNote('The scene could not be built. Try rewording.'); return; }
-      const next = { ...p.scene, sources: j.scene.sources ?? [] };
-      setScenes((s) => [...s, next]); setSceneIx(scenes.length); seek(0); setStory(next.steps.length > 0); setSelected(null);
-      setNote(j.search === 'used' ? 'Built from web sources, listed on the right.' : j.search === 'not_configured' ? 'Web search is not set up on this server, so this was built from the model’s own knowledge. Check the facts.' : j.search === 'failed' ? 'Web search found nothing usable, so this was built from the model’s own knowledge. Check the facts.' : '');
-    } catch { setNote('Could not reach the server.'); } finally { setBusy(false); }
+      const r = await authFetch('/api/lab/build', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic, search: web, assets: assets.map((a) => ({ id: a.id, name: a.name })) }) });
+      if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); setNote(j.error || 'The scene could not be made.'); return; }
+      const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '', finished = false;
+      const handle = (ev: any) => {
+        if (ev.type === 'stage') setProgress((p) => { const stages = (p?.stages ?? []).filter((x) => x.key !== ev.key).concat({ key: ev.key, label: ev.label, state: ev.state }); return { pct: Math.max(p?.pct ?? 0, ev.pct), stages, details: p?.details ?? [] }; });
+        else if (ev.type === 'details') setProgress((p) => ({ pct: p?.pct ?? 0, stages: p?.stages ?? [], details: ev.details }));
+        else if (ev.type === 'warn') setNote(ev.text);
+        else if (ev.type === 'preview') { const p = parseScene(ev.scene); if (p.ok === false) return; if (draft < 0) { draft = countRef.current; setSceneIx(draft); setStory(false); seek(0); } const d = draft; setScenes((list) => (list.length > d ? list.map((x, i) => (i === d ? p.scene : x)) : [...list, p.scene])); }
+        else if (ev.type === 'done') {
+          finished = true; const p = parseScene(ev.scene); if (p.ok === false) { setNote('The scene could not be built.'); return; }
+          const next = { ...p.scene, sources: ev.scene.sources ?? [] }; st.current.building = false;
+          if (draft < 0) { draft = countRef.current; setSceneIx(draft); } const d = draft; setScenes((list) => (list.length > d ? list.map((x, i) => (i === d ? next : x)) : [...list, next]));
+          setDetailsOf((m) => ({ ...m, [next.title]: ev.details })); seek(0); setStory(next.steps.length > 0); setSelected(null);
+          setNote(ev.search === 'used' ? 'Built from web sources.' : ev.search === 'not_configured' ? 'Web search is not set up on this server; built from the model’s knowledge. Check the facts.' : ev.search === 'failed' ? 'Web search found nothing; built from the model’s knowledge. Check the facts.' : '');
+        } else if (ev.type === 'error') setNote(ev.error);
+      };
+      for (;;) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); let nl; while ((nl = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (line) { try { handle(JSON.parse(line)); } catch { /* skip a broken line */ } } } }
+      if (!finished) setNote((n) => n || 'The build was interrupted. The draft is kept; try again.');
+    } catch { setNote('Could not reach the server.'); } finally { st.current.building = false; setBusy(false); setTimeout(() => setProgress(null), 4000); }
   };
 
   const addPhoto = (f?: File) => {
@@ -193,7 +208,12 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
             <label className="text-[12px] uppercase tracking-wider text-white/50" htmlFor="lab-topic"><Sparkles size={13} className="mr-1 inline" />AI</label>
             <textarea id="lab-topic" value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void makeScene(); }} rows={3} maxLength={300} placeholder="Any topic…" className="mt-1.5 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-2.5 text-[14px] text-white placeholder:text-white/35 focus:border-[#4ce5d6]/60 focus:outline-none" />
             <label className="mt-2 flex cursor-pointer items-center gap-2 text-[13px] text-white/80"><input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} className="accent-[#4ce5d6]" /> <Globe size={14} /> Web</label>
-            <button className={`${btn} mt-2 w-full !bg-[#4ce5d6]/20 !border-[#4ce5d6]/40`} onClick={makeScene} disabled={busy || topic.trim().length < 3}>{busy ? <><Loader2 size={15} className="animate-spin" /></> : <><Sparkles size={15} /> Build</>}</button>
+            <button className={`${btn} mt-2 w-full !bg-[#4ce5d6]/20 !border-[#4ce5d6]/40`} onClick={makeScene} disabled={busy || topic.trim().length < 3}>{busy ? <><Loader2 size={15} className="animate-spin" /> {progress?.pct ?? 0}%</> : <><Sparkles size={15} /> Build</>}</button>
+            {progress && <div className="mt-3" role="status" aria-live="polite">
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-[#4ce5d6] transition-all duration-500" style={{ width: `${progress.pct}%` }} /></div>
+              <ul className="mt-2 space-y-1">{progress.stages.map((x) => <li key={x.key} className="flex items-center gap-2 text-[12.5px] text-white/80">{x.state === 'done' ? <Check size={13} className="text-[#4ce5d6]" /> : <Loader2 size={13} className="animate-spin text-white/60" />}{x.label}</li>)}</ul>
+              {progress.details.length > 0 && <ul className="mt-2 space-y-1 border-t border-white/10 pt-2">{progress.details.map((d) => <li key={d.id} className={`flex items-start gap-2 text-[12px] ${d.done ? 'text-white/85' : 'text-white/40'}`}>{d.done ? <Check size={13} className="mt-0.5 shrink-0 text-[#4ce5d6]" /> : <Circle size={11} className="mt-1 shrink-0" />}{d.text}</li>)}</ul>}
+            </div>}
           </section>
 
           <section className={`${glass} p-3 ${show('make')}`}>
@@ -243,6 +263,7 @@ export default function LabStudioPage({ onBack }: { onBack: () => void }) {
         {/* Right: lesson, layers, part, quiz, sources */}
         <aside className="order-3 flex min-h-0 flex-col gap-3 overflow-y-auto">
           <section className={`${glass} p-3 ${show('lesson')}`}><div className="text-[15px] font-semibold">{scene.title}</div>{scene.topic && <p className="mt-0.5 text-[12px] text-white/50">{scene.topic}</p>}</section>
+          {(detailsOf[scene.title]?.length ?? 0) > 0 && <section className={`${glass} p-3 ${show('lesson')}`}><div className="mb-1.5 flex items-center gap-1.5 text-[12px] uppercase tracking-wider text-white/50"><Check size={13} /> Details {detailsOf[scene.title].filter((d) => d.done).length}/{detailsOf[scene.title].length}</div><ul className="space-y-1">{detailsOf[scene.title].map((d) => <li key={d.id} className={`flex items-start gap-2 text-[12.5px] ${d.done ? 'text-white/85' : 'text-white/40'}`}>{d.done ? <Check size={13} className="mt-0.5 shrink-0 text-[#4ce5d6]" /> : <Circle size={11} className="mt-1 shrink-0" />}{d.text}</li>)}</ul></section>}
           {scene.steps.length > 0 && <section className={`${glass} p-3 ${show('lesson')}`}><div className="mb-1.5 text-[12px] uppercase tracking-wider text-white/50">Lesson</div>
             <ol className="space-y-1">{scene.steps.map((s, i) => <li key={i}><button onClick={() => gotoStep(i)} className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] ${story && at?.index === i ? 'bg-[#4ce5d6]/15 text-white' : 'text-white/75 hover:bg-white/10'}`}><span className="mt-0.5 text-[11px] text-white/40">{i + 1}</span><span className="flex-1">{s.title}</span><ChevronRight size={14} className="mt-0.5 opacity-40" /></button></li>)}</ol></section>}
           <section className={`${glass} p-3 ${show('lesson')}`}><div className="mb-1.5 flex items-center gap-1.5 text-[12px] uppercase tracking-wider text-white/50"><Layers size={13} /> Layers</div>
