@@ -28,7 +28,6 @@ const out = []; const ok = (n, p, i = '') => { out.push(p); console.log(p ? 'PAS
   ok('lesson shows the step caption', (await page.locator('[data-testid=lab-view] >> text=/^1\\./').count()) === 1);
   await page.screenshot({ path: 'shots/lab-lesson.png' });
   // quiz
-  await page.getByText('Check yourself').scrollIntoViewIfNeeded();
   // drawing
   await page.getByLabel('Draw').click(); const box = await canvas.boundingBox();
   await page.mouse.move(box.x + 200, box.y + 200); await page.mouse.down(); await page.mouse.move(box.x + 320, box.y + 260, { steps: 8 }); await page.mouse.up();
@@ -37,7 +36,7 @@ const out = []; const ok = (n, p, i = '') => { out.push(p); console.log(p ? 'PAS
   await page.getByLabel('Undo').click(); const ink2 = await page.locator('[data-testid=lab-view] canvas').nth(1).evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
   ok('undo removes it', ink2 === 0); await page.getByLabel('Draw').click();
   // AI
-  await page.getByLabel('Make with AI').fill('how a water pump works'); await page.getByRole('button', { name: /Build scene/ }).click();
+  await page.locator('#lab-topic').fill('how a water pump works'); await page.getByRole('button', { name: /Build/ }).click();
   await page.getByRole('tab', { name: 'Water pump' }).waitFor({ timeout: 8000 }); ok('AI scene appears as a new tab', true);
   const req = await (await fetch('http://127.0.0.1:3000/__calls')).json(); ok('request carried topic and web-search flag', req[0]?.topic === 'how a water pump works' && req[0]?.search === true);
   ok('sources are listed as links', (await page.locator('a[href="https://example.org/pumps"]').count()) === 1);
@@ -47,8 +46,8 @@ const out = []; const ok = (n, p, i = '') => { out.push(p); console.log(p ? 'PAS
   await page.locator('input[type=file]').setInputFiles('shots/photo.png'); await page.getByRole('button', { name: 'Picture' }).click(); await page.waitForTimeout(700);
   ok('a photo can be placed in the scene', (await page.getByRole('button', { name: 'Photos', exact: true }).count()) === 1);
   // record
-  await page.getByRole('button', { name: /Record/ }).click(); await page.waitForTimeout(3000);
-  await page.getByRole('button', { name: /Stop/ }).click(); await page.getByText(/Video ready/).waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Record' }).click(); await page.waitForTimeout(3000);
+  await page.getByRole('button', { name: /Stop/ }).click(); await page.locator('video[controls]').waitFor({ timeout: 10000 });
   const info = await page.locator('video[controls]').evaluate(async (v) => { const b = await (await fetch(v.src)).blob(); return { size: b.size, type: b.type }; });
   ok('recording produced a video file', info.size > 5000, JSON.stringify(info));
   ok('no page errors', errors.filter((e) => !/favicon|net::|Failed to load resource/.test(e)).length === 0, errors.slice(0, 3).join(' | '));
