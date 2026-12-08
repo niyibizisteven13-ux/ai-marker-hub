@@ -63,7 +63,6 @@ html:not(.theme-light):not(.has-app-image) .app-shell::before {
 html:not(.theme-light):not(.has-app-image) .app-shell .bg-\[var\(--app-bg\)\] { background-color: transparent; }
 
 html:not(.theme-light) .bw-glass-side,
-html:not(.theme-light) .bw-glass-composer,
 html:not(.theme-light) .bw-glass-bubble,
 html:not(.theme-light) .bw-glass-warn {
   -webkit-backdrop-filter: blur(22px) saturate(140%); backdrop-filter: blur(22px) saturate(140%);
@@ -72,10 +71,8 @@ html:not(.theme-light) .bw-glass-side {
   background-color: rgb(255 255 255 / 0.045) !important; border-color: rgb(255 255 255 / 0.12) !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 40px rgb(0 0 0 / 0.45);
 }
-html:not(.theme-light) .bw-glass-composer {
-  background-color: rgb(255 255 255 / 0.06); border-color: rgb(255 255 255 / 0.16);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 8px 32px rgb(0 0 0 / 0.5);
-}
+/* The composer is flat: one border, no blur, no shadow. */
+html:not(.theme-light) .bw-glass-composer { background-color: rgb(255 255 255 / 0.06); border-color: rgb(255 255 255 / 0.14); }
 html:not(.theme-light) .bw-glass-bubble {
   background-color: rgb(255 255 255 / 0.08); border: 0.5px solid rgb(255 255 255 / 0.14);
 }

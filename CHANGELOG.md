@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: chat composer redesign
+
+- Composer 768px wide, 28px radius, flat; centred with the greeting before the first message and moved to the bottom after; measured so it never covers the answer. State-driven primary button (stop, send, dictation); drafts kept during generation; offline notice. Stopping keeps the partial answer. Scroll-to-bottom button and respect for manual scrolling. Answer actions now include read aloud, share and more. Details and limits in `docs/COMPOSER_REDESIGN.md`.
+
 ## Unreleased: local IFA model blocked
 
 - The local IFA model (AfriqueQwen 4B) is blocked in code. `AI_IFA_ROUTING` and `IFA_LOCAL_CHAT_ENABLED` no longer start it; only `IFA_ALLOW_LOCAL_MODEL=on` lifts the block. Chat uses the Claude API route. The IFA code stays in the repository.

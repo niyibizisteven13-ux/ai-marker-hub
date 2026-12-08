@@ -1,0 +1,87 @@
+[
+ {
+  "name": "input cleared immediately after submit",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "user message displayed at once",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "scroll-to-bottom button appears when scrolled away",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "manual scroll position is respected while streaming",
+  "pass": true,
+  "info": "0 -> 0"
+ },
+ {
+  "name": "stop propagates: server saw the connection abort",
+  "pass": true,
+  "info": "{\"aborted\":1,\"started\":1}"
+ },
+ {
+  "name": "composer restored after stop (send shown for the kept draft)",
+  "pass": false,
+  "info": ""
+ },
+ {
+  "name": "partial answer preserved after stop",
+  "pass": false,
+  "info": ""
+ },
+ {
+  "name": "composer back to normal when generation finishes",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "response actions present",
+  "pass": false,
+  "info": "{\"Copy\":true,\"Good response\":true,\"Bad response\":true,\"Read aloud\":false,\"Share\":false,\"More options\":true,\"Try again\":true}"
+ },
+ {
+  "name": "after an API failure the composer is usable",
+  "pass": true,
+  "info": ""
+ },
+ {
+  "name": "viewport 320: no horizontal overflow",
+  "pass": true,
+  "info": "320/320"
+ },
+ {
+  "name": "viewport 375: no horizontal overflow",
+  "pass": true,
+  "info": "375/375"
+ },
+ {
+  "name": "viewport 390: no horizontal overflow",
+  "pass": true,
+  "info": "390/390"
+ },
+ {
+  "name": "viewport 768: no horizontal overflow",
+  "pass": true,
+  "info": "768/768"
+ },
+ {
+  "name": "viewport 1024: no horizontal overflow",
+  "pass": true,
+  "info": "1024/1024"
+ },
+ {
+  "name": "viewport 1440: no horizontal overflow",
+  "pass": true,
+  "info": "1440/1440"
+ },
+ {
+  "name": "no uncaught page errors",
+  "pass": true,
+  "info": ""
+ }
+]

@@ -25,11 +25,12 @@ import {
   HelpCircle,
   ExternalLink,
   LogOut,
-  Copy, X, FolderUp, Coins, Monitor, ClipboardPaste, PenLine, GraduationCap, ClipboardCheck,
+  Copy, X, FolderUp, Coins, Monitor, ClipboardPaste, PenLine, GraduationCap, ClipboardCheck, ArrowDown,
 } from 'lucide-react';
 import { creditMeter, useBillingMe } from './PlanStatus';
 import { useNextPrompt } from '../hooks/useNextPrompt';
 import { nextPromptEnabled, setNextPromptEnabled, suggestionAction } from '../utils/nextPrompt';
+import { composerView, composerCentered } from './composerState';
 import { LearningModeBanner, LearningModePicker, speakText, speechLang, useLearningMode, useSpeechInput } from './LearningMode';
 import type { LearningSettings } from '../lib/learning/presets';
 import { Message as MessageType, ChatAttachment, ResponseFeedbackDetails } from '../types';
@@ -155,6 +156,28 @@ export default function CreateStudio({
   const billing = useBillingMe(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  // Online state, and the measured sizes that place the composer: the pane, the footer (composer + notes) and the greeting.
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  useEffect(() => {
+    const on = () => setOnline(true); const off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
+  const greetingRef = useRef<HTMLDivElement>(null);
+  const [sizes, setSizes] = useState({ pane: 0, footer: 150, greeting: 0 });
+  useEffect(() => {
+    const read = () => setSizes((prev) => {
+      const next = { pane: paneRef.current?.clientHeight ?? prev.pane, footer: footerRef.current?.offsetHeight ?? prev.footer, greeting: greetingRef.current?.offsetHeight ?? 0 };
+      return next.pane === prev.pane && next.footer === prev.footer && next.greeting === prev.greeting ? prev : next;
+    });
+    read();
+    if (typeof ResizeObserver === 'undefined') { window.addEventListener('resize', read); return () => window.removeEventListener('resize', read); }
+    const ro = new ResizeObserver(read);
+    for (const el of [paneRef.current, footerRef.current, greetingRef.current]) if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [messages.length === 0]);
   const [showNewResponsePill, setShowNewResponsePill] = useState(false);
 
   const positionMenu = useCallback(() => {
@@ -218,6 +241,8 @@ export default function CreateStudio({
   const handleSend = () => {
     const text = inputValue.trim();
     if (!text && stagedAttachments.length === 0) return;
+    // While an answer is generating, or offline, the draft stays in the box.
+    if (isTyping || !online) return;
     if (speech.listening) speech.stop();
     beforeVoice.current = null;
     onSendMessage(text, stagedAttachments, { answerLanguage, learning });
@@ -353,6 +378,8 @@ export default function CreateStudio({
   };
 
   useEffect(() => {
+    // Never fight a person who is scrolling by hand while the answer streams in.
+    if (Date.now() < userScrollUntil.current) return;
     if (stickToBottomRef.current && scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({
         top: scrollContainerRef.current.scrollHeight,
@@ -374,14 +401,25 @@ export default function CreateStudio({
     wasTyping.current = !!isTyping;
   }, [isTyping, messages, learning.mode, speakReplies, voiceLang]);
 
-  const canSend = Boolean(inputValue.trim() || stagedAttachments.length > 0 || isTyping);
   // Slim once there is a conversation and you are not writing: just the line, the plus, the mic and send.
 
   // Floating composer: full width while you write or Bwenge answers, a compact pill when idle in a conversation.
   const compactComposer = messages.length > 0 && !isTyping && !composerFocused && !inputValue && stagedAttachments.length === 0 && !speech.listening;
+  const lastMessage = messages[messages.length - 1];
+  const view = composerView({
+    online, listening: speech.listening, uploading: zipping, generating: !!isTyping,
+    hasPartialAnswer: !!(lastMessage && lastMessage.sender === 'assistant' && lastMessage.text),
+    lastFailed: !!(lastMessage && lastMessage.sender === 'assistant' && lastMessage.errorKind && !lastMessage.stopped),
+    hasText: inputValue.trim().length > 0, hasAttachments: stagedAttachments.length > 0, focused: composerFocused,
+  });
+  const centered = composerCentered(messages.length);
+  // The greeting and composer form one group centred in the pane; after the first message the composer drops to the bottom.
+  const GAP = 52;
+  const centeredBottom = Math.max(0, (sizes.pane - sizes.footer - GAP - sizes.greeting) / 2);
 
   return (
     <div
+      ref={paneRef}
       className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-text)]"
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setIsDraggingAttachments(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDraggingAttachments(false); }}
@@ -623,14 +661,15 @@ export default function CreateStudio({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        onWheel={markUserScroll}
-        onTouchMove={markUserScroll}
+        onWheel={(e) => { markUserScroll(); if (e.deltaY < 0) stickToBottomRef.current = false; }}
+        onTouchMove={() => { markUserScroll(); const el = scrollContainerRef.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 80) stickToBottomRef.current = false; }}
         onKeyDown={markUserScroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-hidden relative"
       >
-        <div className={`mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pt-6 pb-48 ${messages.length === 0 ? 'min-h-full justify-center' : ''}`}>
+        <div className={`mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 ${messages.length === 0 ? 'min-h-full justify-center' : ''}`}
+          style={{ paddingBottom: sizes.footer + (centered ? GAP : 20) }}>
           {messages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-4 text-center sm:py-10 lg:py-16 animate-in fade-in duration-300">
+            <div ref={greetingRef} className="flex flex-col items-center justify-center py-2 text-center animate-in fade-in duration-300">
               {/* Logo Mark */}
               <div className="w-12 h-12 rounded-2xl bg-[#0D2B24] flex items-center justify-center overflow-hidden border border-emerald-500/30 shadow-lg mb-4">
                 <img src={logoUrl} alt="Bwenge Logo" className="w-full h-full object-cover" />
@@ -674,26 +713,24 @@ export default function CreateStudio({
 
         </div>
 
-        {/* New Response Pill */}
-        {showNewResponsePill && (
-          <div className="absolute bottom-40 left-1/2 -translate-x-1/2 z-20">
-            <button
-              type="button"
-              onClick={() => {
-                stickToBottomRef.current = true;
-                setShowNewResponsePill(false);
-                scrollContainerRef.current?.scrollTo({
-                  top: scrollContainerRef.current.scrollHeight,
-                  behavior: 'smooth',
-                });
-              }}
-              className="flex items-center gap-1.5 rounded-full bg-[var(--app-panel)] border border-white/15 px-4 py-2 text-xs font-semibold text-[var(--app-text)] shadow-2xl hover:bg-white/10 transition-all"
-            >
-              <span>↓ New response</span>
-            </button>
-          </div>
-        )}
+        {/* Scroll to bottom: appears when the latest content is out of view; following resumes when you return to the bottom. */}
       </div>
+      {showNewResponsePill && !centered && (
+        <button
+          type="button"
+          aria-label="Scroll to latest message"
+          title="Scroll to latest message"
+          onClick={() => {
+            stickToBottomRef.current = true;
+            setShowNewResponsePill(false);
+            scrollContainerRef.current?.scrollTo({ top: scrollContainerRef.current.scrollHeight, behavior: 'smooth' });
+          }}
+          className="absolute left-1/2 z-30 grid h-9 w-9 -translate-x-1/2 place-items-center rounded-full border border-[var(--app-line)] bg-[var(--app-panel)] text-[var(--app-text)] shadow-sm transition hover:bg-[var(--app-panel-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+          style={{ bottom: sizes.footer + 8 }}
+        >
+          <ArrowDown size={16} aria-hidden="true" />
+        </button>
+      )}
 
       {/* Hidden File Input */}
       <input
@@ -742,14 +779,18 @@ export default function CreateStudio({
       )}
 
       {/* Composer Footer */}
-      <footer className="bw-float-footer pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pt-10 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">
-        <div className={`pointer-events-auto relative mx-auto w-full transition-[max-width] duration-300 ease-out ${compactComposer ? 'max-w-sm' : 'max-w-xl'}`}>
+      <footer
+        ref={footerRef}
+        className={`${centered ? '' : 'bw-float-footer '}pointer-events-none absolute inset-x-0 z-20 px-3 ${centered ? 'pt-0' : 'pt-8'} pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] transition-[bottom] duration-300 ease-out motion-reduce:transition-none`}
+        style={{ bottom: centered ? centeredBottom : 0 }}
+      >
+        <div className="pointer-events-auto relative mx-auto w-full max-w-3xl">
           <LearningModeBanner value={learning} onExit={() => setLearning({ mode: 'normal' })} speak={speakReplies} onToggleSpeak={() => { setSpeakReplies((v) => !v); window.speechSynthesis?.cancel(); }}
             onFeedback={() => onSendMessage('End the roleplay and give me my feedback.', [], { answerLanguage, learning })} />
           <div
             onFocusCapture={() => setComposerFocused(true)}
             onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerFocused(false); }}
-            className="bw-glass-composer rounded-[26px] border border-[var(--app-line)] bg-[var(--app-panel)] px-3 pb-2.5 pt-2 shadow-[0_2px_12px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow] focus-within:border-[color-mix(in_srgb,var(--app-text)_28%,var(--app-line))] focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.2)] sm:px-4"
+            data-composer-mode={view.mode} className="bw-glass-composer rounded-[28px] border border-[var(--app-line)] bg-[var(--app-panel)] px-3 pb-2.5 pt-2 transition-colors focus-within:border-[color-mix(in_srgb,var(--app-text)_28%,var(--app-line))] sm:px-4"
           >
             {stagedAttachments.length > 0 && (
               <div className="mb-2.5 flex gap-2.5 overflow-x-auto px-1 pb-1 pt-2">
@@ -759,6 +800,7 @@ export default function CreateStudio({
                 })}
               </div>
             )}
+            {view.blockedReason && (view.mode === 'offline' || view.mode === 'uploading') && <p role="status" className="mb-2 px-2 text-xs text-amber-200">{view.blockedReason}</p>}
             {attachmentError && <p role="alert" className="mb-2 px-2 text-xs text-rose-300">{attachmentError}</p>}
             {voiceUnsupported && <p role="alert" className="mb-2 flex items-center gap-2 px-2 text-xs text-amber-200">Voice input needs Chrome, Edge or Safari. You can type, or use your phone keyboard's microphone.<button type="button" onClick={() => setVoiceUnsupported(false)} className="text-neutral-400 hover:text-white" aria-label="Dismiss"><X size={12} /></button></p>}
             {speech.error && <p role="alert" className="mb-2 flex items-center gap-2 px-2 text-xs text-amber-200">{speech.error}<button type="button" onClick={speech.clearError} className="text-neutral-400 hover:text-white" aria-label="Dismiss"><X size={12} /></button></p>}
@@ -778,7 +820,7 @@ export default function CreateStudio({
               placeholder={suggestion && !isTyping ? suggestion : messages.length > 0 ? 'Reply…' : 'Ask Bwenge'}
               aria-label="Message Bwenge"
               aria-describedby={suggestion && !inputValue && !isTyping ? 'next-prompt-hint' : undefined}
-              className={`block ${compactComposer ? 'min-h-[2.5rem]' : 'min-h-[3.25rem]'} max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]`}
+              className={`block min-h-[2.75rem] max-h-60 w-full resize-none border-0 bg-transparent px-1 py-2 text-[16px] leading-6 text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)]`}
             />
 
             <div className="mt-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -837,41 +879,43 @@ export default function CreateStudio({
                 {suggestion && !inputValue && !isTyping && (
                   <kbd title="Press Tab to use the suggestion" className="mr-1 hidden h-6 items-center rounded-md border border-[var(--app-line)] px-1.5 text-[11px] text-[var(--app-muted)] sm:inline-flex">Tab</kbd>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (speech.listening) { speech.stop(); beforeVoice.current = null; return; }
-                    beforeVoice.current = inputValue;
-                    if (!speech.start()) { beforeVoice.current = null; setVoiceUnsupported(true); }
-                  }}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
-                    speech.listening
-                      ? 'bg-rose-500/20 text-rose-400 animate-pulse'
-                      : 'text-[var(--app-muted)] hover:bg-[var(--app-panel-hover)] hover:text-[var(--app-text)]'
-                  }`}
-                  title={speech.listening ? 'Stop listening' : 'Speak your message'}
-                  aria-pressed={speech.listening}
-                  aria-label={speech.listening ? 'Stop voice input' : 'Voice input'}
-                >
-                  <Mic size={16} />
-                </button>
+                {(view.primary === 'mic' || speech.listening) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (speech.listening) { speech.stop(); beforeVoice.current = null; return; }
+                      beforeVoice.current = inputValue;
+                      if (!speech.start()) { beforeVoice.current = null; setVoiceUnsupported(true); }
+                    }}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] ${
+                      speech.listening
+                        ? 'bg-rose-500/20 text-rose-400 animate-pulse'
+                        : 'bg-[var(--app-panel-hover)] text-[var(--app-text)] hover:bg-[color-mix(in_srgb,var(--app-text)_14%,transparent)]'
+                    }`}
+                    title={speech.listening ? 'Stop listening' : 'Dictate your message'}
+                    aria-pressed={speech.listening}
+                    aria-label={speech.listening ? 'Stop voice input' : 'Dictate message'}
+                  >
+                    <Mic size={17} />
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isTyping) onAbort?.();
-                    else handleSend();
-                  }}
-                  disabled={!canSend}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
-                    canSend
-                      ? 'bg-[var(--brand)] text-[var(--brand-on)] hover:bg-[var(--brand-soft)]'
-                      : 'cursor-not-allowed bg-[var(--app-panel-hover)] text-[var(--app-faint)]'
-                  }`}
-                  aria-label={isTyping ? 'Stop generating' : 'Send message'}
-                >
-                  {isTyping ? <Square size={16} fill="currentColor" /> : <ArrowUp size={17} strokeWidth={2.5} />}
-                </button>
+                {view.primary !== 'mic' && !speech.listening && (
+                  <button
+                    type="button"
+                    onClick={() => { if (view.primary === 'stop') onAbort?.(); else handleSend(); }}
+                    disabled={!view.primaryEnabled}
+                    title={view.primary === 'stop' ? 'Stop generating' : view.blockedReason ?? 'Send message'}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
+                      view.primaryEnabled
+                        ? 'bg-[var(--brand)] text-[var(--brand-on)] hover:bg-[var(--brand-soft)]'
+                        : 'cursor-not-allowed bg-[var(--app-panel-hover)] text-[var(--app-faint)]'
+                    }`}
+                    aria-label={view.primary === 'stop' ? 'Stop generating' : 'Send message'}
+                  >
+                    {view.primary === 'stop' ? <Square size={15} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.5} />}
+                  </button>
+                )}
               </div>
             </div>
 
