@@ -24,6 +24,7 @@ import { normalizeBranding } from '../../shared/formBranding';
 import type { FieldActivity, IntegrityReport } from '../../shared/formIntegrity';
 import { applyPool } from '../../shared/formPool';
 import { folderToZip } from '../utils/folderToZip';
+import { newestDraft, readDraft, writeDraft } from '../utils/examDraft';
 import { getApiUrl } from '../utils/authFetch';
 import { FileThumb, PreviewDialog, type PreviewSource } from './FilePreview';
 
@@ -153,6 +154,10 @@ export type DynamicFormProps = {
   onSubmit: (data: any) => void | Promise<any>;
   uploadFile?: (file: File, onProgress?: (percent: number) => void) => Promise<string>;
   draftKey?: string;
+  /** Timed tests: also keep the draft in local storage under this key (it survives a closed tab or a browser crash). Use the student's own session id in it. */
+  persistKey?: string;
+  /** Called with the answers (files excluded) a moment after each change, so the page can save them on the server too. */
+  onAnswersChange?: (answers: Record<string, unknown>) => void;
   /** Timed tests: lets the page above send what the student has when time is up (required questions are not enforced). */
   controlRef?: React.MutableRefObject<{ submitNow: () => Promise<void> } | null>;
   /** Timed tests: no typing or clicking while the test is paused. */
@@ -801,7 +806,7 @@ const QuestionCard = memo(function QuestionCard(props: CardProps) {
 
 /* ------------------------------------------------------------------- main */
 
-export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, controlRef, locked, poolSeed, timeFactor }: DynamicFormProps) {
+export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, persistKey, onAnswersChange, controlRef, locked, poolSeed, timeFactor }: DynamicFormProps) {
   const parsed = useMemo(() => parseSchema(schema), [schema]);
   // Question pools: this student's draw. The seed is kept for the visit, so a refresh gives the same questions.
   const seed = useMemo(() => {
@@ -1113,16 +1118,19 @@ export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, co
   useEffect(() => {
     if (!parsedSchema) return;
     try {
-      const saved = sessionStorage.getItem(storageKey);
-      if (saved) {
-        const draft = JSON.parse(saved);
-        if (draft && typeof draft.answers === 'object' && Object.keys(draft.answers).length) {
-          setAnswers(draft.answers);
-          setRestored(true);
-        }
+      // The newest of this tab's copy and the copy kept for the student's session (which also holds what the server had).
+      const draft = newestDraft([
+        readDraft(sessionStorage, storageKey),
+        persistKey ? readDraft(localStorage, persistKey) : null,
+      ]);
+      if (draft) {
+        setAnswers(draft as Answers);
+        setRestored(true);
       }
     } catch { /* storage unavailable */ }
-  }, [storageKey, parsedSchema]);
+  }, [storageKey, persistKey, parsedSchema]);
+  const answersChanged = useRef(onAnswersChange);
+  answersChanged.current = onAnswersChange;
 
   useEffect(() => {
     if (result || !parsedSchema) return;
@@ -1132,14 +1140,15 @@ export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, co
         Object.entries(answers).forEach(([id, value]) => {
           if (fieldMap[id]?.type !== 'file') keep[id] = value;
         });
-        if (Object.keys(keep).length) sessionStorage.setItem(storageKey, JSON.stringify({ answers: keep }));
-        else sessionStorage.removeItem(storageKey);
+        writeDraft(sessionStorage, storageKey, keep);
+        if (persistKey) writeDraft(localStorage, persistKey, keep);
+        answersChanged.current?.(keep);
       } catch { /* storage unavailable */ }
     };
     const timer = setTimeout(save, 400);
     window.addEventListener('myseb-save-draft', save);
     return () => { clearTimeout(timer); window.removeEventListener('myseb-save-draft', save); };
-  }, [answers, fieldMap, storageKey, result, parsedSchema]);
+  }, [answers, fieldMap, storageKey, persistKey, result, parsedSchema]);
 
   const dirty = !result && Object.keys(answers).length > 0;
   useEffect(() => {
@@ -1250,7 +1259,7 @@ export default function DynamicForm({ schema, onSubmit, uploadFile, draftKey, co
       } else {
         setResult({ title: parsedSchema?.confirmationTitle || undefined, message: typeof res === 'string' ? res : fallback });
       }
-      try { sessionStorage.removeItem(storageKey); sessionStorage.removeItem(actKey); } catch { /* ignore */ }
+      try { sessionStorage.removeItem(storageKey); sessionStorage.removeItem(actKey); if (persistKey) localStorage.removeItem(persistKey); } catch { /* ignore */ }
     } catch (error: any) {
       setSubmitError(error?.message || 'Unable to submit this form. Your answers are still here, please try again.');
     } finally {

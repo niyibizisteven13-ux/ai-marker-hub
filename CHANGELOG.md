@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: exam reliability
+
+- Form exams: answers are saved on the server while the student works (retried until it works), kept on the device under the student's own session, and the session survives a closed tab or crash. A visible "Answers saved" status.
+- Quiz answer-key check (`GET /api/forms/:id/quiz-check`, also returned when a quiz is opened): flags keys that match no option, missing keys or points, duplicates.
+- MySEB browser mode: new exams default to standard rules (the lecturer's leave rule applies); strict is an explicit opt-in. Existing exams are unchanged.
+- Details and what is not covered: `docs/MYSEB_RELIABILITY_AUDIT.md`.
+
 ## Unreleased: marking moderation and MySEB extra-time fix
 
 - MySEB: extra time given to one student now survives the exam's scheduled end time (it used to end their session with "time up" and switch off live monitoring). Regression test added.

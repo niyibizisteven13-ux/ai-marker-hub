@@ -29,6 +29,7 @@ import { summarize } from '../services/forms/analysis.js';
 import { listVersions } from '../services/forms/versions.js';
 import { normalizeFields, CHOICE_KINDS, kindOf } from '../services/forms/model.js';
 import { gradeQuiz } from '../services/forms/quiz.js';
+import { checkQuiz } from '../services/forms/quizCheck.js';
 import { checkUsage } from '../services/billing/usage.js';
 import { allowAi, chargeAi, AI_PRICE } from '../services/billing/aiMeter.js';
 import { applyWrittenMarks, markSubmissionWithAi } from '../services/forms/aiMarking.js';
@@ -288,11 +289,23 @@ router.put('/:id/schema', requireAuth, async (req, res) => {
     res.json({ success: true, review: reviewForm({ ...prev, ...schema }) });
   } catch (e) { studioFail(res, e); }
 });
+/** Checks the quiz's answer key before students sit it (wrong or stale keys, missing points, duplicates). Changes nothing. */
+router.get('/:id/quiz-check', requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).user?.userId;
+    const { schema } = await ownForm(userId, req.params.id);
+    res.json({ success: true, isQuiz: !!schema.isQuiz, ...(schema.isQuiz ? checkQuiz(schema) : {}) });
+  } catch (e) { studioFail(res, e); }
+});
+
 router.post('/:id/open', requireAuth, async (req, res) => {
   try {
     const userId = (req as any).user?.userId;
     const version = await setOpen(userId, req.params.id, !!req.body?.open);
-    res.json({ success: true, open: !!req.body?.open, version, links: formLinks(req.params.id) });
+    // Opening is never blocked by the check; the lecturer is told what it found so a wrong key is fixed before students sit the quiz.
+    let quizCheck: ReturnType<typeof checkQuiz> | undefined;
+    if (req.body?.open) { try { const { schema } = await ownForm(userId, req.params.id); if (schema.isQuiz) quizCheck = checkQuiz(schema); } catch { /* the check is advice only */ } }
+    res.json({ success: true, open: !!req.body?.open, version, links: formLinks(req.params.id), ...(quizCheck && quizCheck.issues.length ? { quizCheck } : {}) });
   } catch (e) { studioFail(res, e); }
 });
 

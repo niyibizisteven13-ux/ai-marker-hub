@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 process.env.TEACHER_KEY = 'tkey'; process.env.PEPPER = 'testpepper'; process.env.PUBLIC_URL = 'https://example.test/myseb'; process.env.VERIFY_RATE_PER_MIN = '1000';
 const { app } = await import('../src/server.js');
-const { migrate, pool } = await import('../src/db.js');
+const { migrate, pool, q } = await import('../src/db.js');
 await migrate();
 const server = app.listen(0); const base = `http://127.0.0.1:${server.address().port}`;
 test.after(() => { server.close(); pool.end(); });
@@ -79,13 +79,13 @@ test('the link a lecturer shares: one page for every device, with the code and n
 
 test('strict browser rules: leaving, a lost face or a closed camera ends the test, once, and a weak connection does not', async () => {
   const exam = (await call('/api/exams', { method: 'POST', headers: T, body: { title: 'Strict', leaveAction: 'record' } })).json;
-  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true } });
+  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true, webStrict: true } });
   const code = (await call(`/api/exams/${exam.id}/generate-code`, { method: 'POST', headers: T })).json;
   const join = (name, device) => call('/api/verify-code', { method: 'POST', headers: { 'User-Agent': SAFARI }, body: { code: code.code, studentName: name, deviceId: device, clientType: 'web' } });
   const H = (j) => ({ Cookie: j.cookie.split(';')[0], 'User-Agent': SAFARI });
   const viol = (j, type) => call('/api/violation', { method: 'POST', headers: H(j), body: { type, detail: {} } });
 
-  assert.equal((await call(`/api/exams/${exam.id}/monitor`, { headers: T })).json.exam.web_strict, true, 'strict is the default');
+  assert.equal((await call(`/api/exams/${exam.id}/monitor`, { headers: T })).json.exam.web_strict, true, 'strict was chosen explicitly');
   for (const [i, type] of ['background', 'visibility_hidden', 'face_missing', 'camera_off'].entries()) {
     const j = await join(`Strict ${i}`, `strict-dev-${i}-123456`);
     assert.equal((await call('/api/web/me', { headers: H(j) })).json.strict, true);
@@ -112,7 +112,7 @@ test('strict browser rules: leaving, a lost face or a closed camera ends the tes
 
 test('more than one face, the card check, looking aside and letting a student back in', async () => {
   const exam = (await call('/api/exams', { method: 'POST', headers: T, body: { title: 'Phase 2', leaveAction: 'record' } })).json;
-  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true } });
+  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true, webStrict: true } });
   const code = (await call(`/api/exams/${exam.id}/generate-code`, { method: 'POST', headers: T })).json;
   const join = (name) => call('/api/verify-code', { method: 'POST', headers: { 'User-Agent': SAFARI }, body: { code: code.code, studentName: name, deviceId: `p2-${name}-1234567`, clientType: 'web' } });
   const H = (j) => ({ Cookie: j.cookie.split(';')[0], 'User-Agent': SAFARI });
@@ -175,7 +175,7 @@ test('more than one face, the card check, looking aside and letting a student ba
 
 test('browsers for iPhones and iPads only, and answers saved so leaving does not lose them', async () => {
   const exam = (await call('/api/exams', { method: 'POST', headers: T, body: { title: 'Phase 3', leaveAction: 'record' } })).json;
-  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true } });
+  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true, webStrict: true } });
   const code = (await call(`/api/exams/${exam.id}/generate-code`, { method: 'POST', headers: T })).json;
   const join = (name, ua, extra = {}) => call('/api/verify-code', { method: 'POST', headers: { 'User-Agent': ua }, body: { code: code.code, studentName: name, deviceId: `p3-${name}-1234567`, clientType: 'web', ...extra } });
   const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15';
@@ -228,4 +228,26 @@ test('browsers for iPhones and iPads only, and answers saved so leaving does not
   assert.equal((await call(`/api/sessions/${sid}/reinstate`, { method: 'POST', headers: T })).status, 200);
   const me = (await call('/api/web/me', { headers: H(phone) })).json;
   assert.equal(me.status, 'IN_EXAM'); assert.equal(me.restore.key, 'dynamicform:f1'); assert.equal(me.restore.answers.q1, 'Mitochondria and chloroplasts');
+});
+
+test('the default is standard rules: losing focus is recorded and follows the lecturer\'s rule, and never ends a test by itself', async () => {
+  const exam = (await call('/api/exams', { method: 'POST', headers: T, body: { title: 'Standard', leaveAction: 'pause' } })).json;
+  await call(`/api/exams/${exam.id}`, { method: 'PATCH', headers: T, body: { allowWeb: true } });   // nothing said about strictness
+  const mon = (await call(`/api/exams/${exam.id}/monitor`, { headers: T })).json;
+  assert.equal(mon.exam.web_strict, false, 'new exams are not strict unless the lecturer chooses it');
+  const code = (await call(`/api/exams/${exam.id}/generate-code`, { method: 'POST', headers: T })).json;
+  const j = await call('/api/verify-code', { method: 'POST', headers: { 'User-Agent': SAFARI }, body: { code: code.code, studentName: 'Phone call', deviceId: 'std-dev-0000001', clientType: 'web' } });
+  const H = { Cookie: j.cookie.split(';')[0], 'User-Agent': SAFARI };
+  const viol = (type) => call('/api/violation', { method: 'POST', headers: H, body: { type, detail: {} } });
+  assert.equal((await call('/api/web/me', { headers: H })).json.strict, false);
+  // a phone call or a notification: the page loses focus
+  const r = await viol('visibility_hidden');
+  assert.notEqual(r.json.status, 'ENDED', 'losing focus does not end the test');
+  assert.equal(r.json.status, 'PAUSED', 'it follows the lecturer\'s rule (pause for review)');
+  assert.notEqual((await viol('face_missing')).json.status, 'ENDED', 'a face leaving the frame does not end it either');
+  // the lecturer resumes; the student carries on and the incident stays on record
+  await call(`/api/exams/${exam.id}/resume-all`, { method: 'POST', headers: T });
+  assert.equal((await call('/api/heartbeat', { method: 'POST', headers: H })).json.status, 'IN_EXAM');
+  const { rows } = await q(`SELECT count(*)::int n FROM violations WHERE exam_id=$1`, [exam.id]);
+  assert.ok(rows[0].n >= 2, 'both incidents were recorded for the lecturer');
 });

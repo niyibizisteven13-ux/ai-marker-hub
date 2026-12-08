@@ -30,6 +30,8 @@ export function createPublicFormExamRouter() {
   r.post('/:formId/start', run(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.status(201).json(await formExamService().start(p(req, 'formId'), req.body ?? {}, { seb: seb(req) })); }));
   r.get('/session/:sid', run(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); await guard(req); res.json(await formExamService().state(p(req, 'sid'), token(req))); }));
   r.post('/session/:sid/event', run(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); await guard(req); res.json(await formExamService().event(p(req, 'sid'), token(req), req.body ?? {})); }));
+  r.post('/session/:sid/answers', run(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); await guard(req); res.json(await formExamService().saveDraft(p(req, 'sid'), token(req), req.body?.answers)); }));
+  r.get('/session/:sid/draft', run(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); await guard(req); res.json(await formExamService().getDraft(p(req, 'sid'), token(req))); }));
   r.post('/session/:sid/break', run(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); await guard(req); res.json(await formExamService().setBreak(p(req, 'sid'), token(req), req.body?.on)); }));
   return r;
 }
