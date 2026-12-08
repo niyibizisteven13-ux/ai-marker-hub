@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: 3D Lab builds every detail you ask for, with live progress
+
+- `POST /api/lab/build` streams progress: it lists every requirement in your request, builds the model one assembly at a time (the 3D draft grows live), builds any requirement nobody covered, then adds animation, lesson and quiz.
+- The left panel shows a progress bar, the current stage and a checklist that ticks off each requested detail; the right panel keeps the checklist (e.g. 7/9).
+
 ## Unreleased: 3D Lab builds any topic reliably
 
 - AI scenes are repaired instead of rejected (safe ids, clamped numbers, colour names, nearest shape, shortened text) and retried up to 3 times; failures say why.

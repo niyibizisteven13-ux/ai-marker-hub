@@ -37,7 +37,10 @@ const out = []; const ok = (n, p, i = '') => { out.push(p); console.log(p ? 'PAS
   ok('undo removes it', ink2 === 0); await page.getByLabel('Draw').click();
   // AI
   await page.locator('#lab-topic').fill('how a water pump works'); await page.getByRole('button', { name: /Build/ }).click();
-  await page.getByRole('tab', { name: 'Water pump' }).waitFor({ timeout: 8000 }); ok('AI scene appears as a new tab', true);
+  await page.getByText('Building Body').waitFor({ timeout: 5000 }); ok('progress shows the stage being built', true);
+  await page.getByRole('tab', { name: 'Water pump' }).waitFor({ timeout: 8000 }); ok('the draft appears as a tab while building', true);
+  await page.waitForFunction(() => document.querySelectorAll('[role=status] li svg.lucide-check').length >= 3, null, { timeout: 8000 }); ok('requested details tick off as they are built', true);
+  await page.getByText('Details 2/2').waitFor({ timeout: 8000 }); ok('details counter shows 2/2 when done', true);
   const req = await (await fetch('http://127.0.0.1:3000/__calls')).json(); ok('request carried topic and web-search flag', req[0]?.topic === 'how a water pump works' && req[0]?.search === true);
   ok('sources are listed as links', (await page.locator('a[href="https://example.org/pumps"]').count()) === 1);
   await page.waitForTimeout(800); await page.screenshot({ path: 'shots/lab-ai.png' });

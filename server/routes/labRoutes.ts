@@ -5,6 +5,7 @@ import { allowAi, chargeAi, AI_PRICE } from '../services/billing/aiMeter.js';
 import { SearchService, providerFromEnv } from '../services/ifa/web/search.js';
 import { parseScene, type Scene } from '../../shared/labScene.js';
 import { sanitizeScene } from '../../shared/labSanitize.js';
+import { buildScene } from '../services/lab/build.js';
 
 export interface LabAi { json(system: string, user: string): Promise<unknown> }
 export interface LabMeter { allow: (res: Response, userId: string) => Promise<boolean>; charge: (userId: string, inputChars: number, outputChars: number) => void }
@@ -137,5 +138,44 @@ export function createLabRouter(deps: { ai?: LabAi; meter?: LabMeter; search?: L
       res.status(500).json({ code: 'INTERNAL_ERROR', error: 'The scene could not be made. Please try again.' });
     }
   });
+  /**
+   * POST /api/lab/build {topic, search?, assets?}  (signed in)  - streams progress as newline-delimited JSON:
+   * {type:"stage"|"details"|"preview"|"warn"} while it works, then {type:"done", scene, details, search} or {type:"error", error}.
+   */
+  r.post('/build', async (req: Request, res: Response) => {
+    const userId = (req as any).user?.userId;
+    if (!userId) return res.status(401).json({ error: 'Authentication required.' });
+    const topic = String(req.body?.topic ?? '').replace(/\s+/g, ' ').trim().slice(0, 900);
+    if (topic.length < 3) return res.status(400).json({ code: 'NO_TOPIC', error: 'Describe what to build.' });
+    const assets: Array<{ id: string; name: string }> = Array.isArray(req.body?.assets)
+      ? req.body.assets.slice(0, 20).filter((a: any) => a && /^[A-Za-z0-9_-]{1,40}$/.test(String(a.id))).map((a: any) => ({ id: String(a.id), name: String(a.name ?? '').slice(0, 60) })) : [];
+    if (!allow(String(userId))) return res.status(429).json({ code: 'RATE_LIMITED', error: 'You have made several scenes in the last hour. Please wait a while.' });
+    if (!(await meter.allow(res, String(userId)))) return;
+    res.status(200).set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    let closed = false; res.on('close', () => { closed = true; });
+    const send = (o: unknown) => { if (!closed) res.write(JSON.stringify(o) + '\n'); };
+    try {
+      let notes = ''; let sources: Scene['sources'] = []; let searchState: 'off' | 'used' | 'not_configured' | 'failed' = 'off';
+      if (req.body?.search) {
+        send({ type: 'stage', key: 'search', label: 'Searching the web', state: 'active', pct: 1 });
+        if (!search.configured) searchState = 'not_configured';
+        else { try { const hits = (await search.find(topic)).filter((h) => /^https:\/\//.test(h.url)).slice(0, 6); if (hits.length) { notes = hits.map((h, i) => `[${i + 1}] ${h.title}: ${h.snippet}`.slice(0, 500)).join('\n'); sources = cleanSources(hits); searchState = 'used'; } else searchState = 'failed'; } catch { searchState = 'failed'; } }
+        send({ type: 'stage', key: 'search', label: 'Searching the web', state: 'done', pct: 2 });
+      }
+      const known = new Set(assets.map((a) => a.id));
+      const out = await buildScene(ai, topic, { notes, assets: assets.map((a) => `${a.id} (${a.name})`).join(', '), emit: send });
+      if (!out) { send({ type: 'error', error: 'The model could not plan this. Try again or describe it differently.' }); return res.end(); }
+      meter.charge(String(userId), out.chars.input, out.chars.output);
+      const scene: Scene = { ...out.scene, sources };
+      scene.parts = scene.parts.filter((p) => p.kind !== 'image' || (p.asset && known.has(p.asset)));
+      if (scene.background && !known.has(scene.background.panorama)) delete scene.background;
+      send({ type: 'done', scene, details: out.details, search: searchState });
+    } catch (e) {
+      logger.error('[lab] build failed', { errorType: (e as Error)?.name });
+      send({ type: 'error', error: 'The build stopped. Please try again.' });
+    }
+    res.end();
+  });
   return r;
+
 }

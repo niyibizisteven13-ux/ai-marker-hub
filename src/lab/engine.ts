@@ -85,7 +85,7 @@ export class LabEngine {
   }
 
   /** Replaces the scene. */
-  load(spec: Scene) {
+  load(spec: Scene, keepView = false) {
     for (const b of this.built.values()) { b.mesh.geometry.dispose(); (b.mesh.material as THREE.Material).dispose(); this.three.remove(b.mesh); }
     for (const f of this.flows) { f.mesh.geometry.dispose(); (f.mesh.material as THREE.Material).dispose(); this.three.remove(f.mesh); }
     this.built.clear(); this.flows = []; this.selected = null; this.highlight.clear();
@@ -113,7 +113,7 @@ export class LabEngine {
     for (const h of spec.hiddenLayers) this.visibleLayers.delete(h);
     if (spec.backdrop) this.renderer.setClearColor(new THREE.Color(spec.backdrop), 1); else this.renderer.setClearColor(0x000000, 0);
     this.controls.autoRotate = (spec.turntable ?? 0) > 0; this.controls.autoRotateSpeed = (spec.turntable ?? 0) * 2;
-    set3(this.camera.position, spec.camera.pos); set3(this.controls.target, spec.camera.target); this.controls.update(); this.camGoal = null;
+    if (!keepView) { set3(this.camera.position, spec.camera.pos); set3(this.controls.target, spec.camera.target); this.controls.update(); this.camGoal = null; }
   }
 
   setLayers(layers: Iterable<string>) { this.visibleLayers = new Set(layers); }
