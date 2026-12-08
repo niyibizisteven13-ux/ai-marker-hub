@@ -6,6 +6,9 @@
 ## Unreleased: re-marking after an answer-key correction
 
 - `POST /api/forms/:id/regrade/preview` and `/regrade/apply`: see who gains or loses marks when a key is corrected, then re-mark with a reason. Original marks are kept in a per-response history; repeating changes nothing; written marks are kept. No screen yet, and students are not notified.
+## Unreleased: item analysis
+
+- `GET /api/forms/:id/item-analysis`: per-question difficulty, discrimination, distractor counts and flags (including a likely wrong key), and test reliability (Cronbach's alpha, SEM, distribution). Read only; API only for now.
 
 ## Unreleased: exam reliability
 

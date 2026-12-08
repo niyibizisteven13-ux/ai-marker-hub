@@ -13,6 +13,13 @@ Based on reading the code and running the tests below. Nothing here was exercise
 
 - **Time lost while paused or disconnected is not given back.** A student's deadline is a fixed time. If the lecturer pauses them, or their connection drops, the clock keeps running unless the lecturer extends them by hand. Options: add the paused time back automatically, or show the lecturer how much time was lost. This changes exam rules, so it is yours to decide.
 - **No labelled set of real marked papers**, so marking accuracy is unmeasured. The benchmark scorer exists (`scripts/eval-marking.ts`).
-- **No item analysis** after an exam (question difficulty, how well each question separates strong from weak students, reliability).
+- ~~No item analysis~~ Done: `GET /api/forms/:id/item-analysis` (difficulty, discrimination, distractors, reliability; see below).
 - **No class-wide consistency pass** (marking one question across all scripts, or teacher-marked anchor scripts).
 - Phones cannot fully enforce lockdown (see `myseb/docs/MOBILE.md`); no "unbreakable" claim is possible there.
+
+## Item analysis (post-exam question quality)
+
+`GET /api/forms/:id/item-analysis` (owner only, read only) returns, for the questions marked against an answer key:
+difficulty (share correct); discrimination (top 27% minus bottom 27%, and the point-biserial correlation with the rest of the test); for choice questions how many chose each option overall and in the top and bottom groups; and for the whole test the mean, median, standard deviation, a 10-band distribution, Cronbach's alpha (KR-20 for right/wrong questions) and the standard error of measurement. It flags questions that were too easy or too hard, left blank, had an option nobody chose, **had negative discrimination (a likely wrong key)**, or where strong students preferred a wrong option.
+
+Limits, stated in the response: below 30 students discrimination and distractor groups are not reported; below 10 students everything is a rough guide. Written answers and pending marks are excluded so they never look like wrong answers. Every response counts as one attempt (a student who submitted twice counts twice). Tests check the formulas against hand-computed values (`tests/item_analysis.test.ts`). **Not built:** a screen for it, Excel/CSV/PDF export, topic mastery, marking-consistency checks and comparison across semesters.
