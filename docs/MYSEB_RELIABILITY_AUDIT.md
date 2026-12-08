@@ -15,6 +15,9 @@ Checked by reading the code and running it (unit tests, a real PostgreSQL for th
 ## Fixed next: time lost to a technical problem (MySEB server)
 
 A student's deadline was a fixed clock time, so a lecturer pause or a dropped connection silently used up their time, and a long enough pause ended them as "time up". Now a lecturer pause (`teacher`) or a lost connection (`heartbeat_lost`) stops their clock: the lost time is added back when they return, **at most 15 minutes per interruption and 30 minutes per exam**, and a student paused for longer than their remaining time is not ended while the lecturer has them paused (within those limits). Time lost to the student's own violation (leaving the page and so on) is **not** given back. It is one database rule (a trigger), so every way of resuming is covered, and the lecturer's monitor shows `given_back_seconds` per student. Tests: `myseb/backend/test/pause-giveback.test.js` (6; five fail with the rule switched off). Judgement call to review: a student who is offline on purpose gets up to 15 minutes back per drop, up to 30 in total; the caps and the incident log are the limit on that.
+## Fixed next: re-marking after a key correction
+
+When the lecturer finds a wrong answer key after students have sat the quiz, they can now fix the question and re-mark safely: `POST /api/forms/:id/regrade/preview` shows who would gain or lose marks (counts, per question, and the biggest changes, nothing is changed); `POST /api/forms/:id/regrade/apply` with `{ confirm: true, reason }` re-marks every response with the current questions. Every earlier mark is kept in the response's `_quizHistory` (who, when, why, the full previous record), repeating it changes nothing, written marks already given by AI or the lecturer are kept, and a response that changed while re-marking is skipped, not overwritten. The gradebook and courses read the stored marks, so they follow. Tests: `forms_regrade` (8) and `forms_regrade_route` (2, over HTTP). **Not built:** a screen for it in the app (API only), and notifying students whose published result changed (needs the email/notice plumbing and a decision on wording).
 
 ## Checked and fine
 
@@ -30,6 +33,5 @@ A student's deadline was a fixed clock time, so a lecturer pause or a dropped co
 
 - **No account needed:** public exams already open without a Bwenge account; PIN, institutional login and registered-student modes were not reviewed.
 - **Integrity vs academic marks as separate statuses** (exam, marking, integrity) are not modelled as three separate fields; the marks are not touched by integrity events today, but this was not verified end to end.
-- **Re-marking after a key correction** (preview, apply, audit history): written but parked as an advanced feature, not included.
 - **A warning ladder** (3 warnings, then review) for strict browser mode, and a lecturer-visible quiz-check panel in the form builder: not built; the API exists.
 - **Lost session handle** (cleared browser data, or a different device): the student must be let back in by the lecturer (existing "allow re-entry"); their server-saved answers are kept.

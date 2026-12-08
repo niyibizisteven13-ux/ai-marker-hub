@@ -82,7 +82,7 @@ export async function aiMarksFor(schema: any, values: Record<string, unknown>, a
 }
 
 /** The questions as this student was given them (a question pool picks a few of many, drawn from a seed kept with the response). */
-const givenSchema = (schema: any, data: any) => {
+export const givenSchema = (schema: any, data: any) => {
   const seed = String(data?._exam?.sessionId || data?._pool?.seed || '');
   return schema?.poolPicks && Object.keys(schema.poolPicks).length && seed ? applyPool(schema, seed) : schema;
 };

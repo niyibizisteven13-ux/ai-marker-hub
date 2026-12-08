@@ -30,6 +30,7 @@ import { listVersions } from '../services/forms/versions.js';
 import { normalizeFields, CHOICE_KINDS, kindOf } from '../services/forms/model.js';
 import { gradeQuiz } from '../services/forms/quiz.js';
 import { checkQuiz } from '../services/forms/quizCheck.js';
+import { applyRegrade, planRegrade } from '../services/forms/regrade.js';
 import { checkUsage } from '../services/billing/usage.js';
 import { allowAi, chargeAi, AI_PRICE } from '../services/billing/aiMeter.js';
 import { applyWrittenMarks, markSubmissionWithAi } from '../services/forms/aiMarking.js';
@@ -289,6 +290,50 @@ router.put('/:id/schema', requireAuth, async (req, res) => {
     res.json({ success: true, review: reviewForm({ ...prev, ...schema }) });
   } catch (e) { studioFail(res, e); }
 });
+/** Every stored response of a form, in pages (a class can be larger than one query should return). */
+async function allResponses(formId: string, cap = 20_000) {
+  const out: Array<{ id: string; data: string }> = [];
+  for (let cursor: string | undefined; out.length < cap;) {
+    const page = await prisma.formSubmission.findMany({ where: { formId }, orderBy: { id: 'asc' }, take: 500, select: { id: true, data: true }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    out.push(...page);
+    if (page.length < 500) break;
+    cursor = page[page.length - 1].id;
+  }
+  return out;
+}
+
+/**
+ * After fixing an answer key: who would gain or lose marks if every response were marked again with the questions as they are now.
+ * Changes nothing. The lecturer reviews this, then confirms with /regrade/apply.
+ */
+router.post('/:id/regrade/preview', requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).user?.userId;
+    const { schema } = await ownForm(userId, req.params.id);
+    if (!schema.isQuiz) return res.status(409).json({ error: 'Only quizzes with an answer key can be marked again.' });
+    const plan = planRegrade(schema, await allResponses(req.params.id));
+    const title = (id: string) => String((schema.fields ?? schema.questions ?? []).find((f: any, i: number) => String(f?.id ?? f?.number ?? i + 1) === id)?.label ?? id).slice(0, 120);
+    const rows = [...plan.rows].sort((a, b) => Math.abs((b.after.score - (b.before?.score ?? 0))) - Math.abs((a.after.score - (a.before?.score ?? 0)))).slice(0, 200);
+    res.json({ success: true, total: plan.total, marked: plan.marked, unchanged: plan.unchanged, raised: plan.raised, lowered: plan.lowered, unreadable: plan.unreadable,
+      affected: plan.rows.length, shown: rows.length,
+      byQuestion: Object.entries(plan.byQuestion).map(([id, v]) => ({ id, title: title(id), ...v })),
+      rows: rows.map((r) => ({ id: r.submissionId, respondent: r.respondent, before: r.before, after: r.after, questions: r.questions })) });
+  } catch (e) { studioFail(res, e); }
+});
+
+/** Marks every response again with the current questions and saves the new marks. Every earlier mark is kept in the response's history. */
+router.post('/:id/regrade/apply', requireAuth, async (req, res) => {
+  try {
+    const userId = (req as any).user?.userId;
+    const { schema } = await ownForm(userId, req.params.id);
+    if (!schema.isQuiz) return res.status(409).json({ error: 'Only quizzes with an answer key can be marked again.' });
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (req.body?.confirm !== true || !reason) return res.status(400).json({ error: 'Review the preview, then confirm with a reason (for example "question 5 had the wrong answer").' });
+    logger.info('[forms] regrade', { formId: req.params.id });
+    res.json({ success: true, ...(await applyRegrade(prisma as any, req.params.id, schema, { by: String(userId), reason })) });
+  } catch (e) { studioFail(res, e); }
+});
+
 /** Checks the quiz's answer key before students sit it (wrong or stale keys, missing points, duplicates). Changes nothing. */
 router.get('/:id/quiz-check', requireAuth, async (req, res) => {
   try {

@@ -3,6 +3,9 @@
 ## Unreleased: MySEB gives back time lost to technical problems
 
 - A lecturer pause or a dropped connection now stops the student's clock: the lost time is added back on return (max 15 min per interruption, 30 per exam). Their own violations are not given back. A paused student is no longer ended as "time up" while the lecturer has them paused (within the limits). `given_back_seconds` appears in the lecturer's monitor.
+## Unreleased: re-marking after an answer-key correction
+
+- `POST /api/forms/:id/regrade/preview` and `/regrade/apply`: see who gains or loses marks when a key is corrected, then re-mark with a reason. Original marks are kept in a per-response history; repeating changes nothing; written marks are kept. No screen yet, and students are not notified.
 
 ## Unreleased: exam reliability
 
