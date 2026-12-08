@@ -522,3 +522,8 @@ button.bw-line:hover { color: #f5f5f4; }
   .studio-glass > header { background-color: #0b1017 !important; }
   .studio-glass section.rounded-2xl, .studio-glass details.rounded-2xl, .studio-glass div.rounded-2xl.bg-white { background-color: #10161e !important; }
 }
+
+/* 3D Lab: glass panels fall back to solid when the person asks for less transparency. */
+@media (prefers-reduced-transparency: reduce) {
+  .lab-glass { background: #0d1117 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}

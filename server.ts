@@ -54,6 +54,7 @@ import { mySebGuard, mySebShell } from './server/services/mySeb.js';
 import { mountEmbeddedMySeb } from './server/services/mySebEmbedded.js';
 import { mountMySebBrandAssets } from './server/services/mysebBrandAssets.js';
 import { createFormFromFileRouter } from './server/routes/formFromFileRoutes.js';
+import { createLabRouter } from './server/routes/labRoutes.js';
 import { createTranscriptPublicRouter } from './server/routes/transcriptRoutes.js';
 import { formExamService } from './server/services/formExam/runtime.js';
 import { ExamError } from './server/services/formExam/service.js';
@@ -508,6 +509,7 @@ app.use('/api/payments', paymentRoutes);
   app.get('/api/myseb/live/task/:token/ice', mysebTask, studentLiveLimiter, liveIceHandler);
 }
 app.use('/api/myseb', createMySebPublicRouter());
+app.use('/api/lab', requireAuth, createLabRouter());
 app.use('/api/forms/from-file', requireAuth, createFormFromFileRouter());   // before the generic form routes
 app.use('/api/forms', createMySebOwnerRouter());
 app.use('/api/forms', formRoutes);

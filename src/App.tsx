@@ -74,6 +74,7 @@ const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
 const ModelPage = lazyPage(() => import('./pages/ModelPage'));
 const LearnPage = lazyPage(() => import('./pages/LearnPage'));
+const LabStudioPage = lazyPage(() => import('./pages/LabStudioPage'));
 const TermsPage = lazyPage(() => import('./pages/TermsPage'));
 const LabPage = lazyPage(() => import('./pages/LabPage'));
 const FeatureBuilderPage = lazyPage(() => import('./pages/FeatureBuilderPage'));
@@ -1777,6 +1778,10 @@ export default function App() {
       setTimeout(() => { void handleSendMessage('continue'); }, 400);
     }
   };
+
+  if (authenticatedUser && window.location.pathname === '/lab') {
+    return <Suspense fallback={null}><LabStudioPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} /></Suspense>;
+  }
 
   if (authenticatedUser && window.location.pathname === '/learn') {
     return <LearnPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} />;

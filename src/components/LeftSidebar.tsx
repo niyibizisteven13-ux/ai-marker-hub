@@ -22,7 +22,7 @@ import {
   LogIn,
   Sparkles,
   Coins,
-  Building2, ShieldCheck, Bot, Target } from 'lucide-react';
+  Building2, ShieldCheck, Bot, Target, Box } from 'lucide-react';
 import { NavigationTab, User, ChatSession } from '../types';
 import logoUrl from '../assets/bwenge-logo.svg';
 import { tokens } from '../utils/designTokens';
@@ -168,6 +168,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const navGroups: { title?: string; items: NavItem[] }[] = [
     { items: [
       ...(user ? [{ label: 'Learning', icon: GraduationCap, onClick: goTo('/learn?tab=tasks'), active: /^\/learn/.test(path) && /tab=tasks|tab=classes/.test(typeof window !== 'undefined' ? window.location.search : '') }] : []),
+      ...(user ? [{ label: '3D Lab', icon: Box, onClick: goTo('/lab'), active: /^\/lab/.test(path) }] : []),
       ...(user ? [{ label: 'Practice', icon: Target, onClick: goTo('/learn'), active: /^\/learn/.test(path) && !/tab=/.test(typeof window !== 'undefined' ? window.location.search : '') }] : []),
     ] },
     { title: 'Teaching', items: [
