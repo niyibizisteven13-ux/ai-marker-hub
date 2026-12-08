@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: marking moderation and MySEB extra-time fix
+
+- MySEB: extra time given to one student now survives the exam's scheduled end time (it used to end their session with "time up" and switch off live monitoring). Regression test added.
+- Marking: optional moderation sample (`EXAM_MODERATION_RATE`, off by default) re-marks a repeatable random share of confident answers and flags disagreements. Findings and open decisions: `docs/MARKING_MYSEB_AUDIT.md`.
+
 ## Unreleased: chat composer redesign
 
 - Composer 768px wide, 28px radius, flat; centred with the greeting before the first message and moved to the bottom after; measured so it never covers the answer. State-driven primary button (stop, send, dictation); drafts kept during generation; offline notice. Stopping keeps the partial answer. Scroll-to-bottom button and respect for manual scrolling. Answer actions now include read aloud, share and more. Details and limits in `docs/COMPOSER_REDESIGN.md`.

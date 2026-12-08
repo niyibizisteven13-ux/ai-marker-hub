@@ -328,7 +328,10 @@ export async function markCandidate(adapter: ProviderAdapter, model: string, inp
 
   // Second marker: answers marked with low confidence are marked again, independently, in one call. Agreement
   // raises confidence; a different mark is flagged for the teacher with both marks. The first mark stands.
-  const unsure = secondOpinionCandidates(qs.filter((q) => pending.includes(q)), marks);
+  const pendingQs = qs.filter((q) => pending.includes(q));
+  const lowConfidence = secondOpinionCandidates(pendingQs, marks);
+  // Moderation sample: a few answers the marker is SURE about are also marked again, so confident mistakes get caught (off by default).
+  const unsure = [...lowConfidence, ...moderationSample(pendingQs.filter((q) => !lowConfidence.includes(q)), marks, input.runId ?? '')];
   const secondUsage = { input: 0, output: 0 };
   if (unsure.length && !input.signal?.aborted) {
     const before = { ...usage };
@@ -344,6 +347,30 @@ export async function markCandidate(adapter: ProviderAdapter, model: string, inp
     secondUsage.output = usage.output - before.output;
   }
   return { marks, usage, secondUsage };
+}
+
+/** Stable 0..1 value for a key (FNV-1a), so the same run always samples the same answers and a test can predict them. */
+export function unitHash(key: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h / 0x100000000;
+}
+
+/**
+ * Random-looking but repeatable sample of marked answers for a second marking, whatever their confidence
+ * (EXAM_MODERATION_RATE, 0..1, default 0 = off; at most EXAM_MODERATION_MAX per script, default 2). It costs one more marking call per sampled
+ * answer, so it is opt-in. Answers that were not marked, were not found, or are unreadable are never sampled.
+ */
+export function moderationSample(qs: SchemeQuestion[], marks: Record<string, AiQuestionMark>, runKey: string, env: Record<string, string | undefined> = process.env): SchemeQuestion[] {
+  const rate = Number(env.EXAM_MODERATION_RATE ?? 0);
+  const max = Number(env.EXAM_MODERATION_MAX ?? 2);
+  if (!(rate > 0) || !(max > 0)) return [];
+  return qs.filter((q) => {
+    const m = marks[q.id];
+    if (!m || m.awardedMarks === null || !m.answerFound || m.secondOpinion) return false;
+    if (m.reviewFlags.some((f) => f.code === 'unreadable_handwriting' || f.code === 'marking_failed')) return false;
+    return unitHash(`${runKey}:${q.id}`) < rate;
+  }).slice(0, max);
 }
 
 /** Low-confidence answers worth a second marking (at most EXAM_SECOND_OPINION_MAX per script, default 2). */

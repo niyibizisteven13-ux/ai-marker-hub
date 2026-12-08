@@ -40,7 +40,9 @@ export async function authSession(req, { allowCookie = false } = {}) {
   if (!key || key.length > 100) return { error: 'missing' };
 
   const { rows } = await q(
-    `SELECT s.*, e.title, e.exam_url, e.duration_minutes, e.live_mode, e.live_source, e.live_sound, e.require_myseb, e.allow_extension, e.allow_web, e.web_strict, e.web_devices, e.multi_face, e.id_check, e.leave_action, e.status AS exam_status
+    `SELECT s.*, e.title, e.exam_url, e.duration_minutes, e.live_mode, e.live_source, e.live_sound, e.require_myseb, e.allow_extension, e.allow_web, e.web_strict, e.web_devices, e.multi_face, e.id_check, e.leave_action,
+            -- The exam counts as still open for a student whose OWN deadline was extended past the exam's scheduled end (extra time for one student).
+            CASE WHEN e.status = 'ended' AND e.ends_at IS NOT NULL AND s.deadline_at > e.ends_at AND s.deadline_at > now() THEN 'active' ELSE e.status END AS exam_status
        FROM exam_sessions s JOIN exams e ON e.id = s.exam_id WHERE s.token_hash = $1`, [tokenHash(key)]);
   const row = rows[0];
   if (!row) return { error: 'invalid' };

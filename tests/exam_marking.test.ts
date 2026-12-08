@@ -1335,6 +1335,46 @@ test('second marker: a low-confidence answer is marked again; agreement raises c
   try { assert.equal((await run(1)).seconds.length, 0, 'can be turned off'); } finally { delete process.env.EXAM_SECOND_OPINION_MAX; }
 });
 
+test('moderation sample: with a rate set, a CONFIDENT answer is marked again and a different second mark is flagged (off by default)', async () => {
+  const scheme = validateScheme(SCHEME).scheme!;
+  const match = matchAnswers(docOf([[{ id: 'e1', text: '1. x = 4' }, { id: 'e2', text: '2. 3 x 5 = 15' }]]), [], scheme);
+  const run = async () => {
+    const prompts: string[] = [];
+    const sure: ProviderAdapter = {
+      name: 'sure',
+      async *stream(req) {
+        const prompt = textOf(req); prompts.push(prompt);
+        const ids = /Mark exactly these question ids: ([^\n.]+)/.exec(prompt)![1].split(',').map((x) => x.trim());
+        const second = /SECOND, independent examiner/.test(prompt);
+        const critIds = (q: string) => [...prompt.matchAll(new RegExp(`- (${q}-[\\w-]+) \\[(\\w+)\\]`, 'g'))].map((m) => m[1]);
+        const out = { questions: ids.map((q) => {
+          const cs = critIds(q);
+          const ev = q === 'Q1' ? { id: 'p1-e1', text: '1. x = 4' } : { id: 'p1-e2', text: '2. 3 x 5 = 15' };
+          const q2 = second ? 1 : 2; // the second examiner disagrees on Q2
+          return { questionId: q, answerFound: true, evidenceElementIds: [ev.id], evidenceQuotes: [{ elementId: ev.id, quote: ev.text }], path: null, level: null, holisticMarks: null,
+            criterionResults: q === 'Q1' ? [{ criterionId: cs[0], awardedMarks: 1, reason: 'r' }, { criterionId: cs[1], awardedMarks: 2, reason: 'r' }] : [{ criterionId: cs[0], awardedMarks: q2, reason: 'r' }],
+            feedback: 'f', lostMarks: '', correction: null, confidence: 0.95, readingConcern: null, mappingConcern: null, rubricConcern: null };
+        }) };
+        yield { type: 'text', text: JSON.stringify(out) };
+        yield { type: 'usage', input: 10, output: 5 };
+      },
+    };
+    const res = await markCandidate(sure, 'fake', { scheme, questionIds: ['Q1', 'Q2'], match, runId: 'moderate-run', schemeVersion: 1 });
+    return { res, seconds: prompts.filter((p) => /SECOND, independent/.test(p)) };
+  };
+  assert.equal((await run()).seconds.length, 0, 'off by default: confident answers are not marked again');
+  process.env.EXAM_MODERATION_RATE = '1';
+  try {
+    const r = await run();
+    assert.equal(r.seconds.length, 1, 'one extra call for the sampled answers');
+    assert.ok(r.res.marks.Q1.secondOpinion && r.res.marks.Q2.secondOpinion, 'both confident answers were sampled');
+    assert.equal(r.res.marks.Q1.secondOpinion!.agreed, true);
+    assert.equal(r.res.marks.Q2.secondOpinion!.agreed, false);
+    assert.ok(r.res.marks.Q2.reviewFlags.some((f) => f.code === 'second_opinion_differs'), 'the confident disagreement reaches the teacher');
+    assert.equal(r.res.marks.Q2.awardedMarks, 2, 'the first mark stands');
+  } finally { delete process.env.EXAM_MODERATION_RATE; }
+});
+
 test('one PDF with the whole class is split into one script per student and each is marked', async () => {
   const user = 'teacher-class-pdf';
   const exam = await exams.createExam(user, { title: 'Class file' });
