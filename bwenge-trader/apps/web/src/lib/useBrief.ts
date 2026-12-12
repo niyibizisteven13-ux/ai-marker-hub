@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 export interface BriefData {
   brief?: { weekStart: number; builtAt: number; price: number | null; weekOpen: number | null; gap: number | null; priorWeek: { open: number; high: number; low: number; close: number } | null; rangeSoFar: { high: number; low: number } | null; dailyAtr: number | null; levels: Array<{ label: string; price: number }>; events: Array<{ time: number; title: string; forecast?: string; previous?: string }> };
   edge?: { builtAt: number; days: number; trades: number; items: Array<{ key: string; label: string; trades: number; winRate: number; avgR: number; reliable: boolean; verdict: 'good' | 'weak' | 'neutral' | 'unproven' }> };
+  review?: { day: string; at: number; text: string };
+  autopilot?: { enabled: boolean; runsToday: number; cap: number; notes: Array<{ at: number; question: string; answer: string; plan: { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; rr: number } | null; steps: string[]; error?: string }>; score: { trades: number; winRate: number; avgR: number; totalR: number; reliable: boolean } };
   news: { state: string; upcoming: Array<{ time: number; title: string; forecast?: string; previous?: string }>; headlines: Array<{ title: string; source: string; time: number }> };
 }
 /** The week, the news and what has worked, from the server. Refreshed every few minutes. */

@@ -7,7 +7,8 @@
     "build": "node build.mjs",
     "start": "node dist/server.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:live": "node dist/eval.mjs"
   },
   "dependencies": {
     "@bwenge/data": "workspace:*",

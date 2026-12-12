@@ -7,7 +7,10 @@ import { TF_MS } from '@bwenge/engine';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
-import { PaperBook } from './paper.js';
+import { PaperBook, statsOf } from './paper.js';
+import { Autopilot } from './autopilot.js';
+import { collectFacts, dayOf } from './review.js';
+import { marketStatus } from '@bwenge/data';
 import { createAnalyst } from './ai.js';
 import { createBilling } from './billing.js';
 import { createBacktestService } from './btHistory.js';
@@ -79,11 +82,39 @@ const paperTick = () => {
   const candles = scanner?.latest(entryTf) ?? []; const c = candles.at(-1); if (!c) return; book.advance(candles); const run = store.load().run; if (!run) return;
   for (const u of book.users()) { const a = book.account(u); if (!a.autoFollow.engine) continue; for (const l of run.log) if (l.source === 'live' && isActive(l.signal) && l.signal.time >= a.createdAt - barMs && !a.orders.some((o) => o.signal.id === l.signal.id)) book.follow(u, 'engine', l.signal, c.time); }
 };
-const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
+// The agent on its own (within a daily budget) and the evening review. Everything it says is pushed to subscribed devices; plans go to a shared "system" paper account, which becomes a public track record.
+const broadcast = async (title: string, body: string, tag: string, mailToo = false) => {
+  const st = store.load(); let sent = 0;
+  if (pushSender) for (const sub of [...st.subs]) { const r = await pushSender(sub, { title, body, tag, url: baseUrl }).catch(() => 'error' as const); if (r === 'ok') sent++; else if (r === 'gone') st.subs.splice(st.subs.indexOf(sub), 1); }
+  if (mailToo && mail && emailTo.length) await mail({ to: emailTo, subject: title, text: `${body}\n\n${baseUrl}`, html: `<p>${body.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)}</p><p><a href="${baseUrl}">Open Bwenge</a></p>` }).catch(() => false);
+  store.save(); return sent;
+};
+const autopilot = new Autopilot({
+  now: Date.now, enabled: !!ai && !!scanner && env.AUTOPILOT !== 'off', maxPerDay: Math.max(1, Number(env.AUTOPILOT_MAX_PER_DAY || 6)), marketOpen: (t) => marketStatus(t).open, events: () => news?.events() ?? [], run: () => store.load().run,
+  state: { get: () => store.load().autopilot, set: (a) => store.patch({ autopilot: a }) }, log,
+  fire: async (trig) => {
+    const t0 = Date.now(); const price = lastCandle()?.close ?? null;
+    try {
+      const r = await ai!.agent(trig.question, [], 'autopilot');
+      runlog.add({ at: t0, kind: 'agent', user: 'system', question: `${trig.label}: ${trig.question}`.slice(0, 500), market: 'open', price, steps: r.steps ?? [], trace: r.trace ?? [], answer: r.answer.slice(0, 900), plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, ms: Date.now() - t0 });
+      if (r.plan) { book.aiPlan('system', r.plan, lastCandle(), entryTf, barMs); await broadcast(`Bwenge agent · ${trig.label}`, `${r.plan.direction === 'long' ? 'BUY' : 'SELL'} ${r.plan.entry} · stop ${r.plan.stop} · target ${r.plan.targets[0]} (${r.plan.rr}R). ${r.answer.split(/(?<=[.!?])\s/)[0] ?? ''}`.slice(0, 220), 'bwenge-agent'); }
+      log(`autopilot: ${trig.label} done${r.plan ? ' (plan made)' : ''}`);
+    } catch (e) { runlog.add({ at: t0, kind: 'agent', user: 'system', question: `${trig.label}: ${trig.question}`.slice(0, 500), market: 'open', price, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: Date.now() - t0, error: (e as Error).message.slice(0, 200) }); throw e; }
+  },
+  reviewDone: (day) => !!store.load().reviews?.some((r) => r.day === day),
+  review: async (day) => {
+    const st = store.load(), orders = book.users().flatMap((u) => book.account(u).orders);
+    const facts = collectFacts({ day, run: st.run, orders, runs: runlog.all(), events: news?.events() ?? [], brief: st.brief, edge: st.edge }); const r = await ai!.review(facts);
+    store.patch({ reviews: [...(st.reviews ?? []), { day, at: Date.now(), text: r.answer, facts, unverified: r.unverified }].slice(-30) }); log(`evening review written for ${day}`);
+    await broadcast('Bwenge evening review', r.answer.replace(/\s+/g, ' ').slice(0, 200), 'bwenge-review', true);
+  },
+});
+const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
 const app = createApp({ runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
+  log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
   scanner?.start();
@@ -95,5 +126,5 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
     if (sets?.H1?.length && sets.D1?.length && (!st.brief || st.brief.weekStart !== weekStartOf(t) || t - st.brief.builtAt > 3 * 3_600_000)) { store.patch({ brief: buildBrief(sets, (st.run?.trends ?? {}) as Record<string, string>, news?.events() ?? [], t) }); log('weekly brief updated'); }
     if (backtest && !edging && backtest.status().state === 'ready' && backtest.status().days >= 60 && (!st.edge || t - st.edge.builtAt > 7 * 86_400_000)) { edging = true; backtest.run({ days: 365, strategies: 'both', exit: 'managed' }).then((r) => { store.patch({ edge: buildEdge(r, Date.now()) }); log('edge table updated'); }).catch((e) => log(`edge table failed: ${(e as Error).message}`)).finally(() => { edging = false; }); }
   };
-  setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000);
+  setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000); setInterval(() => void autopilot.tick(), 60_000);
 });
