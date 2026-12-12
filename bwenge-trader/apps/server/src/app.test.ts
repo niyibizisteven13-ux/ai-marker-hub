@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TF_MS, type Candle } from '@bwenge/engine';
 import { createApp, validUntil, type AppOptions } from './app.js';
@@ -93,4 +94,28 @@ describe('optional login', () => {
     const b = await boot({ login: { user: 'trader', password: PW } }); const codes: number[] = []; for (let i = 0; i < 8; i++) codes.push((await fetch(`${b}/login`, form(`guess${i}`))).status);
     expect(codes.slice(0, 6).every((c) => c === 401)).toBe(true); expect(codes[7]).toBe(429); expect((await fetch(`${b}/login`, form(PW))).status).toBe(429);
   });
+});
+
+describe('sign in with the main Bwenge account', () => {
+  const SECRET = 'x'.repeat(40);
+  const ticket = (email: string, o: { x?: number; j?: string; secret?: string } = {}) => { const body = Buffer.from(JSON.stringify({ e: email, n: '', x: o.x ?? Date.now() + 60_000, j: o.j ?? Math.random().toString(36).slice(2) })).toString('base64url'); return `${body}.${createHmac('sha256', o.secret ?? SECRET).update(body).digest('base64url')}`; };
+  const sso = { secret: SECRET, allowed: ['me@x.com'] as string[] | '*', loginUrl: 'https://www.bwenge.space/api/auth/trader-sso' };
+  const go = (b: string, t: string) => fetch(`${b}/sso?t=${encodeURIComponent(t)}`, { redirect: 'manual' });
+  it('shows a Sign in with Bwenge button and no password box when only SSO is on', async () => {
+    const b = await boot({ sso }); const html = await (await fetch(`${b}/login`)).text(); expect(html).toContain('Sign in with Bwenge'); expect(html).toContain(sso.loginUrl); expect(html).not.toContain('type="password"');
+    expect((await fetch(`${b}/api/status`)).status).toBe(401);
+  });
+  it('a valid ticket for an allowed email opens a session', async () => {
+    const b = await boot({ sso }); const r = await go(b, ticket('Me@X.com')); expect(r.status).toBe(303); const c = (r.headers.get('set-cookie') ?? '').split(';')[0]!; expect(c).toContain('bw_session=');
+    expect((await fetch(`${b}/api/status`, { headers: { Cookie: c } })).status).toBe(200);
+  });
+  it('rejects other emails, wrong signatures, expired and reused tickets', async () => {
+    const b = await boot({ sso });
+    expect((await go(b, ticket('other@x.com'))).status).toBe(403);
+    expect((await go(b, ticket('me@x.com', { secret: 'y'.repeat(40) }))).status).toBe(403);
+    expect((await go(b, ticket('me@x.com', { x: Date.now() - 1000 }))).status).toBe(403);
+    expect((await go(b, 'garbage')).status).toBe(403);
+    const t = ticket('me@x.com', { j: 'once' }); expect((await go(b, t)).status).toBe(303); expect((await go(b, t)).status).toBe(403);
+  });
+  it('"*" lets any Bwenge account in', async () => { expect((await go(await boot({ sso: { ...sso, allowed: '*' } }), ticket('anyone@x.com'))).status).toBe(303); });
 });
