@@ -58,3 +58,7 @@ The server keeps watching even when no browser is open. When a candle closes it 
 * The data key never reaches the browser; the server asks the vendor at most once per candle per timeframe, however many people visit, and serves the last good data if the vendor is down.
 * `/api` routes are rate limited per visitor. Security headers and a strict content policy are on every response.
 * The server is analysis only: it has no order or broker code (`pnpm run ci` enforces this).
+
+## Everyone with a Bwenge account, paying with Bwenge credits
+
+On the server, put the **same** 32+ character `TRADER_SSO_SECRET` in `/opt/nexus/.env` (main app) and `/opt/nexus/bwenge-trader/.env`. Leave `TRADER_ALLOWED_EMAILS` empty to let every Bwenge account in (or list emails to limit it). Each AI answer is checked against, and charged to, that user's plan and credits on the main site (`/api/internal/trader/*`, reachable only with a key derived from the secret). Set `TRADER_BILLING=off` to turn charging off, and `BWENGE_INTERNAL_URL` if the main site is not at `https://www.bwenge.space`. If the main site cannot be reached, the AI stays off instead of being free.

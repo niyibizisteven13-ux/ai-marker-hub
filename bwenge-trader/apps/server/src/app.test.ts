@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net';
 import { createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TF_MS, type Candle } from '@bwenge/engine';
-import { createApp, validUntil, type AppOptions } from './app.js';
+import { createApp, validUntil, type AppOptions, type Billing } from './app.js';
+import { createBilling } from './billing.js';
 
 const web = mkdtempSync(join(tmpdir(), 'bwenge-web-')); mkdirSync(join(web, 'assets')); writeFileSync(join(web, 'index.html'), '<!doctype html><title>Bwenge</title>'); writeFileSync(join(web, 'assets/app.js'), 'console.log(1)'); writeFileSync(join(web, 'sw.js'), '//sw');
 const servers: Server[] = [];
@@ -98,7 +99,7 @@ describe('optional login', () => {
 
 describe('sign in with the main Bwenge account', () => {
   const SECRET = 'x'.repeat(40);
-  const ticket = (email: string, o: { x?: number; j?: string; secret?: string } = {}) => { const body = Buffer.from(JSON.stringify({ e: email, n: '', x: o.x ?? Date.now() + 60_000, j: o.j ?? Math.random().toString(36).slice(2) })).toString('base64url'); return `${body}.${createHmac('sha256', o.secret ?? SECRET).update(body).digest('base64url')}`; };
+  const ticket = (email: string, o: { x?: number; j?: string; secret?: string } = {}) => { const body = Buffer.from(JSON.stringify({ u: 'user-1', e: email, n: '', x: o.x ?? Date.now() + 60_000, j: o.j ?? Math.random().toString(36).slice(2) })).toString('base64url'); return `${body}.${createHmac('sha256', o.secret ?? SECRET).update(body).digest('base64url')}`; };
   const sso = { secret: SECRET, allowed: ['me@x.com'] as string[] | '*', loginUrl: 'https://www.bwenge.space/api/auth/trader-sso' };
   const go = (b: string, t: string) => fetch(`${b}/sso?t=${encodeURIComponent(t)}`, { redirect: 'manual' });
   it('shows a Sign in with Bwenge button and no password box when only SSO is on', async () => {
@@ -118,4 +119,50 @@ describe('sign in with the main Bwenge account', () => {
     const t = ticket('me@x.com', { j: 'once' }); expect((await go(b, t)).status).toBe(303); expect((await go(b, t)).status).toBe(403);
   });
   it('"*" lets any Bwenge account in', async () => { expect((await go(await boot({ sso: { ...sso, allowed: '*' } }), ticket('anyone@x.com'))).status).toBe(303); });
+});
+
+describe('Bwenge credits pay for the AI', () => {
+  const SECRET = 'z'.repeat(40), sso = { secret: SECRET, allowed: '*' as const, loginUrl: 'https://www.bwenge.space/api/auth/trader-sso' };
+  const ticket = (u: string) => { const body = Buffer.from(JSON.stringify({ u, e: 'a@b.co', n: '', x: Date.now() + 60_000, j: Math.random().toString(36).slice(2) })).toString('base64url'); return `${body}.${createHmac('sha256', SECRET).update(body).digest('base64url')}`; };
+  const signIn = async (b: string, u = 'user-1') => (((await fetch(`${b}/sso?t=${ticket(u)}`, { redirect: 'manual' })).headers.get('set-cookie') ?? '').split(';')[0]!);
+  const post = (b: string, path: string, cookie: string, body: object = {}) => fetch(`${b}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge', Cookie: cookie }, body: JSON.stringify(body) });
+  const fake = (over: Partial<Billing> = {}) => { const calls: string[] = []; const billing: Billing = { check: async (u) => { calls.push(`check:${u}`); return { ok: true }; }, charge: async (u, x) => { calls.push(`charge:${u}:${x.input}+${x.output}`); return 7; }, me: async () => ({ plan: 'Free', wallet: 40, dayUsed: 3, dayLimit: 20 }), ...over }; return { billing, calls }; };
+  const aiStub = () => { const n = { chat: 0 }; const ai = { chat: async () => { n.chat++; return { answer: 'Wait for the close.', unverified: [], usage: { model: 'm', input: 900, output: 80 } }; }, explain: async () => ({ answer: 'x', unverified: [] }) } as never; return { ai, n }; };
+
+  it('checks the account first, charges the real tokens after, and never leaks token counts', async () => {
+    const { billing, calls } = fake(); const { ai, n } = aiStub(); const b = await boot({ sso, billing, ai }); const c = await signIn(b);
+    const r = await post(b, '/api/ai/chat', c, { question: 'why no signal?' }); const j = (await r.json()) as Record<string, unknown>;
+    expect(r.status).toBe(200); expect(j.answer).toBe('Wait for the close.'); expect(j.credits).toBe(7); expect(j.usage).toBeUndefined(); expect(calls).toEqual(['check:user-1', 'charge:user-1:900+80']); expect(n.chat).toBe(1);
+  });
+  it('answers 402 with an upgrade link, and does not call the AI, when the account is out of credits', async () => {
+    const { billing } = fake({ check: async () => ({ ok: false, status: 402, error: 'You have used your credits.', upgradeUrl: 'https://www.bwenge.space/upgrade' }) }); const { ai, n } = aiStub(); const b = await boot({ sso, billing, ai });
+    const r = await post(b, '/api/ai/chat', await signIn(b), { question: 'hello there' }); const j = (await r.json()) as { upgradeUrl?: string }; expect(r.status).toBe(402); expect(j.upgradeUrl).toContain('/upgrade'); expect(n.chat).toBe(0);
+  });
+  it('keeps the AI off when Bwenge cannot be reached, instead of giving it away', async () => {
+    const { billing } = fake({ check: async () => { throw new Error('down'); } }); const { ai, n } = aiStub(); const b = await boot({ sso, billing, ai });
+    expect((await post(b, '/api/ai/chat', await signIn(b), { question: 'hello there' })).status).toBe(503); expect(n.chat).toBe(0);
+  });
+  it('does not charge the owner who signs in with the server password', async () => {
+    const { billing, calls } = fake(); const { ai } = aiStub(); const b = await boot({ sso, billing, ai, login: { user: 't', password: 'pw-pw-pw' } });
+    const ok = await fetch(`${b}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=pw-pw-pw' }); const c = (ok.headers.get('set-cookie') ?? '').split(';')[0]!;
+    expect((await post(b, '/api/ai/chat', c, { question: 'hello there' })).status).toBe(200); expect(calls).toEqual([]);
+  });
+  it('tells the app who is signed in and what they have left', async () => {
+    const { billing } = fake(); const b = await boot({ sso, billing }); const j = (await (await fetch(`${b}/api/me`, { headers: { Cookie: await signIn(b) } })).json()) as { owner: boolean; email: string; credits: { wallet: number } };
+    expect(j.owner).toBe(false); expect(j.email).toBe('a@b.co'); expect(j.credits.wallet).toBe(40);
+  });
+  it('rejects a forged or edited session cookie', async () => {
+    const b = await boot({ sso }); const c = await signIn(b); const [payload, mac] = c.replace('bw_session=', '').split('.'); const evil = Buffer.from(JSON.stringify({ x: Date.now() + 1e9, u: 'someone-else', e: '' })).toString('base64url');
+    expect((await fetch(`${b}/api/status`, { headers: { Cookie: `bw_session=${evil}.${mac}` } })).status).toBe(401); expect((await fetch(`${b}/api/status`, { headers: { Cookie: `bw_session=${payload}.${mac}` } })).status).toBe(200);
+  });
+  it('a ticket without an account id is refused', async () => {
+    const body = Buffer.from(JSON.stringify({ e: 'a@b.co', x: Date.now() + 60_000, j: 'abc' })).toString('base64url'); const t = `${body}.${createHmac('sha256', SECRET).update(body).digest('base64url')}`;
+    expect((await fetch(`${await boot({ sso })}/sso?t=${t}`, { redirect: 'manual' })).status).toBe(403);
+  });
+  it('the billing client sends the derived key, never the secret, and turns relative upgrade links into full ones', async () => {
+    const seen: Array<{ url: string; key: string; body: string }> = [];
+    const f = (async (url: string, init: RequestInit) => { seen.push({ url, key: String((init.headers as Record<string, string>)['x-trader-key']), body: String(init.body) }); return new Response(JSON.stringify({ allowed: false, status: 402, error: 'Out', upgradeUrl: '/upgrade?reason=limit' }), { status: 200 }); }) as unknown as typeof fetch;
+    const r = await createBilling({ secret: SECRET, baseUrl: 'https://www.bwenge.space/', fetcher: f }).check('u9');
+    expect(r).toEqual({ ok: false, status: 402, error: 'Out', upgradeUrl: 'https://www.bwenge.space/upgrade?reason=limit' }); expect(seen[0]!.url).toBe('https://www.bwenge.space/api/internal/trader/check'); expect(seen[0]!.key).toHaveLength(64); expect(seen[0]!.key).not.toContain(SECRET);
+  });
 });

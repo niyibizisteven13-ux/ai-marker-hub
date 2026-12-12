@@ -3,7 +3,7 @@ import type { Signal } from '@bwenge/engine';
 
 export interface AiOptions { apiKey: string; /** Defaults to Anthropic's address; tests point it at a stand-in. */ baseUrl?: string; model?: string; fetcher?: typeof fetch; getRun: () => RunState | undefined; now?: () => number; perIpPer10Min?: number; dailyLimit?: number }
 export interface AiTurn { role: 'user' | 'assistant'; text: string }
-export interface AiReply { answer: string; /** Prices in the answer that are not levels from the engine. The app shows a warning when this is not empty. */ unverified: string[] }
+export interface AiReply { /** Tokens this answer used, for billing. Never sent to the browser. */ usage?: { model: string; input: number; output: number }; answer: string; /** Prices in the answer that are not levels from the engine. The app shows a warning when this is not empty. */ unverified: string[] }
 export class AiError extends Error { constructor(public code: 'LIMIT' | 'BUSY' | 'FAILED' | 'EMPTY', message: string) { super(message); } }
 
 export const SYSTEM = `You are Bwenge AI, a professional gold (XAUUSD) market analyst inside a trading-signal app.
@@ -45,16 +45,17 @@ export function createAnalyst(o: AiOptions) {
   const perIp = o.perIpPer10Min ?? 20, daily = o.dailyLimit ?? 300; const ipHits = new Map<string, number[]>(); let day = ''; let dayCount = 0;
   const explained = new Map<string, AiReply>();
 
-  async function ask(prompt: string, history: AiTurn[], allowed: Set<string>, max = 900, retried = false): Promise<AiReply> {
+  async function ask(prompt: string, history: AiTurn[], allowed: Set<string>, max = 900, spent = { input: 0, output: 0 }, retried = false): Promise<AiReply> {
     const messages = [...history.slice(-6).map((t) => ({ role: t.role, content: t.text.slice(0, 600) })), { role: 'user' as const, content: prompt }];
     let r: Response; try { r = await fetcher(`${(o.baseUrl ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, { method: 'POST', headers: { 'x-api-key': o.apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model, max_tokens: max, system: SYSTEM, messages }), signal: AbortSignal.timeout(30_000) }); } catch { throw new AiError('FAILED', 'The AI did not answer. Try again in a moment.'); }
     if (r.status === 429 || r.status === 529) throw new AiError('BUSY', 'The AI is busy. Try again in a minute.');
     if (!r.ok) throw new AiError('FAILED', 'The AI could not answer right now.');
-    const j = (await r.json().catch(() => null)) as { content?: Array<{ type: string; text?: string }>; stop_reason?: string } | null;
+    const j = (await r.json().catch(() => null)) as { content?: Array<{ type: string; text?: string }>; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } } | null;
     const answer = (j?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n').trim();
-    if (!answer && !retried) { console.warn(`[ai] empty answer, stop_reason=${j?.stop_reason ?? '?'} blocks=${(j?.content ?? []).map((c) => c.type).join(',') || 'none'}; retrying once with more room`); return ask(prompt, history, allowed, Math.max(max, 1500), true); }
+    spent = { input: spent.input + (j?.usage?.input_tokens ?? 0), output: spent.output + (j?.usage?.output_tokens ?? 0) };
+    if (!answer && !retried) { console.warn(`[ai] empty answer, stop_reason=${j?.stop_reason ?? '?'} blocks=${(j?.content ?? []).map((c) => c.type).join(',') || 'none'}; retrying once with more room`); return ask(prompt, history, allowed, Math.max(max, 1500), spent, true); }
     if (!answer) throw new AiError('EMPTY', 'The AI returned nothing. Try again.');
-    return { answer: answer.slice(0, 1500), unverified: unverifiedPrices(answer, allowed) };
+    return { answer: answer.slice(0, 1500), unverified: unverifiedPrices(answer, allowed), usage: { model, input: spent.input, output: spent.output } };
   }
   function gate(ip: string) {
     const t = now(), d = new Date(t).toISOString().slice(0, 10); if (d !== day) { day = d; dayCount = 0; }
@@ -71,7 +72,7 @@ export function createAnalyst(o: AiOptions) {
       const run = o.getRun(); const s = run?.log.find((l) => l.signal.id === signalId)?.signal; if (!s) throw new AiError('EMPTY', 'That signal is no longer available.');
       const hit = explained.get(signalId); if (hit) return hit; gate(ip);
       const ctx = buildContext(run); const rep = await ask(`CONTEXT (from the rules engine):\n${ctx.text}\n\nExplain the signal with entry ${f2(s.entryPrice)} in plain words for a trader: why it formed, what would make it fail, and how to manage the position (take part at the first target, move the stop to entry, let the rest run). Maximum 110 words.`, [], ctx.allowed, 900);
-      explained.set(signalId, rep); if (explained.size > 200) explained.delete(explained.keys().next().value as string); return rep;
+      explained.set(signalId, { answer: rep.answer, unverified: rep.unverified }); if (explained.size > 200) explained.delete(explained.keys().next().value as string); return rep;
     },
   };
 }
