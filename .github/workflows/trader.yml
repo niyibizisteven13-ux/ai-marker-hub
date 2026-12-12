@@ -1,0 +1,33 @@
+name: Bwenge Trader
+
+# Only runs when the trader workspace changes. Types, unit tests for every detector, and the "signals only" safety check.
+on:
+  push:
+    branches: [main]
+    paths: ['bwenge-trader/**', '.github/workflows/trader.yml']
+  pull_request:
+    paths: ['bwenge-trader/**', '.github/workflows/trader.yml']
+
+concurrency:
+  group: trader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bwenge-trader
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: bwenge-trader/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: bwenge-trader/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run ci
