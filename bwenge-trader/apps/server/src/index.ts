@@ -2,9 +2,12 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket } from '@bwenge/data';
-import { DEFAULT_SETTINGS, parseSettings } from '@bwenge/core';
+import { DEFAULT_SETTINGS, parseSettings, isActive } from '@bwenge/core';
+import { TF_MS } from '@bwenge/engine';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
-import { createApp, type AlertsApi } from './app.js';
+import { createApp, type AlertsApi, type PaperApi } from './app.js';
+import { RunLog } from './runlog.js';
+import { PaperBook } from './paper.js';
 import { createAnalyst } from './ai.js';
 import { createBilling } from './billing.js';
 import { createBacktestService } from './btHistory.js';
@@ -61,8 +64,23 @@ const alerts: AlertsApi | undefined = scanner ? {
 
 const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: () => store.load().run, dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf) => scanner?.latest(tf) ?? [], runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
 const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
+// Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans.
+const dataDir = resolve(env.TRADER_DATA || resolve(here, '../../../data'));
+const runlog = new RunLog(resolve(dataDir, 'agent-runs.jsonl'));
+const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1 });
+const entryTf = settings.entryTf, barMs = TF_MS[entryTf]; const lastCandle = () => scanner?.latest(entryTf).at(-1);
+const paper: PaperApi = {
+  snapshot: (u) => book.snapshot(u, lastCandle()?.close ?? null),
+  follow: (u, id) => { const l = store.load().run?.log.find((x) => x.signal.id === id), c = lastCandle(); if (!l || !c) return 'nodata'; if (!isActive(l.signal)) return 'closed'; const r = book.follow(u, 'engine', l.signal, c.time); return typeof r === 'string' ? r : 'ok'; },
+  followPlan: (u) => { const r = book.followLastPlan(u, lastCandle(), entryTf, barMs); return typeof r === 'string' ? r : 'ok'; },
+  cancel: (u, id) => book.cancel(u, id), auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan) => { book.aiPlan(u, plan, lastCandle(), entryTf, barMs); },
+};
+const paperTick = () => {
+  const candles = scanner?.latest(entryTf) ?? []; const c = candles.at(-1); if (!c) return; book.advance(candles); const run = store.load().run; if (!run) return;
+  for (const u of book.users()) { const a = book.account(u); if (!a.autoFollow.engine) continue; for (const l of run.log) if (l.source === 'live' && isActive(l.signal) && l.signal.time >= a.createdAt - barMs && !a.orders.some((o) => o.signal.id === l.signal.id)) book.follow(u, 'engine', l.signal, c.time); }
+};
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
@@ -77,5 +95,5 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
     if (sets?.H1?.length && sets.D1?.length && (!st.brief || st.brief.weekStart !== weekStartOf(t) || t - st.brief.builtAt > 3 * 3_600_000)) { store.patch({ brief: buildBrief(sets, (st.run?.trends ?? {}) as Record<string, string>, news?.events() ?? [], t) }); log('weekly brief updated'); }
     if (backtest && !edging && backtest.status().state === 'ready' && backtest.status().days >= 60 && (!st.edge || t - st.edge.builtAt > 7 * 86_400_000)) { edging = true; backtest.run({ days: 365, strategies: 'both', exit: 'managed' }).then((r) => { store.patch({ edge: buildEdge(r, Date.now()) }); log('edge table updated'); }).catch((e) => log(`edge table failed: ${(e as Error).message}`)).finally(() => { edging = false; }); }
   };
-  setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000);
+  setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000);
 });

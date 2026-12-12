@@ -1,0 +1,47 @@
+import { mkdtempSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, stepRun, type RunState } from '@bwenge/core';
+import { createAnalyst } from './ai.js';
+import { createApp, type PaperApi } from './app.js';
+import { PaperBook } from './paper.js';
+import { RunLog } from './runlog.js';
+import { longScenario } from '../../../packages/engine/test/scenario.js';
+
+const WED = Date.parse('2026-12-09T10:00:00Z'), M = 900_000;
+const run = { ...stepRun(undefined, longScenario().candles, { ...DEFAULT_SETTINGS, sessions: { asia: true, london: true, newyork: true } }, 1).state, price: 2400 } as RunState;
+const candles = Array.from({ length: 60 }, (_, i) => ({ time: WED - (60 - i) * M, open: 2400, high: 2402, low: 2398, close: 2400 }));
+const servers: Server[] = []; afterEach(() => { for (const s of servers.splice(0)) s.close(); });
+const turns = [[{ type: 'tool_use', id: 't1', name: 'plan_position', input: { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'Dip' } }], [{ type: 'text', text: 'Buy the dip.' }]];
+async function boot() {
+  const dir = mkdtempSync(join(tmpdir(), 'route-')); let i = 0;
+  const f = (async () => new Response(JSON.stringify({ content: turns[Math.min(i++, 1)], usage: { input_tokens: 300, output_tokens: 30 } }), { status: 200 })) as unknown as typeof fetch;
+  const ai = createAnalyst({ apiKey: 'k', fetcher: f, getRun: () => run, now: () => WED, getCandles: () => candles }); const runlog = new RunLog(join(dir, 'r.jsonl')); const book = new PaperBook(join(dir, 'p.json'), { now: () => WED });
+  const last = candles.at(-1)!; const paper: PaperApi = { snapshot: (u) => book.snapshot(u, 2400), follow: () => 'ok', followPlan: (u) => { const r = book.followLastPlan(u, last, 'M15', M); return typeof r === 'string' ? r : 'ok'; }, cancel: (u, id) => book.cancel(u, id), auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan) => { book.aiPlan(u, plan, last, 'M15', M); } };
+  const app = createApp({ now: () => WED, webRoot: dir, ai, runlog, paper, price: () => 2400, login: { user: 't', password: 'pw-pw-pw' } }); const s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); servers.push(s);
+  const b = `http://127.0.0.1:${(s.address() as AddressInfo).port}`; const ok = await fetch(`${b}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=pw-pw-pw' }); return { b, c: (ok.headers.get('set-cookie') ?? '').split(';')[0]!, runlog, book };
+}
+const post = (b: string, c: string, path: string, body: object = {}) => fetch(`${b}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge', Cookie: c }, body: JSON.stringify(body) });
+
+describe('agent runs, the run log and the paper account together', () => {
+  it('an agent run is logged with its trace, and the accepted plan is followed on paper automatically', async () => {
+    const { b, c, runlog } = await boot(); const r = await post(b, c, '/api/ai/agent', { question: 'plan a buy' }); const j = (await r.json()) as Record<string, unknown>;
+    expect(r.status).toBe(200); expect(j.trace).toBeUndefined(); expect(j.usage).toBeUndefined(); expect((j.plan as { entry: number }).entry).toBe(2399);
+    const rec = runlog.all()[0]!; expect(rec).toMatchObject({ kind: 'agent', user: 'owner', question: 'plan a buy', market: 'open', price: 2400 }); expect(rec.trace[0]!.tool).toBe('plan_position'); expect(rec.plan?.entry).toBe(2399); expect(rec.usage?.input).toBe(600);
+    const paper = (await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { open: Array<{ source: string; signal: { entryPrice: number } }>; ideas: { plan: unknown } }; expect(paper.open).toHaveLength(1); expect(paper.open[0]!.source).toBe('ai'); expect(paper.ideas.plan).toBeTruthy();
+    const runs = (await (await fetch(`${b}/api/agent/runs`, { headers: { Cookie: c } })).json()) as { runs: Array<{ id: string }> }; expect(runs.runs).toHaveLength(1);
+  });
+  it('a failed AI call is logged too, and the paper routes need the app header', async () => {
+    const { b, c, runlog } = await boot(); const bad = await fetch(`${b}/api/paper/auto`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: c }, body: '{}' }); expect(bad.status).toBe(403);
+    expect((await post(b, c, '/api/paper/auto', { ai: false })).status).toBe(200); expect(((await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { autoFollow: { ai: boolean } }).autoFollow.ai).toBe(false);
+    expect((await post(b, c, '/api/paper/follow', { source: 'ai' })).status).toBe(409); expect(runlog.all()).toHaveLength(0);
+  });
+  it('cancel and reset work on the simulated account', async () => {
+    const { b, c } = await boot(); await post(b, c, '/api/ai/agent', { question: 'plan a buy' }); const snap = (await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { open: Array<{ id: string }> };
+    expect(((await (await post(b, c, '/api/paper/cancel', { id: snap.open[0]!.id })).json()) as { ok: boolean }).ok).toBe(true); expect(((await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { open: unknown[] }).open).toHaveLength(0);
+    await post(b, c, '/api/paper/reset'); expect(((await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { closed: unknown[] }).closed).toHaveLength(0);
+  });
+});

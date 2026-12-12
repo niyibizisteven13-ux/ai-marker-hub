@@ -25,3 +25,5 @@
 .m5-subpage { position: absolute; inset: 0 0 auto 0; bottom: calc(52px + env(safe-area-inset-bottom)); z-index: 30; background: #000; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); } .m5-back { width: 34px; height: 34px; border: 0; background: none; color: var(--blue); display: grid; place-items: center; transform: rotate(90deg); margin-left: -8px; } .m5-subbody { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; }
 .mt5 .card, .mt5 .signal, .mt5 .logrow, .mt5 .lv, .mt5 .stat, .mt5 .btile, .mt5 .kv span { background: #0e0e0e; box-shadow: none; border-color: #222; border-radius: 10px; } .mt5 .composer { background: #0c0c0c; backdrop-filter: none; } .mt5 .creditbar, .mt5 .runbtn, .mt5 .btwatch { box-shadow: none; } .mt5 .seg { background: #0c0c0c; box-shadow: none; }
 .mt5 .ask { min-height: 0; height: 100%; } .mt5 .toast { bottom: 72px; }
+
+.m5-x { margin-left: 6px; padding: 2px 10px; border-radius: 6px; border: 1px solid #2c3f5a; background: #0b1b30; color: var(--blue); font-size: 12px; } .m5-fl { color: var(--muted); margin-left: 6px; }

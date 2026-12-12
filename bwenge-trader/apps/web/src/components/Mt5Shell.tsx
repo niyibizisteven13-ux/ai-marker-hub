@@ -1,27 +1,29 @@
 import { useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
+import type { PaperSnap } from '../lib/usePaper.js';
 import '../mt5.css';
 
 export type M5Tab = 'quotes' | 'chart' | 'trade' | 'history' | 'settings';
-export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | null;
+export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'runs' | null;
 export interface Quote { price: number | null; bid: string; ask: string; up: boolean; pct: number; time: string; high: number | null; low: number | null; spreadPts: number }
 export interface Idea { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; stop: number; target: number; rr: number; ai: boolean; price: number | null }
 export interface Deal { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; exit: number; r: number; time: number }
 const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Quotes'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']];
-const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal' };
+const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log' };
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, ' ');
 const dt = (t: number) => { const d = new Date(t); return `${d.toISOString().slice(0, 10).replace(/-/g, '.')} ${d.toISOString().slice(11, 19)}`; };
 
 export interface Mt5Props {
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   chartSrc: 'bwenge' | 'tv'; onChartSrc: (c: 'bwenge' | 'tv') => void; marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
-  pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
+  paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
 }
 
 export function Mt5Shell(p: Mt5Props) {
   const [tfOpen, setTfOpen] = useState(false); const q = p.quote;
   const rows: Array<[IconName, string, string, () => void]> = [
     ...(p.hasAi ? [['sparkle', 'Bwenge AI', 'Chat, agent, drawings', () => p.setSub('ai')] as [IconName, string, string, () => void]] : []),
+    ['scale', 'Paper account', 'Simulated money, scorecard: AI vs engine', () => p.setSub('paper')], ['list', 'Agent log', 'Every AI run, step by step', () => p.setSub('runs')],
     ['news', 'Weekly brief', 'News, key levels, what worked', () => p.setSub('brief')], ['candle', 'Backtest', 'Strategies on real gold history', () => p.setSub('backtest')], ['sliders', 'Strategies and risk', 'Account, risk, detectors, news filter', () => p.setSub('strategy')],
     ['list', 'Signal log', 'Every signal and its result', () => p.setSub('log')], ['chart', 'Performance', 'Win rate and R', () => p.setSub('stats')],
     ...(p.alerts.supported ? [['bell', p.alerts.on ? 'Alerts: on' : 'Alerts: off', 'Push alerts for new signals', p.alerts.toggle] as [IconName, string, string, () => void]] : []),
@@ -54,21 +56,25 @@ export function Mt5Shell(p: Mt5Props) {
         </div>}
         {p.tab === 'trade' && <div className="m5-trade">
           <header className="m5-bar"><b>Trade</b><span className="m5-sub">Demo account · analysis only</span></header>
-          <dl className="m5-acct">{[['Balance', money(p.balance)], ['Equity', money(p.balance)], ['Margin', '0.00'], ['Free Margin', money(p.balance)]].map(([k, v]) => <div key={k}><dt>{k}:</dt><i /><dd>{v}</dd></div>)}</dl>
+          <dl className="m5-acct">{[['Balance', money(p.paper?.balance ?? p.balance)], ['Equity', money(p.paper?.equity ?? p.balance)], ['Margin', '0.00'], ['Free Margin', money(p.paper?.equity ?? p.balance)]].map(([k, v]) => <div key={k}><dt>{k}:</dt><i /><dd>{v}</dd></div>)}{p.paper && p.paper.open.length > 0 && <div><dt>Profit:</dt><i /><dd className={p.paper.floating >= 0 ? 'up' : 'down'}>{money(p.paper.floating)}</dd></div>}</dl>
+          <div className="m5-sec"><span>Positions</span><em>{p.paper?.open.length ?? 0}</em></div>
+          {(p.paper?.open.length ?? 0) === 0 && <p className="m5-empty">No open trades. Follow an idea below to paper trade it.</p>}
+          {p.paper?.open.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>XAUUSD, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {o.lots.toFixed(2)}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.floatingPnl ?? 0) >= 0 ? 'up' : 'down'}`}>{o.status === 'pending' ? 'pending' : money(o.floatingPnl ?? 0)}</span></div><div className="m5-l2">{o.signal.entryPrice.toFixed(2)} → {p.quote.price !== null ? p.quote.price.toFixed(2) : '–'}</div><div className="m5-l3">S/L: {o.signal.stopLoss.toFixed(2)}   T/P: {o.signal.takeProfits[0]!.toFixed(2)}   <button className="m5-x" onClick={() => p.onCancel(o.id)}>Close</button></div></div>)}
           <div className="m5-sec"><span>Ideas</span><em>{p.ideas.length}</em></div>
-          {p.ideas.length === 0 && <p className="m5-empty">No open ideas. The engine is waiting for a setup.</p>}
-          {p.ideas.map((i) => <button key={i.id} className="m5-pos" onClick={() => p.onOpenIdea(i.id)}>
+          {p.ideas.length === 0 && <p className="m5-empty">No ideas. The engine is waiting for a setup.</p>}
+          {p.ideas.map((i) => <div key={i.id} className="m5-pos static">
             <div className="m5-l1"><b>XAUUSD, <span className={i.dir}>{i.dir === 'buy' ? 'buy' : 'sell'}</span> {i.lots.toFixed(2)}{i.ai && <em>AI</em>}</b><span className="m5-profit">RR {i.rr.toFixed(1)}</span></div>
             <div className="m5-l2">{i.entry.toFixed(2)} → {i.price !== null ? i.price.toFixed(2) : '–'}</div>
-            <div className="m5-l3">S/L: {i.stop.toFixed(2)}   T/P: {i.target.toFixed(2)}</div>
-          </button>)}
+            <div className="m5-l3">S/L: {i.stop.toFixed(2)}   T/P: {i.target.toFixed(2)}   {p.followed.has(i.id) ? <span className="m5-fl">Following</span> : <button className="m5-x" onClick={() => p.onFollow(i.id)}>Follow</button>} <button className="m5-x" onClick={() => p.onOpenIdea(i.id)}>Details</button></div>
+          </div>)}
           {p.hasAi && <button className="m5-cta" onClick={() => p.setSub('ai')}><Icon name="sparkle" size={16} /> Ask Bwenge AI for a plan</button>}
         </div>}
         {p.tab === 'history' && <div className="m5-history">
           <header className="m5-bar"><b>History</b><span className="m5-sub">Signals, in R</span></header>
+          {p.paper && p.paper.closed.length > 0 ? <><dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.paper.balance - p.paper.start >= 0 ? 'up' : 'down'}>{money(p.paper.balance - p.paper.start)}</dd></div><div><dt>Deals:</dt><i /><dd>{p.paper.score.all.trades}</dd></div><div><dt>Win rate:</dt><i /><dd>{Math.round(p.paper.score.all.winRate * 100)}%</dd></div></dl>{p.paper.closed.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>XAUUSD, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {o.lots.toFixed(2)}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.pnl ?? 0) >= 0 ? 'up' : 'down'}`}>{money(o.pnl ?? 0)}</span></div><div className="m5-l2">{o.signal.entryPrice.toFixed(2)} → {(o.outcome === 'tp' ? o.signal.takeProfits[0]! : o.outcome === 'sl' ? o.signal.stopLoss : o.signal.entryPrice).toFixed(2)}</div><div className="m5-l3">{o.outcome === 'tp' ? 'Target' : o.outcome === 'sl' ? 'Stop' : o.outcome === 'expired' ? 'Not triggered' : 'Cancelled'} · {o.closedAt ? dt(o.closedAt) : ''}</div></div>)}</> : <>
           <dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.deals.reduce((a, d) => a + d.r, 0) >= 0 ? 'up' : 'down'}>{p.deals.reduce((a, d) => a + d.r, 0).toFixed(2)} R</dd></div><div><dt>Deals:</dt><i /><dd>{p.deals.length}</dd></div><div><dt>Win rate:</dt><i /><dd>{p.deals.length ? Math.round((p.deals.filter((d) => d.r > 0).length / p.deals.length) * 100) : 0}%</dd></div></dl>
           {p.deals.length === 0 && <p className="m5-empty">No finished signals yet.</p>}
-          {p.deals.map((d) => <div key={d.id} className="m5-pos static"><div className="m5-l1"><b>XAUUSD, <span className={d.dir}>{d.dir}</span> {d.lots.toFixed(2)}</b><span className={`m5-profit ${d.r >= 0 ? 'up' : 'down'}`}>{d.r >= 0 ? '+' : ''}{d.r.toFixed(2)} R</span></div><div className="m5-l2">{d.entry.toFixed(2)} → {d.exit.toFixed(2)}</div><div className="m5-l3">{dt(d.time)}</div></div>)}
+          {p.deals.map((d) => <div key={d.id} className="m5-pos static"><div className="m5-l1"><b>XAUUSD, <span className={d.dir}>{d.dir}</span> {d.lots.toFixed(2)}</b><span className={`m5-profit ${d.r >= 0 ? 'up' : 'down'}`}>{d.r >= 0 ? '+' : ''}{d.r.toFixed(2)} R</span></div><div className="m5-l2">{d.entry.toFixed(2)} → {d.exit.toFixed(2)}</div><div className="m5-l3">{dt(d.time)}</div></div>)}</>}
         </div>}
         {p.tab === 'settings' && <div className="m5-settings">
           <header className="m5-bar"><b>Settings</b></header>

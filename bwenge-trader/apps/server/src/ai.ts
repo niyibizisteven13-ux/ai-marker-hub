@@ -6,7 +6,7 @@ import type { BtParams, BtSummary } from './backtester.js';
 export interface AiOptions { /** The week's numbers, the world's news and the edge table, as text the agent can read. All optional. */ getBrief?: () => string | undefined; getEdge?: () => string | undefined; getNews?: () => string | undefined; getNewsLine?: (nowMs: number) => string | undefined; /** Returns the reason to wait when big news is close. */ newsBlock?: (nowMs: number) => string | null; /** Candles the scanner holds, for the agent's market view and risk checks. */ getCandles?: (tf: Timeframe) => Candle[]; /** Runs a real-history backtest (the agent's research tool). */ runBacktest?: (p: BtParams) => Promise<BtSummary>; apiKey: string; /** Defaults to Anthropic's address; tests point it at a stand-in. */ baseUrl?: string; model?: string; fetcher?: typeof fetch; getRun: () => RunState | undefined; now?: () => number; perIpPer10Min?: number; dailyLimit?: number }
 export interface AiTurn { role: 'user' | 'assistant'; text: string }
 export type Verdict = 'buy' | 'sell' | 'wait';
-export interface AiReply { /** Agent only: what it drew, the position it planned (already checked by the risk rules), and what it did. */ drawings?: Drawing[]; plan?: CheckedPlan | null; steps?: string[]; /** Set by analyse(): what the agent decided about the engine's signal. */ verdict?: Verdict; headline?: string; signalId?: string; marketClosed?: boolean; /** Tokens this answer used, for billing. Never sent to the browser. */ usage?: { model: string; input: number; output: number }; answer: string; /** Prices in the answer that are not levels from the engine. The app shows a warning when this is not empty. */ unverified: string[] }
+export interface AiReply { /** Agent only: what each tool was asked and returned (kept in the run log, never sent to the browser). */ trace?: Array<{ tool: string; input: string; result: string }>; /** Agent only: what it drew, the position it planned (already checked by the risk rules), and what it did. */ drawings?: Drawing[]; plan?: CheckedPlan | null; steps?: string[]; /** Set by analyse(): what the agent decided about the engine's signal. */ verdict?: Verdict; headline?: string; signalId?: string; marketClosed?: boolean; /** Tokens this answer used, for billing. Never sent to the browser. */ usage?: { model: string; input: number; output: number }; answer: string; /** Prices in the answer that are not levels from the engine. The app shows a warning when this is not empty. */ unverified: string[] }
 export class AiError extends Error { constructor(public code: 'LIMIT' | 'BUSY' | 'FAILED' | 'EMPTY', message: string) { super(message); } }
 
 export const SYSTEM = `You are Bwenge AI, a professional gold (XAUUSD) market analyst inside a trading-signal app.
@@ -113,7 +113,7 @@ export function createAnalyst(o: AiOptions) {
       const q = question.replace(/\s+/g, ' ').trim().slice(0, 500); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.'); gate(ip);
       const t = now(), mk = marketStatus(t), run = o.getRun(), tf = (run?.entryTf ?? 'M15') as Timeframe, candles = o.getCandles?.(tf) ?? [];
       const a = atrOf(candles, 14), atr = a.length ? a[a.length - 1]! : (run?.price ?? 2400) * 0.0015, price = run?.price ?? candles[candles.length - 1]?.close ?? 0, barMs = tf === 'M5' ? 300_000 : tf === 'H1' ? 3_600_000 : 900_000;
-      const steps: string[] = []; let marks: AiMark[] = [], plan: CheckedPlan | null = null; let spent = { input: 0, output: 0 };
+      const steps: string[] = [], trace: Array<{ tool: string; input: string; result: string }> = []; let marks: AiMark[] = [], plan: CheckedPlan | null = null; let spent = { input: 0, output: 0 };
       const messages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [...history.slice(-4).map((h) => ({ role: h.role, content: h.text.slice(0, 500) })), { role: 'user', content: q }];
       const exec = async (name: string, input: any): Promise<string> => {
         if (name === 'market_snapshot') { steps.push('Read the market'); const ctx = buildContext(run, t); const zones = (run?.drawings ?? []).slice(0, 12).map((d) => (d.type === 'zone' ? `${d.kind} zone ${d.low.toFixed(2)}-${d.high.toFixed(2)}` : d.type === 'line' ? `${d.kind} ${d.price.toFixed(2)} (${d.label})` : '')).filter(Boolean); return `${ctx.text}\n${o.getNewsLine?.(t) ?? ''}\nATR(14) on ${tf}: ${atr.toFixed(2)}\nLevels and zones: ${zones.join('; ') || 'none'}`; }
@@ -135,12 +135,12 @@ export function createAnalyst(o: AiOptions) {
         answer = blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n').trim();
         if (!uses.length) break;
         messages.push({ role: 'assistant', content: blocks });
-        const results = []; for (const u of uses) results.push({ type: 'tool_result', tool_use_id: u.id, content: await exec(u.name ?? '', u.input) });
+        const results = []; for (const u of uses) { const out = await exec(u.name ?? '', u.input); trace.push({ tool: u.name ?? '?', input: JSON.stringify(u.input ?? {}).slice(0, 300), result: out.slice(0, 600) }); results.push({ type: 'tool_result', tool_use_id: u.id, content: out }); }
         messages.push({ role: 'user', content: results });
       }
       if (!answer) answer = plan ? 'The plan is on the chart.' : marks.length ? 'The marks are on the chart.' : '';
       if (!answer) throw new AiError('EMPTY', 'The AI returned nothing. Try again.');
-      return { answer: answer.slice(0, 900), unverified: [], steps, drawings: marksToDrawings(marks, price, t, tf, barMs), plan, usage: { model, input: spent.input, output: spent.output } };
+      return { answer: answer.slice(0, 900), unverified: [], steps, trace, drawings: marksToDrawings(marks, price, t, tf, barMs), plan, usage: { model, input: spent.input, output: spent.output } };
     },
     async chat(question: string, history: AiTurn[], ip: string): Promise<AiReply> {
       const q = question.replace(/\s+/g, ' ').trim().slice(0, 500); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.'); gate(ip);

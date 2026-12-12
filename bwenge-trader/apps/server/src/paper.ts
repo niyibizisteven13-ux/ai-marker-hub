@@ -1,0 +1,84 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { advanceSignal, resultR, type Candle, type Signal } from '@bwenge/engine';
+import { planToSignal, suggestedLots, type CheckedPlan } from '@bwenge/core';
+
+export type PaperSource = 'ai' | 'engine';
+export interface PaperOrder {
+  id: string; source: PaperSource; signal: Signal; lots: number; riskAmount: number; createdAt: number; /** Last candle (open time) already applied to this order. */ lastTime: number;
+  status: 'pending' | 'open' | 'closed' | 'cancelled'; outcome?: 'tp' | 'sl' | 'expired' | 'cancelled'; closedAt?: number; /** Result in R after costs. */ rNet?: number; pnl?: number; note?: string;
+}
+export interface PaperAccount { start: number; riskPercent: number; autoFollow: { engine: boolean; ai: boolean }; orders: PaperOrder[]; lastPlan?: { plan: CheckedPlan; at: number }; createdAt: number }
+export interface Stats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
+export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null }; score: { ai: Stats; engine: Stats; all: Stats } }
+
+const CONTRACT = 100, MAX_OPEN = 6, MAX_KEEP = 500, MIN_TRADES = 30;
+const wilson = (w: number, n: number): [number, number] => { if (!n) return [0, 0]; const z = 1.96, p = w / n, d = 1 + (z * z) / n, c = p + (z * z) / (2 * n), m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n)); return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)]; };
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** The numbers that matter, from finished trades only. Fewer than 30 trades is flagged as too few to trust. */
+export function statsOf(orders: PaperOrder[]): Stats {
+  const done = orders.filter((o) => o.status === 'closed' && o.outcome !== 'expired' && o.outcome !== 'cancelled' && o.rNet !== undefined).sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+  const rs = done.map((o) => o.rNet!), wins = rs.filter((r) => r > 0).length, gain = rs.filter((r) => r > 0).reduce((a, b) => a + b, 0), loss = -rs.filter((r) => r < 0).reduce((a, b) => a + b, 0);
+  let cum = 0, peak = 0, dd = 0; const curve = [0]; for (const r of rs) { cum += r; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum); curve.push(r2(cum)); }
+  return { trades: rs.length, wins, winRate: rs.length ? wins / rs.length : 0, ci: wilson(wins, rs.length), avgR: rs.length ? r2(cum / rs.length) : 0, totalR: r2(cum), profitFactor: loss > 0 ? r2(gain / loss) : null, maxDrawdownR: r2(dd), reliable: rs.length >= MIN_TRADES, curve: curve.length > 160 ? curve.filter((_, i) => i % Math.ceil(curve.length / 160) === 0) : curve };
+}
+
+/**
+ * A simulated account for each person. It follows the rules engine's signals and the AI agent's plans, settles every order candle by candle with the
+ * engine's own pessimistic rules (the stop wins a tie), charges spread and slippage, and keeps a scorecard so the AI and the engine can be compared honestly.
+ * No real order is ever placed.
+ */
+export class PaperBook {
+  private accounts: Record<string, PaperAccount> = {};
+  constructor(private file: string, private opts: { spread?: number; slippage?: number; now?: () => number; start?: number } = {}) {
+    try { if (existsSync(file)) { const j = JSON.parse(readFileSync(file, 'utf8')) as { accounts?: Record<string, PaperAccount> }; if (j?.accounts && typeof j.accounts === 'object') this.accounts = j.accounts; } } catch { this.accounts = {}; }
+  }
+  private now() { return (this.opts.now ?? Date.now)(); }
+  private save() { try { mkdirSync(dirname(this.file), { recursive: true }); const tmp = `${this.file}.tmp`; writeFileSync(tmp, JSON.stringify({ accounts: this.accounts }), { mode: 0o600 }); renameSync(tmp, this.file); } catch { /* the book lives in memory if the disk is not writable */ } }
+  account(user: string): PaperAccount { return (this.accounts[user] ??= { start: this.opts.start ?? 10_000, riskPercent: 1, autoFollow: { engine: true, ai: true }, orders: [], createdAt: this.now() }); }
+  users(): string[] { return Object.keys(this.accounts); }
+  private balance(a: PaperAccount) { return r2(a.start + a.orders.reduce((s, o) => s + (o.pnl ?? 0), 0)); }
+  private openCount(a: PaperAccount) { return a.orders.filter((o) => o.status === 'pending' || o.status === 'open').length; }
+
+  /** Starts following a signal. Returns the order, or a reason it was not taken. */
+  follow(user: string, source: PaperSource, signal: Signal, lastCandleTime: number): PaperOrder | 'duplicate' | 'full' | 'too_big' {
+    const a = this.account(user); if (a.orders.some((o) => o.signal.id === signal.id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full';
+    const lot = suggestedLots(this.balance(a), a.riskPercent, signal.entryPrice, signal.stopLoss); if (lot.tooBig) return 'too_big';
+    const o: PaperOrder = { id: `${source}-${signal.id}`, source, signal, lots: lot.lots, riskAmount: r2(lot.lots * Math.abs(signal.entryPrice - signal.stopLoss) * CONTRACT), createdAt: this.now(), lastTime: lastCandleTime, status: 'pending' };
+    a.orders.push(o); if (a.orders.length > MAX_KEEP) a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open').concat(a.orders.filter((x) => x.status !== 'pending' && x.status !== 'open').slice(-MAX_KEEP)); this.save(); return o;
+  }
+  /** An AI plan: always remembered as the latest idea, and followed automatically when that switch is on. */
+  aiPlan(user: string, plan: CheckedPlan, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number): PaperOrder | 'duplicate' | 'full' | 'too_big' | 'off' | 'nodata' {
+    const a = this.account(user); a.lastPlan = { plan, at: this.now() }; this.save(); if (!lastCandle) return 'nodata'; if (!a.autoFollow.ai) return 'off';
+    return this.follow(user, 'ai', planToSignal(plan, lastCandle.time, tf, barMs), lastCandle.time);
+  }
+  followLastPlan(user: string, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number) { const a = this.account(user); if (!a.lastPlan || !lastCandle) return 'nodata' as const; return this.follow(user, 'ai', planToSignal(a.lastPlan.plan, lastCandle.time, tf, barMs), lastCandle.time); }
+  cancel(user: string, id: string): boolean { const o = this.account(user).orders.find((x) => x.id === id); if (!o || (o.status !== 'pending' && o.status !== 'open')) return false; Object.assign(o, { status: o.status === 'pending' ? 'cancelled' : 'closed', outcome: 'cancelled', closedAt: this.now(), rNet: 0, pnl: 0, note: 'Cancelled by you' }); this.save(); return true; }
+  setAuto(user: string, p: Partial<PaperAccount['autoFollow']>) { const a = this.account(user); a.autoFollow = { engine: p.engine ?? a.autoFollow.engine, ai: p.ai ?? a.autoFollow.ai }; this.save(); }
+  reset(user: string) { const a = this.account(user); Object.assign(a, { orders: [], lastPlan: undefined, createdAt: this.now() }); this.save(); }
+
+  /** Applies newly closed candles to every unfinished order of everyone. Returns how many orders changed. */
+  advance(candles: Candle[]): number {
+    const spread = this.opts.spread ?? 0.3, slip = this.opts.slippage ?? 0.1; let changed = 0;
+    for (const a of Object.values(this.accounts)) for (const o of a.orders) {
+      if (o.status !== 'pending' && o.status !== 'open') continue;
+      for (const c of candles) {
+        if (c.time <= o.lastTime) continue; o.lastTime = c.time; const next = advanceSignal(o.signal, c); if (next === o.signal) continue; o.signal = next; changed++;
+        if (next.status === 'triggered') o.status = 'open';
+        else if (next.status === 'hit_tp' || next.status === 'hit_sl') {
+          const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), gross = resultR(next), cost = risk > 0 ? (spread + slip) / risk : 0, r = r2(gross - cost);
+          Object.assign(o, { status: 'closed', outcome: next.status === 'hit_tp' ? 'tp' : 'sl', closedAt: c.time + 1, rNet: r, pnl: r2(r * o.riskAmount), note: `Costs ${r2(cost)}R` }); break;
+        } else if (next.status === 'expired') { Object.assign(o, { status: 'closed', outcome: 'expired', closedAt: c.time + 1, rNet: 0, pnl: 0, note: 'Never triggered' }); break; }
+      }
+    }
+    if (changed) this.save(); return changed;
+  }
+  /** One account as the app shows it. `price` is the latest close, used for the floating result of open trades. */
+  snapshot(user: string, price: number | null): PaperSnapshot {
+    const a = this.account(user), balance = this.balance(a);
+    const open = a.orders.filter((o) => o.status === 'pending' || o.status === 'open').map((o) => { const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), fr = o.status === 'open' && price !== null && risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : null; return { ...o, floatingR: fr === null ? null : r2(fr), floatingPnl: fr === null ? null : r2(fr * o.riskAmount) }; });
+    const floating = r2(open.reduce((s, o) => s + (o.floatingPnl ?? 0), 0)), closed = a.orders.filter((o) => o.status === 'closed' || o.status === 'cancelled').slice(-60).reverse();
+    return { balance, equity: r2(balance + floating), floating, start: a.start, riskPercent: a.riskPercent, autoFollow: a.autoFollow, open, closed, ideas: { plan: a.lastPlan?.plan ?? null }, score: { ai: statsOf(a.orders.filter((o) => o.source === 'ai')), engine: statsOf(a.orders.filter((o) => o.source === 'engine')), all: statsOf(a.orders) } };
+  }
+}
