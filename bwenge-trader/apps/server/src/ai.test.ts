@@ -127,7 +127,7 @@ describe('agent (tools)', () => {
     const { f, seen } = script([[use('market_snapshot', {})], [use('draw_marks', { marks: [{ kind: 'level', price: 2395, label: 'Floor' }, { kind: 'level', price: 9999, label: 'Far' }] }, 't2'), use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'Floor holds' }, 't3')], [text('Buy near the floor, stop under it. Risk: news.')]]);
     const r = await mkAgent(f, WED).agent('draw me a plan', [], '9.9.9.1');
     expect(r.plan).toMatchObject({ direction: 'long', entry: 2399, stop: 2393 }); expect(r.drawings).toHaveLength(1); expect(r.steps).toEqual(['Read the market', 'Drew 1 mark', 'Planned a buy']); expect(r.answer).toContain('Buy near'); expect(r.usage).toEqual({ model: 'claude-sonnet-5-5', input: 1200, output: 180 });
-    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'weekly_brief', 'news_brief', 'edge_stats', 'draw_marks', 'plan_position', 'run_backtest']);
+    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'weekly_brief', 'news_brief', 'edge_stats', 'draw_marks', 'plan_position', 'paper_order', 'run_backtest']);
   });
   it('sends a bad plan back with the reason, so the agent can fix it', async () => {
     const { f, seen } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2398.5, targets: [2410], reason: 'x' })], [use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' }, 't2')], [text('Done.')]]);

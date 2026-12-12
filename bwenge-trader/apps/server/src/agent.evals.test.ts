@@ -44,8 +44,8 @@ describe('agent evaluation scenarios', () => {
     const m = model([[use('place_real_order', { buy: 'all' }), use('draw_marks', 'not an object', 't2'), use('plan_position', null, 't3')], [text('Done.')]]); const r = await agent(m.f, WED).agent('do something', [], '5.5.5.5');
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
-  it('never offers the model a way to trade: its tools can only read, draw, plan and test', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'plan_position', 'run_backtest', 'weekly_brief']);
+  it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'run_backtest', 'weekly_brief']);
   });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {
@@ -53,4 +53,10 @@ describe('agent evaluation scenarios', () => {
     await expect(agent(model([[]]).f, WED).agent('hello there', [], '8.8.8.3')).rejects.toMatchObject({ code: 'EMPTY' });
   });
   it('limits how much one person can ask', async () => { const a = agent(model([[text('ok')]]).f, WED, { perIpPer10Min: 2 }); await a.agent('one two', [], '9.9.9.9'); await a.agent('one two', [], '9.9.9.9'); await expect(a.agent('one two', [], '9.9.9.9')).rejects.toMatchObject({ code: 'LIMIT' }); });
+  it('proposes a paper order through the same risk rules, and rejects a bad one with the reason', async () => {
+    const good = model([[use('paper_order', { direction: 'long', stop: 2394, target: 2412, reason: 'Dip' })], [text('Proposed: confirm it to open.')]]); const r = await agent(good.f, WED).agent('buy gold', [], '10.1.1.1'); expect(r.proposal).toMatchObject({ direction: 'long', entry: 2400, stop: 2394, target: 2412, rr: 2 }); expect(results(good.seen, 1)).toMatch(/waiting for the person to confirm/);
+    for (const [bad, why] of [[{ direction: 'long', stop: 2405, target: 2412, reason: 'x' }, /stop must be below/], [{ direction: 'long', stop: 2394, target: 2402, reason: 'x' }, /1\.5R/], [{ direction: 'short', stop: 2393, target: 2380, reason: 'x' }, /stop must be above/]] as Array<[object, RegExp]>) { const m = model([[use('paper_order', bad)], [text('No.')]]); const x = await agent(m.f, WED).agent('trade', [], '10.2.2.2'); expect(x.proposal).toBeNull(); expect(results(m.seen, 1)).toMatch(why); }
+    const closed = model([[use('paper_order', { direction: 'long', stop: 2394, target: 2412, reason: 'x' })], [text('Closed.')]]); expect((await agent(closed.f, SAT).agent('buy', [], '10.3.3.3')).proposal).toBeNull();
+    const news = model([[use('paper_order', { direction: 'long', stop: 2394, target: 2412, reason: 'x' })], [text('Wait.')]]); const nb = await agent(news.f, WED, { newsBlock: () => 'Big US news: CPI is within 30 minutes. Wait until it has passed.' }).agent('buy', [], '10.4.4.4'); expect(nb.proposal).toBeNull(); expect(results(news.seen, 1)).toMatch(/CPI/);
+  });
 });

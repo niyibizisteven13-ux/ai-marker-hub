@@ -7,7 +7,7 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
     drawings: [{ type: 'line', id: 'ai-l0', kind: 'support', timeframe: 'M15', price: 2396, from: 1, to: null, label: 'AI Floor' }, { type: 'zone', id: 'ai-z1', kind: 'orderBlock', side: 'bear', timeframe: 'M15', from: 1, to: null, high: 2412, low: 2409, label: 'AI Supply' }],
     plan: { direction: 'long', entry: 2400, stop: 2395, targets: [2410, 2416], reason: 'Floor holds', rr: 2, rr2: 3.2, risk: 5 } } }); });
   await p.goto(BASE); await p.getByRole('tab', { name: 'Ask AI' }).click();
-  await p.getByRole('button', { name: /Agent/ }).click(); ok('agent mode has its own suggestions', (await p.getByText('Plan a trade for me').count()) === 1);
+  const ag = p.getByRole('button', { name: /Agent/ }); if ((await ag.getAttribute('aria-pressed')) !== 'true') await ag.click(); ok('agent mode (on by default) has its own suggestions', (await p.getByText('Plan a trade for me').count()) === 1);
   await p.getByText('Plan a trade for me').click(); await p.locator('.planmini').waitFor();
   ok('the question went to the agent endpoint', sent && sent.question === 'Plan a trade for me');
   ok('the steps and the plan card show in the chat', (await p.locator('.steps span').count()) === 3 && (await p.locator('.planmini').innerText()).includes('2400.00'));

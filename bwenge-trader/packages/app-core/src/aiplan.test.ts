@@ -37,3 +37,17 @@ describe('plan as a signal', () => {
     expect(s.tags).toContain('ai'); expect(s.status).toBe('pending'); expect(s.takeProfits).toEqual([2408, 2414]); expect(s.riskReward).toBe(1.8); expect(s.expiresAt).toBeGreaterThan(s.time); expect(s.id.startsWith('ai-')).toBe(true);
   });
 });
+
+import { validateOrder } from './aiplan.js';
+describe('market order check', () => {
+  const c = { price: 2400, atr: 4, open: true, minRR: 0 };
+  it('accepts a buy and a sell, sets a 2R target when none is given, and rounds lots', () => {
+    const b = validateOrder({ direction: 'long', stop: 2395 }, c); expect(b.ok).toBe(true); if (b.ok) { expect(b.order.target).toBe(2410); expect(b.order.rr).toBe(2); expect(b.order.entry).toBe(2400); }
+    const s = validateOrder({ direction: 'short', stop: 2406, target: 2390, lots: 0.123 }, c); expect(s.ok).toBe(true); if (s.ok) { expect(s.order.lots).toBe(0.12); expect(s.order.rr).toBeCloseTo(1.67, 1); }
+  });
+  it('refuses a closed market, a stop on the wrong side or too close or too far, a target on the wrong side and silly lots', () => {
+    expect(validateOrder({ direction: 'long', stop: 2395 }, { ...c, open: false }).ok).toBe(false); expect(validateOrder({ direction: 'long', stop: 2405 }, c)).toMatchObject({ ok: false }); expect(validateOrder({ direction: 'long', stop: 2399.5 }, c)).toMatchObject({ ok: false });
+    expect(validateOrder({ direction: 'long', stop: 2370 }, c)).toMatchObject({ ok: false }); expect(validateOrder({ direction: 'long', stop: 2395, target: 2390 }, c)).toMatchObject({ ok: false }); expect(validateOrder({ direction: 'long', stop: 2395, lots: 50 }, c)).toMatchObject({ ok: false }); expect(validateOrder({ direction: 'long', stop: Number.NaN }, c).ok).toBe(false);
+  });
+  it('can demand a minimum reward to risk (for AI proposals)', () => { const r = validateOrder({ direction: 'long', stop: 2395, target: 2402 }, { ...c, minRR: 1.5 }); expect(r.ok).toBe(false); if (!r.ok) expect(r.error).toMatch(/1\.5R/); expect(validateOrder({ direction: 'long', stop: 2395, target: 2410 }, { ...c, minRR: 1.5 }).ok).toBe(true); });
+});

@@ -1,7 +1,7 @@
 // The MetaTrader-style phone layout, in an emulated phone. Needs the dev server (vite --port 5174).
 const { chromium, devices } = require('playwright'); const BASE = process.env.BASE || 'http://127.0.0.1:5174/'; const OUT = process.env.SHOTS || '/tmp'; let bad = 0; const ok = (n, c, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' ' + x : ''}`); if (!c) bad++; };
 (async () => {
-  const b = await chromium.launch(); const p = await (await b.newContext({ ...devices['iPhone 14'] })).newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  const b = await chromium.launch(); const p = await (await b.newContext({ ...devices['iPhone 14'] })).newPage(); await p.addInitScript(() => localStorage.setItem('bwenge.agentmode', '0')); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.route('**/api/alerts/status', (r) => r.fulfill({ json: { ai: true } })); await p.route('**/api/me', (r) => r.fulfill({ json: { owner: false, email: 'steven@bwenge.space', credits: { plan: 'Pro', wallet: 0, dayUsed: 25, dayLimit: 475 } } }));
   await p.route('**/api/ai/chat', (r) => r.fulfill({ json: { answer: 'Gold is range-bound.', unverified: [] } }));
   await p.goto(BASE); await p.getByTestId('mt5').waitFor(); await p.waitForTimeout(1200);

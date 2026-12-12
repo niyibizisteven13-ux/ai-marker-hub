@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
-import { useAi } from '../lib/useAi.js';
+import { useAi, type AiMessage } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
 import { Spark } from './Spark.js';
 
@@ -13,7 +13,8 @@ function CreditLine({ c }: { c: NonNullable<NonNullable<ReturnType<typeof useAi>
   return <div className="creditline" data-testid="credits" title={`${c.plan} plan · ${c.dayUsed} used today${c.wallet ? ` · ${c.wallet} bought credits` : ''}`}><Icon name="bolt" size={12} /><span>{left === null ? 'Unlimited' : <><b>{left.toLocaleString()}</b> of {c.dayLimit!.toLocaleString()} left today</>}{c.wallet > 0 && <> · +{c.wallet.toLocaleString()}</>}</span><i aria-hidden><u style={{ width: `${pct}%` }} /></i></div>;
 }
 
-export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void }) {
+export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: NonNullable<AiMessage['proposal']>) => Promise<string | null> }) {
+  const [decided, setDecided] = useState<Record<number, string>>({}); const [working, setWorking] = useState<number | null>(null);
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
   useEffect(() => { if (seed && ai.available && sent.current !== seed) { sent.current = seed; void ai.ask(seed); onSeedUsed(); } if (!seed) sent.current = null; }, [seed, ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -38,6 +39,12 @@ export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi
               {m.role === 'assistant' && !m.error ? <RichText text={m.text} /> : <p>{m.text}</p>}
               {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
               {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'BUY' : 'SELL'}</b><span><em>Entry</em>{m.plan.entry.toFixed(2)}</span><span><em>Stop</em>{m.plan.stop.toFixed(2)}</span><span><em>Target</em>{m.plan.targets[0]!.toFixed(2)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}
+              {m.proposal && <div className={`proposal ${m.proposal.direction}`}>
+                <div className="ph"><b>{m.proposal.direction === 'long' ? 'BUY' : 'SELL'}</b>Paper order at market</div>
+                <div className="pl"><span><em>Price</em>{m.proposal.entry.toFixed(2)}</span><span><em>Stop</em>{m.proposal.stop.toFixed(2)}</span><span><em>Target</em>{m.proposal.target.toFixed(2)}</span><span><em>RR</em>{m.proposal.rr}</span></div>
+                {decided[i] ? <small role="status">{decided[i]}</small> : <div className="pa"><button className="go" disabled={working === i || !onConfirmOrder} onClick={async () => { if (!onConfirmOrder) return; setWorking(i); const problem = await onConfirmOrder(m.proposal!); setWorking(null); setDecided((d) => ({ ...d, [i]: problem ? `Not opened: ${problem}` : 'Opened on your paper account.' })); }}>{working === i ? 'Opening' : 'Confirm'}</button><button disabled={working === i} onClick={() => setDecided((d) => ({ ...d, [i]: 'Dismissed. Nothing was opened.' }))}>Dismiss</button></div>}
+                {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
+              </div>}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Get credits</a>}
               {(m.credits !== undefined || (m.unverified && m.unverified.length > 0)) && (
                 <div className="meta">

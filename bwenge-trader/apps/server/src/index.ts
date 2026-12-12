@@ -2,8 +2,8 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket } from '@bwenge/data';
-import { DEFAULT_SETTINGS, parseSettings, isActive } from '@bwenge/core';
-import { TF_MS } from '@bwenge/engine';
+import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder } from '@bwenge/core';
+import { TF_MS, atr as atrOf } from '@bwenge/engine';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -76,7 +76,12 @@ const paper: PaperApi = {
   snapshot: (u) => book.snapshot(u, lastCandle()?.close ?? null),
   follow: (u, id) => { const l = store.load().run?.log.find((x) => x.signal.id === id), c = lastCandle(); if (!l || !c) return 'nodata'; if (!isActive(l.signal)) return 'closed'; const r = book.follow(u, 'engine', l.signal, c.time); return typeof r === 'string' ? r : 'ok'; },
   followPlan: (u) => { const r = book.followLastPlan(u, lastCandle(), entryTf, barMs); return typeof r === 'string' ? r : 'ok'; },
-  cancel: (u, id) => book.cancel(u, id), auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan) => { book.aiPlan(u, plan, lastCandle(), entryTf, barMs); },
+  cancel: (u, id) => book.cancel(u, id, lastCandle()?.close ?? null),
+  order: (u, req) => {
+    const c = lastCandle(); if (!c) return { result: 'nodata', error: 'No market data yet.' }; const a = atrOf(scanner?.latest(entryTf) ?? [], 14), atr = a.length ? a[a.length - 1]! : c.close * 0.0015;
+    const v = validateOrder(req, { price: c.close, atr, open: marketStatus(Date.now()).open, minRR: req.from === 'ai' ? 1.5 : 0 }); if (!v.ok) return { result: 'invalid', error: v.error };
+    const r = book.openMarket(u, { source: req.from === 'ai' ? 'ai' : 'manual', direction: v.order.direction, lots: v.order.lots, entry: v.order.entry, stop: v.order.stop, target: v.order.target, rr: v.order.rr }, c.time); return typeof r === 'string' ? { result: r, error: r === 'full' ? 'Too many open trades (6).' : 'That size risks more than 5% of the account.' } : { result: 'ok' };
+  }, auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan) => { book.aiPlan(u, plan, lastCandle(), entryTf, barMs); },
 };
 const paperTick = () => {
   const candles = scanner?.latest(entryTf) ?? []; const c = candles.at(-1); if (!c) return; book.advance(candles); const run = store.load().run; if (!run) return;
