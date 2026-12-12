@@ -14,6 +14,7 @@ import { BacktestPanel } from './components/BacktestPanel.js';
 import { BriefPanel } from './components/BriefPanel.js';
 import { AgentCard } from './components/AgentCard.js';
 import { Header } from './components/Header.js';
+import { useMedia } from './lib/useMedia.js';
 import { marketStatus, untilText } from '@bwenge/data';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
@@ -22,14 +23,15 @@ import { toPine, planToSignal } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
-type Tab = 'signal' | 'ask' | 'backtest' | 'brief' | 'log' | 'stats' | 'settings';
+type Tab = 'more' | 'signal' | 'ask' | 'backtest' | 'brief' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
 const SESSION_NAME = { asia: 'Asia', london: 'London', newyork: 'New York' } as const;
 const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 
 export function App() {
   const b = useBwenge(); const { settings, snap, entry, analysis, log } = b;
-  const [tab, setTab] = useState<Tab>('signal');
+  const [tab, setTab] = useState<Tab>('signal'); const phone = useMedia('(max-width: 900px)'); const [sheet, setSheet] = useState(false);
+  const openTab = (k: Tab) => { setTab(k); if (phone) setSheet(true); };
   const [toast, setToast] = useState<string | null>(null);
   const push = usePush();
   const ai = useAi(); const [seed, setSeed] = useState<string | null>(null);
@@ -71,7 +73,7 @@ export function App() {
   const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['brief', 'news', 'Brief'], ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   return (
-    <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}`} style={appStyle}>
+    <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
       <Header price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={CHART_TIMEFRAMES} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
         trends={{ D1: analysis?.trends.D1, H4: analysis?.trends.H4, H1: analysis?.trends.H1, M15: analysis?.trends.M15 }} live={b.mode === 'live'} mk={mk} sessions={sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'} sessionTip={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
         push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
@@ -104,17 +106,21 @@ export function App() {
         <aside className="side">
           <div className="handle" role="separator" tabIndex={0} aria-orientation={layout.dock === 'bottom' ? 'horizontal' : 'vertical'} aria-label="Resize panel (drag, or use the arrow keys; double-click resets)" title="Drag to resize · double-click to reset" onPointerDown={drag} onKeyDown={nudge} onDoubleClick={() => setLayout({ ...layout, size: layout.dock === 'bottom' ? 280 : DEFAULT_LAYOUT.size })}><i /></div>
           <div className="tabs" role="tablist">{tabs.map(([k, icon, label, n]) => <button key={k} role="tab" aria-selected={tab === k} aria-label={label} title={label} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={icon} size={19} /><span className="tlabel">{label}</span>{n ? <i className="badge">{n}</i> : null}</button>)}</div>
+          <button className="grab" onClick={() => setSheet(false)} aria-label="Close panel"><i /></button>
           <div className="panel">
-            {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
+            {tab === 'more' && <div className="morelist">{([['backtest', 'candle', 'Backtest', 'Test strategies on real gold'], ['log', 'list', 'Signal log', 'Every signal and result'], ['stats', 'chart', 'Performance', 'Win rate and R'], ['settings', 'sliders', 'Settings', 'Risk, strategies, news']] as Array<[Tab, IconName, string, string]>).map(([k, ic, t, d]) => <button key={k} onClick={() => setTab(k)}><Icon name={ic} size={20} /><b>{t}</b><span>{d}</span></button>)}</div>}
+            {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}
-            {tab === 'brief' && <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); setTab('ask'); } : undefined} />}
-            {tab === 'backtest' && <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
+            {tab === 'brief' && <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); openTab('ask'); } : undefined} />}
+            {tab === 'backtest' && <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}
             {tab === 'stats' && <PerformancePage log={log} />}
             {tab === 'settings' && <SettingsPanel s={settings} set={b.setSettings} glass={layout.glass} setGlass={(g) => setLayout({ ...layout, glass: g })} />}
           </div>
         </aside>
       </main>
+      {phone && sheet && <div className="sheetback" onClick={() => setSheet(false)} aria-hidden />}
+      {phone && <nav className="mnav" aria-label="Sections">{([['chart', 'candle', 'Chart'], ['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Chat']] : []), ['brief', 'news', 'Brief'], ['more', 'sliders', 'More']] as Array<[string, IconName, string]>).map(([k, ic, label]) => { const inMore = ['backtest', 'log', 'stats', 'settings'].includes(tab), on = k === 'chart' ? !sheet : sheet && (k === tab || (k === 'more' && inMore)); return <button key={k} className={on ? 'on' : ''} aria-label={label} aria-pressed={on} onClick={() => (k === 'chart' ? setSheet(false) : openTab(k as Tab))}><Icon name={ic} size={21} /><span>{label}</span>{k === 'signal' && log.length > 0 && !sheet ? <i className="badge">{log.length > 99 ? '99+' : log.length}</i> : null}</button>; })}</nav>}
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
       <footer className="disclaimer"><Icon name="info" size={13} /> {DISCLAIMER}<a className="credit" href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="Charts use TradingView Lightweight Charts, an open-source library">Charts: TradingView Lightweight Charts™</a></footer>
     </div>
