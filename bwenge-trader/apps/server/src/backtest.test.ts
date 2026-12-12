@@ -18,6 +18,7 @@ describe('backtest report', () => {
   it('runs on M15 history and returns a compact, consistent report', () => {
     const r = computeBacktest(m15, P); expect(r.metrics.trades).toBeGreaterThan(20); expect(r.byStrategy.zones.trades + r.byStrategy.swift.trades).toBe(r.metrics.trades);
     expect(r.equity[0]).toBe(0); expect(r.equity.length).toBeLessThanOrEqual(141); expect(r.trades.length).toBeLessThanOrEqual(60); expect(r.split.before.trades + r.split.after.trades).toBe(r.metrics.trades);
+    expect(r.replay.length).toBe(r.metrics.trades); expect(r.replay[0]!.in).toBeLessThan(r.replay[0]!.out); expect(r.replay.at(-1)!.eq).toBeGreaterThan(0);
     expect(r.notes.join(' ')).toContain('spread'); expect(r.to - r.from).toBe(90 * 86_400_000);
   });
   it('can test one strategy alone', () => {
@@ -52,11 +53,15 @@ describe('backtest routes', () => {
   const servers: Server[] = []; afterEach(() => { for (const x of servers.splice(0)) x.close(); });
   const boot = async (backtest?: Parameters<typeof createApp>[0]['backtest']) => { const web = mkdtempSync(join(tmpdir(), 'btw-')); const app = createApp({ webRoot: web, backtest, login: { user: 't', password: 'pw-pw-pw' } }); const s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); servers.push(s); const b = `http://127.0.0.1:${(s.address() as AddressInfo).port}`; const ok = await fetch(`${b}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=pw-pw-pw' }); return { b, c: (ok.headers.get('set-cookie') ?? '').split(';')[0]! }; };
   const post = (b: string, c: string, body: object, h: Record<string, string> = { 'X-Requested-With': 'bwenge' }) => fetch(`${b}/api/backtest`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: c, ...h }, body: JSON.stringify(body) });
-  const api = { status: () => ({ state: 'ready' as const, candles: 9, from: 0, to: 1, days: 1 }), run: async () => computeBacktest(m15, P) };
+  const api = { status: () => ({ state: 'ready' as const, candles: 9, from: 0, to: 1, days: 1 }), run: async () => computeBacktest(m15, P), candles: (d: number) => m15.slice(-d * 96).map((c) => [c.time / 1000, c.open, c.high, c.low, c.close] as [number, number, number, number, number]) };
   it('needs sign-in and the app header, rejects bad settings, and returns the report', async () => {
     const { b, c } = await boot(api); expect((await fetch(`${b}/api/backtest`, { method: 'POST' })).status).toBe(401); expect((await post(b, c, P, {})).status).toBe(403); expect((await post(b, c, { days: 5 })).status).toBe(400);
     const r = await post(b, c, P); expect(r.status).toBe(200); expect(((await r.json()) as { metrics: { trades: number } }).metrics.trades).toBeGreaterThan(0);
     expect(((await (await fetch(`${b}/api/backtest/status`, { headers: { Cookie: c } })).json()) as { state: string }).state).toBe('ready');
+  });
+  it('serves the candles for the live replay, only to signed-in people', async () => {
+    const { b, c } = await boot(api); expect((await fetch(`${b}/api/backtest/candles?days=3`)).status).toBe(401);
+    const j = (await (await fetch(`${b}/api/backtest/candles?days=3`, { headers: { Cookie: c } })).json()) as { bars: number[][] }; expect(j.bars.length).toBe(288); expect(j.bars[0]!.length).toBe(5);
   });
   it('limits how many runs one person can start', async () => { const { b, c } = await boot({ ...api, run: async () => ({}) as never }); for (let i = 0; i < 8; i++) expect((await post(b, c, P)).status).toBe(200); expect((await post(b, c, P)).status).toBe(429); });
   it('answers 503 when backtests are not available', async () => { const { b, c } = await boot(undefined); expect((await post(b, c, P)).status).toBe(503); });

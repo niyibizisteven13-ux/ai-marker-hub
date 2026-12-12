@@ -2,21 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
 import { useAi } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
+import { Spark } from './Spark.js';
 
-const QUICK: Array<[IconName, string]> = [['target', 'Is my position right?'], ['news', 'Any news risk now?'], ['scale', 'Size my trade']];
-const SUGGESTIONS: Array<[IconName, string, string]> = [['target', 'Why this setup?', 'What the engine saw'], ['stop', 'What would make it fail?', 'Where the idea is wrong'], ['scale', 'How do I manage the position?', 'Partials, stop to entry'], ['clock', 'Why no signal right now?', 'What is missing']];
+const SUGGESTIONS: Array<[IconName, string]> = [['target', 'Why this setup?'], ['stop', 'What would make it fail?'], ['scale', 'How do I manage it?'], ['clock', 'Why no signal now?']];
 
-/** What is left to spend: the plan's daily allowance plus any bought credits. Same numbers as Bwenge. */
-function CreditMeter({ c }: { c: NonNullable<NonNullable<ReturnType<typeof useAi>['account']>['credits']> }) {
-  const planLeft = c.dayLimit === null ? null : Math.max(0, c.dayLimit - c.dayUsed), left = planLeft === null ? null : planLeft + c.wallet;
-  const pct = c.dayLimit ? Math.min(100, Math.round((c.dayUsed / c.dayLimit) * 100)) : 0;
-  return (
-    <div className="creditbar" data-testid="credits" title={`${c.plan} plan · today ${c.dayUsed}${c.dayLimit === null ? '' : ` of ${c.dayLimit}`} credits used · ${c.wallet} bought credits`}>
-      <span className="cb-ico"><Icon name="bolt" size={15} /></span>
-      <div className="cb-main"><div className="cb-top"><b>{left === null ? '∞' : left.toLocaleString()}</b><span>credits left</span></div><div className="cb-track" aria-hidden><i style={{ width: `${c.dayLimit ? 100 - pct : 100}%` }} /></div></div>
-      <em>{c.plan}</em>
-    </div>
-  );
+/** A quiet line under the composer, like the main Bwenge chat: what is left today. */
+function CreditLine({ c }: { c: NonNullable<NonNullable<ReturnType<typeof useAi>['account']>['credits']> }) {
+  const left = c.dayLimit === null ? null : Math.max(0, c.dayLimit - c.dayUsed), pct = c.dayLimit ? Math.max(0, Math.min(100, (left! / c.dayLimit) * 100)) : 100;
+  return <div className="creditline" data-testid="credits" title={`${c.plan} plan · ${c.dayUsed} used today${c.wallet ? ` · ${c.wallet} bought credits` : ''}`}><Icon name="bolt" size={12} /><span>{left === null ? 'Unlimited' : <><b>{left.toLocaleString()}</b> of {c.dayLimit!.toLocaleString()} left today</>}{c.wallet > 0 && <> · +{c.wallet.toLocaleString()}</>}</span><i aria-hidden><u style={{ width: `${pct}%` }} /></i></div>;
 }
 
 export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void }) {
@@ -28,19 +21,13 @@ export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi
   const send = () => { const q = text; setText(''); if (box.current) box.current.style.height = 'auto'; void ai.ask(q); };
   return (
     <div className="ask" data-testid="ask">
-      <div className="askhead">
-        <img className="logo" src="/bwenge.svg" alt="" width={36} height={36} />
-        <div className="asktitle"><b>Bwenge AI</b><span>Market analyst · explains the engine's levels, never changes them</span></div>
-        {ai.messages.length > 0 && <button className="ib" onClick={ai.clear} aria-label="Clear the conversation" title="Clear the conversation"><Icon name="trash" size={15} /></button>}
-      </div>
-      {ai.account?.credits && <CreditMeter c={ai.account.credits} />}
+      <div className="askhead"><img className="logo" src="/bwenge.svg" alt="" width={26} height={26} /><b>Bwenge AI</b>{ai.messages.length > 0 && <button className="ib" onClick={ai.clear} aria-label="Clear" title="Clear"><Icon name="trash" size={14} /></button>}</div>
       <div className="msgs" role="log" aria-live="polite">
         {ai.messages.length === 0 && (
           <div className="askempty">
-            <img className="logo big" src="/bwenge.svg" alt="" width={60} height={60} />
+            <img className="logo big" src="/bwenge.svg" alt="" width={48} height={48} />
             <h3>Ask about this chart</h3>
-            <p>Plain answers about the setup, the risk and the plan.</p>
-            <div className="sugg">{SUGGESTIONS.map(([icon, q, sub]) => <button key={q} className="suggcard" onClick={() => void ai.ask(q)} disabled={ai.busy || ai.available !== true}><Icon name={icon} size={18} /><b>{q}</b><span>{sub}</span></button>)}</div>
+            <div className="sugg">{SUGGESTIONS.map(([icon, q]) => <button key={q} className="suggpill" onClick={() => void ai.ask(q)} disabled={ai.busy || ai.available !== true}><Icon name={icon} size={14} />{q}</button>)}</div>
           </div>
         )}
         {ai.messages.map((m, i) => (
@@ -58,18 +45,14 @@ export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi
             </div>
           </div>
         ))}
-        {ai.busy && <div className="row assistant"><img className="logo tiny" src="/bwenge.svg" alt="" width={24} height={24} /><div className="msg assistant typing" aria-label="The AI is writing"><i /><i /><i /></div></div>}
+        {ai.busy && <div className="row assistant"><img className="logo tiny" src="/bwenge.svg" alt="" width={24} height={24} /><div className="thinking" role="status"><Spark size={16} /><span>Thinking</span></div></div>}
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea ref={box} value={text} rows={1} onChange={(e) => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(140, e.target.scrollHeight)}px`; }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (text.trim().length >= 2 && !ai.busy && ai.available === true) send(); } }} maxLength={500} placeholder="Ask Bwenge about this chart…" aria-label="Ask the AI analyst" disabled={ai.available !== true} />
-        <div className="composer-bar">
-          <div className="quick">{QUICK.map(([icon, q]) => <button type="button" key={q} className="qchip" onClick={() => { setText(q); box.current?.focus(); }} disabled={ai.available !== true}><Icon name={icon} size={13} />{q}</button>)}</div>
-          <span className="cnt" aria-hidden>{text.length > 380 ? `${500 - text.length}` : ''}</span>
-          <button type="submit" className="send" disabled={ai.busy || text.trim().length < 2 || ai.available !== true} aria-label="Send" title="Send (Enter)"><Icon name="send" size={17} /></button>
-        </div>
+        <textarea ref={box} value={text} rows={1} onChange={(e) => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(110, e.target.scrollHeight)}px`; }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (text.trim().length >= 2 && !ai.busy && ai.available === true) send(); } }} maxLength={500} placeholder="Ask Bwenge…" aria-label="Ask the AI analyst" disabled={ai.available !== true} />
+        <button type="submit" className="send" disabled={ai.busy || text.trim().length < 2 || ai.available !== true} aria-label="Send" title="Send (Enter)"><Icon name="send" size={15} /></button>
       </form>
-      <p className="mistakes">Bwenge AI can make mistakes. Check the levels on the signal card.</p>
+      {ai.account?.credits && <CreditLine c={ai.account.credits} />}
     </div>
   );
 }

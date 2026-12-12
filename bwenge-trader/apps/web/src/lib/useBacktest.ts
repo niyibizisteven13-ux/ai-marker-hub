@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface Group { trades: number; wins: number; winRate: number; avgR: number; totalR: number; reliable: boolean }
 export interface BtReport {
+  replay: import('./replay.js').ReplayTrade[];
   params: { days: number; strategies: string; exit: string }; from: number; to: number; candles: number;
   metrics: { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; avgWinR: number; avgLossR: number; profitFactor: number | null; maxDrawdownR: number; maxDrawdownPct: number; returnPct: number; maxLosingStreak: number; reliable: boolean; warning: string | null };
   byStrategy: { zones: Group; swift: Group }; bySession: Record<string, Group>; byDirection: Record<string, Group>; equity: number[];
