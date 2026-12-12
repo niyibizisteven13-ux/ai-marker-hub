@@ -1,0 +1,62 @@
+import { buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
+import { TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
+
+export type FeedMode = 'demo' | 'file' | 'live';
+export interface ReplayState { index: number; total: number; playing: boolean; speed: number }
+export interface Snapshot { sets: CandleSet; /** Changes whenever new candles arrive. */ version: number; status: string; error: string | null; replay: ReplayState | null }
+export interface Feed {
+  readonly mode: FeedMode; readonly label: string;
+  snapshot(): Snapshot; subscribe(cb: () => void): () => void; start(): void; stop(): void;
+  /** Replay controls (demo and file feeds only). */
+  play?(): void; pause?(): void; step?(n?: number): void; setSpeed?(candlesPerSecond: number): void; seek?(fraction: number): void;
+}
+
+abstract class Base {
+  protected subs = new Set<() => void>(); protected version = 0;
+  subscribe(cb: () => void) { this.subs.add(cb); return () => { this.subs.delete(cb); }; }
+  protected emit() { this.version++; for (const s of this.subs) s(); }
+}
+
+/**
+ * Plays a stored M5 history forward one candle at a time, as if it were live: the engine, signal log and chart see exactly what
+ * they would have seen at that moment. Used for the demo (synthetic) chart and for a CSV file you load.
+ */
+export class ReplayFeed extends Base implements Feed {
+  private cursor: number; private timer: ReturnType<typeof setInterval> | null = null; private speed = 8; private cache: { at: number; sets: CandleSet } | null = null;
+  constructor(readonly mode: 'demo' | 'file', readonly label: string, private base: Candle[], private baseTf: Timeframe, startFraction = 0.75) { super(); this.cursor = Math.max(10, Math.floor(base.length * startFraction)); }
+  private get window() { return Math.min(60_000, Math.ceil((45 * 86_400_000) / TF_MS[this.baseTf])); }
+  private sets(): CandleSet { if (this.cache?.at === this.cursor) return this.cache.sets; const sets = buildAllTimeframes(this.base.slice(Math.max(0, this.cursor - this.window), this.cursor), this.baseTf); this.cache = { at: this.cursor, sets }; return sets; }
+  snapshot(): Snapshot { return { sets: this.sets(), version: this.version, status: `${this.mode === 'demo' ? 'Demo data' : 'File'} replay ${this.cursor}/${this.base.length}`, error: null, replay: { index: this.cursor, total: this.base.length, playing: this.timer !== null, speed: this.speed } }; }
+  start() { /* paused until the person presses play */ }
+  stop() { this.pause(); }
+  play() { if (this.timer) return; this.timer = setInterval(() => this.step(), Math.max(30, 1000 / this.speed)); this.emit(); }
+  pause() { if (!this.timer) return; clearInterval(this.timer); this.timer = null; this.emit(); }
+  step(n = 1) { this.cursor = Math.min(this.base.length, this.cursor + n); if (this.cursor >= this.base.length) { this.pause(); return; } this.emit(); }
+  setSpeed(cps: number) { this.speed = Math.max(1, Math.min(60, cps)); if (this.timer) { this.pause(); this.play(); } else this.emit(); }
+  seek(fraction: number) { this.cursor = Math.max(10, Math.min(this.base.length, Math.floor(this.base.length * fraction))); this.emit(); }
+}
+
+export const demoFeed = () => new ReplayFeed('demo', 'Demo (synthetic gold)', generateSyntheticGold({ days: 120, seed: 21 }), 'M5');
+
+export type HistoryFetcher = (tf: Timeframe, limit: number) => Promise<Candle[]>;
+/** Live candles through the server's `/api/history` route (which holds the data key). Refreshes each timeframe when a candle of it closes. */
+export class LiveFeed extends Base implements Feed {
+  readonly mode = 'live' as const; readonly label = 'Live XAUUSD (Twelve Data)';
+  private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
+  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now) { super(); }
+  snapshot(): Snapshot { return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null }; }
+  start() { this.stopped = false; void this.refresh(this.tfs); }
+  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
+  private async refresh(tfs: Timeframe[]) {
+    try {
+      for (const tf of tfs) { const c = await this.fetchHistory(tf, this.limit); if (c.length) this.sets = { ...this.sets, [tf]: c }; }
+      this.error = null; const last = this.sets.M15?.at(-1); this.status = last ? `Live · last M15 candle ${new Date(last.time).toISOString().slice(11, 16)} UTC` : 'Live';
+    } catch (e) { this.error = e instanceof Error ? e.message : 'Could not load live data.'; this.status = 'Live feed problem'; }
+    this.emit(); if (!this.stopped) this.schedule();
+  }
+  /** The next wake-up is just after the next candle close, so the free plan's daily limit is not wasted on polling. */
+  private schedule() {
+    const t = this.now(), m5 = TF_MS.M5, next = (Math.floor(t / m5) + 1) * m5 + 4000; const closing = this.tfs.filter((tf) => ((next - 4000) % TF_MS[tf]) === 0);
+    this.timer = setTimeout(() => void this.refresh(closing.length ? closing : ['M5']), Math.max(5000, this.error ? 60_000 : next - t));
+  }
+}

@@ -37,6 +37,13 @@ export function closedAt(c: Candle[] | undefined, tf: Timeframe, time: number): 
   return c.slice(0, n);
 }
 
+/** Index of the last candle whose period had fully closed at `time`, or -1. Binary search: candles are sorted by open time. */
+export function lastClosedIndex(c: Candle[], tf: Timeframe, time: number): number {
+  const ms = TF_MS[tf]; let lo = 0, hi = c.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (c[mid]!.time + ms <= time) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans;
+}
+
 const empty = (cfg: EngineConfig, time: number): Analysis => ({ symbol: cfg.symbol, time, trends: {}, bias: 'range', drawings: [], signals: [], rejections: [], indicators: { atr: NaN, rsi: NaN, ema21: NaN, ema50: NaN, ema200: NaN }, patterns: [] });
 
 /**

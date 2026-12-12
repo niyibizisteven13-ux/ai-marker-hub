@@ -1,0 +1,66 @@
+import { useEffect, useRef } from 'react';
+import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
+import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
+import type { LoggedSignal } from '../lib/signalLog.js';
+
+export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; resetKey: string }
+
+const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
+
+/** Paints the zones, levels and position boxes on the chart's own canvas, under the candles, in step with scrolling and zooming. */
+class DrawingsPrimitive implements ISeriesPrimitive<Time> {
+  private param?: SeriesAttachedParameter<Time>;
+  props: { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[] } = { candles: [], tf: 'M15', drawings: [], signals: [] };
+  attached(p: SeriesAttachedParameter<Time>) { this.param = p; }
+  detached() { this.param = undefined; }
+  updateAllViews() { /* computed at draw time */ }
+  requestUpdate() { this.param?.requestUpdate(); }
+  /** Zones and levels sit under the candles; the position boxes sit on top so their labels stay readable. */
+  paneViews() { return (['bottom', 'top'] as const).map((layer) => ({ zOrder: () => layer, renderer: () => ({ draw: (target: any) => target.useMediaCoordinateSpace(({ context, mediaSize }: any) => this.paint(context as CanvasRenderingContext2D, mediaSize.width, mediaSize.height, layer)), drawBackground: () => {} }) })); }
+
+  private paint(ctx: CanvasRenderingContext2D, width: number, height: number, layer: 'bottom' | 'top') {
+    const p = this.param, { candles, tf, drawings, signals } = this.props; if (!p || candles.length < 2) return;
+    const barMs = TF_MS[tf], ts = p.chart.timeScale();
+    const conv: Conv = { lastPrice: candles[candles.length - 1]!.close, width, height, barMs, firstTime: candles[0]!.time, lastTime: candles[candles.length - 1]!.time,
+      timeToX: (ms) => ts.timeToCoordinate(toTime(Math.floor(ms / barMs) * barMs)), priceToY: (price) => p.series.priceToCoordinate(price) };
+    const now = conv.lastTime + barMs;
+    const ids = new Set(signals.map((s) => s.signal.id));
+    const items: Item[] = layer === 'bottom' ? layoutDrawings(drawings, conv, ids) : signals.flatMap((l) => layoutSignal(l.signal, conv, now));
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip(); ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+    for (const it of items) {
+      if (it.kind === 'rect') { ctx.fillStyle = it.fill; ctx.fillRect(it.x1, it.y1, it.x2 - it.x1, it.y2 - it.y1); ctx.strokeStyle = it.stroke; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 3] : []); ctx.strokeRect(it.x1 + 0.5, it.y1 + 0.5, it.x2 - it.x1 - 1, it.y2 - it.y1 - 1); }
+      else if (it.kind === 'line') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y); ctx.lineTo(it.x2, it.y); ctx.stroke(); }
+      else { ctx.font = `${it.size ?? 10}px ui-sans-serif, system-ui, sans-serif`; ctx.textAlign = it.align ?? 'left'; if (it.bg) { const w = ctx.measureText(it.text).width + 8, x = it.align === 'right' ? it.x - w + 4 : it.x - 4; ctx.fillStyle = it.bg; ctx.fillRect(x, it.y - (it.size ?? 10) - 2, w, (it.size ?? 10) + 6); } ctx.fillStyle = it.color; ctx.fillText(it.text, it.x, it.y); }
+    }
+    ctx.restore();
+  }
+}
+
+export function Chart({ candles, tf, drawings, signals, showEma, resetKey }: ChartProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; lastKey: string } | null>(null);
+
+  useEffect(() => {
+    const chart = createChart(host.current!, { autoSize: true, layout: { background: { type: ColorType.Solid, color: '#0b0e13' }, textColor: '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
+    const series = chart.addSeries(CandlestickSeries, { upColor: '#22c59a', downColor: '#f05252', wickUpColor: '#22c59a', wickDownColor: '#f05252', borderVisible: false, priceLineColor: '#e6b84a' });
+    const prim = new DrawingsPrimitive(); series.attachPrimitive(prim);
+    const markers = createSeriesMarkers(series, []);
+    const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
+    api.current = { chart, series, prim, markers, emas, lastKey: '' };
+    return () => { chart.remove(); api.current = null; };
+  }, []);
+
+  useEffect(() => {
+    const a = api.current; if (!a || candles.length === 0) return;
+    a.series.setData(candles.map((c) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
+    const closes = candles.map((c) => c.close);
+    [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
+    if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
+    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', text: l.signal.direction === 'long' ? 'BUY' : 'SELL' } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
+    a.markers.setMarkers(ms);
+    a.prim.props = { candles, tf, drawings, signals }; a.prim.requestUpdate();
+  }, [candles, tf, drawings, signals, showEma, resetKey]);
+
+  return <div ref={host} className="chart" data-testid="chart" />;
+}

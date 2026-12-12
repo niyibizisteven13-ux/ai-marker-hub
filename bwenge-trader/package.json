@@ -10,9 +10,11 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json",
     "test": "pnpm -r test",
-    "ci": "pnpm typecheck && pnpm test && node scripts/no-orders.mjs",
+    "ci": "pnpm typecheck && pnpm test && pnpm build && node scripts/no-orders.mjs",
     "demo": "tsx examples/demo.ts",
-    "backtest": "pnpm --filter @bwenge/backtest backtest"
+    "backtest": "pnpm --filter @bwenge/backtest backtest",
+    "web": "pnpm --filter @bwenge/web dev",
+    "build": "pnpm --filter @bwenge/web build"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

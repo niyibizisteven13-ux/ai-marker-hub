@@ -12,7 +12,7 @@ key levels, candle patterns and multi-timeframe bias. It outputs **signals and d
 |---|---|---|
 | 1 | `packages/engine`: detectors, signal rules, status machine, tests | **done** |
 | 2 | `packages/data` (CSV loader, resampling, provider interface) and `packages/backtest` (no-lookahead backtester, report) | **done** |
-| 3 | Web app (chart, drawings, settings, signal log) | |
+| 3 | `apps/web`: live chart with auto-drawn zones, signal boxes, settings, signal log, performance | **done** |
 | 4 | Alerts (web push + email) | |
 | 5 | AI explanations (Claude, explain only) | |
 | 6 | Chrome extension (TradingView overlay, MT5 web adapter) | |
@@ -34,6 +34,24 @@ pnpm demo
 * `pnpm run ci` runs the full check: types, tests and the "signals only" safety check.
 
 If `corepack enable` is refused, run PowerShell as administrator once, or use `npm install -g pnpm`.
+
+## The web app (Phase 3)
+
+```powershell
+pnpm web
+```
+
+Open **http://127.0.0.1:5174**. It starts in **Demo**: a synthetic gold chart replayed like a live one (play, step, speed, scrub), so you can watch zones form and signals appear and resolve.
+
+* **Chart:** timeframes M5 to D1, EMA 21/50/200, supply and demand zones, order blocks, fair value gaps, liquidity lines, structure labels (HH/HL/LH/LL, BOS, CHoCH), previous day/week and session highs and lows. Each signal is drawn as a long or short position box: entry, stop loss, take profits and the reward-to-risk.
+* **Signal tab:** entry, stop, targets, confidence, the reasons, a plain-language explanation, and a **suggested lot size** from your account size and risk percent (1 lot = 100 oz). When there is no setup it tells you why not, per direction.
+* **Log and Performance:** every signal with its status (waiting, entered, target hit, stop hit, expired), win rate, average R, drawdown and a result curve. Under 30 finished signals it says the numbers are unreliable.
+* **Settings:** risk, minimum reward:risk and confidence, spread assumption, which detectors run, which sessions are allowed, and a news filter where you list the events to avoid (times in UTC). Saved in your browser.
+* **File:** load your own M1, M5 or M15 CSV (MT5 or Dukascopy export) and replay it.
+* **Live:** real XAUUSD from Twelve Data (free key). Create `bwenge-trader\.env` from `.env.example`, set `TWELVEDATA_API_KEY=...`, restart `pnpm web`. The key stays on the server side of the dev server; the browser never sees it. Candles are refreshed once per candle close, which fits the free plan's daily limit.
+* **Phone and PWA:** the layout is responsive and the app can be installed from the browser menu. Push alerts arrive in Phase 4.
+
+Browser check: with `pnpm web` running, `node apps\web\qa\web-qa.cjs`.
 
 ## Backtest it (Phase 2)
 
