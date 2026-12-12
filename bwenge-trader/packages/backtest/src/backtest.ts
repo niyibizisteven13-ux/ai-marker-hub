@@ -1,17 +1,11 @@
-import { analyze, mergeConfig, TF_MS, sessionsAt, type Candle, type Signal, type Timeframe } from '@bwenge/engine';
+import { analyze, lastClosedIndex, mergeConfig, TF_MS, sessionsAt, type Candle, type Signal, type Timeframe } from '@bwenge/engine';
 import type { Account, BacktestOptions, BacktestResult, Costs, ExitRules, Trade } from './types.js';
 import { computeMetrics, groupBy } from './metrics.js';
 
+export { lastClosedIndex };
 export const DEFAULT_COSTS: Costs = { spread: 0.3, slippage: 0.1, commissionPerLot: 0 };
 export const DEFAULT_ACCOUNT: Account = { startEquity: 10_000, riskPercent: 1, contractSize: 100, lotStep: 0.01, minLot: 0.01, maxLot: 100 };
 export const DEFAULT_EXIT: ExitRules = { target: 'tp1', maxBarsOpen: 96 };
-
-/** Index of the last candle whose period had fully closed at `time`, or -1. Binary search: candles are sorted by open time. */
-export function lastClosedIndex(c: Candle[], tf: Timeframe, time: number): number {
-  const ms = TF_MS[tf]; let lo = 0, hi = c.length - 1, ans = -1;
-  while (lo <= hi) { const mid = (lo + hi) >> 1; if (c[mid]!.time + ms <= time) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
-  return ans;
-}
 
 interface Outcome { exitIndex: number; exitPrice: number; kind: Trade['outcome'] }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyze, TF_MS, type Candle, type CandleSet } from '@bwenge/engine';
 import { buildAllTimeframes } from '@bwenge/data';
 import { runBacktest } from '../src/backtest.js';
-import { generateSyntheticGold } from '../src/synthetic.js';
+import { generateSyntheticGold } from '@bwenge/data';
 import { longScenario, shortScenario } from '../../engine/test/scenario.js';
 
 const M = TF_MS.M15;

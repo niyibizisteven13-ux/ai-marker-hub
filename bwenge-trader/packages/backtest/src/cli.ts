@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parseCsv, buildAllTimeframes } from '@bwenge/data';
+import { parseCsv, buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
 import type { NewsEvent, Timeframe } from '@bwenge/engine';
 import { TF_MS } from '@bwenge/engine';
 import { runBacktest } from './backtest.js';
 import { formatReport } from './report.js';
-import { generateSyntheticGold } from './synthetic.js';
 
 const HELP = `Bwenge backtester
 

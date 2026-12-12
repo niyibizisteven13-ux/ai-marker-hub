@@ -19,6 +19,6 @@ const walk = (dir) => {
     readFileSync(p, 'utf8').split('\n').forEach((line, i) => { for (const re of FORBIDDEN) if (re.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`); });
   }
 };
-walk(join(root, 'packages'));
-if (hits.length) { console.error('Order-placing code or broker credentials found in packages/:\n' + hits.join('\n')); process.exit(1); }
-console.log('ok: packages/ contain no order placing and no broker credentials');
+for (const d of ['packages', 'apps/web', 'apps/server']) { try { walk(join(root, d)); } catch { /* folder not created yet */ } }
+if (hits.length) { console.error('Order-placing code or broker credentials found:\n' + hits.join('\n')); process.exit(1); }
+console.log('ok: packages/ and apps/web contain no order placing and no broker credentials');
