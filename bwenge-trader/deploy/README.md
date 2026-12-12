@@ -10,7 +10,7 @@ After the DNS record exists (step 1 below), SSH into the server and run, from th
 git pull && bash bwenge-trader/deploy/setup-vps.sh
 ```
 
-It checks Node and DNS, installs and builds, asks for your Twelve Data key, a site password and an alert email at the prompt, makes the push keys, sets up nginx and the HTTPS certificate, starts the app under PM2 and checks it. Use `SKIP_NGINX=1 bash bwenge-trader/deploy/setup-vps.sh` if a Cloudflare Tunnel publishes the site. Later updates only need the **Deploy trader** workflow. The manual steps are below if you prefer them.
+It checks Node and DNS, installs and builds, asks for your Twelve Data key, a site password and an alert email at the prompt, makes the push keys, sets up HTTPS with **Caddy** (if the server has it, as nexus-1 does) or nginx plus certbot, runs the app as a **systemd** service called `bwenge-trader`, and checks it. Use `SKIP_PROXY=1` if a Cloudflare Tunnel publishes the site, or `USE_PM2=1` to use PM2 instead of systemd. Check it later with `systemctl status bwenge-trader` and `journalctl -u bwenge-trader -n 50`. Later updates only need the **Deploy trader** workflow. The manual steps are below if you prefer them.
 
 ## One-time setup (on the VPS, over SSH)
 

@@ -1,0 +1,10 @@
+# Caddy site for the trader. setup-vps.sh appends this to /etc/caddy/Caddyfile. Caddy fetches and renews the HTTPS certificate by itself
+# once the DNS record for trader.bwenge.space points at this server.
+trader.bwenge.space {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:5180
+}
