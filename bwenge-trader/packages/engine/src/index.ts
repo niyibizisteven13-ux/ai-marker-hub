@@ -11,3 +11,5 @@ export * from './signalState.js';
 export { generateSignals, signalDrawings } from './signals.js';
 export type { SignalContext, Rejection } from './signals.js';
 export * from './engine.js';
+export * from './swift.js';
+export { swiftSignal } from './swiftSignal.js';

@@ -42,7 +42,10 @@ export type Drawing =
   | { type: 'line'; id: string; kind: 'support' | 'resistance' | 'liquidity' | 'prevDay' | 'prevWeek' | 'session' | 'entry' | 'stop' | 'target' | 'invalidation' | 'bos' | 'choch'; timeframe: Timeframe; price: number; from: number; to: number | null; label: string; swept?: boolean }
   | { type: 'label'; id: string; kind: 'structure'; timeframe: Timeframe; time: number; price: number; text: string };
 
+export interface SwiftCfg { bodyLen: number; bandMult: number; tolMult: number; pivotLen: number; atrLen: number; slAtrMult: number; tp1RR: number; tp2RR: number; stopMode: 'band_atr' | 'atr' }
 export interface EngineConfig {
+  /** Which signal sources run: the zone-based (smart money) rules and/or the Swift trend strategy. */
+  strategies: { smc: boolean; swift: boolean }; swiftConfig: SwiftCfg;
   symbol: string;
   /** Timeframe signals are generated on. */
   entryTimeframe: Timeframe;
@@ -67,6 +70,7 @@ export interface EngineConfig {
 export interface NewsEvent { time: number; title: string; impact: 'high' | 'medium' | 'low' }
 
 export const DEFAULT_CONFIG: EngineConfig = {
+  strategies: { smc: true, swift: true }, swiftConfig: { bodyLen: 50, bandMult: 2.2, tolMult: 1.2, pivotLen: 7, atrLen: 14, slAtrMult: 1.5, tp1RR: 1.5, tp2RR: 3, stopMode: 'band_atr' },
   symbol: 'XAUUSD', entryTimeframe: 'M15', biasTimeframe: 'H1', lookback: 400,
   swing: { left: 3, right: 3 }, atrPeriod: 14,
   zone: { impulseAtr: 1.5, baseMaxCandles: 3, baseBodyAtr: 0.6, maxTouches: 2 },

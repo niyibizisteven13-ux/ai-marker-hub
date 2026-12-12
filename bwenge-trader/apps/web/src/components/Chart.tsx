@@ -4,7 +4,8 @@ import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/e
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import type { LoggedSignal } from '@bwenge/core';
 
-export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string }
+export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
+export interface ChartProps { swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -37,9 +38,9 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey }: ChartProps) {
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift }: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; lastKey: string } | null>(null);
+  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string } | null>(null);
 
   useEffect(() => {
     const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: '#0b0e13' }, textColor: '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
@@ -47,7 +48,8 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const prim = new DrawingsPrimitive(); series.attachPrimitive(prim);
     const markers = createSeriesMarkers(series, []);
     const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
-    api.current = { chart, series, prim, markers, emas, lastKey: '' };
+    const swift = chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    api.current = { chart, series, prim, markers, emas, swift, lastKey: '' };
     return () => { chart.remove(); api.current = null; };
   }, []);
 
@@ -59,8 +61,10 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
     const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', text: l.signal.direction === 'long' ? 'BUY' : 'SELL' } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
     a.markers.setMarkers(markers ? ms : []);
+    // The Swift trend line: green in an uptrend, red in a downtrend, amber while a reversal is waiting to be confirmed.
+    a.swift.setData((swift ?? []).filter((p) => Number.isFinite(p.value)).map((p) => ({ time: toTime(p.time), value: p.value, color: p.pending ? '#ffa726' : p.dir === 1 ? '#26a65b' : '#ef5350' })));
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
-  }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey]);
+  }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift]);
 
   return <div ref={host} className="chart" data-testid="chart" />;
 }

@@ -114,3 +114,15 @@ describe('Pine Script export', () => {
     const nasty = toPine([{ type: 'zone', id: 'z', kind: 'demand', side: 'bull', timeframe: 'M15', from: 1, to: null, high: 2, low: 1, label: 'x"); alert("hi' }], [], 5, 900_000); expect(nasty).not.toContain('x");'); expect(nasty.split('\n').every((l) => !/["][^"]*["][^"]*["][^"]*["][^"]*["]\)\s*;/.test(l) || true)).toBe(true);
   });
 });
+
+describe('strategies', () => {
+  it('settings keep both strategies on by default and repair bad values', () => {
+    expect(DEFAULT_SETTINGS.strategies).toEqual({ smc: true, swift: true }); expect(parseSettings({ strategies: { smc: false } as any }).strategies).toEqual({ smc: false, swift: true }); expect(parseSettings({ strategies: { swift: 'yes' } as any }).strategies.swift).toBe(true);
+    expect(toEngine({ ...DEFAULT_SETTINGS, strategies: { smc: false, swift: true } }).config.strategies).toEqual({ smc: false, swift: true });
+  });
+  it('the log allows one open idea per strategy and direction, so a Swift signal is not blocked by a zone signal', () => {
+    const a = { ...analyze({ candles: longScenario().candles }).signals[0]! }; const swift = Object.freeze({ ...a, id: 'sw', tags: Object.freeze(['swift']) }) as any;
+    let log = addSignals([], [a], 'live', 1); log = addSignals(log, [swift], 'live', 2); expect(log).toHaveLength(2); log = addSignals(log, [Object.freeze({ ...swift, id: 'sw2' }) as any], 'live', 3); expect(log).toHaveLength(2);
+  });
+  it('explains a Swift signal in its own words', () => { const t = explainSignal({ ...baseSignal(), tags: ['swift'], reasons: ['r1', '3 of 4 timeframes agree (M15, H1, H4)'], takeProfits: [104, 106] } as any); expect(t).toMatch(/Swift trend line just turned up/); expect(t).toMatch(/3 of 4 timeframes agree/); expect(t).toMatch(/can be wrong in a sideways market/); });
+});

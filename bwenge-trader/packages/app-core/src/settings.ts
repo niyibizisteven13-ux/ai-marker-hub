@@ -8,6 +8,8 @@ export interface Settings {
   /** Assumed spread in dollars per ounce when the feed has no live spread. */
   spread: number;
   detectors: Record<Detector, boolean>;
+  /** Which signal sources run: the zone rules (smc) and the Swift trend strategy. */
+  strategies: { smc: boolean; swift: boolean };
   sessions: { asia: boolean; london: boolean; newyork: boolean };
   newsFilter: boolean; newsWindowMin: number; news: UserNews[];
   entryTf: Timeframe; showEma: boolean;
@@ -16,6 +18,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   accountSize: 10_000, riskPercent: 1, minRR: 2, minConfidence: 55, spread: 0.3,
   detectors: { structure: true, zones: true, orderBlocks: true, fvg: true, liquidity: true, levels: true, patterns: true },
+  strategies: { smc: true, swift: true },
   sessions: { asia: false, london: true, newyork: true },
   newsFilter: true, newsWindowMin: 30, news: [], entryTf: 'M15', showEma: true,
 };
@@ -28,7 +31,7 @@ export const CHART_TIMEFRAMES: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
 export function toEngine(s: Settings): { config: DeepPartial<EngineConfig>; news: NewsEvent[] } {
   const allowed = (['asia', 'london', 'newyork'] as const).filter((k) => s.sessions[k]);
   return {
-    config: { entryTimeframe: s.entryTf, biasTimeframe: BIAS_FOR[s.entryTf], risk: { minRR: s.minRR, minConfidence: s.minConfidence }, allowedSessions: allowed, news: { windowBeforeMin: s.newsWindowMin, windowAfterMin: s.newsWindowMin }, detectors: s.detectors },
+    config: { entryTimeframe: s.entryTf, biasTimeframe: BIAS_FOR[s.entryTf], risk: { minRR: s.minRR, minConfidence: s.minConfidence }, allowedSessions: allowed, news: { windowBeforeMin: s.newsWindowMin, windowAfterMin: s.newsWindowMin }, detectors: s.detectors, strategies: s.strategies },
     news: s.newsFilter ? s.news.map((n) => ({ time: n.time, title: n.title, impact: 'high' as const })) : [],
   };
 }
@@ -41,7 +44,7 @@ export function parseSettings(p: Partial<Settings> | null | undefined): Settings
   const d = DEFAULT_SETTINGS;
   return {
     accountSize: num(p.accountSize, d.accountSize, 100, 1e9), riskPercent: num(p.riskPercent, d.riskPercent, 0.05, 10), minRR: num(p.minRR, d.minRR, 1, 10), minConfidence: num(p.minConfidence, d.minConfidence, 0, 100), spread: num(p.spread, d.spread, 0, 10),
-    detectors: { ...d.detectors, ...(p.detectors ?? {}) }, sessions: { ...d.sessions, ...(p.sessions ?? {}) },
+    detectors: { ...d.detectors, ...(p.detectors ?? {}) }, strategies: { smc: typeof p.strategies?.smc === 'boolean' ? p.strategies.smc : d.strategies.smc, swift: typeof p.strategies?.swift === 'boolean' ? p.strategies.swift : d.strategies.swift }, sessions: { ...d.sessions, ...(p.sessions ?? {}) },
     newsFilter: typeof p.newsFilter === 'boolean' ? p.newsFilter : d.newsFilter, newsWindowMin: num(p.newsWindowMin, d.newsWindowMin, 0, 240),
     news: Array.isArray(p.news) ? p.news.filter((n) => n && Number.isFinite(n.time) && typeof n.title === 'string').slice(0, 200).map((n) => ({ time: n.time, title: n.title.slice(0, 60) })) : [],
     entryTf: (CHART_TIMEFRAMES as string[]).includes(p.entryTf as string) ? (p.entryTf as Timeframe) : d.entryTf, showEma: typeof p.showEma === 'boolean' ? p.showEma : d.showEma,
