@@ -3,7 +3,7 @@ import { advanceSignal, freezeSignal, hashId, resultR } from '../src/signalState
 import type { Candle, Signal } from '../src/types.js';
 
 const T = 1_000_000;
-const sig = (over: Partial<Signal> = {}): Signal => freezeSignal({ id: 'x', symbol: 'XAUUSD', timeframe: 'M15', time: T, direction: 'long', entryPrice: 100, stopLoss: 98, takeProfits: [104, 106], riskReward: 2, confidence: 70, reasons: ['r'], invalidationLevel: 99, expiresAt: T + 8 * 900_000, status: 'pending', ...over });
+const sig = (over: Partial<Signal> = {}): Signal => freezeSignal({ id: 'x', symbol: 'XAUUSD', timeframe: 'M15', time: T, direction: 'long', entryPrice: 100, stopLoss: 98, takeProfits: [104, 106], riskReward: 2, confidence: 70, reasons: ['r'], tags: ['demand'], invalidationLevel: 99, expiresAt: T + 8 * 900_000, status: 'pending', ...over });
 const c = (n: number, o: number, h: number, l: number, cl: number): Candle => ({ time: T + n * 900_000, open: o, high: h, low: l, close: cl });
 
 describe('signal status machine', () => {

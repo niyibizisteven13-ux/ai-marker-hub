@@ -28,6 +28,8 @@ export interface Signal {
   /** 0 to 100. A transparent points score, not a probability of winning. */
   readonly confidence: number;
   readonly reasons: readonly string[];
+  /** Machine-readable ingredients of the setup (for example `demand`, `pin_bar`, `sweep`), used to measure which detectors earn their keep. */
+  readonly tags: readonly string[];
   /** A close beyond this price cancels the idea (before the stop is hit). */
   readonly invalidationLevel: number;
   readonly expiresAt: number;

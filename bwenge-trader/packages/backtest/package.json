@@ -1,0 +1,12 @@
+{
+  "name": "@bwenge/backtest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "bin": { "bwenge-backtest": "src/cli.ts" },
+  "scripts": { "typecheck": "tsc -p tsconfig.json", "test": "vitest run", "backtest": "tsx src/cli.ts" },
+  "dependencies": { "@bwenge/engine": "workspace:*", "@bwenge/data": "workspace:*" },
+  "devDependencies": { "tsx": "^4.19.0", "@types/node": "^22.0.0" }
+}

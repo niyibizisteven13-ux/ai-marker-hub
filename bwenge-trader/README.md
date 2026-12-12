@@ -11,7 +11,7 @@ key levels, candle patterns and multi-timeframe bias. It outputs **signals and d
 | Phase | What | State |
 |---|---|---|
 | 1 | `packages/engine`: detectors, signal rules, status machine, tests | **done** |
-| 2 | Backtester + CSV loader | next |
+| 2 | `packages/data` (CSV loader, resampling, provider interface) and `packages/backtest` (no-lookahead backtester, report) | **done** |
 | 3 | Web app (chart, drawings, settings, signal log) | |
 | 4 | Alerts (web push + email) | |
 | 5 | AI explanations (Claude, explain only) | |
@@ -34,6 +34,25 @@ pnpm demo
 * `pnpm run ci` runs the full check: types, tests and the "signals only" safety check.
 
 If `corepack enable` is refused, run PowerShell as administrator once, or use `npm install -g pnpm`.
+
+## Backtest it (Phase 2)
+
+```powershell
+pnpm backtest --demo                       # synthetic chart, a smoke test only
+pnpm backtest data\xauusd-m5.csv           # your own file
+pnpm backtest data\xauusd-m5.csv --from 2024-01-01 --spread 0.35 --risk 1 --json result.json
+```
+
+**Getting data (free):** in MetaTrader 5 open *View, Symbols, Bars*, pick XAUUSD and M5, press *Request*, then *Export Bars*.
+Or download XAUUSD candles from Dukascopy's historical data feed. The loader reads both (and plain `time,open,high,low,close,volume` files).
+Put the file in `bwenge-trader\data\` (that folder is git-ignored). If the file's clock is your broker's, pass `--offset 120` for UTC+2 so
+sessions and news windows line up in UTC. M5 or M1 files work best: Bwenge builds M15, H1, H4 and D1 from them. All options: `pnpm backtest --help`.
+
+**What the backtest does:** at every M15 close the engine sees only candles that had closed by then, a signal is entered at the *next* candle's open
+with spread and slippage against you, the stop takes slippage, a candle touching both stop and target counts as the stop, one trade at a time,
+fixed-percentage risk sizing (1 lot = 100 oz). The report gives trades, win rate with a 95% range, average R, profit factor, drawdown, longest
+losing streak, and the results split by direction, session and by each detector or ingredient. **Under 30 trades the report says the result is
+unreliable.** Synthetic data (`--demo`) proves the machinery works, it says nothing about real markets.
 
 ## The engine (`packages/engine`)
 

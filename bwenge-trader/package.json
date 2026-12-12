@@ -11,7 +11,8 @@
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json",
     "test": "pnpm -r test",
     "ci": "pnpm typecheck && pnpm test && node scripts/no-orders.mjs",
-    "demo": "tsx examples/demo.ts"
+    "demo": "tsx examples/demo.ts",
+    "backtest": "pnpm --filter @bwenge/backtest backtest"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
