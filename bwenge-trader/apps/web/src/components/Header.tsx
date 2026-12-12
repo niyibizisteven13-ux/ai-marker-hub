@@ -6,6 +6,7 @@ import type { Dock, Layout } from '../lib/layout.js';
 import type { FeedMode } from '../lib/feed.js';
 import type { Account } from '../lib/useAi.js';
 import type { ChartSource } from '../lib/mode.js';
+import { SYMBOLS, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
 import type { usePush } from '../lib/usePush.js';
 
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
@@ -20,6 +21,7 @@ function Menu({ label, trigger, children, align = 'right' }: { label: string; tr
 }
 
 export interface HeaderProps {
+  symbol: SymbolId; onSymbol: (s: SymbolId) => void;
   price: number | null; change: number; prevClose: number | null; aiAvailable: boolean;
   tfs: readonly string[]; tf: string; onTf: (tf: string) => void; chartSrc: ChartSource; onChartSrc: (c: ChartSource) => void;
   trends: Partial<Record<'D1' | 'H4' | 'H1' | 'M15', Trend>>; live: boolean; mk: MarketStatus; sessions: string; sessionTip: string;
@@ -34,7 +36,8 @@ export function Header(h: HeaderProps) {
     <header className="top">
       <div className="hd-left">
         <img className="hd-logo" src="/bwenge.svg" alt="Bwenge" width={30} height={30} />
-        <div className="hd-sym"><b>XAU/USD</b><span>Gold{h.aiAvailable ? ' · AI' : ''}</span></div>
+        <div className="symseg" role="group" aria-label="Market">{SYMBOL_IDS.map((id) => <button key={id} className={h.symbol === id ? 'on' : ''} aria-pressed={h.symbol === id} aria-label={SYMBOLS[id].name} title={SYMBOLS[id].name} onClick={() => h.onSymbol(id)}>{SYMBOLS[id].short}</button>)}</div>
+        <div className="hd-sym"><b>{SYMBOLS[h.symbol].short}/USD</b><span>{SYMBOLS[h.symbol].name}{h.aiAvailable ? ' · AI' : ''}</span></div>
         <div className="hd-price" data-testid="price"><b>{h.price !== null ? h.price.toFixed(2) : '—'}</b><small className={up ? 'up' : 'down'}>{up ? '▲' : '▼'} {Math.abs(h.change).toFixed(2)}<i>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</i></small></div>
       </div>
       <div className="hd-mid">

@@ -15,7 +15,7 @@ export interface MarketDataProvider {
 
 /** Each vendor names gold differently. Bwenge says "XAUUSD" everywhere and converts at the edge. */
 export const SYMBOL_NAMES: Record<string, Record<string, string>> = {
-  twelvedata: { XAUUSD: 'XAU/USD' }, oanda: { XAUUSD: 'XAU_USD' }, yahoo: { XAUUSD: 'GC=F' }, mt5: { XAUUSD: 'XAUUSD' }, dukascopy: { XAUUSD: 'XAUUSD' }, polygon: { XAUUSD: 'C:XAUUSD' },
+  twelvedata: { XAUUSD: 'XAU/USD', BTCUSD: 'BTC/USD' }, oanda: { XAUUSD: 'XAU_USD' }, yahoo: { XAUUSD: 'GC=F' }, mt5: { XAUUSD: 'XAUUSD' }, dukascopy: { XAUUSD: 'XAUUSD' }, polygon: { XAUUSD: 'C:XAUUSD' },
 };
 const ALIASES = new Set(['XAUUSD', 'XAU/USD', 'XAU_USD', 'XAU-USD', 'GOLD', 'GOLDUSD', 'XAUUSD.', 'XAUUSDM', 'XAUUSD.M', 'GOLD.', 'C:XAUUSD']);
 /** True when a vendor symbol is spot gold in dollars (handles broker suffixes like XAUUSDm or XAUUSD.pro). */

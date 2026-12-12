@@ -1,7 +1,7 @@
 import { analyze, TF_MS, type Analysis, type CandleSet, type Drawing, type Signal, type Timeframe, type Trend } from '@bwenge/engine';
 import { addSignals, advanceAll, type LoggedSignal } from './signalLog.js';
 import { scanHistory } from './scan.js';
-import { toEngine, type Settings } from './settings.js';
+import { toEngine, type Market, type Settings } from './settings.js';
 
 /** Everything the extension (or any front end) needs to show, in one plain object that can be stored and handed between pages. */
 export interface RunState {
@@ -17,8 +17,8 @@ export const emptyRun = (entryTf: Timeframe): RunState => ({ updatedAt: 0, entry
  * refresh (for alerts). The first run, or a change of settings, rebuilds the log from recent history without alerting; after that
  * only candles newer than `processedTo` are processed, so a signal is announced exactly once.
  */
-export function stepRun(prev: RunState | undefined, sets: CandleSet, settings: Settings, now: number): { state: RunState; fresh: Signal[]; analysis: Analysis | null } {
-  const { config, news } = toEngine(settings); const entry = sets[settings.entryTf] ?? [];
+export function stepRun(prev: RunState | undefined, sets: CandleSet, settings: Settings, now: number, market?: Market): { state: RunState; fresh: Signal[]; analysis: Analysis | null } {
+  const { config, news } = toEngine(settings, market); const entry = sets[settings.entryTf] ?? [];
   const configKey = JSON.stringify({ config, news, spread: settings.spread });
   const base = prev && prev.entryTf === settings.entryTf ? prev : emptyRun(settings.entryTf);
   if (entry.length < 80) return { state: { ...base, updatedAt: now, log: [], drawings: [], rejections: [], configKey: '', processedTo: 0 }, fresh: [], analysis: null };

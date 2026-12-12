@@ -36,14 +36,14 @@ export class ReplayFeed extends Base implements Feed {
   seek(fraction: number) { this.cursor = Math.max(10, Math.min(this.base.length, Math.floor(this.base.length * fraction))); this.emit(); }
 }
 
-export const demoFeed = () => new ReplayFeed('demo', 'Demo (synthetic gold)', generateSyntheticGold({ days: 120, seed: 21 }), 'M5');
+export const demoFeed = (scale = 1, name = 'gold') => new ReplayFeed('demo', `Demo (synthetic ${name})`, scale === 1 ? generateSyntheticGold({ days: 120, seed: 21 }) : generateSyntheticGold({ days: 120, seed: 21 }).map((c) => ({ ...c, open: c.open * scale, high: c.high * scale, low: c.low * scale, close: c.close * scale })), 'M5');
 
 export type HistoryFetcher = (tf: Timeframe, limit: number) => Promise<Candle[]>;
 /** Live candles through the server's `/api/history` route (which holds the data key). Refreshes each timeframe when a candle of it closes. */
 export class LiveFeed extends Base implements Feed {
-  readonly mode = 'live' as const; readonly label = 'Live XAUUSD (Twelve Data)';
+  readonly mode = 'live' as const; readonly label: string;
   private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
-  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now) { super(); }
+  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD') { super(); this.label = `Live ${symbol} (Twelve Data)`; }
   snapshot(): Snapshot { return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null }; }
   start() { this.stopped = false; void this.refresh(this.tfs); }
   stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }

@@ -68,4 +68,22 @@ describe('agent evaluation scenarios', () => {
     const c = model([[text('ok')]]); await agent(c.f, WED, { getTechLine: () => 'TECH: bias bullish (51), regime trending.' }).chat('what now?', [], '12.2.2.2'); expect(JSON.stringify(c.seen[0].messages)).toContain('TECH: bias bullish (51)');
     const none = model([[use('technical_read', {})], [text('ok')]]); await agent(none.f, WED).agent('analyse', [], '12.3.3.3'); expect(results(none.seen, 1)).toContain('not ready');
   });
+  describe('bitcoin', () => {
+    const btcRun = { ...base, price: 100_000 } as RunState, btcCandles = candles.map((c) => ({ ...c, open: c.open * 41.6667, high: c.high * 41.6667, low: c.low * 41.6667, close: c.close * 41.6667 })); // ATR about 167
+    const btc = (f: typeof fetch, now: number, extra: object = {}) => agent(f, now, { getRun: () => btcRun, getCandles: () => btcCandles, ...extra });
+    it('trades all week: a Saturday plan is accepted for bitcoin, while gold would be refused', async () => {
+      const plan = { direction: 'long', entry: 99_900, stop: 99_650, targets: [100_500], reason: 'Dip' };
+      const m = model([[use('plan_position', plan)], [text('Buy the dip.')]]); const r = await btc(m.f, SAT).agent('plan a buy', [], '13.1.1.1', 'BTCUSD'); expect(r.plan).toMatchObject({ entry: 99_900, stop: 99_650 });
+      const g = model([[use('plan_position', { ...plan, entry: 2399, stop: 2393, targets: [2410] })], [text('Closed.')]]); expect((await agent(g.f, SAT).agent('plan a buy', [], '13.2.2.2')).plan).toBeNull();
+    });
+    it('is told it is analysing bitcoin, and the gold-only tools say they are not available for it', async () => {
+      const m = model([[use('weekly_brief', {}), use('news_brief', {}, 't2'), use('edge_stats', {}, 't3'), use('run_backtest', { days: 90, strategies: 'both', exit: 'tp1' }, 't4'), use('paper_order', { direction: 'long', stop: 99_700, target: 100_500, reason: 'x' }, 't5')], [text('Bias neutral.')]]);
+      const r = await btc(m.f, WED, { getBrief: () => 'GOLD BRIEF', runBacktest: async () => ({}) as never }).agent('analyse bitcoin', [], '13.3.3.3', 'BTCUSD');
+      expect(String(m.seen[0].system)).toMatch(/bitcoin \(BTCUSD\)/); expect(String(m.seen[0].system)).not.toMatch(/gold \(XAUUSD\)/); const out = results(m.seen, 1); expect(out.match(/Not available for Bitcoin yet/g)?.length).toBe(5); expect(out).not.toContain('GOLD BRIEF'); expect(r.proposal).toBeNull();
+    });
+    it('chat context and the Analyse call name the right market and never say bitcoin is closed', async () => {
+      const m = model([[text('ok')]]); await btc(m.f, SAT).chat('what now?', [], '13.4.4.4', 'BTCUSD'); const ctx = JSON.stringify(m.seen[0].messages); expect(ctx).toContain('Bitcoin price'); expect(ctx).toContain('MARKET: OPEN'); expect(ctx).not.toContain('Gold price');
+      const a = await btc(model([[text('{"decision":"take"}')]]).f, SAT).analyse('13.5.5.5', 'BTCUSD'); expect(a.marketClosed).toBeUndefined();
+    });
+  });
 });

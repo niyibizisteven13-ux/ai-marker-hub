@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, TF_MS, type Analysis, type Candle, type Timeframe } from '@bwenge/engine';
-import { parseCsv } from '@bwenge/data';
+import { parseCsv, specOf, type SymbolId } from '@bwenge/data';
 import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot } from './feed.js';
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
@@ -9,14 +9,17 @@ import { loadStoredMode, pickInitialMode, saveMode } from './mode.js';
 
 export interface LoadedFile { name: string; candles: Candle[]; tf: Timeframe }
 
-async function fetchHistory(tf: Timeframe, limit: number): Promise<Candle[]> {
-  const r = await fetch(`/api/history?tf=${tf}&limit=${limit}`); const j = await r.json().catch(() => ({}));
+async function fetchHistory(tf: Timeframe, limit: number, symbol: SymbolId = 'XAUUSD'): Promise<Candle[]> {
+  const r = await fetch(`/api/history?tf=${tf}&limit=${limit}${symbol === 'XAUUSD' ? '' : `&symbol=${symbol}`}`); const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Live data failed (${r.status})`); return j.candles as Candle[];
 }
 
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */
-export function useBwenge() {
+export function useBwenge(symbol: SymbolId = 'XAUUSD') {
+  const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always' }), [spec.id, spec.hours]);
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
+  // The engine's costs follow the market: a bitcoin spread is not a gold spread.
+  const eff = useMemo<Settings>(() => (spec.id === 'XAUUSD' ? settings : { ...settings, spread: spec.spread }), [settings, spec.id, spec.spread]);
   useEffect(() => saveSettings(settings), [settings]);
   const [mode, setModeState] = useState<FeedMode>('demo');
   const chosen = useRef(loadStoredMode() !== null);
@@ -26,15 +29,15 @@ export function useBwenge() {
   const [fileError, setFileError] = useState<string | null>(null);
   useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { setLiveAvailable(!!j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
 
-  const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed(fetchHistory) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed()), [mode, file]);
+  const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());
   useEffect(() => { setSnap(feed.snapshot()); const off = feed.subscribe(() => setSnap(feed.snapshot())); feed.start(); return () => { off(); feed.stop(); }; }, [feed]);
 
-  const { config, news } = useMemo(() => toEngine(settings), [settings]);
-  const cfgKey = useMemo(() => JSON.stringify({ config, news, spread: settings.spread }), [config, news, settings.spread]);
+  const { config, news } = useMemo(() => toEngine(eff, market), [eff, market]);
+  const cfgKey = useMemo(() => JSON.stringify({ config, news, spread: eff.spread }), [config, news, eff.spread]);
   const entry = snap.sets[settings.entryTf] ?? [];
 
-  const analysis: Analysis | null = useMemo(() => (entry.length >= 80 ? analyze({ candles: snap.sets, config, news, spread: settings.spread }) : null),
+  const analysis: Analysis | null = useMemo(() => (entry.length >= 80 ? analyze({ candles: snap.sets, config, news, spread: eff.spread }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [snap.version, snap.sets, cfgKey]);
 
@@ -43,7 +46,7 @@ export function useBwenge() {
   useEffect(() => {
     if (entry.length < 80) { setLog([]); proc.current = { key: '', last: 0 }; return; }
     const key = `${feed.label}|${cfgKey}`; const lastTime = entry[entry.length - 1]!.time;
-    if (proc.current.key !== key || lastTime < proc.current.last) { setLog(scanHistory(snap.sets, config, settings.entryTf, news, settings.spread, 400, Date.now())); proc.current = { key, last: lastTime }; return; }
+    if (proc.current.key !== key || lastTime < proc.current.last) { setLog(scanHistory(snap.sets, config, settings.entryTf, news, eff.spread, 400, Date.now())); proc.current = { key, last: lastTime }; return; }
     if (lastTime === proc.current.last) return;
     const fresh = entry.filter((c) => c.time > proc.current.last); proc.current.last = lastTime;
     setLog((prev) => { let l = prev; for (const c of fresh) l = advanceAll(l, c); return addSignals(l, analysis?.signals ?? [], 'live', Date.now()); });

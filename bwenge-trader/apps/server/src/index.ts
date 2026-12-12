@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TwelveDataProvider, dropClosedMarket } from '@bwenge/data';
-import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder } from '@bwenge/core';
+import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
+import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type RunState } from '@bwenge/core';
+import type { CandleSet } from '@bwenge/engine';
 import { TF_MS, atr as atrOf, technicalRead } from '@bwenge/engine';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
@@ -25,7 +26,7 @@ const env = process.env, here = dirname(fileURLToPath(import.meta.url));
 const port = Number(env.PORT ?? 5180), host = env.HOST ?? '127.0.0.1';
 const key = env.TWELVEDATA_API_KEY?.trim() || undefined;
 const provider = key ? new TwelveDataProvider(key) : undefined;
-const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number) => provider.history({ symbol: 'XAUUSD', timeframe, limit }).then(dropClosedMarket) : undefined; // weekend candles are not real trading
+const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number, symbol: SymbolId = 'XAUUSD') => provider.history({ symbol, timeframe, limit }).then((c) => (specOf(symbol).hours === 'weekdays' ? dropClosedMarket(c) : c)) : undefined; // weekend candles are not real trading (gold only; bitcoin trades all week)
 const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
 const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
 const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -65,8 +66,19 @@ const alerts: AlertsApi | undefined = scanner ? {
   snapshot: (token) => scanner.snapshotByToken(token),
 } : undefined;
 
-const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: () => store.load().run, dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: () => (scanner ? technicalRead(scanner.allSets(), Date.now())?.text : undefined), getTechLine: () => { const t = scanner ? technicalRead(scanner.allSets(), Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf) => scanner?.latest(tf) ?? [], runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
+const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
 const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
+// Other markets (bitcoin): the AI reads them on demand from a small cache (the scanner, alerts, paper account and backtests are gold only for now).
+const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState }>();
+const desk = {
+  async warm(symbol: SymbolId) {
+    const hit = deskCache.get(symbol); if (hit && Date.now() - hit.at < 60_000) return; if (!history) return; const spec = specOf(symbol), sets: CandleSet = {};
+    for (const tf of ['M15', 'H1', 'H4', 'D1'] as const) sets[tf] = await history(tf, 450, symbol);
+    const run = stepRun(undefined, sets, { ...settings, spread: spec.spread }, Date.now(), { symbol, always: spec.hours === 'always' }).state; deskCache.set(symbol, { at: Date.now(), sets, run });
+  },
+  run: (symbol?: string) => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.run : store.load().run),
+  sets: (symbol?: string): CandleSet | undefined => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.sets : scanner?.allSets()),
+};
 // Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans.
 const dataDir = resolve(env.TRADER_DATA || resolve(here, '../../../data'));
 const runlog = new RunLog(resolve(dataDir, 'agent-runs.jsonl'));
@@ -115,7 +127,7 @@ const autopilot = new Autopilot({
   },
 });
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);

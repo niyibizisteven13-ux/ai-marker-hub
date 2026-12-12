@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 
 export interface TraceStep { tool: string; input: string; result: string }
 export interface RunRecord {
-  id: string; at: number; kind: 'agent' | 'analyse' | 'chat' | 'explain'; user: string; question: string; market: 'open' | 'closed'; price: number | null;
+  id: string; at: number; kind: 'agent' | 'analyse' | 'chat' | 'explain'; /** Which market (missing = gold, for older records). */ symbol?: string; user: string; question: string; market: 'open' | 'closed'; price: number | null;
   steps: string[]; trace: TraceStep[]; answer: string; verdict?: string; plan: { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; rr: number } | null; marks: number;
   usage?: { model: string; input: number; output: number }; credits?: number; ms: number; error?: string;
 }
