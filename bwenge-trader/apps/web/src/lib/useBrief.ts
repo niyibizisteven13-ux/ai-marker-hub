@@ -1,0 +1,13 @@
+import { useEffect, useState } from 'react';
+
+export interface BriefData {
+  brief?: { weekStart: number; builtAt: number; price: number | null; weekOpen: number | null; gap: number | null; priorWeek: { open: number; high: number; low: number; close: number } | null; rangeSoFar: { high: number; low: number } | null; dailyAtr: number | null; levels: Array<{ label: string; price: number }>; events: Array<{ time: number; title: string; forecast?: string; previous?: string }> };
+  edge?: { builtAt: number; days: number; trades: number; items: Array<{ key: string; label: string; trades: number; winRate: number; avgR: number; reliable: boolean; verdict: 'good' | 'weak' | 'neutral' | 'unproven' }> };
+  news: { state: string; upcoming: Array<{ time: number; title: string; forecast?: string; previous?: string }>; headlines: Array<{ title: string; source: string; time: number }> };
+}
+/** The week, the news and what has worked, from the server. Refreshed every few minutes. */
+export function useBrief() {
+  const [data, setData] = useState<BriefData | null>(null); const [error, setError] = useState(false);
+  useEffect(() => { let alive = true; const load = () => fetch('/api/brief').then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { if (alive) { setData(j); setError(false); } }).catch(() => { if (alive) setError(true); }); load(); const t = setInterval(load, 5 * 60_000); return () => { alive = false; clearInterval(t); }; }, []);
+  return { data, error };
+}

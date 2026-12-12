@@ -6,6 +6,8 @@ import type { HistoryFn } from './app.js';
 import type { JsonStore } from './store.js';
 
 export interface ScannerDeps {
+  /** Extra news events (the world's calendar), merged with the settings' own so signals stay away from big news. Keep it stable between calls. */
+  extraNews?: () => Array<{ time: number; title: string }>;
   history: HistoryFn; settings: Settings; store: JsonStore; kinds: AlertKind[]; baseUrl: string;
   push?: (sub: PushSubscription, p: PushPayload) => Promise<SendResult>; mail?: MailSender; emailTo?: string[];
   now?: () => number; log?: (m: string) => void;
@@ -20,6 +22,8 @@ export interface TickResult { events: number; sent: number; failed: number; skip
 export class Scanner {
   /** The candles the scanner last fetched for a timeframe (read-only copy). */
   latest(tf: Timeframe): Candle[] { return this.sets[tf] ?? []; }
+  /** All candle sets the scanner holds (read-only). */
+  allSets(): CandleSet { return this.sets; }
   private sets: CandleSet = {}; private fetchedAt: Partial<Record<Timeframe, number>> = {}; private timer: ReturnType<typeof setInterval> | null = null; private busy = false;
   constructor(private d: ScannerDeps) {}
   private now() { return (this.d.now ?? Date.now)(); }
@@ -30,7 +34,7 @@ export class Scanner {
   private async safeTick() { if (this.busy) return; this.busy = true; try { const r = await this.tick(); if (r.events) this.log(`alerts: ${r.events} events, ${r.sent} sent, ${r.failed} failed`); } catch (e) { this.log(`scan failed: ${e instanceof Error ? e.message : 'error'}`); } finally { this.busy = false; } }
 
   async tick(): Promise<TickResult> {
-    const now = this.now(), s = this.d.settings;
+    const now = this.now(), extra = this.d.extraNews?.() ?? [], s = extra.length ? { ...this.d.settings, news: [...this.d.settings.news, ...extra] } : this.d.settings;
     for (const tf of neededTimeframes(s.entryTf, BIAS_FOR[s.entryTf])) {
       if (!dueForRefresh(tf, this.fetchedAt[tf], now) && this.sets[tf]?.length) continue;
       this.sets[tf] = await this.d.history(tf, 450); this.fetchedAt[tf] = now;
@@ -47,7 +51,7 @@ export class Scanner {
       const r = await this.deliver(ev, st.subs); res.sent += r.sent; res.failed += r.failed;
       if (r.sent > 0 || !r.channels) ledger.done(ev.key); else if (ledger.shouldSend(ev.key)) outbox.push(ev);
     }
-    this.d.store.save({ ...st, run: state, outbox, ledger: ledger.toJSON() as typeof st.ledger });
+    this.d.store.save({ ...this.d.store.load(), run: state, outbox, ledger: ledger.toJSON() as typeof st.ledger });
     return res;
   }
 

@@ -12,6 +12,8 @@ export interface BtSummary {
   replay: BtReplayTrade[];
   params: BtParams; from: number; to: number; candles: number; ranMs: number;
   metrics: { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; avgWinR: number; avgLossR: number; profitFactor: number | null; maxDrawdownR: number; maxDrawdownPct: number; returnPct: number; maxLosingStreak: number; reliable: boolean; warning: string | null };
+  /** strategy|session|direction -> stats, for the edge table. */
+  byBucket: Record<string, GroupStats>;
   byStrategy: Record<'zones' | 'swift', GroupStats>; bySession: Record<string, GroupStats>; byDirection: Record<string, GroupStats>;
   /** Equity after each trade, as % of the starting account (at most 140 points). */
   equity: number[];
@@ -49,6 +51,7 @@ export function computeBacktest(m15: Candle[], p: BtParams, now = Date.now): BtS
   return {
     params: p, from, to: last, candles: r.candlesTested, ranMs: now() - t0,
     metrics: { trades: m.trades, wins: m.wins, winRate: m.winRate, ci: m.winRateCI, avgR: m.avgR, avgWinR: m.avgWinR, avgLossR: m.avgLossR, profitFactor: m.profitFactor, maxDrawdownR: m.maxDrawdownR, maxDrawdownPct: m.maxDrawdownPct, returnPct: m.returnPct, maxLosingStreak: m.maxConsecutiveLosses, reliable: m.reliable, warning: m.warning },
+    byBucket: Object.fromEntries([...new Set(trades.map((t) => `${strat(t)}|${t.session}|${t.direction === 'long' ? 'buy' : 'sell'}`))].map((k) => [k, groupStats(trades.filter((t) => `${strat(t)}|${t.session}|${t.direction === 'long' ? 'buy' : 'sell'}` === k))])),
     byStrategy: { zones: groupStats(trades.filter((t) => strat(t) === 'zones')), swift: groupStats(trades.filter((t) => strat(t) === 'swift')) },
     bySession: r.bySession, byDirection: r.byDirection, equity,
     split: { ...verdict(m.trades, before, after), cut },

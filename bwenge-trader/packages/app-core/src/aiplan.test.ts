@@ -17,6 +17,7 @@ describe('AI position plan: the risk manager', () => {
     expect(validatePlan({ ...long, stop: 2398 }, ctx)).toMatchObject({ ok: false }); expect(validatePlan({ ...long, stop: 2380 }, ctx)).toMatchObject({ ok: false });
     const poor = validatePlan({ ...long, targets: [2402] }, ctx); expect(poor.ok).toBe(false); if (!poor.ok) expect(poor.error).toMatch(/1\.5R/);
   });
+  it('waits when big news is close', () => { const r = validatePlan(long, { ...ctx, blocked: 'US CPI in 12 minutes. Wait until the news has passed.' }); expect(r.ok).toBe(false); if (!r.ok) expect(r.error).toMatch(/CPI/); });
   it('rejects nonsense numbers and missing targets', () => { expect(validatePlan({ ...long, entry: Number.NaN }, ctx).ok).toBe(false); expect(validatePlan({ ...long, targets: [] }, ctx).ok).toBe(false); expect(validatePlan({ ...long, entry: -1 }, ctx).ok).toBe(false); });
 });
 describe('AI marks', () => {

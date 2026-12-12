@@ -11,6 +11,7 @@ import { usePush } from './lib/usePush.js';
 import { useAi } from './lib/useAi.js';
 import { AskPanel } from './components/AskPanel.js';
 import { BacktestPanel } from './components/BacktestPanel.js';
+import { BriefPanel } from './components/BriefPanel.js';
 import { AgentCard } from './components/AgentCard.js';
 import { Header } from './components/Header.js';
 import { marketStatus, untilText } from '@bwenge/data';
@@ -21,7 +22,7 @@ import { toPine, planToSignal } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
-type Tab = 'signal' | 'ask' | 'backtest' | 'log' | 'stats' | 'settings';
+type Tab = 'signal' | 'ask' | 'backtest' | 'brief' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
 const SESSION_NAME = { asia: 'Asia', london: 'London', newyork: 'New York' } as const;
 const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
@@ -67,7 +68,7 @@ export function App() {
 
   const copy = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); setToast(`Copied ${t}`); setTimeout(() => setToast(null), 1400); };
   const copyPine = () => { if (!analysis) return; void navigator.clipboard?.writeText(toPine([...analysis.drawings, ...ai.layer.drawings], [...(planSig ? [planSig] : []), ...log.map((l) => l.signal)], analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); };
-  const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
+  const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['brief', 'news', 'Brief'], ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}`} style={appStyle}>
@@ -106,6 +107,7 @@ export function App() {
           <div className="panel">
             {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}
+            {tab === 'brief' && <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); setTab('ask'); } : undefined} />}
             {tab === 'backtest' && <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}
             {tab === 'stats' && <PerformancePage log={log} />}

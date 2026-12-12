@@ -21,7 +21,10 @@ export interface Billing {
   charge(userId: string, usage: { model: string; input: number; output: number }): Promise<number | null>;
   me(userId: string): Promise<{ plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null>;
 }
+export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
 export interface AppOptions {
+  /** The weekly brief, the edge table and the news, for the Brief tab. */
+  brain?: BrainApi;
   billing?: Billing;
   /** Real-history backtests. Undefined = no data key. */
   backtest?: BacktestApi;
@@ -204,6 +207,7 @@ export function createApp(opts: AppOptions) {
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
+        if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
         if (path === '/api/backtest/candles') { if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: opts.backtest.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
         if (path === '/api/status') return json(res, 200, { live: !!opts.history });
