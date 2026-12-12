@@ -1,0 +1,20 @@
+# systemd unit for the trader site. setup-vps.sh fills in the folder, the node path and the user and installs it as
+# /etc/systemd/system/bwenge-trader.service. Check it with:  systemctl status bwenge-trader   and   journalctl -u bwenge-trader -n 50
+[Unit]
+Description=Bwenge Trader (trader.bwenge.space)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__DIR__
+ExecStart=__NODE__ --env-file=.env apps/server/dist/server.mjs
+Environment=NODE_ENV=production PORT=5180 HOST=127.0.0.1
+User=__USER__
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
