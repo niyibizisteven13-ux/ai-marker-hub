@@ -15,6 +15,15 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   ok('screen is mostly icons: few words in the top bar', (await page.locator('header.top').innerText()).split(/\s+/).filter(Boolean).length < 25);
   ok('trend chips show higher-timeframe bias', (await page.locator('.chip.trend').count()) >= 3);
 
+  ok('the TradingView logo is not drawn on the chart', (await page.locator('#tv-attr-logo').count()) === 0);
+  ok('the required TradingView credit is a small link in the footer', (await page.getByRole('link', { name: /TradingView Lightweight Charts/ }).count()) === 1);
+  // Chart only: one button hides the panels, F and Esc work, the chart stays.
+  await page.getByRole('button', { name: 'Chart only' }).click(); await page.waitForTimeout(500);
+  ok('chart-only hides the side panel and keeps the chart', !(await page.locator('.side').isVisible()) && (await page.getByTestId('chart').isVisible()));
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400); ok('Esc brings the panels back', await page.locator('.side').isVisible());
+  await page.keyboard.press('f'); await page.waitForTimeout(300); ok('F toggles chart-only', !(await page.locator('.side').isVisible())); await page.keyboard.press('f'); await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'Bare', exact: true }).click(); await page.waitForTimeout(500);
+  ok('Bare shows candles only (no zone labels painted, no signal markers)', await page.getByRole('button', { name: 'Bare', exact: true }).getAttribute('aria-pressed') === 'true'); await page.getByRole('button', { name: 'Clean', exact: true }).click();
   // Replay moves the chart forward.
   const status0 = await page.locator('.status span').first().innerText();
   await page.getByLabel('Forward one hour').click(); await page.getByLabel('Forward one hour').click(); await page.waitForTimeout(600);

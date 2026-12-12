@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadChartSource, loadStoredMode, pickInitialMode, saveChartSource, saveMode, TV_INTERVAL } from './mode.js';
+import { loadChartMode, loadChartSource, loadFocus, loadStoredMode, pickInitialMode, saveChartMode, saveChartSource, saveFocus, saveMode, TV_INTERVAL, visibleFor } from './mode.js';
 
 const mem = () => { const m: Record<string, string> = {}; return { getItem: (k: string) => m[k] ?? null, setItem: (k: string, v: string) => { m[k] = v; } }; };
 describe('which data to open with', () => {
@@ -14,5 +14,13 @@ describe('which data to open with', () => {
   });
   it('remembers which chart was last used and maps timeframes to TradingView codes', () => {
     const s = mem(); expect(loadChartSource(s)).toBe('bwenge'); saveChartSource('tv', s); expect(loadChartSource(s)).toBe('tv'); expect(TV_INTERVAL.M15).toBe('15'); expect(TV_INTERVAL.H1).toBe('60'); expect(TV_INTERVAL.D1).toBe('D');
+  });
+  it('chart detail levels: bare draws candles only, clean and full keep the drawings', () => {
+    expect(visibleFor('bare', [1, 2], [3], true)).toEqual({ drawings: [], signals: [], ema: false, markers: false });
+    expect(visibleFor('clean', [1, 2], [3], true)).toEqual({ drawings: [1, 2], signals: [3], ema: true, markers: true }); expect(visibleFor('full', [1], [], false).ema).toBe(false);
+  });
+  it('remembers the detail level and chart-only mode', () => {
+    const s = mem(); expect(loadChartMode(s)).toBe('clean'); saveChartMode('bare', s); expect(loadChartMode(s)).toBe('bare'); saveChartMode('full', s); expect(loadChartMode(s)).toBe('full');
+    expect(loadFocus(s)).toBe(false); saveFocus(true, s); expect(loadFocus(s)).toBe(true); saveFocus(false, s); expect(loadFocus(s)).toBe(false);
   });
 });
