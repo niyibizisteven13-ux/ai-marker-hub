@@ -60,12 +60,27 @@ importers:
 
   apps/server:
     dependencies:
+      '@bwenge/core':
+        specifier: workspace:*
+        version: link:../../packages/app-core
       '@bwenge/data':
         specifier: workspace:*
         version: link:../../packages/data
       '@bwenge/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@bwenge/notify':
+        specifier: workspace:*
+        version: link:../../packages/notify
+      '@resvg/resvg-js':
+        specifier: ^2.6.2
+        version: 2.6.2
+      nodemailer:
+        specifier: ^6.9.16
+        version: 6.10.1
+      web-push:
+        specifier: ^3.6.7
+        version: 3.6.7
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

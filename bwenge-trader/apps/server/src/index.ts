@@ -2,13 +2,46 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider } from '@bwenge/data';
-import { createApp } from './app.js';
+import { DEFAULT_SETTINGS, parseSettings } from '@bwenge/core';
+import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
+import { createApp, type AlertsApi } from './app.js';
+import { Scanner } from './scanner.js';
+import { JsonStore } from './store.js';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const port = Number(process.env.PORT ?? 5180), host = process.env.HOST ?? '127.0.0.1';
-const key = process.env.TWELVEDATA_API_KEY?.trim() || undefined;
+const env = process.env, here = dirname(fileURLToPath(import.meta.url));
+const port = Number(env.PORT ?? 5180), host = env.HOST ?? '127.0.0.1';
+const key = env.TWELVEDATA_API_KEY?.trim() || undefined;
 const provider = key ? new TwelveDataProvider(key) : undefined;
-const login = process.env.TRADER_PASSWORD ? { user: process.env.TRADER_USER || 'trader', password: process.env.TRADER_PASSWORD } : undefined;
+const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number) => provider.history({ symbol: 'XAUUSD', timeframe, limit }) : undefined;
+const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
+const baseUrl = (env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, '');
+const log = (m: string) => console.log(`[${new Date().toISOString().slice(0, 19)}] ${m}`);
 
-const app = createApp({ webRoot: process.env.WEB_ROOT ? resolve(process.env.WEB_ROOT) : resolve(here, '../../web/dist'), history: provider ? (timeframe, limit) => provider.history({ symbol: 'XAUUSD', timeframe, limit }) : undefined, login });
-createServer((req, res) => void app(req, res)).listen(port, host, () => console.log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login ? 'required' : 'none'}`));
+// Alerts: what to send, and where.
+let settings = DEFAULT_SETTINGS; try { if (env.TRADER_SETTINGS) settings = parseSettings(JSON.parse(env.TRADER_SETTINGS)); } catch { log('TRADER_SETTINGS is not valid JSON; using defaults'); }
+const kinds = (env.ALERT_EVENTS ? env.ALERT_EVENTS.split(',').map((x) => x.trim()).filter((x): x is AlertKind => (ALL_KINDS as string[]).includes(x)) : DEFAULT_KINDS);
+const store = new JsonStore(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'server-state.json'));
+const vapid = env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || 'mailto:admin@bwenge.space' } : undefined;
+const pushSender = vapid ? createPushSender(vapid) : undefined;
+const emailTo = (env.ALERT_EMAIL_TO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+let mail: MailSender | undefined;
+if (emailTo.length) {
+  if (env.RESEND_API_KEY) mail = createResendSender(env.RESEND_API_KEY, env.ALERT_EMAIL_FROM || 'Bwenge Trader <alerts@bwenge.space>');
+  else if (env.SMTP_HOST) mail = createSmtpSender({ host: env.SMTP_HOST, port: Number(env.SMTP_PORT || 587), user: env.SMTP_USER, pass: env.SMTP_PASS, from: env.ALERT_EMAIL_FROM || env.SMTP_FROM || 'Bwenge Trader <alerts@bwenge.space>' });
+}
+
+const scanner = history ? new Scanner({ history, settings, store, kinds, baseUrl, push: pushSender, mail, emailTo, log }) : undefined;
+const alerts: AlertsApi | undefined = scanner ? {
+  publicKey: vapid?.publicKey, email: !!mail && emailTo.length > 0, kinds,
+  subscribe: (sub) => { const st = store.load(); const i = st.subs.findIndex((s) => s.endpoint === sub.endpoint); if (i >= 0) st.subs[i] = sub; else if (st.subs.length >= 100) return 'full'; else st.subs.push(sub); store.save(st); return 'ok'; },
+  unsubscribe: (endpoint) => { const st = store.load(); st.subs = st.subs.filter((s) => s.endpoint !== endpoint); store.save(st); },
+  test: async (sub) => (pushSender ? pushSender(cleanSubscription(sub)!, { title: 'Bwenge test alert', body: 'Alerts are working on this device.', tag: 'bwenge-test', url: baseUrl }) : 'error'),
+  snapshot: (token) => scanner.snapshotByToken(token),
+} : undefined;
+
+const app = createApp({ webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, alerts });
+createServer((req, res) => void app(req, res)).listen(port, host, () => {
+  log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login ? 'required' : 'none'}`);
+  log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
+  scanner?.start();
+});
