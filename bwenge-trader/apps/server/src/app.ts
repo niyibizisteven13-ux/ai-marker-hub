@@ -5,6 +5,10 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
 import type { BacktestApi } from './btHistory.js';
+import type { RunLog } from './runlog.js';
+import type { PaperSnapshot } from './paper.js';
+import { marketStatus } from '@bwenge/data';
+import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
 
@@ -22,7 +26,11 @@ export interface Billing {
   me(userId: string): Promise<{ plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null>;
 }
 export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
+/** The simulated account. Every call is for one person; nothing here can place a real order. */
+export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan): void }
 export interface AppOptions {
+  /** Every AI run is written down here. */
+  runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
   billing?: Billing;
@@ -120,20 +128,22 @@ export function createApp(opts: AppOptions) {
     const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
     if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
-    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>) => { const { usage, ...rest } = r; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; return json(res, 200, { ...rest, ...(credits !== null ? { credits } : {}) }); };
+    const t0 = now(), user = me?.u ?? 'local'; let asked = '';
+    const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, ...rest } = r; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan) opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
-        return await finish(await opts.ai.chat(String(body?.question ?? ''), history, ip));
+        asked = String(body?.question ?? ''); return await finish(await opts.ai.chat(asked, history, ip), 'chat');
       }
       if (path === '/api/ai/agent') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
-        return await finish(await opts.ai.agent(String(body?.question ?? ''), history, ip));
+        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip), 'agent');
       }
-      if (path === '/api/ai/analyse') return await finish(await opts.ai.analyse(ip));
-      if (path === '/api/ai/explain') return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip));
+      if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip), 'analyse'); }
+      if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
-    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
+    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
   }
   const btHits = new Map<string, number[]>();
   /** Real-history backtest: same sign-in as everything else, a few runs per person per 10 minutes, one at a time on the server. */
@@ -146,6 +156,16 @@ export function createApp(opts: AppOptions) {
     const p = normalizeParams(body); if (!p) return json(res, 400, { error: 'Bad settings.' });
     btHits.set(id, [...recent, t]); if (btHits.size > 2000) btHits.clear();
     try { return json(res, 200, await opts.backtest.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No gold|need the live/.test(m) ? 503 : 500, { error: m }); }
+  }
+  /** The simulated account: follow a signal or the last AI plan, cancel, switch auto-follow, reset. Same sign-in and app header as everything else. */
+  async function paperRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.paper) return json(res, 503, { error: 'Paper trading is not set up.' });
+    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local', ps = opts.paper;
+    if (path === '/api/paper/follow') { const r = body?.source === 'ai' ? ps.followPlan(user) : ps.follow(user, String(body?.signalId ?? '').slice(0, 200)); return json(res, r === 'ok' ? 200 : 409, { result: r }); }
+    if (path === '/api/paper/cancel') return json(res, 200, { ok: ps.cancel(user, String(body?.id ?? '').slice(0, 200)) });
+    if (path === '/api/paper/auto') { ps.auto(user, { engine: typeof body?.engine === 'boolean' ? body.engine : undefined, ai: typeof body?.ai === 'boolean' ? body.ai : undefined }); return json(res, 200, { ok: true }); }
+    if (path === '/api/paper/reset') { ps.reset(user); return json(res, 200, { ok: true }); }
+    return json(res, 404, { error: 'Not found.' });
   }
   const testHits = new Map<string, number[]>();
   async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
@@ -202,11 +222,14 @@ export function createApp(opts: AppOptions) {
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
+      if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
+        if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
+        if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
         if (path === '/api/backtest/candles') { if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: opts.backtest.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
