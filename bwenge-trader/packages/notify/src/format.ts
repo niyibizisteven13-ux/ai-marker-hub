@@ -18,7 +18,7 @@ export function formatAlert(ev: AlertEvent, demo = false): Message {
     case 'hit_sl': title = `✖ Stop hit: ${side} XAUUSD`; line = `${r.toFixed(1)}R · entry ${f(s.entryPrice)} → SL ${f(s.stopLoss)}`; break;
     default: title = `⌛ Expired: ${side} XAUUSD ${f(s.entryPrice)}`; line = 'The setup was not entered in time.'; break;
   }
-  const text = `${prefix}${line}\n${new Date(s.time).toISOString().slice(0, 16).replace('T', ' ')} UTC · Analysis only, not financial advice. Losses can happen.`;
+  const text = `${prefix}${line}\n${new Date(s.time).toISOString().slice(0, 16).replace('T', ' ')} UTC · AI analysis, not financial advice. Trading can lose money.`;
   const colour = long ? '#22c59a' : '#f05252';
   const html = `<div style="font-family:system-ui,Segoe UI,Arial,sans-serif;background:#0b0e13;color:#e8ecf2;padding:20px;border-radius:14px;max-width:560px">
 <div style="font-size:20px;font-weight:800;color:${colour}">${esc(prefix + title)}</div>
@@ -31,6 +31,6 @@ ${s.takeProfits.map((tp, i) => `<tr><td style="padding:6px 0;color:#22c59a">Take
 <tr><td style="padding:6px 0;color:#8b95a5">Valid until</td><td style="text-align:right">${hhmm(s.expiresAt)} UTC</td></tr>
 </table>
 <img src="cid:chart" alt="Chart" style="width:100%;border-radius:10px;border:1px solid #232a36" />
-<p style="font-size:12px;color:#8b95a5;margin:14px 0 0">${esc(line)}<br>Analysis only, not financial advice. Losses can happen. Bwenge never places orders.</p></div>`;
+<p style="font-size:12px;color:#8b95a5;margin:14px 0 0">${esc(line)}<br>AI analysis, not financial advice. Trading can lose money and any signal can be wrong.</p></div>`;
   return { title: prefix + title, text, html, tag: `bwenge-${s.id}` };
 }

@@ -28,6 +28,17 @@ describe('drawing layout', () => {
   it('does not repeat the engine’s own signal lines (the position box replaces them)', () => {
     const items = layoutDrawings([{ type: 'line', id: 'SIG:entry', kind: 'entry', timeframe: 'M15', price: 2300, from: 0, to: null, label: 'e' }], conv, new Set(['SIG'])); expect(items).toHaveLength(0);
   });
+  it('the clean view keeps only the few zones and levels nearest to price and drops the rest, the full view keeps them', () => {
+    const z = (id: string, kind: 'demand' | 'supply' | 'fvg' | 'orderBlock', mid: number) => ({ type: 'zone' as const, id, kind, side: kind === 'supply' ? 'bear' as const : 'bull' as const, timeframe: 'M15' as const, from: 0, to: null, high: mid + 1, low: mid - 1, label: id });
+    const l = (id: string, kind: 'support' | 'resistance' | 'session' | 'prevDay' | 'liquidity', price: number) => ({ type: 'line' as const, id, kind, timeframe: 'M15' as const, price, from: 0, to: null, label: id });
+    const d = [z('d1', 'demand', 2306), z('d2', 'demand', 2300), z('d3', 'demand', 2290), z('s1', 'supply', 2312), z('f1', 'fvg', 2304), z('o1', 'orderBlock', 2305), z('o2', 'orderBlock', 2303), l('sr1', 'support', 2301), l('se1', 'session', 2310), l('p1', 'prevDay', 2314), l('p2', 'prevDay', 2295), l('p3', 'prevDay', 2280), l('q1', 'liquidity', 2309), l('q2', 'liquidity', 2302), { type: 'label' as const, id: 'h', kind: 'structure' as const, timeframe: 'M15' as const, time: 5 * 900_000, price: 2305, text: 'HH' }];
+    const ids = (mode: 'clean' | 'full') => layoutDrawings(d, { ...conv, mode }, new Set()).filter((i) => i.kind === 'rect' || i.kind === 'line').length;
+    const clean = layoutDrawings(d, { ...conv, mode: 'clean' }, new Set()), full = layoutDrawings(d, { ...conv, mode: 'full' }, new Set());
+    expect(clean.filter((i) => i.kind === 'rect')).toHaveLength(4); // 2 demand + 1 supply + 1 order block, no FVG
+    expect(clean.filter((i) => i.kind === 'line')).toHaveLength(3); // 2 previous-day levels + 1 liquidity, no session or support
+    expect(clean.some((i) => i.kind === 'text' && i.text === 'HH')).toBe(false); expect(full.some((i) => i.kind === 'text' && i.text === 'HH')).toBe(true);
+    expect(ids('clean')).toBeLessThan(ids('full'));
+  });
   it('draws a signal as a green reward box and a red risk box with the RR label', () => {
     const s = baseSignal({ time: 50 * 900_000, entryPrice: 2308, stopLoss: 2304, takeProfits: [2316, 2320], expiresAt: 58 * 900_000 });
     const items = layoutSignal(s, conv, 60 * 900_000); const rects = items.filter((i) => i.kind === 'rect') as Array<{ y1: number; y2: number; fill: string }>;

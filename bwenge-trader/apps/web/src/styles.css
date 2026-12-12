@@ -50,3 +50,4 @@ button, input, select { font: inherit; color: inherit; } button { cursor: pointe
 .mailtag { display: inline-flex; align-items: center; padding: 0 9px; color: var(--green); }
 .tvchart { background: #0b0e13; position: relative; } .tverr { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
 .pinebtn { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1px 8px; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; font-size: 12px; font-weight: 700; } .pinebtn:hover { color: var(--gold); border-color: rgba(230,184,74,.5); }
+.seg.mini { padding: 1px; border-radius: 8px; } .seg.mini button { padding: 1px 9px; font-size: 12px; border-radius: 7px; }

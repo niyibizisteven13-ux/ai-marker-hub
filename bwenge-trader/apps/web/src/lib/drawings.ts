@@ -1,7 +1,7 @@
 import type { Drawing, Signal, ZoneKind } from '@bwenge/engine';
 import { isActive } from '@bwenge/core';
 
-export interface Conv { lastPrice?: number; timeToX(ms: number): number | null; priceToY(p: number): number | null; width: number; height: number; firstTime: number; lastTime: number; barMs: number }
+export interface Conv { /** 'clean' draws only what matters for the trade; 'full' draws everything the engine found. */ mode?: 'clean' | 'full'; lastPrice?: number; timeToX(ms: number): number | null; priceToY(p: number): number | null; width: number; height: number; firstTime: number; lastTime: number; barMs: number }
 export type Item =
   | { kind: 'rect'; x1: number; y1: number; x2: number; y2: number; fill: string; stroke: string; dashed?: boolean }
   | { kind: 'line'; x1: number; x2: number; y: number; color: string; dashed?: boolean; width: number }
@@ -18,6 +18,8 @@ function xRange(from: number, to: number | null, c: Conv): [number, number] | nu
 }
 
 const LIMITS: Partial<Record<string, number>> = { orderBlock: 3, fvg: 3, support: 3, resistance: 3, liquidity: 3 };
+/** The clean view: the few zones and levels nearest to price, no clutter. 0 hides a kind completely. */
+const CLEAN_LIMITS: Record<string, number> = { demand: 2, supply: 2, orderBlock: 1, fvg: 0, support: 0, resistance: 0, liquidity: 1, prevDay: 2, prevWeek: 1, session: 0, bos: 1, choch: 1, entry: 0, stop: 0, target: 0, invalidation: 0 };
 
 /**
  * Turns the engine's zone, line and label drawings into things a canvas can paint, using the chart's own coordinate functions.
@@ -29,11 +31,12 @@ export function layoutDrawings(drawings: Drawing[], c: Conv, signalIds: Set<stri
   const ref = c.lastPrice ?? 0; const dist = (d: Drawing) => (d.type === 'zone' ? Math.abs((d.high + d.low) / 2 - ref) : d.type === 'line' ? Math.abs(d.price - ref) : 0);
   const fits = (x: number, y: number, text: string, size: number, right: boolean) => { const w = text.length * size * 0.56 + 6, x1 = right ? x - w : x, box: [number, number, number, number] = [x1, y - size, x1 + w, y + 3]; if (placed.some((p) => box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1])) return false; placed.push(box); return true; };
   const ordered = [...drawings].sort((a, b) => (ref ? dist(a) - dist(b) : 0));
-  const structure = ordered.filter((d) => d.type === 'label').slice(0, 8);
+  const clean = c.mode === 'clean';
+  const structure = clean ? [] : ordered.filter((d) => d.type === 'label').slice(0, 8);
   for (const d of ordered) {
     if ([...signalIds].some((id) => d.id.startsWith(`${id}:`))) continue; // signal lines are drawn as position boxes
     const kindKey = d.type === 'zone' ? d.kind : d.type === 'line' ? d.kind : '';
-    const limit = LIMITS[kindKey]; if (limit !== undefined) { kept[kindKey] = (kept[kindKey] ?? 0) + 1; if (kept[kindKey]! > limit) continue; }
+    const limit = clean ? CLEAN_LIMITS[kindKey] : LIMITS[kindKey]; if (limit !== undefined) { kept[kindKey] = (kept[kindKey] ?? 0) + 1; if (kept[kindKey]! > limit) continue; }
     if (d.type === 'zone') {
       const r = xRange(d.from, d.to, c), y1 = c.priceToY(d.high), y2 = c.priceToY(d.low); if (!r || y1 === null || y2 === null) continue;
       const col = ZONE_COLOR[d.kind][d.side]; const strong = d.kind === 'demand' || d.kind === 'supply'; const top = Math.min(y1, y2);

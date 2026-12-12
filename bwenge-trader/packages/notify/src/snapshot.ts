@@ -25,6 +25,6 @@ export function renderSnapshotSvg(opts: { candles: Candle[]; signal: Signal; dra
   const line = (yy: number, col: string, label: string, dash = '') => out.push(`<line x1="${x0.toFixed(1)}" x2="${x1}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="${col}" stroke-width="1.5"${dash ? ` stroke-dasharray="${dash}"` : ''}/><text x="${W - pad.r + 6}" y="${(yy + 4).toFixed(1)}" fill="${col}" font-size="12" font-weight="bold">${label}</text>`);
   line(yE, '#e6b84a', f(s.entryPrice)); line(yS, '#f05252', f(s.stopLoss)); s.takeProfits.forEach((tp, i) => line(y(tp), '#22c59a', f(tp), i ? '5 4' : ''));
   out.push(`<text x="${pad.l}" y="26" fill="${s.direction === 'long' ? '#22c59a' : '#f05252'}" font-size="20" font-weight="bold">${s.direction === 'long' ? 'BUY' : 'SELL'} XAUUSD ${f(s.entryPrice)}</text><text x="${W - pad.r}" y="26" fill="#8b95a5" font-size="13" text-anchor="end">${s.timeframe} · RR 1:${s.riskReward.toFixed(1)} · ${s.confidence}%</text>`);
-  out.push(`<text x="${pad.l}" y="${H - 8}" fill="#5f6978" font-size="11">Analysis only, not financial advice</text></svg>`);
+  out.push(`<text x="${pad.l}" y="${H - 8}" fill="#5f6978" font-size="11">AI analysis, not financial advice · trading can lose money</text></svg>`);
   return out.join('');
 }

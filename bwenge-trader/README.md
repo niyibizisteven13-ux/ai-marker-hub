@@ -3,8 +3,8 @@
 Reads the chart like a trading analyst: market structure, supply and demand zones, order blocks, fair value gaps, liquidity,
 key levels, candle patterns and multi-timeframe bias. It outputs **signals and drawings** (entry, stop loss, take profits, zones).
 
-> **Signals are analysis, not financial advice. Losses can happen.** Use a demo account first.
-> The analysis packages **never place orders and never hold broker credentials**. `pnpm ci` fails if that ever changes.
+> **AI analysis, not financial advice. Trading can lose money and any signal can be wrong.** Use a demo account first.
+> Today Bwenge gives **signals only**: the code has no order placing and holds no broker credentials, and `pnpm run ci` fails if that changes by accident. Trading from the chart, if added, will be a separate, clearly marked feature with its own safeguards.
 
 ## Status
 

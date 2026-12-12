@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Icon, type IconName } from '@bwenge/ui';
+import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { DEFAULT_SETTINGS, CHART_TIMEFRAMES, type Detector, type Settings } from '@bwenge/core';
 import * as store from './storage.js';
 import './panel.css';
@@ -30,7 +30,7 @@ function Options() {
       <section className="card"><h4><Icon name="clock" size={14} /> Signals on</h4><div className="toggles">{CHART_TIMEFRAMES.map((tf) => <Toggle key={tf} on={s.entryTf === tf} icon="chart" text={tf} onClick={() => update({ ...s, entryTf: tf })} />)}</div></section>
       <section className="card"><h4><Icon name="layers" size={14} /> Detectors</h4><div className="toggles">{DET.map(([k, icon, text]) => <Toggle key={k} on={s.detectors[k]} icon={icon} text={text} onClick={() => update({ ...s, detectors: { ...s.detectors, [k]: !s.detectors[k] } })} />)}</div></section>
       <section className="card"><h4><Icon name="globe" size={14} /> Sessions · UTC</h4><div className="toggles">{([['asia', 'Asia'], ['london', 'London'], ['newyork', 'New York']] as const).map(([k, t]) => <Toggle key={k} on={s.sessions[k]} icon="clock" text={t} onClick={() => update({ ...s, sessions: { ...s.sessions, [k]: !s.sessions[k] } })} />)}<Toggle on={s.newsFilter} icon="news" text="Skip news" onClick={() => update({ ...s, newsFilter: !s.newsFilter })} /></div></section>
-      <p className="tiny"><Icon name="info" size={12} /> Analysis only. Bwenge never places orders and holds no broker credentials.</p>
+      <p className="tiny"><Icon name="info" size={12} /> {DISCLAIMER}</p>
     </div>
   );
 }
