@@ -37,7 +37,7 @@ export function layoutDrawings(drawings: Drawing[], c: Conv, signalIds: Set<stri
     if ([...signalIds].some((id) => d.id.startsWith(`${id}:`))) continue; // signal lines are drawn as position boxes
     const isAi = d.id.startsWith('ai-'); // what an AI agent drew: always shown, in violet, outside the engine's limits
     const kindKey = d.type === 'zone' ? d.kind : d.type === 'line' ? d.kind : '';
-    const limit = isAi ? undefined : clean ? CLEAN_LIMITS[kindKey] : LIMITS[kindKey]; if (limit !== undefined) { kept[kindKey] = (kept[kindKey] ?? 0) + 1; if (kept[kindKey]! > limit) continue; }
+    const limit = isAi || d.id.startsWith('ta-') ? undefined : clean ? CLEAN_LIMITS[kindKey] : LIMITS[kindKey]; if (limit !== undefined) { kept[kindKey] = (kept[kindKey] ?? 0) + 1; if (kept[kindKey]! > limit) continue; }
     if (d.type === 'zone') {
       const r = xRange(d.from, d.to, c), y1 = c.priceToY(d.high), y2 = c.priceToY(d.low); if (!r || y1 === null || y2 === null) continue;
       const col = isAi ? COLORS.ai : ZONE_COLOR[d.kind][d.side]; const strong = d.kind === 'demand' || d.kind === 'supply'; const top = Math.min(y1, y2);
