@@ -2,6 +2,16 @@
 
 The trader is a small Node server (`apps/server`) that serves the web app and keeps your Twelve Data key on the server. It runs next to the main Bwenge app on the same VPS, on its own port (**5180**), under PM2 as `bwenge-trader`. Deploying the main site does not touch it and the reverse.
 
+## Fastest way: one script
+
+After the DNS record exists (step 1 below), SSH into the server and run, from the repository folder:
+
+```bash
+git pull && bash bwenge-trader/deploy/setup-vps.sh
+```
+
+It checks Node and DNS, installs and builds, asks for your Twelve Data key, a site password and an alert email at the prompt, makes the push keys, sets up nginx and the HTTPS certificate, starts the app under PM2 and checks it. Use `SKIP_NGINX=1 bash bwenge-trader/deploy/setup-vps.sh` if a Cloudflare Tunnel publishes the site. Later updates only need the **Deploy trader** workflow. The manual steps are below if you prefer them.
+
 ## One-time setup (on the VPS, over SSH)
 
 1. **DNS:** add an `A` record `trader` for `bwenge.space` pointing to the VPS address (same as `www`). If the site is behind Cloudflare, add it there.
