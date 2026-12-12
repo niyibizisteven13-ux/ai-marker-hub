@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -17,7 +17,7 @@ export interface AppOptions {
   webRoot: string;
   /** Fetches candles from the data vendor. Undefined = no key configured (live data off). */
   history?: HistoryFn;
-  /** If set, every page and API route except /healthz asks for this login (HTTP Basic). */
+  /** If set, the site asks for this password on a login page and then keeps a session cookie. HTTP Basic (user + password) also works, for scripts and curl. */
   login?: { user: string; password: string };
   now?: () => number;
   /** Requests per minute per visitor for /api routes. */
@@ -33,6 +33,15 @@ const FETCH_LIMIT = 500;
 /** How long a fetched candle list stays valid: until just after the next candle of that timeframe closes, so the vendor is asked at most once per candle. */
 export const validUntil = (tf: Timeframe, fetchedAt: number, delayMs = 5000) => (Math.floor((fetchedAt - delayMs) / TF_MS[tf]) + 1) * TF_MS[tf] + delayMs;
 
+const SESSION_MS = 30 * 86_400_000;
+const LOGIN_PAGE = (msg = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Bwenge · Sign in</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 500px at 80% -10%,rgba(230,184,74,.1),transparent 60%),#0a0d12;color:#e8ecf2;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+form{width:min(340px,90vw);background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:26px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.mark{width:44px;height:44px;border-radius:13px;background:#161b24;display:grid;place-items:center;margin-bottom:14px}h1{font-size:19px;margin:0 0 4px}p{margin:0 0 16px;color:#8b95a5;font-size:13px}
+input{width:100%;padding:11px 12px;border-radius:11px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:inherit;font:inherit}input:focus{outline:2px solid #e6b84a}
+button{margin-top:12px;width:100%;padding:11px;border-radius:11px;border:0;background:#e6b84a;color:#0a0d12;font:inherit;font-weight:700;cursor:pointer}.err{color:#f08080;font-size:13px;margin:10px 0 0}small{display:block;margin-top:14px;color:#6b7686;font-size:11px;text-align:center}</style></head><body>
+<form method="post" action="/login"><div class="mark"><svg width="26" height="26" viewBox="0 0 128 128"><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+<h1>Bwenge · XAUUSD</h1><p>Private. Enter the password.</p><input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Password"><button type="submit">Sign in</button>${msg ? `<div class="err" role="alert">${msg}</div>` : ''}<small>Analysis only · not financial advice</small></form></body></html>`;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
@@ -40,7 +49,12 @@ const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 export function createApp(opts: AppOptions) {
   const now = opts.now ?? Date.now, rate = opts.ratePerMinute ?? 120; const root = resolve(opts.webRoot);
   const cache = new Map<Timeframe, { at: number; candles: Candle[] }>(); const inflight = new Map<Timeframe, Promise<Candle[]>>();
-  const hits = new Map<string, { n: number; reset: number }>();
+  const hits = new Map<string, { n: number; reset: number }>(); const tries = new Map<string, { n: number; reset: number }>();
+  const sessionKey = opts.login ? createHash('sha256').update(`bwenge-session|${opts.login.password}`).digest() : null;
+  const makeCookie = (secure: boolean) => { const exp = now() + SESSION_MS, mac = createHmac('sha256', sessionKey!).update(String(exp)).digest('base64url'); return `bw_session=${exp}.${mac}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`; };
+  const goodCookie = (req: IncomingMessage) => { const m = /(?:^|;\s*)bw_session=(\d+)\.([A-Za-z0-9_-]+)/.exec(String(req.headers.cookie ?? '')); if (!m || !sessionKey || Number(m[1]) < now()) return false; const want = createHmac('sha256', sessionKey).update(m[1]!).digest('base64url'); return m[2]!.length === want.length && timingSafeEqual(Buffer.from(m[2]!), Buffer.from(want)); };
+  const goodBasic = (req: IncomingMessage) => { const m = /^Basic (.+)$/.exec(String(req.headers.authorization ?? '')); if (!m || !opts.login) return false; const [u = '', ...rest] = Buffer.from(m[1]!, 'base64').toString('utf8').split(':'); return same(u, opts.login.user) && same(rest.join(':'), opts.login.password); };
+  const readForm = (req: IncomingMessage): Promise<URLSearchParams> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 2048) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => ok(new URLSearchParams(Buffer.concat(parts).toString('utf8')))); req.on('error', no); });
 
   const send = (res: ServerResponse, code: number, body: string | Buffer, type: string, extra: Record<string, string> = {}) => {
     res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP, 'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', ...extra }); res.end(body);
@@ -86,8 +100,25 @@ export function createApp(opts: AppOptions) {
         const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       }
       if (opts.login) {
-        const m = /^Basic (.+)$/.exec(String(req.headers.authorization ?? '')); const [u = '', ...rest] = m ? Buffer.from(m[1]!, 'base64').toString('utf8').split(':') : [];
-        if (!(m && same(u, opts.login.user) && same(rest.join(':'), opts.login.password))) return send(res, 401, 'Login required', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="Bwenge Trader", charset="UTF-8"' });
+        const secure = String(req.headers['x-forwarded-proto'] ?? '') === 'https';
+        if (path === '/login') {
+          if ((req.method === 'GET' || req.method === 'HEAD') && goodCookie(req)) return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/' });
+          if (req.method === 'GET' || req.method === 'HEAD') return send(res, 200, LOGIN_PAGE(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+          if (req.method === 'POST') {
+            const ip = who(req), t = now(), h = tries.get(ip); if (!h || t > h.reset) tries.set(ip, { n: 1, reset: t + 60_000 }); else h.n++;
+            if ((tries.get(ip)?.n ?? 0) > 6) return send(res, 429, LOGIN_PAGE('Too many tries. Wait a minute.'), 'text/html; charset=utf-8', { 'Retry-After': '60' });
+            let pw = ''; try { pw = (await readForm(req)).get('password') ?? ''; } catch { return send(res, 400, LOGIN_PAGE('Bad request.'), 'text/html; charset=utf-8'); }
+            if (!same(pw, opts.login.password)) return send(res, 401, LOGIN_PAGE('Wrong password.'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+            tries.delete(ip); return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure), 'Cache-Control': 'no-store' });
+          }
+        }
+        if (path === '/logout' && req.method === 'POST') return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/login', 'Set-Cookie': `bw_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}` });
+        if (!goodCookie(req) && !goodBasic(req)) {
+          // Pages send people to the login page; scripts and API calls get a plain 401 they can recognise.
+          if (String(req.headers.accept ?? '').includes('text/html') && (req.method === 'GET' || req.method === 'HEAD')) return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/login', 'Cache-Control': 'no-store' });
+          return json(res, 401, { error: 'Sign in required.' });
+        }
+        if (path === '/login') return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/' });
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });

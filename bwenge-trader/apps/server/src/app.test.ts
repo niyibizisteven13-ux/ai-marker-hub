@@ -56,11 +56,41 @@ describe('data API', () => {
 });
 
 describe('optional login', () => {
-  it('asks for a password on pages and the API, but not on the health check', async () => {
-    const b = await boot({ login: { user: 'trader', password: 'p@ss:word' } });
-    expect((await fetch(b)).status).toBe(401); expect((await fetch(`${b}/api/status`)).status).toBe(401); expect((await fetch(`${b}/healthz`)).status).toBe(200);
-    const auth = (u: string, p: string) => ({ headers: { Authorization: `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}` } });
-    expect((await fetch(b, auth('trader', 'p@ss:word'))).status).toBe(200); expect((await fetch(b, auth('trader', 'wrong'))).status).toBe(401); expect((await fetch(b, auth('x', 'p@ss:word'))).status).toBe(401);
-    expect((await fetch(b)).headers.get('www-authenticate')).toContain('Basic');
+  const PW = 'p@ss:word 1';
+  const form = (pw: string) => ({ method: 'POST', redirect: 'manual' as const, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ password: pw }).toString() });
+  const cookieOf = (r: Response) => (r.headers.get('set-cookie') ?? '').split(';')[0]!;
+  it('sends visitors to a login page, answers scripts with a plain 401, and leaves the health check open', async () => {
+    const b = await boot({ login: { user: 'trader', password: PW } });
+    const page = await fetch(b, { headers: { Accept: 'text/html' }, redirect: 'manual' }); expect(page.status).toBe(303); expect(page.headers.get('location')).toBe('/login');
+    const api = await fetch(`${b}/api/status`); expect(api.status).toBe(401); expect((await api.json()) as { error: string }).toEqual({ error: 'Sign in required.' });
+    expect((await fetch(`${b}/healthz`)).status).toBe(200);
+    const login = await fetch(`${b}/login`); expect(login.status).toBe(200); expect(await login.text()).toContain('type="password"');
+  });
+  it('a right password sets a safe session cookie that unlocks pages, assets and the API; a wrong one does not', async () => {
+    const b = await boot({ login: { user: 'trader', password: PW } });
+    const bad = await fetch(`${b}/login`, form('nope')); expect(bad.status).toBe(401); expect(bad.headers.get('set-cookie')).toBeNull(); expect(await bad.text()).toContain('Wrong password');
+    const ok = await fetch(`${b}/login`, { ...form(PW), headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-Proto': 'https' } }); expect(ok.status).toBe(303); expect(ok.headers.get('location')).toBe('/');
+    const set = ok.headers.get('set-cookie')!; expect(set).toMatch(/HttpOnly/); expect(set).toMatch(/SameSite=Lax/); expect(set).toMatch(/Secure/); expect(set).not.toContain(PW);
+    const c = { headers: { Cookie: cookieOf(ok) } };
+    expect((await fetch(b, c)).status).toBe(200); expect((await fetch(`${b}/assets/app.js`, c)).status).toBe(200); expect((await fetch(`${b}/api/status`, c)).status).toBe(200);
+    expect((await fetch(`${b}/login`, { ...c, redirect: 'manual' })).status).toBe(303); // already signed in
+  });
+  it('refuses a tampered, foreign or expired cookie', async () => {
+    let t = Date.UTC(2026, 2, 10); const b = await boot({ login: { user: 'trader', password: PW }, now: () => t });
+    const ck = cookieOf(await fetch(`${b}/login`, form(PW))); expect((await fetch(`${b}/api/status`, { headers: { Cookie: ck } })).status).toBe(200);
+    expect((await fetch(`${b}/api/status`, { headers: { Cookie: ck.replace(/.$/, (x) => (x === 'a' ? 'b' : 'a')) } })).status).toBe(401);
+    expect((await fetch(`${b}/api/status`, { headers: { Cookie: `bw_session=${t + 99999999999}.${'A'.repeat(43)}` } })).status).toBe(401);
+    const other = await boot({ login: { user: 'trader', password: 'different' }, now: () => t }); expect((await fetch(`${other}/api/status`, { headers: { Cookie: ck } })).status).toBe(401);
+    t += 31 * 86_400_000; expect((await fetch(`${b}/api/status`, { headers: { Cookie: ck } })).status).toBe(401);
+  });
+  it('HTTP Basic still works for scripts, and logging out clears the cookie', async () => {
+    const b = await boot({ login: { user: 'trader', password: PW } });
+    const basic = (u: string, p: string) => ({ headers: { Authorization: `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}` } });
+    expect((await fetch(`${b}/api/status`, basic('trader', PW))).status).toBe(200); expect((await fetch(`${b}/api/status`, basic('trader', 'x'))).status).toBe(401); expect((await fetch(`${b}/api/status`, basic('x', PW))).status).toBe(401);
+    const out = await fetch(`${b}/logout`, { method: 'POST', redirect: 'manual' }); expect(out.headers.get('set-cookie')).toMatch(/Max-Age=0/);
+  });
+  it('slows down password guessing', async () => {
+    const b = await boot({ login: { user: 'trader', password: PW } }); const codes: number[] = []; for (let i = 0; i < 8; i++) codes.push((await fetch(`${b}/login`, form(`guess${i}`))).status);
+    expect(codes.slice(0, 6).every((c) => c === 401)).toBe(true); expect(codes[7]).toBe(429); expect((await fetch(`${b}/login`, form(PW))).status).toBe(429);
   });
 });

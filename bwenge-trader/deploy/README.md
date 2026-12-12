@@ -18,7 +18,7 @@ It checks Node and DNS, installs and builds, asks for your Twelve Data key, a si
 2. **Server file** `~/<app folder>/bwenge-trader/.env` (never committed):
    ```
    TWELVEDATA_API_KEY=your_free_key
-   TRADER_PASSWORD=choose_a_long_password     # recommended: asks for a login (user "trader")
+   TRADER_PASSWORD=choose_a_long_password     # recommended: a sign-in page; the session lasts 30 days
    ```
    Leave `TWELVEDATA_API_KEY` out to run demo-only. Without `TRADER_PASSWORD` the page is public (it only shows analysis).
 3. **Web server (nginx):** `sudo cp bwenge-trader/deploy/nginx-trader.conf /etc/nginx/conf.d/trader.bwenge.space.conf`, then `sudo certbot --nginx -d trader.bwenge.space`, then `sudo nginx -t && sudo systemctl reload nginx`.
