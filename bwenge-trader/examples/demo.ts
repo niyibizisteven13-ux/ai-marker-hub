@@ -1,6 +1,6 @@
 // Runs the engine on the built-in example charts and prints what it finds. Try:  pnpm demo
-import { analyze } from '../src/index.js';
-import { longScenario, shortScenario } from '../test/scenario.js';
+import { analyze } from '../packages/engine/src/index.js';
+import { longScenario, shortScenario } from '../packages/engine/test/scenario.js';
 
 const fmt = (t: number) => new Date(t).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 for (const [name, sc] of [['Example 1: uptrend, pullback into demand', longScenario()], ['Example 2: the mirror image (downtrend, supply)', shortScenario()]] as const) {
