@@ -1,0 +1,78 @@
+# Bwenge Trader: XAUUSD analysis agent
+
+Reads the chart like a trading analyst: market structure, supply and demand zones, order blocks, fair value gaps, liquidity,
+key levels, candle patterns and multi-timeframe bias. It outputs **signals and drawings** (entry, stop loss, take profits, zones).
+
+> **Signals are analysis, not financial advice. Losses can happen.** Use a demo account first.
+> The analysis packages **never place orders and never hold broker credentials**. `pnpm ci` fails if that ever changes.
+
+## Status
+
+| Phase | What | State |
+|---|---|---|
+| 1 | `packages/engine`: detectors, signal rules, status machine, tests | **done** |
+| 2 | Backtester + CSV loader | next |
+| 3 | Web app (chart, drawings, settings, signal log) | |
+| 4 | Alerts (web push + email) | |
+| 5 | AI explanations (Claude, explain only) | |
+| 6 | Chrome extension (TradingView overlay, MT5 web adapter) | |
+
+## Run it on Windows
+
+1. Install **Node.js 20 or newer** from nodejs.org (the LTS installer is fine).
+2. Open **PowerShell** in this folder (`bwenge-trader`) and run:
+
+```powershell
+corepack enable
+pnpm install
+pnpm test
+pnpm demo
+```
+
+* `pnpm test` runs the unit tests for every detector (about 90 tests).
+* `pnpm demo` analyses two built-in example charts and prints the signal it finds, with reasons.
+* `pnpm run ci` runs the full check: types, tests and the "signals only" safety check.
+
+If `corepack enable` is refused, run PowerShell as administrator once, or use `npm install -g pnpm`.
+
+## The engine (`packages/engine`)
+
+A pure TypeScript library: no network, no UI, no clock. Give it candles, get drawings and signals.
+
+```ts
+import { analyze } from '@bwenge/engine';
+
+const result = analyze({
+  candles: { M15: m15Candles, H1: h1Candles, H4: h4Candles, D1: d1Candles }, // open time in ms UTC, oldest first
+  news: [{ time: Date.UTC(2026, 2, 6, 13, 30), title: 'NFP', impact: 'high' }],
+  spread: 0.3, // price units, optional
+});
+result.signals;   // [] or frozen Signal objects
+result.drawings;  // zones, lines and labels for a chart
+result.rejections // why there is no long / no short
+```
+
+**Detectors** (each unit-tested): market structure (swings, HH/HL/LH/LL, BOS, CHoCH, trend), supply and demand zones (base then impulse,
+fresh or tested, strength score), order blocks, fair value gaps, equal highs and lows and liquidity sweeps, support and resistance,
+previous day and previous week high and low, Asia / London / New York session ranges, pin bar, engulfing, inside bar, morning and
+evening star, EMA 21/50/200, ATR 14, RSI 14, volume ratio when the feed has volume.
+
+**A signal needs all of this:**
+1. the bias timeframe (default H1) trend agrees with the direction;
+2. price just tapped a fresh or lightly tested zone, order block or gap;
+3. the last candle is a confirming pattern (pin bar, engulfing or star);
+4. stop beyond the zone or swing plus an ATR buffer, not too tight, not too wide;
+5. first target pays at least **1:2**, and no opposing zone, liquidity pool or previous high/low sits in the way;
+6. inside an allowed session, outside any high-impact news window, and with a normal spread.
+
+**Never repaints.** The engine only sees candles that had closed at the moment of analysis (even if you pass the whole file), a signal
+is frozen when created, and only its `status` can change later (pending, triggered, hit TP, hit SL, expired). If one candle touches both
+the stop and the target, the stop is assumed to have been hit first.
+
+**Confidence (0 to 100)** is a transparent points score from the reasons that agree. It ranks setups. It is **not** a win probability.
+
+## Limits to know
+
+* Free gold data has no bid/ask, so the spread filter uses the spread you give it.
+* The rules are a sound starting design, not proven edge. Phase 2 (the backtester) is how you find out how they behave on real data, and results under 30 trades are flagged unreliable.
+* No setup guarantees profit.
