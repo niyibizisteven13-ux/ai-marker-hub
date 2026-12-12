@@ -59,3 +59,21 @@ describe('run log', () => {
     const again = new RunLog(file, 5); expect(again.list('owner')).toHaveLength(3); for (let i = 0; i < 8; i++) again.add({ ...l.all()[0]!, question: `n${i}` } as never); expect(again.all().length).toBe(5);
   });
 });
+
+describe('manual market orders', () => {
+  const ord = { source: 'manual' as const, direction: 'long' as const, entry: 2400, stop: 2395, target: 2410, rr: 2 };
+  it('opens at once, sized by lots or by the risk setting, and settles at the target like any other order', () => {
+    const b = mk(); const o = b.openMarket('u', { ...ord, lots: 0.3 }, T0); if (typeof o === 'string') throw new Error(o); expect(o.status).toBe('open'); expect(o.lots).toBe(0.3); expect(o.riskAmount).toBeCloseTo(150, 0);
+    const auto = b.openMarket('u', ord, T0); if (typeof auto === 'string') throw new Error(auto); expect(auto.lots).toBeCloseTo(0.2, 2);
+    b.advance([bar(1, 2401, 2411)]); const s = b.snapshot('u', 2411); expect(s.closed.filter((c) => c.outcome === 'tp')).toHaveLength(2); expect(s.score.manual.trades).toBe(2); expect(s.score.engine.trades).toBe(0); expect(s.score.all.trades).toBe(2);
+  });
+  it('closing an open trade at the market realises its real result with costs; closing a waiting one is free', () => {
+    const b = mk(); const o = b.openMarket('u', ord, T0); if (typeof o === 'string') throw new Error(o);
+    expect(b.cancel('u', o.id, 2405)).toBe(true); const c = b.snapshot('u', 2405).closed[0]!; expect(c.outcome).toBe('manual'); expect(c.rNet).toBeCloseTo(1 - 0.08, 2); expect(c.pnl).toBeCloseTo(92, 0); expect(b.snapshot('u', 2405).balance).toBeCloseTo(10_092, 0);
+    const w = b.follow('u', 'engine', sig({ id: 'wait' }), T0); if (typeof w === 'string') throw new Error(w); expect(b.cancel('u', w.id, 2405)).toBe(true); expect(b.snapshot('u', 2405).closed.find((x) => x.id === w.id)!.pnl).toBe(0);
+  });
+  it('refuses an order that risks more than 5% of the account, and a seventh open trade', () => {
+    expect(mk().openMarket('u', { ...ord, lots: 2 }, T0)).toBe('too_big'); const b = mk(); for (let i = 0; i < 6; i++) expect(typeof b.openMarket('u', { ...ord, entry: 2400 + i * 0.01 }, T0)).toBe('object'); expect(b.openMarket('u', ord, T0)).toBe('full');
+  });
+  it('an AI-confirmed order counts in the AI column', () => { const b = mk(); b.openMarket('u', { ...ord, source: 'ai' }, T0); b.advance([bar(1, 2401, 2411)]); expect(b.snapshot('u', 2411).score.ai.trades).toBe(1); });
+});

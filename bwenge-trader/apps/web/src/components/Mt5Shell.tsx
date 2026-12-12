@@ -4,12 +4,12 @@ import type { PaperSnap } from '../lib/usePaper.js';
 import '../mt5.css';
 
 export type M5Tab = 'quotes' | 'chart' | 'trade' | 'history' | 'settings';
-export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'runs' | null;
+export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'runs' | 'order' | null;
 export interface Quote { price: number | null; bid: string; ask: string; up: boolean; pct: number; time: string; high: number | null; low: number | null; spreadPts: number }
 export interface Idea { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; stop: number; target: number; rr: number; ai: boolean; price: number | null }
 export interface Deal { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; exit: number; r: number; time: number }
 const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Quotes'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']];
-const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log' };
+const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order' };
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, ' ');
 const dt = (t: number) => { const d = new Date(t); return `${d.toISOString().slice(0, 10).replace(/-/g, '.')} ${d.toISOString().slice(11, 19)}`; };
 
@@ -57,6 +57,7 @@ export function Mt5Shell(p: Mt5Props) {
         {p.tab === 'trade' && <div className="m5-trade">
           <header className="m5-bar"><b>Trade</b><span className="m5-sub">Demo account · analysis only</span></header>
           <dl className="m5-acct">{[['Balance', money(p.paper?.balance ?? p.balance)], ['Equity', money(p.paper?.equity ?? p.balance)], ['Margin', '0.00'], ['Free Margin', money(p.paper?.equity ?? p.balance)]].map(([k, v]) => <div key={k}><dt>{k}:</dt><i /><dd>{v}</dd></div>)}{p.paper && p.paper.open.length > 0 && <div><dt>Profit:</dt><i /><dd className={p.paper.floating >= 0 ? 'up' : 'down'}>{money(p.paper.floating)}</dd></div>}</dl>
+          <button className="m5-cta" style={{ margin: '12px 16px 4px' }} onClick={() => p.setSub('order')}><Icon name="dollar" size={16} /> New order</button>
           <div className="m5-sec"><span>Positions</span><em>{p.paper?.open.length ?? 0}</em></div>
           {(p.paper?.open.length ?? 0) === 0 && <p className="m5-empty">No open trades. Follow an idea below to paper trade it.</p>}
           {p.paper?.open.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>XAUUSD, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {o.lots.toFixed(2)}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.floatingPnl ?? 0) >= 0 ? 'up' : 'down'}`}>{o.status === 'pending' ? 'pending' : money(o.floatingPnl ?? 0)}</span></div><div className="m5-l2">{o.signal.entryPrice.toFixed(2)} → {p.quote.price !== null ? p.quote.price.toFixed(2) : '–'}</div><div className="m5-l3">S/L: {o.signal.stopLoss.toFixed(2)}   T/P: {o.signal.takeProfits[0]!.toFixed(2)}   <button className="m5-x" onClick={() => p.onCancel(o.id)}>Close</button></div></div>)}

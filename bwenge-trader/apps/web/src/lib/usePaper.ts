@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface PaperStats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
-export interface PaperOrder { id: string; source: 'ai' | 'engine'; signal: { id: string; direction: 'long' | 'short'; entryPrice: number; stopLoss: number; takeProfits: number[]; riskReward: number }; lots: number; riskAmount: number; createdAt: number; status: 'pending' | 'open' | 'closed' | 'cancelled'; outcome?: 'tp' | 'sl' | 'expired' | 'cancelled'; closedAt?: number; rNet?: number; pnl?: number; note?: string; floatingR?: number | null; floatingPnl?: number | null }
-export interface PaperSnap { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: { engine: boolean; ai: boolean }; open: PaperOrder[]; closed: PaperOrder[]; ideas: { plan: { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; rr: number } | null }; score: { ai: PaperStats; engine: PaperStats; all: PaperStats } }
+export interface PaperOrder { id: string; source: 'ai' | 'engine' | 'manual'; signal: { id: string; direction: 'long' | 'short'; entryPrice: number; stopLoss: number; takeProfits: number[]; riskReward: number }; lots: number; riskAmount: number; createdAt: number; status: 'pending' | 'open' | 'closed' | 'cancelled'; outcome?: 'tp' | 'sl' | 'expired' | 'cancelled' | 'manual'; closedAt?: number; rNet?: number; pnl?: number; note?: string; floatingR?: number | null; floatingPnl?: number | null }
+export interface PaperSnap { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: { engine: boolean; ai: boolean }; open: PaperOrder[]; closed: PaperOrder[]; ideas: { plan: { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; rr: number } | null }; score: { ai: PaperStats; engine: PaperStats; manual: PaperStats; all: PaperStats } }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
 /** The simulated account from the server, refreshed every 20 seconds and after every action. `bump` makes it reload at once (for example after the agent made a plan). */
@@ -12,10 +12,12 @@ export function usePaper(bump: unknown = 0) {
   const load = useCallback(() => { fetch('/api/paper').then((r) => (r.ok ? r.json() : null)).then((j) => { if (alive.current && j) setSnap(j); }).catch(() => {}); }, []);
   useEffect(() => { load(); const t = setInterval(load, 20_000); return () => clearInterval(t); }, [load]);
   useEffect(() => { if (bump) { const t = setTimeout(load, 400); return () => clearTimeout(t); } }, [bump, load]);
-  const act = useCallback(async (path: string, body: object = {}) => {
-    setBusy(true); setMsg(null);
-    try { const r = await fetch(`/api/paper/${path}`, { method: 'POST', headers: H, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) setMsg(({ duplicate: 'Already followed.', full: 'Too many open trades (6).', too_big: 'The account is too small for this stop.', nodata: 'No plan or data yet.', closed: 'That signal has ended.' } as Record<string, string>)[j.result as string] ?? 'Could not do that.'); }
-    catch { setMsg('Could not reach the server.'); } finally { setBusy(false); load(); }
+  /** Does something on the account. Resolves to null when it worked, or the reason in plain words when it did not. */
+  const act = useCallback(async (path: string, body: object = {}): Promise<string | null> => {
+    setBusy(true); setMsg(null); let problem: string | null = null;
+    try { const r = await fetch(`/api/paper/${path}`, { method: 'POST', headers: H, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) problem = (j.error as string) || ({ duplicate: 'Already followed.', full: 'Too many open trades (6).', too_big: 'That size risks more than 5% of the account.', nodata: 'No data yet.', closed: 'That signal has ended.' } as Record<string, string>)[j.result as string] || 'Could not do that.'; }
+    catch { problem = 'Could not reach the server.'; } finally { setBusy(false); load(); }
+    setMsg(problem); return problem;
   }, [load]);
   return { snap, busy, msg, act };
 }

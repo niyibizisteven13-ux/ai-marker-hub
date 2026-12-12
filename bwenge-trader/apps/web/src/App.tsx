@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type PointerEvent as RPtr } from 'react';
-import { sessionsAt, TF_MS, type Signal, type Trend } from '@bwenge/engine';
+import { atr as atrOf, sessionsAt, TF_MS, type Signal, type Trend } from '@bwenge/engine';
 import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
 import { SignalPanel } from './components/SignalPanel.js';
@@ -12,7 +12,7 @@ import { useAi } from './lib/useAi.js';
 import { AskPanel } from './components/AskPanel.js';
 import { BacktestPanel } from './components/BacktestPanel.js';
 import { BriefPanel } from './components/BriefPanel.js';
-import { PaperPanel, RunsPanel, type Idea as PaperIdea } from './components/PaperPanel.js';
+import { PaperPanel, RunsPanel, OrderTicket, type Idea as PaperIdea, type Market } from './components/PaperPanel.js';
 import { usePaper } from './lib/usePaper.js';
 import { AgentCard } from './components/AgentCard.js';
 import { Header } from './components/Header.js';
@@ -71,6 +71,8 @@ export function App() {
   const selected = (b.selectedId ? log.find((l) => l.signal.id === b.selectedId)?.signal : null) ?? [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
   const planSig = useMemo(() => (ai.layer.plan && last ? planToSignal(ai.layer.plan, last.time, settings.entryTf, TF_MS[settings.entryTf]) : null), [ai.layer.plan, last?.time, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
   const paperIdeas: PaperIdea[] = log.filter((l) => isActive(l.signal)).reverse().map((l) => ({ id: l.signal.id, dir: l.signal.direction === 'long' ? 'buy' : 'sell', entry: l.signal.entryPrice, stop: l.signal.stopLoss, target: l.signal.takeProfits[0]!, rr: l.signal.riskReward }));
+  const atrNow = (() => { const a = atrOf(entry.slice(-80), 14); return a.length ? a[a.length - 1]! : null; })(); const market: Market = { price: last ? last.close : null, atr: atrNow };
+  const confirmOrder = (p: { direction: 'long' | 'short'; lots?: number; stop: number; target: number }) => paper.act('open', { direction: p.direction, lots: p.lots, stop: p.stop, target: p.target, from: 'ai' });
   const activeSig = [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
   useEffect(() => { if (auto && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; void ai.analyse(); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = last && prev ? last.close - prev.close : 0;
@@ -95,6 +97,7 @@ export function App() {
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} />
             : <Chart mt5={mt5} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : [])], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+          {!phone && ai.available && tab !== 'ask' && <button className="chatfab" onClick={() => { setTab('ask'); if (!layout.open) setLayout({ ...layout, open: true }); }} aria-label="Chat with Bwenge"><img src="/bwenge.svg" alt="" />Chat with Bwenge</button>}
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
           </div>
@@ -113,7 +116,7 @@ export function App() {
         marketText={b.mode === 'live' ? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${lastC.open.toFixed(2)}  H ${lastC.high.toFixed(2)}  L ${lastC.low.toFixed(2)}  C ${lastC.close.toFixed(2)}` : ''}
         ideas={ideas} deals={deals} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
         onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}
-        pages={{ paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />, brief: <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} /> }} />
+        pages={{ order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} />, brief: <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} /> }} />
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
     </>
   );
@@ -137,8 +140,8 @@ export function App() {
           <div className="panel">
             {tab === 'more' && <div className="morelist"><button onClick={() => setSkin('mt5')}><Icon name="layers" size={20} /><b>MetaTrader style</b><span>The terminal-style phone layout</span></button>{([['paper', 'dollar', 'Paper account', 'Simulated money, scorecard, agent log'], ['backtest', 'candle', 'Backtest', 'Test strategies on real gold'], ['log', 'list', 'Signal log', 'Every signal and result'], ['stats', 'chart', 'Performance', 'Win rate and R'], ['settings', 'sliders', 'Settings', 'Risk, strategies, news']] as Array<[Tab, IconName, string, string]>).map(([k, ic, t, d]) => <button key={k} onClick={() => setTab(k)}><Icon name={ic} size={20} /><b>{t}</b><span>{d}</span></button>)}</div>}
             {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />}
-            {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}
-            {tab === 'paper' && <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} /><div className="seclabel">Agent log</div><RunsPanel bump={ai.layer.plan} /></>}
+            {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} />}
+            {tab === 'paper' && <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /><div className="seclabel">Agent log</div><RunsPanel bump={ai.layer.plan} /></>}
             {tab === 'brief' && <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); openTab('ask'); } : undefined} />}
             {tab === 'backtest' && <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}

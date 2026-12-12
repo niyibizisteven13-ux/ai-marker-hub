@@ -3,14 +3,14 @@ import { dirname } from 'node:path';
 import { advanceSignal, resultR, type Candle, type Signal } from '@bwenge/engine';
 import { planToSignal, suggestedLots, type CheckedPlan } from '@bwenge/core';
 
-export type PaperSource = 'ai' | 'engine';
+export type PaperSource = 'ai' | 'engine' | 'manual';
 export interface PaperOrder {
   id: string; source: PaperSource; signal: Signal; lots: number; riskAmount: number; createdAt: number; /** Last candle (open time) already applied to this order. */ lastTime: number;
-  status: 'pending' | 'open' | 'closed' | 'cancelled'; outcome?: 'tp' | 'sl' | 'expired' | 'cancelled'; closedAt?: number; /** Result in R after costs. */ rNet?: number; pnl?: number; note?: string;
+  status: 'pending' | 'open' | 'closed' | 'cancelled'; outcome?: 'tp' | 'sl' | 'expired' | 'cancelled' | 'manual'; closedAt?: number; /** Result in R after costs. */ rNet?: number; pnl?: number; note?: string;
 }
 export interface PaperAccount { start: number; riskPercent: number; autoFollow: { engine: boolean; ai: boolean }; orders: PaperOrder[]; lastPlan?: { plan: CheckedPlan; at: number }; createdAt: number }
 export interface Stats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
-export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null }; score: { ai: Stats; engine: Stats; all: Stats } }
+export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null }; score: { ai: Stats; engine: Stats; manual: Stats; all: Stats } }
 
 const CONTRACT = 100, MAX_OPEN = 6, MAX_KEEP = 500, MIN_TRADES = 30;
 const wilson = (w: number, n: number): [number, number] => { if (!n) return [0, 0]; const z = 1.96, p = w / n, d = 1 + (z * z) / n, c = p + (z * z) / (2 * n), m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n)); return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)]; };
@@ -54,7 +54,26 @@ export class PaperBook {
     return this.follow(user, 'ai', planToSignal(plan, lastCandle.time, tf, barMs), lastCandle.time);
   }
   followLastPlan(user: string, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number) { const a = this.account(user); if (!a.lastPlan || !lastCandle) return 'nodata' as const; return this.follow(user, 'ai', planToSignal(a.lastPlan.plan, lastCandle.time, tf, barMs), lastCandle.time); }
-  cancel(user: string, id: string): boolean { const o = this.account(user).orders.find((x) => x.id === id); if (!o || (o.status !== 'pending' && o.status !== 'open')) return false; Object.assign(o, { status: o.status === 'pending' ? 'cancelled' : 'closed', outcome: 'cancelled', closedAt: this.now(), rNet: 0, pnl: 0, note: 'Cancelled by you' }); this.save(); return true; }
+  /** Takes a waiting order off, or closes an open trade at `price` (its real result, costs included). */
+  cancel(user: string, id: string, price?: number | null): boolean {
+    const o = this.account(user).orders.find((x) => x.id === id); if (!o || (o.status !== 'pending' && o.status !== 'open')) return false;
+    if (o.status === 'open' && price !== undefined && price !== null && Number.isFinite(price)) {
+      const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), gross = risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : 0, cost = risk > 0 ? ((this.opts.spread ?? 0.3) + (this.opts.slippage ?? 0.1)) / risk : 0, r = r2(gross - cost);
+      Object.assign(o, { status: 'closed', outcome: 'manual', closedAt: this.now(), rNet: r, pnl: r2(r * o.riskAmount), note: `Closed by you at ${r2(price)}` });
+    } else Object.assign(o, { status: o.status === 'pending' ? 'cancelled' : 'closed', outcome: 'cancelled', closedAt: this.now(), rNet: 0, pnl: 0, note: 'Cancelled by you' });
+    this.save(); return true;
+  }
+  /**
+   * A market order for the person's own account: opens at once at `price`. Sized by `lots`, or from the risk setting when none is given.
+   * Refused (with the reason) if too many are open or if it would risk more than 5% of the balance.
+   */
+  openMarket(user: string, o: { source: 'manual' | 'ai'; direction: 'long' | 'short'; lots?: number; entry: number; stop: number; target: number; rr: number }, lastCandleTime: number): PaperOrder | 'full' | 'too_big' {
+    const a = this.account(user); if (this.openCount(a) >= MAX_OPEN) return 'full'; const bal = this.balance(a);
+    const lots = o.lots ?? suggestedLots(bal, a.riskPercent, o.entry, o.stop).lots, riskAmount = r2(lots * Math.abs(o.entry - o.stop) * CONTRACT); if (riskAmount > bal * 0.05 + 1e-6) return 'too_big';
+    const id = `${o.source}-m${this.now()}-${Math.round(o.entry * 100)}-${a.orders.length}`;
+    const signal: Signal = Object.freeze({ id, symbol: 'XAUUSD', timeframe: 'M15', time: lastCandleTime, direction: o.direction, entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: o.rr, confidence: 0, reasons: Object.freeze([o.source === 'ai' ? 'Proposed by the AI, confirmed by you' : 'Opened by you']), tags: Object.freeze([o.source === 'ai' ? 'ai' : 'manual']), invalidationLevel: o.stop, expiresAt: Number.MAX_SAFE_INTEGER, status: 'triggered' }) as Signal;
+    const order: PaperOrder = { id, source: o.source, signal, lots, riskAmount, createdAt: this.now(), lastTime: lastCandleTime, status: 'open' }; a.orders.push(order); this.save(); return order;
+  }
   setAuto(user: string, p: Partial<PaperAccount['autoFollow']>) { const a = this.account(user); a.autoFollow = { engine: p.engine ?? a.autoFollow.engine, ai: p.ai ?? a.autoFollow.ai }; this.save(); }
   reset(user: string) { const a = this.account(user); Object.assign(a, { orders: [], lastPlan: undefined, createdAt: this.now() }); this.save(); }
 
@@ -79,6 +98,6 @@ export class PaperBook {
     const a = this.account(user), balance = this.balance(a);
     const open = a.orders.filter((o) => o.status === 'pending' || o.status === 'open').map((o) => { const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), fr = o.status === 'open' && price !== null && risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : null; return { ...o, floatingR: fr === null ? null : r2(fr), floatingPnl: fr === null ? null : r2(fr * o.riskAmount) }; });
     const floating = r2(open.reduce((s, o) => s + (o.floatingPnl ?? 0), 0)), closed = a.orders.filter((o) => o.status === 'closed' || o.status === 'cancelled').slice(-60).reverse();
-    return { balance, equity: r2(balance + floating), floating, start: a.start, riskPercent: a.riskPercent, autoFollow: a.autoFollow, open, closed, ideas: { plan: a.lastPlan?.plan ?? null }, score: { ai: statsOf(a.orders.filter((o) => o.source === 'ai')), engine: statsOf(a.orders.filter((o) => o.source === 'engine')), all: statsOf(a.orders) } };
+    return { balance, equity: r2(balance + floating), floating, start: a.start, riskPercent: a.riskPercent, autoFollow: a.autoFollow, open, closed, ideas: { plan: a.lastPlan?.plan ?? null }, score: { ai: statsOf(a.orders.filter((o) => o.source === 'ai')), engine: statsOf(a.orders.filter((o) => o.source === 'engine')), manual: statsOf(a.orders.filter((o) => o.source === 'manual')), all: statsOf(a.orders) } };
   }
 }

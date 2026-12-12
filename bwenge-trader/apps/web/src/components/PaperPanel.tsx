@@ -7,6 +7,7 @@ import { Spark } from './Spark.js';
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`; const pct = (v: number) => `${Math.round(v * 100)}%`;
 const stamp = (t: number) => new Date(t).toISOString().slice(5, 16).replace('T', ' ');
+export interface Market { price: number | null; atr: number | null }
 export interface Idea { id: string; dir: 'buy' | 'sell'; entry: number; stop: number; target: number; rr: number }
 
 function Curve({ pts }: { pts: number[] }) {
@@ -15,17 +16,32 @@ function Curve({ pts }: { pts: number[] }) {
   const d = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
   return <svg className="equity" viewBox={`0 0 ${W} ${H}`} style={{ height: 70 }} role="img" aria-label="Results in R over time"><line x1="0" x2={W} y1={y(0)} y2={y(0)} stroke="rgba(255,255,255,.18)" strokeDasharray="3 4" /><path d={d} fill="none" stroke={col} strokeWidth="2" strokeLinejoin="round" /></svg>;
 }
+/** A market order for the paper account: Buy or Sell at the current price with a stop and a target. Empty lots = sized from the risk setting. */
+export function OrderTicket({ paper, market, balance, riskPercent }: { paper: ReturnType<typeof usePaper>; market: Market; balance: number; riskPercent: number }) {
+  const { price, atr } = market; const [lots, setLots] = useState(''); const [stop, setStop] = useState(''); const [target, setTarget] = useState(''); const [touched, setTouched] = useState(false); const [note, setNote] = useState<string | null>(null);
+  const sug = (dir: 'long' | 'short') => price !== null && atr ? { stop: (price - (dir === 'long' ? 1 : -1) * 1.5 * atr).toFixed(2), target: (price + (dir === 'long' ? 1 : -1) * 3 * atr).toFixed(2) } : null;
+  const place = async (dir: 'long' | 'short') => { const sg = sug(dir); const st = touched && stop ? stop : sg?.stop, tg = touched && target ? target : sg?.target; setNote(null); const problem = await paper.act('open', { direction: dir, lots: lots || undefined, stop: st, target: tg }); setNote(problem ?? `${dir === 'long' ? 'Buy' : 'Sell'} opened at ${price?.toFixed(2)}`); };
+  const est = (() => { const s = Number(touched && stop ? stop : sug('long')?.stop); if (price === null || !Number.isFinite(s)) return null; const risk = Math.abs(price - s); return risk > 0 ? Math.floor((balance * riskPercent / 100 / (risk * 100)) * 100) / 100 : null; })();
+  return (
+    <div className="card ticket" data-testid="ticket"><h4><Icon name="dollar" size={14} />New order</h4>
+      <div className="tkgrid"><label>Lots<input inputMode="decimal" value={lots} placeholder={est ? `auto ${est.toFixed(2)}` : 'auto'} onChange={(e) => setLots(e.target.value)} aria-label="Lots" /></label><label>Stop<input inputMode="decimal" value={touched ? stop : ''} placeholder={sug('long')?.stop ?? '–'} onChange={(e) => { setTouched(true); setStop(e.target.value); }} aria-label="Stop loss" /></label><label>Target<input inputMode="decimal" value={touched ? target : ''} placeholder={sug('long')?.target ?? '–'} onChange={(e) => { setTouched(true); setTarget(e.target.value); }} aria-label="Take profit" /></label></div>
+      <div className="tkbtns"><button className="sellbtn" disabled={paper.busy || price === null} onClick={() => void place('short')}><small>Sell</small><b>{price !== null ? price.toFixed(2) : '–'}</b></button><button className="buybtn" disabled={paper.busy || price === null} onClick={() => void place('long')}><small>Buy</small><b>{price !== null ? price.toFixed(2) : '–'}</b></button></div>
+      <p className="tiny">{touched ? 'Your stop and target are used for both.' : 'Empty fields use 1.5 ATR for the stop and 3 ATR for the target, on the side you press.'} Paper money only.</p>
+      {note && <p className="tiny" role="status" style={{ color: note.includes('opened') ? 'var(--green)' : '#f1d48a' }}>{note}</p>}
+    </div>
+  );
+}
 function Col({ title, s, tone }: { title: string; s: PaperStats; tone: string }) {
   return <div className="sccol"><b className={tone}>{title}</b><div><span>Trades</span><em>{s.trades}</em></div><div><span>Win rate</span><em title={s.trades ? `95% range ${pct(s.ci[0])} to ${pct(s.ci[1])}` : ''}>{s.trades ? pct(s.winRate) : '–'}</em></div><div><span>Avg</span><em className={s.avgR >= 0 ? 'up' : 'down'}>{s.trades ? R(s.avgR) : '–'}</em></div><div><span>Total</span><em className={s.totalR >= 0 ? 'up' : 'down'}>{s.trades ? R(s.totalR) : '–'}</em></div>{!s.reliable && <small>{s.trades < 30 ? `${30 - s.trades} more trades to trust it` : ''}</small>}</div>;
 }
 function Row({ o, onCancel }: { o: PaperOrder; onCancel?: () => void }) {
   const long = o.signal.direction === 'long', closed = o.status === 'closed' || o.status === 'cancelled', r = closed ? o.rNet ?? 0 : o.floatingR ?? null, p = closed ? o.pnl ?? 0 : o.floatingPnl ?? null;
-  return <div className="prow"><span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span><span className={`src ${o.source}`}>{o.source === 'ai' ? 'AI' : 'Engine'}</span>
-    <div className="pmid"><b>{o.signal.entryPrice.toFixed(2)}</b><small>S/L {o.signal.stopLoss.toFixed(2)} · T/P {o.signal.takeProfits[0]!.toFixed(2)} · {o.lots.toFixed(2)} lot</small>{closed && <small>{o.outcome === 'tp' ? 'Target hit' : o.outcome === 'sl' ? 'Stopped' : o.outcome === 'expired' ? 'Never triggered' : 'Cancelled'} · {o.closedAt ? stamp(o.closedAt) : ''}</small>}{!closed && <small>{o.status === 'pending' ? 'Waiting for the entry price' : 'Open'}</small>}</div>
-    <div className="pres">{r !== null && <b className={r >= 0 ? 'up' : 'down'}>{R(r)}</b>}{p !== null && <small className={p >= 0 ? 'up' : 'down'}>{p >= 0 ? '+' : '−'}${money(Math.abs(p))}</small>}{onCancel && <button className="ghost" onClick={onCancel} aria-label="Cancel">×</button>}</div></div>;
+  return <div className="prow"><span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span><span className={`src ${o.source}`}>{o.source === 'ai' ? 'AI' : o.source === 'manual' ? 'You' : 'Engine'}</span>
+    <div className="pmid"><b>{o.signal.entryPrice.toFixed(2)}</b><small>S/L {o.signal.stopLoss.toFixed(2)} · T/P {o.signal.takeProfits[0]!.toFixed(2)} · {o.lots.toFixed(2)} lot</small>{closed && <small>{o.outcome === 'tp' ? 'Target hit' : o.outcome === 'sl' ? 'Stopped' : o.outcome === 'manual' ? 'Closed by you' : o.outcome === 'expired' ? 'Never triggered' : 'Cancelled'} · {o.closedAt ? stamp(o.closedAt) : ''}</small>}{!closed && <small>{o.status === 'pending' ? 'Waiting for the entry price' : 'Open'}</small>}</div>
+    <div className="pres">{r !== null && <b className={r >= 0 ? 'up' : 'down'}>{R(r)}</b>}{p !== null && <small className={p >= 0 ? 'up' : 'down'}>{p >= 0 ? '+' : '−'}${money(Math.abs(p))}</small>}{onCancel && <button className="ghost" onClick={onCancel} aria-label={o.status === 'open' ? 'Close trade' : 'Cancel'}>{o.status === 'open' ? 'Close' : '×'}</button>}</div></div>;
 }
 
-export function PaperPanel({ paper, ideas, followed }: { paper: ReturnType<typeof usePaper>; ideas: Idea[]; followed: Set<string> }) {
+export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnType<typeof usePaper>; ideas: Idea[]; followed: Set<string>; market?: Market }) {
   const { snap, busy, msg, act } = paper; const [confirm, setConfirm] = useState(false);
   if (!snap) return <div className="stack" data-testid="paper"><div className="btdata"><Spark size={12} /> Loading</div></div>;
   const plan = snap.ideas.plan, all = snap.score.all;
@@ -40,8 +56,9 @@ export function PaperPanel({ paper, ideas, followed }: { paper: ReturnType<typeo
         <p className="tiny">Simulated money. Risk {snap.riskPercent}% per trade, spread and slippage included. No real order is ever placed.</p>
         {msg && <p className="tiny" role="alert" style={{ color: '#f1d48a' }}>{msg}</p>}
       </div>
+      {market && <OrderTicket paper={paper} market={market} balance={snap.balance} riskPercent={snap.riskPercent} />}
       <div className="card"><h4><Icon name="scale" size={14} />Scorecard</h4>
-        <div className="score"><Col title="AI agent" s={snap.score.ai} tone="ai" /><Col title="Rules engine" s={snap.score.engine} tone="eng" /></div>
+        <div className="score" style={snap.score.manual.trades > 0 ? { gridTemplateColumns: '1fr 1fr 1fr' } : undefined}><Col title="AI agent" s={snap.score.ai} tone="ai" /><Col title="Rules engine" s={snap.score.engine} tone="eng" />{snap.score.manual.trades > 0 && <Col title="You" s={snap.score.manual} tone="you" />}</div>
         <Curve pts={all.curve} />
         <p className="tiny">{all.trades === 0 ? 'No finished trades yet.' : all.reliable ? `All ${all.trades} trades · profit factor ${all.profitFactor ?? '–'} · worst drop ${all.maxDrawdownR.toFixed(1)}R` : 'Under 30 trades: too few to trust either number.'}</p>
       </div>
