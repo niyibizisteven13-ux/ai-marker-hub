@@ -61,7 +61,7 @@ describe('alert routes', () => {
     return { base: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, subs };
   }
   const post = (base: string, path: string, body: unknown, header = true) => fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(header ? { 'X-Requested-With': 'bwenge' } : {}) }, body: JSON.stringify(body) });
-  it('reports what is configured, without secrets', async () => { const { base } = await boot(); expect(await (await fetch(`${base}/api/alerts/status`)).json()).toEqual({ push: true, key: 'PUBKEY', email: true, kinds: ['created'] }); });
+  it('reports what is configured, without secrets', async () => { const { base } = await boot(); expect(await (await fetch(`${base}/api/alerts/status`)).json()).toEqual({ push: true, key: 'PUBKEY', email: true, kinds: ['created'], ai: false }); });
   it('subscribes, unsubscribes and tests, and refuses bad subscriptions and cross-site posts', async () => {
     const { base, subs } = await boot();
     expect((await post(base, '/api/push/subscribe', { subscription: sub(1) })).status).toBe(200); expect(subs).toHaveLength(1);

@@ -36,6 +36,14 @@ GitHub, **Actions, "Deploy trader", Run workflow**, ref `main`. It uses the same
 * `pm2 logs bwenge-trader` shows `live data: on` when the key is read.
 * Open the site and press the live icon (broadcast waves). It is greyed out if the key is missing.
 
+## AI analyst
+
+Add `ANTHROPIC_API_KEY=...` to `bwenge-trader/.env` (the same key your main Bwenge app uses works) and restart `systemctl restart bwenge-trader`. The log then shows `AI analyst: on`. Copy it from the main app without typing it:
+
+```bash
+grep '^ANTHROPIC_API_KEY=' /opt/nexus/.env >> /opt/nexus/bwenge-trader/.env && systemctl restart bwenge-trader
+```
+
 ## Alerts
 
 The server keeps watching even when no browser is open. When a candle closes it runs the engine and sends, once each: **a new signal**, **price reached the entry**, **target hit**, **stop hit** (set `ALERT_EVENTS` to change; `expired` is off by default). Each alert has direction, entry, stop, targets, reward:risk and a chart picture. Channels: web push to every device that pressed the bell icon, and email.

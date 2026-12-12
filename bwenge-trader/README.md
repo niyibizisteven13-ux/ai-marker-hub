@@ -14,7 +14,7 @@ key levels, candle patterns and multi-timeframe bias. It outputs **signals and d
 | 2 | `packages/data` (CSV loader, resampling, provider interface) and `packages/backtest` (no-lookahead backtester, report) | **done** |
 | 3 | `apps/web`: live chart with auto-drawn zones, signal boxes, settings, signal log, performance | **done** |
 | 4 | Alerts: web push to phone and desktop plus email, with a chart picture, from the server (`apps/server`, `packages/notify`) | **done** |
-| 5 | AI explanations (Claude, explain only) | |
+| 5 | AI analyst (Claude): Ask AI chat and signal explanations, explain only | **started** |
 | 6 | Chrome extension: side panel, TradingView overlay, alerts, Pine export (`apps/extension`). Next: draw on chart, MT5 web | **started** |
 
 ## Run it on Windows
@@ -61,6 +61,10 @@ Run on your own VPS next to the main app: see `deploy/README.md`. In short: DNS 
 ## Alerts (Phase 4)
 
 Run on the server (see `deploy/README.md`): when a candle closes it sends, once each, **new signal**, **entry reached**, **target hit**, **stop hit** to every device that pressed the bell in the web app, and to the email in `ALERT_EMAIL_TO`, each with a chart picture. Set it up with `pnpm vapid` for the push keys and the variables in `.env.example`. Alerts never repeat after a restart; failed sends are retried three times; subscriptions are only accepted from real browser push services.
+
+## AI analyst (Phase 5)
+
+With `ANTHROPIC_API_KEY` on the server the app gets an **Ask AI** tab (and an AI badge): a gold analyst that answers from the rules engine's current view: the active signal's levels, why there is no signal, the trends, nearby zones and recent results. It explains, warns about risk and says how to manage the position. It **cannot create or change a level**: it is told to quote only the engine's prices, and any other price in an answer is flagged in the app with a "check prices" warning. Questions are length-limited, rate-limited per visitor, capped per day (`AI_DAILY_LIMIT`) and the key never leaves the server. Signal explanations are cached.
 
 ## The Chrome extension
 

@@ -4,7 +4,7 @@ import { explainSignal } from '@bwenge/core';
 import { suggestedLots } from '@bwenge/core';
 import { BIAS_FOR, type Settings } from '@bwenge/core';
 
-export function SignalPanel({ signal, analysis, settings, onCopy }: { signal: Signal | null; analysis: Analysis | null; settings: Settings; onCopy: (t: string) => void }) {
+export function SignalPanel({ signal, analysis, settings, onCopy, onAsk }: { signal: Signal | null; analysis: Analysis | null; settings: Settings; onCopy: (t: string) => void; onAsk?: (q: string) => void }) {
   if (!signal) {
     return (
       <div className="empty" data-testid="no-setup">
@@ -15,5 +15,5 @@ export function SignalPanel({ signal, analysis, settings, onCopy }: { signal: Si
     );
   }
   const lots = suggestedLots(settings.accountSize, settings.riskPercent, signal.entryPrice, signal.stopLoss);
-  return <SignalCard signal={signal} lots={lots} riskPercent={settings.riskPercent} explanation={explainSignal(signal, BIAS_FOR[settings.entryTf])} onCopy={onCopy} />;
+  return <SignalCard signal={signal} lots={lots} riskPercent={settings.riskPercent} explanation={explainSignal(signal, BIAS_FOR[settings.entryTf])} onCopy={onCopy} extra={onAsk ? <button type="button" className="askai" onClick={() => onAsk('Explain this signal and how to manage the position.')}><Icon name="sparkle" size={15} /> Ask AI about this signal</button> : undefined} />;
 }
