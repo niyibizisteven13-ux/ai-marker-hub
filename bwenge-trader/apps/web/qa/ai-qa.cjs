@@ -7,7 +7,7 @@ const PORT = 5184, FAKE = 5191, BASE = `http://127.0.0.1:${PORT}`; const seen = 
   const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), TRADER_ALLOW_OPEN: '1', ANTHROPIC_API_KEY: 'sk-ant-QA-SECRET', ANTHROPIC_BASE_URL: `http://127.0.0.1:${FAKE}`, TRADER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'bw-ai-')) }, stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1500));
   const browser = await chromium.launch(); const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(); const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   try {
-    await page.goto(BASE); await page.getByRole('tab', { name: 'Ask AI' }).waitFor({ timeout: 10000 }); ok('the Ask AI tab and the AI badge appear when the server has an AI key', (await page.locator('.aichip').count()) === 1);
+    await page.goto(BASE); await page.getByRole('tab', { name: 'Ask AI' }).waitFor({ timeout: 10000 }); ok('the Ask AI tab and the AI badge appear when the server has an AI key', (await page.locator('.hd-sym').innerText()).includes('AI'));
     await page.getByRole('tab', { name: 'Ask AI' }).click(); await page.getByTestId('ask').waitFor();
     ok("the header names the AI", await page.getByText("Bwenge AI", { exact: true }).first().isVisible());
     await page.getByRole('button', { name: 'Why this setup?' }).click(); await page.locator('.msg.assistant:not(.typing)').first().waitFor({ timeout: 8000 });
@@ -16,7 +16,7 @@ const PORT = 5184, FAKE = 5191, BASE = `http://127.0.0.1:${PORT}`; const seen = 
     await page.getByLabel('Ask the AI analyst').fill('What is the risk?'); await page.getByRole('button', { name: 'Send' }).click(); await page.waitForFunction(() => document.querySelectorAll('.msg.assistant:not(.typing)').length >= 2, null, { timeout: 8000 }); ok('typing a question works and the conversation continues', true);
     const last = seen.at(-1); ok('the request carried the rules, the history and the key only in a header', last.headers['x-api-key'] === 'sk-ant-QA-SECRET' && !JSON.stringify(last.body).includes('QA-SECRET') && /Never invent/.test(last.body.system) && last.body.messages.length >= 3, `${last.body.messages.length} messages`);
     ok('the page never receives the key', !(await page.content()).includes('QA-SECRET'));
-    await page.getByRole('button', { name: 'Clear the conversation' }).click(); ok('the conversation can be cleared', (await page.locator('.msg').count()) === 0);
+    await page.getByRole('button', { name: 'Clear', exact: true }).click(); ok('the conversation can be cleared', (await page.locator('.msg').count()) === 0);
   } finally { await browser.close(); srv.kill(); fake.close(); }
   ok('no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   process.exit(results.every(Boolean) ? 0 : 1);

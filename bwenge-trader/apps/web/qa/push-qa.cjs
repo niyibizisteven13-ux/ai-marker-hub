@@ -20,7 +20,7 @@ const keys = JSON.parse(require('node:child_process').execFileSync('node', ['-e'
     ok('server reports push is configured', (await (await fetch(`${BASE}/api/alerts/status`)).json()).push === true);
     await page.goto(BASE); await page.getByRole('button', { name: 'Alerts off' }).waitFor({ timeout: 10000 }); ok('the alert bell appears when the server has push set up', true);
     await page.evaluate(() => navigator.serviceWorker.ready); const regs = await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((r) => r.length)); ok('service worker is registered', regs === 1);
-    ok('with a data key on the server the app opens on LIVE, not the demo', await page.getByRole('button', { name: 'Live' }).evaluate((b) => b.classList.contains('on')));
+    ok('with a data key on the server the app opens on LIVE, not the demo', (await page.getByRole('button', { name: 'View', exact: true }).click(), await page.getByRole('button', { name: 'Live', exact: true }).evaluate((b) => b.classList.contains('on'))));
     await page.getByRole('button', { name: 'TradingView chart' }).click(); await page.getByTestId('tv-chart').waitFor(); await page.waitForTimeout(1500);
     ok('the TradingView chart view opens (its script is blocked in this sandbox, so it must show a clear message)', (await page.getByTestId('tv-chart').locator('iframe').count()) === 1 || /TradingView could not be loaded/.test(await page.getByTestId('tv-chart').innerText()));
     await page.getByRole('button', { name: 'Bwenge chart with zones' }).click(); await page.getByTestId('chart').waitFor();

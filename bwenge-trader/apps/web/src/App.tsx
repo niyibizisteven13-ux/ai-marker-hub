@@ -12,6 +12,7 @@ import { useAi } from './lib/useAi.js';
 import { AskPanel } from './components/AskPanel.js';
 import { BacktestPanel } from './components/BacktestPanel.js';
 import { AgentCard } from './components/AgentCard.js';
+import { Header } from './components/Header.js';
 import { marketStatus, untilText } from '@bwenge/data';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
@@ -22,8 +23,6 @@ import { isActive } from '@bwenge/core';
 
 type Tab = 'signal' | 'ask' | 'backtest' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
-const DOCK_ICON: Record<Dock, string> = { right: 'M3 4h18v16H3zM15 4v16', left: 'M3 4h18v16H3zM9 4v16', bottom: 'M3 4h18v16H3zM3 14h18' };
-const DockIcon = ({ d }: { d: string }) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 const SESSION_NAME = { asia: 'Asia', london: 'London', newyork: 'New York' } as const;
 const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 
@@ -70,37 +69,9 @@ export function App() {
 
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}`} style={appStyle}>
-      <header className="top">
-        <div className="brand" title="Bwenge · XAUUSD"><img src="/bwenge.svg" alt="" width={28} height={28} style={{ borderRadius: 8 }} /><em>XAU</em>{ai.available && <em className="aichip" title="Powered by AI"><Icon name="sparkle" size={11} /> AI</em>}</div>
-        <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}</small></div>
-        <nav className="seg" aria-label="Timeframe">{CHART_TIMEFRAMES.map((tf) => <button key={tf} className={settings.entryTf === tf ? 'on' : ''} onClick={() => b.setSettings({ ...settings, entryTf: tf })}>{tf}</button>)}</nav>
-        <div className="seg" role="group" aria-label="Chart">
-          <button className={chartSrc === 'bwenge' ? 'on' : ''} onClick={() => setChartSrc('bwenge')} aria-label="Bwenge chart with zones" title="Bwenge chart: zones, levels and signal boxes drawn on it"><Icon name="layers" size={16} /></button>
-          <button className={chartSrc === 'tv' ? 'on' : ''} onClick={() => setChartSrc('tv')} aria-label="TradingView chart" title="TradingView's own real-time chart">TV</button>
-        </div>
-        <div className="chips" aria-label="Market bias">
-          {(['D1', 'H4', 'H1', 'M15'] as const).map((tf) => { const t = analysis?.trends[tf]; return t ? <span key={tf} className={`chip trend ${t}`} title={`${tf} trend`}>{tf}{ARROW[t]}</span> : null; })}
-          {b.mode === 'live' && (mk.open ? <span className="chip live" title={`Gold is trading. Closes in ${untilText(mk.changesAt - Date.now())}`}><i />LIVE</span> : <span className="chip closed" title="Gold is closed">Closed · {untilText(mk.changesAt - Date.now())}</span>)}
-          <span className="chip" title={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}><Icon name="globe" size={13} />{sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'}</span>
-        </div>
-        {push.supported && push.serverPush && (
-          <div className="seg" role="group" aria-label="Alerts">
-            <button className={push.on ? 'on' : ''} onClick={() => { void push.toggle(); }} disabled={push.busy || push.denied} aria-pressed={push.on} aria-label={push.on ? 'Alerts on' : 'Alerts off'} title={push.denied ? 'Notifications are blocked for this site in your browser settings' : push.on ? 'Alerts on for this device. Click to turn off' : 'Get alerts on this device'}><Icon name="bell" size={16} /></button>
-            {push.on && <button onClick={() => { void push.test(); }} aria-label="Send a test alert" title="Send a test alert"><Icon name="bolt" size={16} /></button>}
-            {push.email && <span className="mailtag" title="Email alerts are on" aria-label="Email alerts on"><Icon name="news" size={15} /></span>}
-          </div>
-        )}
-        <div className="seg docks" role="group" aria-label="Panel position">
-          {(['left', 'bottom', 'right'] as Dock[]).map((d) => <button key={d} className={layout.open && layout.dock === d ? 'on' : ''} aria-pressed={layout.open && layout.dock === d} aria-label={`Panel ${d}`} title={`Panel ${d}`} onClick={() => setLayout({ ...layout, dock: d, open: true, size: d === 'bottom' ? Math.min(layout.size, 320) : Math.max(layout.size, 340) })}><DockIcon d={DOCK_ICON[d]} /></button>)}
-          <button className={!layout.open ? 'on' : ''} aria-pressed={!layout.open} aria-label={layout.open ? 'Hide panel' : 'Show panel'} title={layout.open ? 'Hide the panel' : 'Show the panel'} onClick={() => setLayout({ ...layout, open: !layout.open })}><Icon name="chevron" size={16} /></button>
-        </div>
-        <button className="seg focusbtn" onClick={() => setFocus(!focus)} aria-pressed={focus} aria-label={focus ? 'Show panels' : 'Chart only'} title={focus ? 'Show the panels again (Esc)' : 'Chart only: hide the panels (F)'}><Icon name={focus ? 'shrink' : 'expand'} size={17} /></button>
-        <div className="seg feed" role="group" aria-label="Data source">
-          <button className={b.mode === 'demo' ? 'on' : ''} onClick={() => b.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>
-          <label className={`filebtn ${b.mode === 'file' ? 'on' : ''}`} title="Load a CSV file" aria-label="File"><Icon name="folder" size={16} /><input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void b.loadFile(f); e.target.value = ''; }} /></label>
-          <button className={b.mode === 'live' ? 'on' : ''} disabled={b.liveAvailable === false} title={b.liveAvailable === false ? 'Live needs TWELVEDATA_API_KEY in .env' : 'Live XAUUSD'} aria-label="Live" onClick={() => b.setMode('live')}><Icon name="live" size={16} /></button>
-        </div>
-      </header>
+      <Header price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={CHART_TIMEFRAMES} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
+        trends={{ D1: analysis?.trends.D1, H4: analysis?.trends.H4, H1: analysis?.trends.H1, M15: analysis?.trends.M15 }} live={b.mode === 'live'} mk={mk} sessions={sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'} sessionTip={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
+        push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
 
       {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}
       {b.mode === 'live' && !mk.open && <div className="banner info closedbar"><Icon name="clock" size={14} /> Market closed · reopens in {untilText(mk.changesAt - Date.now())} · showing the last session</div>}
@@ -128,7 +99,7 @@ export function App() {
 
         <aside className="side">
           <div className="handle" role="separator" tabIndex={0} aria-orientation={layout.dock === 'bottom' ? 'horizontal' : 'vertical'} aria-label="Resize panel (drag, or use the arrow keys; double-click resets)" title="Drag to resize · double-click to reset" onPointerDown={drag} onKeyDown={nudge} onDoubleClick={() => setLayout({ ...layout, size: layout.dock === 'bottom' ? 280 : DEFAULT_LAYOUT.size })}><i /></div>
-          <div className="tabs" role="tablist">{tabs.map(([k, icon, label, n]) => <button key={k} role="tab" aria-selected={tab === k} aria-label={label} title={label} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={icon} size={19} />{n ? <i className="badge">{n}</i> : null}</button>)}</div>
+          <div className="tabs" role="tablist">{tabs.map(([k, icon, label, n]) => <button key={k} role="tab" aria-selected={tab === k} aria-label={label} title={label} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={icon} size={19} /><span className="tlabel">{label}</span>{n ? <i className="badge">{n}</i> : null}</button>)}</div>
           <div className="panel">
             {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}

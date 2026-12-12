@@ -13,12 +13,12 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   ok('disclaimer is always visible', await page.getByText(/not financial advice/).isVisible());
   ok('demo banner says the data is not real', await page.getByText(/synthetic/).first().isVisible());
   ok('screen is mostly icons: few words in the top bar', (await page.locator('header.top').innerText()).split(/\s+/).filter(Boolean).length < 25);
-  ok('trend chips show higher-timeframe bias', (await page.locator('.chip.trend').count()) >= 3);
+  ok('trend chips show higher-timeframe bias', (await page.locator('.bias .b').count()) >= 3);
 
   ok('the TradingView logo is not drawn on the chart', (await page.locator('#tv-attr-logo').count()) === 0);
   ok('the required TradingView credit is a small link in the footer', (await page.getByRole('link', { name: /TradingView Lightweight Charts/ }).count()) === 1);
   // Chart only: one button hides the panels, F and Esc work, the chart stays.
-  await page.getByRole('button', { name: 'Chart only' }).click(); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'View', exact: true }).click(); await page.getByRole('button', { name: 'Chart only' }).click(); await page.waitForTimeout(500);
   ok('chart-only hides the side panel and keeps the chart', !(await page.locator('.side').isVisible()) && (await page.getByTestId('chart').isVisible()));
   await page.keyboard.press('Escape'); await page.waitForTimeout(400); ok('Esc brings the panels back', await page.locator('.side').isVisible());
   await page.keyboard.press('f'); await page.waitForTimeout(300); ok('F toggles chart-only', !(await page.locator('.side').isVisible())); await page.keyboard.press('f'); await page.waitForTimeout(300);
@@ -58,10 +58,10 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
 
   ok('the chart switch offers Bwenge and TradingView', (await page.getByRole('button', { name: 'TradingView chart' }).count()) === 1 && (await page.getByRole('button', { name: 'Bwenge chart with zones' }).count()) === 1);
   // Live is honest when no key is set.
-  ok('Live is disabled without a data key', await page.getByRole('button', { name: 'Live' }).isDisabled());
+  await page.getByRole('button', { name: 'View', exact: true }).click(); ok('Live is disabled without a data key', await page.getByRole('button', { name: 'Live', exact: true }).isDisabled()); await page.keyboard.press('Escape');
 
   // File loading rejects a bad file kindly.
-  await page.locator('input[type=file]').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') }); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'View', exact: true }).click(); await page.locator('input[type=file]').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') }); await page.waitForTimeout(500);
   ok('a bad file gives a clear message', (await page.getByRole('alert').innerText()).includes('Could not use this file') || (await page.getByRole('alert').innerText()).includes('candles'));
 
   ok('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));

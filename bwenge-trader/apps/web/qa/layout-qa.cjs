@@ -12,11 +12,11 @@ let bad = 0; const ok = (n, c, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} 
   await p.reload(); await p.waitForSelector('.side'); side = await w('.side'); ok('width is remembered after reload', side.width > 500, String(side.width));
   await p.locator('.handle').dblclick(); side = await w('.side'); ok('double-click resets', Math.abs(side.width - 380) < 4, String(side.width));
   await p.locator('.handle').focus(); await p.keyboard.press('ArrowLeft'); side = await w('.side'); ok('arrow keys resize', Math.abs(side.width - 404) < 4, String(side.width));
-  await p.getByLabel('Panel left').click(); side = await w('.side'); ok('can dock left', side.x < 5);
-  await p.getByLabel('Panel bottom').click(); side = await w('.side'); ok('can dock bottom', side.y > 400 && side.width > 1400, `${side.y} ${side.width}`);
+  await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Panel left').click(); side = await w('.side'); ok('can dock left', side.x < 5);
+  await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Panel bottom').click(); side = await w('.side'); ok('can dock bottom', side.y > 400 && side.width > 1400, `${side.y} ${side.width}`);
   await p.screenshot({ path: `${OUT}/dock-bottom.png` });
-  await p.getByLabel('Panel right').click(); await p.getByLabel('Hide panel').click(); ok('can hide the panel', (await p.locator('.side').count()) === 0 || !(await p.locator('.side').isVisible()));
-  await p.getByLabel('Show panel').click(); ok('and show it again', await p.locator('.side').isVisible());
+  await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Panel right').click(); await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Hide panel').click(); ok('can hide the panel', (await p.locator('.side').count()) === 0 || !(await p.locator('.side').isVisible()));
+  await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Show panel').click(); ok('and show it again', await p.locator('.side').isVisible());
   await p.getByLabel('Settings').click(); await p.getByLabel('Glass strength').fill('90'); ok('glass slider changes blur', (await p.locator('.app').evaluate((e) => e.style.getPropertyValue('--glass-blur'))) === '33px');
   await p.screenshot({ path: `${OUT}/dock-right.png` });
   ok('no page errors', errs.length === 0, errs.join('|')); await b.close(); process.exit(bad ? 1 : 0);
