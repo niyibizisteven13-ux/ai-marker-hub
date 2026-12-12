@@ -106,27 +106,29 @@ function evaluate(x: SignalContext, dir: Direction): { signal: Signal } | { reje
   if (riskReward < cfg.risk.minRR - 1e-9) return { reject: `reward to risk ${riskReward.toFixed(2)} is below ${cfg.risk.minRR}` };
 
   // 4. Confidence: transparent points.
-  const reasons: string[] = []; let pts = 20;
+  const reasons: string[] = []; const tags: string[] = [main.kind, ...(main.fresh ? ['fresh'] : ['tested'])]; let pts = 20;
   reasons.push(`${cfg.biasTimeframe} trend is ${long ? 'up' : 'down'}, in line with the ${dir}`); pts += 12;
-  if (x.trends.H4 && agrees(x.trends.H4, dir)) { pts += 8; reasons.push('H4 trend agrees'); }
-  if (x.trends.D1 && agrees(x.trends.D1, dir)) { pts += 5; reasons.push('D1 trend agrees'); }
+  if (x.trends.H4 && agrees(x.trends.H4, dir)) { tags.push('h4_agrees'); pts += 8; reasons.push('H4 trend agrees'); }
+  if (x.trends.D1 && agrees(x.trends.D1, dir)) { tags.push('d1_agrees'); pts += 5; reasons.push('D1 trend agrees'); }
   pts += Math.round(main.strength * 0.2); reasons.push(`Price tapped ${main.label}`); if (main.fresh) pts += 8;
-  if (overlapping.length) { pts += 7; reasons.push(`overlaps ${overlapping.map((p) => p.kind === 'fvg' ? 'a fair value gap' : p.kind === 'orderBlock' ? 'an order block' : 'another zone').join(' and ')}`); }
-  pts += pats[0]!.name === 'pin_bar' ? 8 : 10; reasons.push(`${long ? 'Bullish' : 'Bearish'} ${patName} confirmed on the last candle`);
+  if (overlapping.length) { tags.push('overlap'); for (const p of overlapping) tags.push(p.kind); pts += 7; reasons.push(`overlaps ${overlapping.map((p) => p.kind === 'fvg' ? 'a fair value gap' : p.kind === 'orderBlock' ? 'an order block' : 'another zone').join(' and ')}`); }
+  tags.push(pats[0]!.name); pts += pats[0]!.name === 'pin_bar' ? 8 : 10; reasons.push(`${long ? 'Bullish' : 'Bearish'} ${patName} confirmed on the last candle`);
   const sweep = x.sweeps.find((s) => s.side === (long ? 'lows' : 'highs') && candles.length - 1 - s.index <= 10 && candles.length - 1 - s.index >= 0);
-  if (sweep) { pts += 10; reasons.push(`${sweep.kind === 'equal' ? 'Equal ' + (long ? 'lows' : 'highs') : 'A swing ' + (long ? 'low' : 'high')} was swept just before (liquidity grab)`); }
+  if (sweep) { tags.push('sweep'); pts += 10; reasons.push(`${sweep.kind === 'equal' ? 'Equal ' + (long ? 'lows' : 'highs') : 'A swing ' + (long ? 'low' : 'high')} was swept just before (liquidity grab)`); }
   const brk = [...x.breaks].reverse().find((b) => b.direction === (long ? 'up' : 'down') && candles.length - 1 - b.breakIndex <= 20);
-  if (brk) { pts += 7; reasons.push(`${brk.kind} ${long ? 'up' : 'down'} on ${cfg.entryTimeframe} within the last 20 candles`); }
-  if (long ? x.ema21 > x.ema50 && entry > x.ema50 : x.ema21 < x.ema50 && entry < x.ema50) { pts += 5; reasons.push('EMA 21/50 stack supports the direction'); }
+  if (brk) { tags.push(brk.kind.toLowerCase()); pts += 7; reasons.push(`${brk.kind} ${long ? 'up' : 'down'} on ${cfg.entryTimeframe} within the last 20 candles`); }
+  if (long ? x.ema21 > x.ema50 && entry > x.ema50 : x.ema21 < x.ema50 && entry < x.ema50) { tags.push('ema_stack'); pts += 5; reasons.push('EMA 21/50 stack supports the direction'); }
   if (long ? x.rsi >= 70 : x.rsi <= 30) { pts -= 10; reasons.push(`RSI ${x.rsi.toFixed(0)} is stretched against the trade (−10)`); }
   if (riskReward >= 3) pts += 5;
-  if (sess.includes('london') && sess.includes('newyork')) { pts += 3; reasons.push('London / New York overlap'); }
+  if (sess.includes('london') && sess.includes('newyork')) { tags.push('ldn_ny_overlap'); pts += 3; reasons.push('London / New York overlap'); }
+  tags.push(structural ? 'structural_target' : 'fixed_target');
+  for (const sName of sess) tags.push(`session_${sName}`);
   reasons.push(structural ? `First target ${fmt(tps[0]!)} is ${sorted[firstGood]!.label}` : `No structural target within reach: first target is a fixed ${cfg.risk.minRR}R`);
   const confidence = Math.max(0, Math.min(100, Math.round(pts)));
   if (confidence < cfg.risk.minConfidence) return { reject: `confidence ${confidence} is below the minimum ${cfg.risk.minConfidence}` };
 
   const round = (n: number) => Math.round(n * 100) / 100;
-  const base = { symbol: cfg.symbol, timeframe: cfg.entryTimeframe, time: closeTime, direction: dir, entryPrice: round(entry), stopLoss: round(stop), takeProfits: tps.map(round), riskReward: Math.round(riskReward * 100) / 100, confidence, reasons, invalidationLevel: round(long ? main.low : main.high), expiresAt: closeTime + cfg.risk.validBars * TF_MS[cfg.entryTimeframe], status: 'pending' as const };
+  const base = { symbol: cfg.symbol, timeframe: cfg.entryTimeframe, time: closeTime, direction: dir, entryPrice: round(entry), stopLoss: round(stop), takeProfits: tps.map(round), riskReward: Math.round(riskReward * 100) / 100, confidence, reasons, tags: [...new Set(tags)], invalidationLevel: round(long ? main.low : main.high), expiresAt: closeTime + cfg.risk.validBars * TF_MS[cfg.entryTimeframe], status: 'pending' as const };
   const id = `${cfg.symbol}-${cfg.entryTimeframe}-${closeTime}-${dir}-${hashId(`${base.entryPrice}|${base.stopLoss}|${base.takeProfits.join(',')}`)}`;
   return { signal: freezeSignal({ id, ...base }) };
 }

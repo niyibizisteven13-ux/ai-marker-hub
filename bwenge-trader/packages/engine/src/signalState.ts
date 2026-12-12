@@ -3,7 +3,7 @@ import type { Candle, Signal } from './types.js';
 /** Stable short hash (FNV-1a) used to build signal ids from the signal's own fixed fields. */
 export function hashId(s: string): string { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); }
 
-export function freezeSignal(s: Signal): Signal { return Object.freeze({ ...s, takeProfits: Object.freeze([...s.takeProfits]), reasons: Object.freeze([...s.reasons]) }); }
+export function freezeSignal(s: Signal): Signal { return Object.freeze({ ...s, takeProfits: Object.freeze([...s.takeProfits]), reasons: Object.freeze([...s.reasons]), tags: Object.freeze([...s.tags]) }); }
 
 const isFinal = (s: Signal) => s.status === 'hit_tp' || s.status === 'hit_sl' || s.status === 'expired';
 

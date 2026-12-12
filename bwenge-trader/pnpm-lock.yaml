@@ -21,6 +21,28 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.8)
 
+  packages/backtest:
+    dependencies:
+      '@bwenge/data':
+        specifier: workspace:*
+        version: link:../data
+      '@bwenge/engine':
+        specifier: workspace:*
+        version: link:../engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.15
+
+  packages/data:
+    dependencies:
+      '@bwenge/engine':
+        specifier: workspace:*
+        version: link:../engine
+
   packages/engine: {}
 
 packages:
