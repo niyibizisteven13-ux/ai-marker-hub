@@ -58,6 +58,22 @@ importers:
         specifier: ^0.21.5
         version: 0.21.5
 
+  apps/server:
+    dependencies:
+      '@bwenge/data':
+        specifier: workspace:*
+        version: link:../../packages/data
+      '@bwenge/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
+      esbuild:
+        specifier: ^0.21.5
+        version: 0.21.5
+
   apps/web:
     dependencies:
       '@bwenge/core':

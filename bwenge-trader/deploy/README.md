@@ -1,0 +1,32 @@
+# Deploy Bwenge Trader to trader.bwenge.space
+
+The trader is a small Node server (`apps/server`) that serves the web app and keeps your Twelve Data key on the server. It runs next to the main Bwenge app on the same VPS, on its own port (**5180**), under PM2 as `bwenge-trader`. Deploying the main site does not touch it and the reverse.
+
+## One-time setup (on the VPS, over SSH)
+
+1. **DNS:** add an `A` record `trader` for `bwenge.space` pointing to the VPS address (same as `www`). If the site is behind Cloudflare, add it there.
+2. **Server file** `~/<app folder>/bwenge-trader/.env` (never committed):
+   ```
+   TWELVEDATA_API_KEY=your_free_key
+   TRADER_PASSWORD=choose_a_long_password     # recommended: asks for a login (user "trader")
+   ```
+   Leave `TWELVEDATA_API_KEY` out to run demo-only. Without `TRADER_PASSWORD` the page is public (it only shows analysis).
+3. **Web server (nginx):** `sudo cp bwenge-trader/deploy/nginx-trader.conf /etc/nginx/conf.d/trader.bwenge.space.conf`, then `sudo certbot --nginx -d trader.bwenge.space`, then `sudo nginx -t && sudo systemctl reload nginx`.
+   *If you use a Cloudflare Tunnel instead of nginx:* add a public hostname `trader.bwenge.space` pointing to `http://localhost:5180` in the Cloudflare dashboard, and skip step 3.
+4. Node 20 or newer must be on the VPS (`node -v`); PM2 is already used by the main app.
+
+## Every deploy
+
+GitHub, **Actions, "Deploy trader", Run workflow**, ref `main`. It uses the same repository secrets as the main "Deploy" workflow (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_PATH`). It pulls the ref, installs, builds the web app and the server, reloads PM2 and checks `https://trader.bwenge.space/healthz`. Optional secret `TRADER_HEALTH_URL` overrides that address.
+
+## Check it
+
+* `curl https://trader.bwenge.space/healthz` returns `{"ok":true}`.
+* `pm2 logs bwenge-trader` shows `live data: on` when the key is read.
+* Open the site and press the live icon (broadcast waves). It is greyed out if the key is missing.
+
+## Safety
+
+* The data key never reaches the browser; the server asks the vendor at most once per candle per timeframe, however many people visit, and serves the last good data if the vendor is down.
+* `/api` routes are rate limited per visitor. Security headers and a strict content policy are on every response.
+* The server is analysis only: it has no order or broker code (`pnpm run ci` enforces this).
