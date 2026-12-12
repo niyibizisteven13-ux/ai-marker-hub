@@ -28,6 +28,7 @@ function Result({ r, onAsk, onWatch }: { r: BtReport; onAsk?: (q: string) => voi
   return (
     <div className="stack" data-testid="bt-result">
       <button className="btwatch" onClick={onWatch}><Icon name="play" size={16} /> Watch it live</button>
+      {(r.to - r.from) / 86_400_000 < r.params.days - 3 && <div className="banner warn"><Icon name="info" size={14} /> Data covers {Math.round((r.to - r.from) / 86_400_000)} days, not {r.params.days}.</div>}
       <div className={`verdict ${tone}`}><Icon name={v === 'holds' ? 'check' : v === 'too_few' ? 'hourglass' : 'stop'} size={18} /><div><b>{v === 'holds' ? 'Held up on newer data' : v === 'too_few' ? 'Not enough trades to trust' : v === 'mixed' ? 'Unstable results' : 'Did not hold up'}</b><p>{r.split.text}</p></div></div>
       <div className="btiles">
         <Tile icon="target" label="Win rate" value={pct(m.winRate)} tip={`95% range ${pct(m.ci[0])} to ${pct(m.ci[1])}`} />

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parseCsv, buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
+import { parseCsv, buildAllTimeframes, generateSyntheticGold, dropClosedMarket } from '@bwenge/data';
 import type { NewsEvent, Timeframe } from '@bwenge/engine';
 import { TF_MS } from '@bwenge/engine';
 import { runBacktest } from './backtest.js';
@@ -45,7 +45,7 @@ async function main() {
   let base; let baseTf: Timeframe;
   if (o.demo) { base = generateSyntheticGold({ days: 120, seed: 11 }); baseTf = 'M5'; console.log('DEMO: synthetic data. The numbers below mean nothing about real markets.\n'); }
   else {
-    const parsed = parseCsv(readFileSync(here(pos[0]!), 'utf8'), { utcOffsetMinutes: num(o.offset, 0) }); base = parsed.candles; const r = parsed.report;
+    const parsed = parseCsv(readFileSync(here(pos[0]!), 'utf8'), { utcOffsetMinutes: num(o.offset, 0) }); base = dropClosedMarket(parsed.candles); const r = parsed.report;
     console.error(`Read ${r.kept} candles (${r.skippedUnreadable} unreadable rows skipped, ${r.skippedDuplicate} duplicates, ${r.repairedOhlc} repaired, ${r.unexpectedGaps} unexpected gaps).`);
     baseTf = (typeof o.tf === 'string' ? o.tf.toUpperCase() : r.timeframe) as Timeframe;
     if (!baseTf || !(baseTf in TF_MS)) throw new Error('Could not tell the timeframe of this file. Pass --tf M5 (or M1, M15, H1).');

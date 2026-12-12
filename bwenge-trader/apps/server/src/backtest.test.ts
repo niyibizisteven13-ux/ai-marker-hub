@@ -20,6 +20,7 @@ describe('backtest report', () => {
     expect(r.equity[0]).toBe(0); expect(r.equity.length).toBeLessThanOrEqual(141); expect(r.trades.length).toBeLessThanOrEqual(60); expect(r.split.before.trades + r.split.after.trades).toBe(r.metrics.trades);
     expect(r.replay.length).toBe(r.metrics.trades); expect(r.replay[0]!.in).toBeLessThan(r.replay[0]!.out); expect(r.replay.at(-1)!.eq).toBeGreaterThan(0);
     expect(r.notes.join(' ')).toContain('spread'); expect(r.to - r.from).toBe(90 * 86_400_000);
+    expect(computeBacktest(m15, { ...P, days: 365 }).from).toBe(m15[0]!.time);
   });
   it('can test one strategy alone', () => {
     const z = computeBacktest(m15, { ...P, strategies: 'smc' }), s = computeBacktest(m15, { ...P, strategies: 'swift' });
@@ -36,11 +37,12 @@ describe('backtest report', () => {
 
 describe('history store and service', () => {
   const end = m15[m15.length - 1]!.time + 3 * TF_MS.M15;
-  const provider: MarketDataProvider = { name: 'fake', history: async (q) => m15.filter((c: Candle) => c.time >= (q.from ?? 0)).slice(0, q.limit ?? 500) };
+  const provider: MarketDataProvider = { name: 'fake', history: async (q) => m15.filter((c: Candle) => c.time >= (q.from ?? 0) && c.time <= (q.to ?? Infinity)).slice(-(q.limit ?? 500)) }; // newest rows first, like Twelve Data
   const mk = (p?: MarketDataProvider) => createBacktestService({ provider: p, file: join(mkdtempSync(join(tmpdir(), 'bt-')), 'm15.csv'), keepDays: 95, now: () => end, pauseMs: 0 });
   it('downloads history in the background, then runs and remembers a backtest', async () => {
     const s = mk(provider); expect(s.status().state).toBe('downloading'); await expect(s.run(P)).rejects.toThrow(/still downloading/);
     await s.refresh(); const st = s.status(); expect(st.state).toBe('ready'); expect(st.candles).toBeGreaterThan(5000);
+    expect(st.days).toBeGreaterThan(85);
     const a = await s.run(P), b = await s.run(P); expect(b).toBe(a);
   });
   it('allows one backtest at a time', async () => {
