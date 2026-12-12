@@ -9,10 +9,16 @@ const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+'
 export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
   const { data, error } = useBrief();
   if (!data) return <div className="stack" data-testid="brief"><div className="btdata">{error ? 'Brief unavailable' : <><Spark size={12} /> Loading</>}</div></div>;
-  const b = data.brief, e = data.edge, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
+  const b = data.brief, e = data.edge, rv = data.review, ap = data.autopilot, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
   return (
     <div className="stack" data-testid="brief">
       {onAnalyse && <button className="btwatch" onClick={onAnalyse}><Icon name="sparkle" size={16} /> Analyse the week</button>}
+      {rv && <div className="card"><h4><Icon name="list" size={14} />Evening review · {rv.day}</h4><div className="reviewtext">{rv.text.split(/\n+/).map((l, i) => <p key={i}>{l}</p>)}</div><p className="tiny">Written from the day's facts. Suggestions only; nothing is changed for you.</p></div>}
+      {ap && ap.enabled && <div className="card"><h4><Icon name="bolt" size={14} />Autonomous agent</h4>
+        <p className="tiny" style={{ margin: '0 0 6px' }}>{ap.score.trades === 0 ? 'No finished trades yet.' : `Its own paper trades: ${ap.score.trades}, win rate ${Math.round(ap.score.winRate * 100)}%, average ${ap.score.avgR >= 0 ? '+' : ''}${ap.score.avgR.toFixed(2)}R${ap.score.reliable ? '' : ' (too few to trust)'}`} · {ap.runsToday} of {ap.cap} runs today</p>
+        {ap.notes.length === 0 && <p className="tiny">It wakes at session opens, after big US news and on new signals.</p>}
+        {ap.notes.slice(0, 3).map((n, i) => <div key={i} className="hrow"><span><b>{n.question}</b>{n.plan && <> · <span className={n.plan.direction === 'long' ? 'up' : 'down'}>{n.plan.direction === 'long' ? 'BUY' : 'SELL'} {n.plan.entry.toFixed(2)}</span></>}</span><span>{n.error ? `Failed: ${n.error}` : n.answer}</span><em>{new Date(n.at).toISOString().slice(5, 16).replace('T', ' ')} UTC</em></div>)}
+      </div>}
       <div className="card"><h4><Icon name="clock" size={14} />This week</h4>
         {b ? <>
           <div className="kv"><span>Opened<b>{b.weekOpen !== null ? r2(b.weekOpen) : '–'}</b></span><span>Gap<b className={(b.gap ?? 0) >= 0 ? 'up' : 'down'}>{b.gap !== null ? `${b.gap >= 0 ? '+' : ''}${r2(b.gap)}` : '–'}</b></span><span>Range<b>{b.rangeSoFar ? `${r2(b.rangeSoFar.low)}–${r2(b.rangeSoFar.high)}` : '–'}</b></span><span>Daily ATR<b>{b.dailyAtr !== null ? r2(b.dailyAtr) : '–'}</b></span></div>
