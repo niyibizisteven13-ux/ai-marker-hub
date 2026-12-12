@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
+import { AiError, type Analyst, type AiTurn } from './ai.js';
 
 export type HistoryFn = (tf: Timeframe, limit: number) => Promise<Candle[]>;
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
@@ -13,6 +14,8 @@ export interface AlertsApi {
   snapshot(token: string): Uint8Array | null;
 }
 export interface AppOptions {
+  /** The AI analyst. Undefined when no Anthropic key is set. */
+  ai?: Analyst;
   alerts?: AlertsApi;
   webRoot: string;
   /** Fetches candles from the data vendor. Undefined = no key configured (live data off). */
@@ -73,6 +76,20 @@ export function createApp(opts: AppOptions) {
   }
 
   const readJson = (req: IncomingMessage): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 8192) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });
+  async function aiRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
+    if (!opts.ai) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
+    const ip = who(req); if (limited(ip)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    try {
+      if (path === '/api/ai/chat') {
+        const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
+        return json(res, 200, await opts.ai.chat(String(body?.question ?? ''), history, ip));
+      }
+      if (path === '/api/ai/explain') return json(res, 200, await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip));
+      return json(res, 404, { error: 'Not found.' });
+    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
+  }
   const testHits = new Map<string, number[]>();
   async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
     // A custom header cannot be sent by another website without the browser asking first, which blocks cross-site form posts.
@@ -121,11 +138,12 @@ export function createApp(opts: AppOptions) {
         if (path === '/login') return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/' });
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
+      if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/status') return json(res, 200, { live: !!opts.history });
-        if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [] });
+        if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/history') {
           const tf = url.searchParams.get('tf') ?? '', limit = Math.min(FETCH_LIMIT, Math.max(10, Number(url.searchParams.get('limit') ?? 500) || 500));
           if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' });
