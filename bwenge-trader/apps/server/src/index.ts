@@ -15,6 +15,10 @@ const key = env.TWELVEDATA_API_KEY?.trim() || undefined;
 const provider = key ? new TwelveDataProvider(key) : undefined;
 const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number) => provider.history({ symbol: 'XAUUSD', timeframe, limit }) : undefined;
 const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
+const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
+const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+const sso = ssoSecret.length >= 32 && allowedList.length ? { secret: ssoSecret, allowed: (allowedList.includes('*') ? '*' : allowedList) as string[] | '*', loginUrl: env.BWENGE_SSO_URL || 'https://www.bwenge.space/api/auth/trader-sso' } : undefined;
+if (!login && !sso && env.TRADER_ALLOW_OPEN !== '1') { console.error('Refusing to start without a sign-in: anyone could use the site and your AI quota.\nSet TRADER_PASSWORD, or TRADER_SSO_SECRET with TRADER_ALLOWED_EMAILS (or TRADER_ALLOW_OPEN=1 to open it on purpose).'); process.exit(1); }
 const baseUrl = (env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, '');
 const log = (m: string) => console.log(`[${new Date().toISOString().slice(0, 19)}] ${m}`);
 
@@ -41,9 +45,9 @@ const alerts: AlertsApi | undefined = scanner ? {
 } : undefined;
 
 const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: () => store.load().run, dailyLimit: Number(env.AI_DAILY_LIMIT || 300) }) : undefined;
-const app = createApp({ ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, alerts });
+const app = createApp({ ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
-  log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login ? 'required' : 'none'}`);
+  log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
   scanner?.start();

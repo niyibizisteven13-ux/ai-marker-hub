@@ -20,6 +20,7 @@ import {
   otpVerifyEmailLimiter,
 } from '../../production/rateLimiter.js';
 import { requireAuth } from '../../production/auth.js';
+import { traderSso } from '../auth/traderSso.js';
 
 const router = Router();
 
@@ -39,6 +40,7 @@ router.post('/email/start', otpRequestIpLimiter, otpRequestEmailLimiter, logErro
 router.post('/email/verify', otpVerifyIpLimiter, otpVerifyEmailLimiter, logErrors('emailVerify', emailVerify));
 router.post('/refresh', authLimiter, logErrors('refreshToken', refreshTokenHandler));
 
+router.get('/trader-sso', authLimiter, logErrors('traderSso', traderSso));
 router.get('/me', requireAuth, logErrors('getMe', getMe));
 router.post('/logout', logErrors('logout', logout));
 router.patch('/me', requireAuth, logErrors('patchMe', patchMe));
