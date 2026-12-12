@@ -13,7 +13,14 @@ export interface AlertsApi {
   subscribe(sub: PushSubscription): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
   snapshot(token: string): Uint8Array | null;
 }
+/** Bwenge accounts pay for the AI with their own credits. The trader site never holds anyone's balance; the main site does. */
+export interface Billing {
+  check(userId: string): Promise<{ ok: true } | { ok: false; status: number; error: string; upgradeUrl?: string }>;
+  charge(userId: string, usage: { model: string; input: number; output: number }): Promise<number | null>;
+  me(userId: string): Promise<{ plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null>;
+}
 export interface AppOptions {
+  billing?: Billing;
   /** The AI analyst. Undefined when no Anthropic key is set. */
   ai?: Analyst;
   alerts?: AlertsApi;
@@ -58,16 +65,25 @@ export function createApp(opts: AppOptions) {
   const sessionKey = opts.login || opts.sso ? createHash('sha256').update(`bwenge-session|${opts.login?.password ?? opts.sso!.secret}`).digest() : null;
   const usedTickets = new Map<string, number>();
   /** Checks a ticket from the main site: signature, age, single use, and that the email is allowed. Returns the email or null. */
-  const checkTicket = (t: string): string | null => {
+  const checkTicket = (t: string): { userId: string; email: string } | null => {
     if (!opts.sso) return null; const [body = '', mac = ''] = t.split('.'); const want = createHmac('sha256', opts.sso.secret).update(body).digest('base64url');
     if (!body || mac.length !== want.length || !timingSafeEqual(Buffer.from(mac), Buffer.from(want))) return null;
-    let p: { e?: unknown; x?: unknown; j?: unknown }; try { p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { return null; }
-    const n = now(); if (typeof p.e !== 'string' || typeof p.j !== 'string' || typeof p.x !== 'number' || p.x < n || p.x > n + 120_000) return null;
+    let p: { u?: unknown; e?: unknown; x?: unknown; j?: unknown }; try { p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { return null; }
+    const n = now(); if (typeof p.u !== 'string' || !p.u || p.u.length > 80 || typeof p.e !== 'string' || typeof p.j !== 'string' || typeof p.x !== 'number' || p.x < n || p.x > n + 120_000) return null;
     for (const [k, v] of usedTickets) if (v < n) usedTickets.delete(k); if (usedTickets.has(p.j)) return null; usedTickets.set(p.j, p.x);
-    const email = p.e.toLowerCase(); return opts.sso.allowed === '*' || opts.sso.allowed.includes(email) ? email : null;
+    const email = p.e.toLowerCase(); return opts.sso.allowed === '*' || opts.sso.allowed.includes(email) ? { userId: p.u, email } : null;
   };
-  const makeCookie = (secure: boolean) => { const exp = now() + SESSION_MS, mac = createHmac('sha256', sessionKey!).update(String(exp)).digest('base64url'); return `bw_session=${exp}.${mac}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`; };
-  const goodCookie = (req: IncomingMessage) => { const m = /(?:^|;\s*)bw_session=(\d+)\.([A-Za-z0-9_-]+)/.exec(String(req.headers.cookie ?? '')); if (!m || !sessionKey || Number(m[1]) < now()) return false; const want = createHmac('sha256', sessionKey).update(m[1]!).digest('base64url'); return m[2]!.length === want.length && timingSafeEqual(Buffer.from(m[2]!), Buffer.from(want)); };
+  type Who = { u: string; e: string };
+  /** The session cookie says who is signed in: a Bwenge account (its id and email) or the owner's password. It is signed, so it cannot be edited. */
+  const makeCookie = (secure: boolean, who: Who) => { const payload = Buffer.from(JSON.stringify({ x: now() + SESSION_MS, u: who.u, e: who.e })).toString('base64url'), mac = createHmac('sha256', sessionKey!).update(payload).digest('base64url'); return `bw_session=${payload}.${mac}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`; };
+  const sessionOf = (req: IncomingMessage): Who | null => {
+    const m = /(?:^|;\s*)bw_session=([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)/.exec(String(req.headers.cookie ?? '')); if (!m || !sessionKey) return null;
+    const want = createHmac('sha256', sessionKey).update(m[1]!).digest('base64url'); if (m[2]!.length !== want.length || !timingSafeEqual(Buffer.from(m[2]!), Buffer.from(want))) return null;
+    try { const p = JSON.parse(Buffer.from(m[1]!, 'base64url').toString('utf8')) as { x?: unknown; u?: unknown; e?: unknown }; return typeof p.x === 'number' && p.x >= now() && typeof p.u === 'string' ? { u: p.u, e: typeof p.e === 'string' ? p.e : '' } : null; } catch { return null; }
+  };
+  const goodCookie = (req: IncomingMessage) => sessionOf(req) !== null;
+  const OWNER: Who = { u: 'owner', e: '' };
+  const whoIs = (req: IncomingMessage): Who | null => sessionOf(req) ?? (goodBasic(req) ? OWNER : null);
   const goodBasic = (req: IncomingMessage) => { const m = /^Basic (.+)$/.exec(String(req.headers.authorization ?? '')); if (!m || !opts.login) return false; const [u = '', ...rest] = Buffer.from(m[1]!, 'base64').toString('utf8').split(':'); return same(u, opts.login.user) && same(rest.join(':'), opts.login.password); };
   const readForm = (req: IncomingMessage): Promise<URLSearchParams> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 2048) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => ok(new URLSearchParams(Buffer.concat(parts).toString('utf8')))); req.on('error', no); });
 
@@ -93,12 +109,17 @@ export function createApp(opts: AppOptions) {
     if (!opts.ai) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
     const ip = who(req); if (limited(ip)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    // A Bwenge account pays for each answer from its own plan and credits; the owner's password session uses the server's own key.
+    const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
+    if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
+    if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>) => { const { usage, ...rest } = r; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; return json(res, 200, { ...rest, ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
-        return json(res, 200, await opts.ai.chat(String(body?.question ?? ''), history, ip));
+        return await finish(await opts.ai.chat(String(body?.question ?? ''), history, ip));
       }
-      if (path === '/api/ai/explain') return json(res, 200, await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip));
+      if (path === '/api/ai/explain') return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip));
       return json(res, 404, { error: 'Not found.' });
     } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
   }
@@ -132,8 +153,9 @@ export function createApp(opts: AppOptions) {
         const secure = String(req.headers['x-forwarded-proto'] ?? '') === 'https';
         if (path === '/sso' && opts.sso) {
           const t = new URL(req.url ?? '/', 'http://x').searchParams.get('t') ?? '';
-          if (!checkTicket(t)) return send(res, 403, LOGIN_PAGE('That Bwenge account is not allowed here, or the link expired. Try again.', opts.sso.loginUrl, !!opts.login), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
-          return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure), 'Cache-Control': 'no-store' });
+          const who = checkTicket(t);
+          if (!who) return send(res, 403, LOGIN_PAGE('That Bwenge account is not allowed here, or the link expired. Try again.', opts.sso.loginUrl, !!opts.login), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+          return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure, { u: who.userId, e: who.email }), 'Cache-Control': 'no-store' });
         }
         if (path === '/login') {
           if ((req.method === 'GET' || req.method === 'HEAD') && goodCookie(req)) return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/' });
@@ -143,7 +165,7 @@ export function createApp(opts: AppOptions) {
             if ((tries.get(ip)?.n ?? 0) > 6) return send(res, 429, LOGIN_PAGE('Too many tries. Wait a minute.'), 'text/html; charset=utf-8', { 'Retry-After': '60' });
             let pw = ''; try { pw = (await readForm(req)).get('password') ?? ''; } catch { return send(res, 400, LOGIN_PAGE('Bad request.'), 'text/html; charset=utf-8'); }
             if (!same(pw, opts.login!.password)) return send(res, 401, LOGIN_PAGE('Wrong password.'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
-            tries.delete(ip); return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure), 'Cache-Control': 'no-store' });
+            tries.delete(ip); return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure, OWNER), 'Cache-Control': 'no-store' });
           }
         }
         if (path === '/logout' && req.method === 'POST') return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/login', 'Set-Cookie': `bw_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}` });
@@ -159,6 +181,7 @@ export function createApp(opts: AppOptions) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/status') return json(res, 200, { live: !!opts.history });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/history') {

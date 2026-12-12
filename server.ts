@@ -111,6 +111,7 @@ import { prismaMcpStore } from './server/services/mcp/prismaStore.js';
 import { assignmentTools } from './server/services/mcp/tools.js';
 import { generalLimiter, gradingLimiter, publicFormSubmitLimiter, batchGradingLimiter, assignmentSubmitLimiter, studentLiveLimiter } from './production/rateLimiter.js';
 import authRoutes from './server/routes/authRoutes.ts';
+import traderInternalRoutes from './server/routes/traderInternal.ts';
 import userRoutes from './server/routes/userRoutes.ts';
 import agentRoutes from './server/routes/agentRoutes.ts';
 import paymentRoutes from './server/routes/paymentRoutes.ts';
@@ -472,6 +473,7 @@ app.use('/api/biz', bizRoutes);                   // bwenge4biz: business pages 
 app.use('/api/app', appRoutes);                   // download counter and the app version (for the "new version" notice)
 app.use('/api/auth/passkey', passkeyRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/internal/trader', traderInternalRoutes); // Bwenge Trader's AI spends from the user's own Bwenge credits (server-to-server, shared secret)
 app.use('/api/user', requireAuth, userRoutes);
 app.use('/api/studio/projects', requireAuth, studioRoutes);
 app.use('/api/ifa-report', ifaReportRouter); // Scoped, expiring notebook reporting token; no remote execution.

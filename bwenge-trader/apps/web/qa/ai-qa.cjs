@@ -4,7 +4,7 @@ const root = path.resolve(__dirname, '../../..'); const results = []; const ok =
 const PORT = 5184, FAKE = 5191, BASE = `http://127.0.0.1:${PORT}`; const seen = [];
 (async () => {
   const fake = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { seen.push({ headers: req.headers, body: JSON.parse(b) }); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ content: [{ type: 'text', text: 'This is a pullback into demand. A better entry would be 2299.10 for a safer trade.' }] })); }); }).listen(FAKE);
-  const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), ANTHROPIC_API_KEY: 'sk-ant-QA-SECRET', ANTHROPIC_BASE_URL: `http://127.0.0.1:${FAKE}`, TRADER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'bw-ai-')) }, stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1500));
+  const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), TRADER_ALLOW_OPEN: '1', ANTHROPIC_API_KEY: 'sk-ant-QA-SECRET', ANTHROPIC_BASE_URL: `http://127.0.0.1:${FAKE}`, TRADER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'bw-ai-')) }, stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1500));
   const browser = await chromium.launch(); const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(); const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   try {
     await page.goto(BASE); await page.getByRole('tab', { name: 'Ask AI' }).waitFor({ timeout: 10000 }); ok('the Ask AI tab and the AI badge appear when the server has an AI key', (await page.locator('.aichip').count()) === 1);

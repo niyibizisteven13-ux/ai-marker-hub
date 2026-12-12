@@ -3,8 +3,8 @@ import type { Request, Response } from 'express';
 import { prisma } from '../db.js';
 
 /** Short-lived signed ticket that tells the trader site who is signed in here. It carries no password and no session. */
-export function makeTraderTicket(email: string, name: string, secret: string, now = Date.now()): string {
-  const body = Buffer.from(JSON.stringify({ e: email, n: name, x: now + 60_000, j: crypto.randomBytes(9).toString('base64url') })).toString('base64url');
+export function makeTraderTicket(userId: string, email: string, name: string, secret: string, now = Date.now()): string {
+  const body = Buffer.from(JSON.stringify({ u: userId, e: email, n: name, x: now + 60_000, j: crypto.randomBytes(9).toString('base64url') })).toString('base64url');
   return `${body}.${crypto.createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 
@@ -22,6 +22,6 @@ export async function traderSso(req: Request, res: Response) {
   const session = await prisma.refreshSession.findUnique({ where: { tokenHash: crypto.createHash('sha256').update(token).digest('hex') }, include: { user: true } });
   if (!session?.user || session.revokedAt || session.expiresAt < new Date() || session.user.disabledAt || !session.user.email)
     return res.status(401).type('html').send(page('Your Bwenge session ended. Sign in again.', '/', 'Open Bwenge'));
-  const t = makeTraderTicket(session.user.email.toLowerCase(), session.user.name || '', secret);
+  const t = makeTraderTicket(session.user.id, session.user.email.toLowerCase(), session.user.name || '', secret);
   return res.redirect(303, `${target}/sso?t=${encodeURIComponent(t)}`);
 }

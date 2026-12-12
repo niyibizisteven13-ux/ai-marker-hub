@@ -59,7 +59,7 @@ describe('AI analyst', () => {
   });
   it('explains a signal once and reuses the answer, and refuses an unknown signal', async () => {
     let n = 0; const a = mk((async () => { n++; return reply('Pullback into demand; invalid below the zone; take half at the first target.')(); }) as unknown as typeof fetch);
-    const x = await a.explain(sig.id, 'ip'); const y = await a.explain(sig.id, 'ip'); expect(n).toBe(1); expect(y).toEqual(x); await expect(a.explain('nope', 'ip')).rejects.toMatchObject({ code: 'EMPTY' });
+    const x = await a.explain(sig.id, 'ip'); const y = await a.explain(sig.id, 'ip'); expect(n).toBe(1); expect(y.answer).toBe(x.answer); expect(y.usage).toBeUndefined(); await expect(a.explain('nope', 'ip')).rejects.toMatchObject({ code: 'EMPTY' });
   });
 });
 

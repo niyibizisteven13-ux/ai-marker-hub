@@ -88,3 +88,7 @@ body.dragging { user-select: none; cursor: grabbing; } body.dragging iframe { po
 .dock-bottom .panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-content: start; } .dock-bottom .panel > * { min-width: 0; }
 .shut .main { grid-template-columns: 1fr; grid-template-rows: 1fr; } .shut .side { display: none; }
 @media (max-width: 900px) { .handle, .docks { display: none; } .dock-left .side, .dock-bottom .side { order: 0; border: 0; border-top: 1px solid var(--line); } .dock-left .main, .dock-bottom .main, .shut .main { display: block; } .shut .side { display: flex; } }
+
+.creditbar { display: flex; align-items: center; gap: 6px; padding: 7px 11px; margin-bottom: 8px; border-radius: 12px; border: 1px solid rgba(230,184,74,.3); background: linear-gradient(180deg, rgba(230,184,74,.12), rgba(230,184,74,.04)); color: var(--gold); font-size: 12px; } .creditbar b { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; } .creditbar span { color: var(--muted); } .creditbar em { margin-left: auto; font-style: normal; font-weight: 700; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+.spent { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+a.upgrade { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 6px 12px; border-radius: 10px; background: var(--gold); color: #0a0d12; font-weight: 800; text-decoration: none; font-size: 12.5px; }

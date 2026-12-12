@@ -241,7 +241,7 @@ export async function checkUsage(userId: string, req: { kind: UsageKind; chars?:
 }
 
 /** Records one AI action and returns the credits charged. Never throws: metering must not break a reply. */
-export async function recordUsage(userId: string, u: { kind: UsageKind; model?: string | null; inputTokens?: number; outputTokens?: number; channel?: 'web' | 'telegram'; minCredits?: number; /** Sent as an overnight batch (half price). */ batch?: boolean;
+export async function recordUsage(userId: string, u: { kind: UsageKind; model?: string | null; inputTokens?: number; outputTokens?: number; channel?: 'web' | 'telegram' | 'trader'; minCredits?: number; /** Sent as an overnight batch (half price). */ batch?: boolean;
   /** Other model calls that belong to the same action (for example reading a script's handwriting before marking it): charged in this one record, so the action counts once. */
   extra?: Array<{ model: string | null; inputTokens: number; outputTokens: number }> }): Promise<number> {
   await loadCalibration().catch(() => undefined);

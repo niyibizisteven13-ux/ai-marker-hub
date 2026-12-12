@@ -5,7 +5,7 @@ const PORT = 5182, BASE = `http://127.0.0.1:${PORT}`;
 const keys = JSON.parse(require('node:child_process').execFileSync('node', ['-e', "const k=require('web-push').generateVAPIDKeys();console.log(JSON.stringify(k))"], { cwd: path.join(root, 'apps/server') }).toString());
 (async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-qa-'));
-  const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), TWELVEDATA_API_KEY: 'fake-key', VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey, VAPID_SUBJECT: 'mailto:test@example.org', TRADER_DATA: dataDir, PUBLIC_URL: BASE }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), TRADER_ALLOW_OPEN: '1', TWELVEDATA_API_KEY: 'fake-key', VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey, VAPID_SUBJECT: 'mailto:test@example.org', TRADER_DATA: dataDir, PUBLIC_URL: BASE }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; srv.stdout.on('data', (d) => (log += d)); srv.stderr.on('data', (d) => (log += d)); await new Promise((r) => setTimeout(r, 1500));
   const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); await ctx.grantPermissions(['notifications'], { origin: BASE }); const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
