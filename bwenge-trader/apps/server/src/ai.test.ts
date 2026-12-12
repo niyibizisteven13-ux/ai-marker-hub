@@ -92,3 +92,25 @@ describe('empty answers', () => {
     await expect(mk(f).chat('hello there', [], '2.2.2.2')).rejects.toMatchObject({ code: 'EMPTY' });
   });
 });
+
+describe('instant analysis (agent)', () => {
+  const WED = Date.parse('2026-12-09T10:00:00Z'), SAT = Date.parse('2026-12-12T13:00:00Z');
+  const json = (o: object) => async () => new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(o) }], usage: { input_tokens: 500, output_tokens: 40 } }), { status: 200 });
+  const counted = (f: () => Promise<Response>) => { const n = { calls: 0 }; return { n, f: (async () => { n.calls++; return f(); }) as unknown as typeof fetch }; };
+  it('says the market is closed without asking the AI or charging anything', async () => {
+    const { n, f } = counted(json({ decision: 'take' })); const r = await mk(f, { now: () => SAT }).analyse('1.1.1.1');
+    expect(r.verdict).toBe('wait'); expect(r.marketClosed).toBe(true); expect(r.headline).toBe('Market closed'); expect(r.answer).toMatch(/reopens in/); expect(r.usage).toBeUndefined(); expect(n.calls).toBe(0);
+  });
+  it('turns the engine signal into a buy or sell call, never a different trade', async () => {
+    const { f } = counted(json({ decision: 'take', headline: 'Pullback into demand', reason: 'Trend and zone agree.' })); const r = await mk(f, { now: () => WED }).analyse('2.2.2.2');
+    expect(r.verdict).toBe(sig.direction === 'long' ? 'buy' : 'sell'); expect(r.signalId).toBe(sig.id); expect(r.headline).toBe('Pullback into demand'); expect(r.usage!.input).toBe(500);
+  });
+  it('lets the AI downgrade a signal to wait, and survives a garbled answer by following the engine', async () => {
+    expect((await mk(counted(json({ decision: 'wait', reason: 'Late in the move.' })).f, { now: () => WED }).analyse('3.3.3.3')).verdict).toBe('wait');
+    const bad = counted(async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'sure thing!' }] }), { status: 200 })); expect((await mk(bad.f, { now: () => WED }).analyse('4.4.4.4')).verdict).toBe(sig.direction === 'long' ? 'buy' : 'sell');
+  });
+  it('asks once per signal, then answers from memory for free', async () => {
+    const { n, f } = counted(json({ decision: 'take' })); const a = mk(f, { now: () => WED }); const first = await a.analyse('5.5.5.5'), second = await a.analyse('5.5.5.5'); expect(n.calls).toBe(1); expect(second.verdict).toBe(first.verdict); expect(second.usage).toBeUndefined();
+  });
+  it('tells the chat when the market is closed', () => { expect(buildContext(run, Date.parse('2026-12-12T13:00:00Z')).text).toContain('MARKET: CLOSED'); expect(buildContext(run, Date.parse('2026-12-09T10:00:00Z')).text).toContain('MARKET: OPEN'); expect(SYSTEM).toContain('CLOSED'); });
+});

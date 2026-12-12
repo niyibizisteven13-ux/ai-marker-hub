@@ -11,6 +11,8 @@ import { usePush } from './lib/usePush.js';
 import { useAi } from './lib/useAi.js';
 import { AskPanel } from './components/AskPanel.js';
 import { BacktestPanel } from './components/BacktestPanel.js';
+import { AgentCard } from './components/AgentCard.js';
+import { marketStatus, untilText } from '@bwenge/data';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
 import { clampSize, glassVars, loadLayout, saveLayout, sizeFromPointer, DEFAULT_LAYOUT, type Dock, type Layout } from './lib/layout.js';
@@ -48,6 +50,9 @@ export function App() {
   };
   const nudge = (e: RKey<HTMLDivElement>) => { const grow = layout.dock === 'right' ? 'ArrowLeft' : layout.dock === 'left' ? 'ArrowRight' : 'ArrowUp', shrink = layout.dock === 'right' ? 'ArrowRight' : layout.dock === 'left' ? 'ArrowLeft' : 'ArrowDown'; if (e.key !== grow && e.key !== shrink) return; e.preventDefault(); setLayout({ ...layout, size: clampSize(layout.dock, size + (e.key === grow ? 24 : -24), window.innerWidth, window.innerHeight) }); };
   const appStyle = { ...glassVars(layout.glass), '--side': `${size}px` } as CSSProperties;
+  const [mk, setMk] = useState(() => marketStatus(Date.now())); useEffect(() => { const t = setInterval(() => setMk(marketStatus(Date.now())), 30_000); return () => clearInterval(t); }, []);
+  const [auto, setAutoState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agent.auto') === '1'; } catch { return false; } }); const toggleAuto = () => { const n = !auto; setAutoState(n); try { localStorage.setItem('bwenge.agent.auto', n ? '1' : '0'); } catch { /* ignore */ } };
+  const lastAuto = useRef<string | null>(null);
   const [chartMode, setChartModeState] = useState<ChartMode>(() => loadChartMode());
   const setChartMode = (m: ChartMode) => { saveChartMode(m); setChartModeState(m); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
@@ -55,6 +60,8 @@ export function App() {
   const shown = useMemo(() => entry.slice(-900), [entry]);
   const chartSignals = useMemo(() => log.slice(-14), [log]);
   const selected = (b.selectedId ? log.find((l) => l.signal.id === b.selectedId)?.signal : null) ?? [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
+  const activeSig = [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
+  useEffect(() => { if (auto && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; void ai.analyse(); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = last && prev ? last.close - prev.close : 0;
   const r = snap.replay;
 
@@ -73,6 +80,7 @@ export function App() {
         </div>
         <div className="chips" aria-label="Market bias">
           {(['D1', 'H4', 'H1', 'M15'] as const).map((tf) => { const t = analysis?.trends[tf]; return t ? <span key={tf} className={`chip trend ${t}`} title={`${tf} trend`}>{tf}{ARROW[t]}</span> : null; })}
+          {b.mode === 'live' && (mk.open ? <span className="chip live" title={`Gold is trading. Closes in ${untilText(mk.changesAt - Date.now())}`}><i />LIVE</span> : <span className="chip closed" title="Gold is closed">Closed · {untilText(mk.changesAt - Date.now())}</span>)}
           <span className="chip" title={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}><Icon name="globe" size={13} />{sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'}</span>
         </div>
         {push.supported && push.serverPush && (
@@ -95,6 +103,7 @@ export function App() {
       </header>
 
       {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}
+      {b.mode === 'live' && !mk.open && <div className="banner info closedbar"><Icon name="clock" size={14} /> Market closed · reopens in {untilText(mk.changesAt - Date.now())} · showing the last session</div>}
       {b.mode === 'demo' && <div className="banner info"><Icon name="flask" size={14} /> Demo · synthetic data</div>}
 
       <main className="main" ref={mainRef}>
@@ -108,9 +117,12 @@ export function App() {
               <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
+          <div className="chartwrap">
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} />
             : <Chart candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: v.drawings, signals: v.signals, showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+          <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
+          </div>
           <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
 

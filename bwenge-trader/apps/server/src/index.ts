@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TwelveDataProvider } from '@bwenge/data';
+import { TwelveDataProvider, dropClosedMarket } from '@bwenge/data';
 import { DEFAULT_SETTINGS, parseSettings } from '@bwenge/core';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi } from './app.js';
@@ -15,7 +15,7 @@ const env = process.env, here = dirname(fileURLToPath(import.meta.url));
 const port = Number(env.PORT ?? 5180), host = env.HOST ?? '127.0.0.1';
 const key = env.TWELVEDATA_API_KEY?.trim() || undefined;
 const provider = key ? new TwelveDataProvider(key) : undefined;
-const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number) => provider.history({ symbol: 'XAUUSD', timeframe, limit }) : undefined;
+const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number) => provider.history({ symbol: 'XAUUSD', timeframe, limit }).then(dropClosedMarket) : undefined; // weekend candles are not real trading
 const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
 const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
 const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
