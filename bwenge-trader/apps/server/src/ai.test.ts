@@ -127,7 +127,7 @@ describe('agent (tools)', () => {
     const { f, seen } = script([[use('market_snapshot', {})], [use('draw_marks', { marks: [{ kind: 'level', price: 2395, label: 'Floor' }, { kind: 'level', price: 9999, label: 'Far' }] }, 't2'), use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'Floor holds' }, 't3')], [text('Buy near the floor, stop under it. Risk: news.')]]);
     const r = await mkAgent(f, WED).agent('draw me a plan', [], '9.9.9.1');
     expect(r.plan).toMatchObject({ direction: 'long', entry: 2399, stop: 2393 }); expect(r.drawings).toHaveLength(1); expect(r.steps).toEqual(['Read the market', 'Drew 1 mark', 'Planned a buy']); expect(r.answer).toContain('Buy near'); expect(r.usage).toEqual({ model: 'claude-sonnet-5-5', input: 1200, output: 180 });
-    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'draw_marks', 'plan_position', 'run_backtest']);
+    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'weekly_brief', 'news_brief', 'edge_stats', 'draw_marks', 'plan_position', 'run_backtest']);
   });
   it('sends a bad plan back with the reason, so the agent can fix it', async () => {
     const { f, seen } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2398.5, targets: [2410], reason: 'x' })], [use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' }, 't2')], [text('Done.')]]);
@@ -142,5 +142,18 @@ describe('agent (tools)', () => {
     const { f, seen } = script([[use('run_backtest', { days: 90, strategies: 'both', exit: 'managed' })], [text('It holds up.')]]); const r = await mkAgent(f, WED, { runBacktest: async () => bt }).agent('does swift work?', [], '9.9.9.4');
     expect(JSON.stringify(seen[1].messages)).toContain('40 trades'); expect(r.steps).toContain('Backtested 90 days');
     const loop = script([[use('market_snapshot', {})]]); const r2 = await mkAgent(loop.f, WED).agent('loop forever', [], '9.9.9.5').catch((e) => e); expect(loop.seen.length).toBe(6); expect(r2).toBeInstanceOf(AiError);
+  });
+  it('reads the weekly brief, the news and the edge table, and says so when they are not ready', async () => {
+    const { f, seen } = script([[use('weekly_brief', {}), use('news_brief', {}, 't2'), use('edge_stats', {}, 't3')], [text('Bias up. News: CPI in 5h.')]]);
+    const r = await mkAgent(f, WED, { getBrief: () => 'WEEK from 12-06. Last week high 2405.', getNews: () => 'UPCOMING: CPI 13:30.', getEdge: () => 'EDGE TABLE: Swift London buy +0.2R (41 trades).' }).agent('analyse the week', [], '9.9.9.6');
+    const out = JSON.stringify(seen[1].messages); expect(out).toContain('Last week high 2405'); expect(out).toContain('CPI 13:30'); expect(out).toContain('Swift London buy'); expect(r.steps).toEqual(['Read the weekly brief', 'Checked the news', 'Checked what worked']);
+    const empty = script([[use('edge_stats', {}), use('news_brief', {}, 't2')], [text('ok')]]); await mkAgent(empty.f, WED).agent('what worked', [], '9.9.9.7'); expect(JSON.stringify(empty.seen[1].messages)).toContain('not ready'); expect(JSON.stringify(empty.seen[1].messages)).toContain('not available');
+  });
+  it('will not plan a position right before or after big news', async () => {
+    const { f, seen } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' })], [text('Waiting for CPI.')]]);
+    const r = await mkAgent(f, WED, { newsBlock: () => 'Big US news: Core CPI m/m is within 30 minutes. Wait until it has passed.' }).agent('plan a buy', [], '9.9.9.8'); expect(r.plan).toBeNull(); expect(JSON.stringify(seen[1].messages)).toContain('Core CPI');
+  });
+  it('puts the next big event in the chat context', async () => {
+    const { f, seen } = script([[text('ok')]]); await mkAgent(f, WED, { getNewsLine: () => 'NEWS: Core CPI m/m in 5h 20m.' }).chat('what is next?', [], '9.9.9.9'); expect(JSON.stringify(seen[0].messages)).toContain('Core CPI m/m in 5h 20m');
   });
 });

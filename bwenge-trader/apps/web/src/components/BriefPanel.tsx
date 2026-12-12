@@ -1,0 +1,36 @@
+import { Icon } from '@bwenge/ui';
+import { useBrief } from '../lib/useBrief.js';
+import { Spark } from './Spark.js';
+
+const when = (t: number) => { const d = new Date(t); return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+const ago = (t: number) => { const m = Math.max(0, Math.round((Date.now() - t) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
+const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
+
+export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
+  const { data, error } = useBrief();
+  if (!data) return <div className="stack" data-testid="brief"><div className="btdata">{error ? 'Brief unavailable' : <><Spark size={12} /> Loading</>}</div></div>;
+  const b = data.brief, e = data.edge, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
+  return (
+    <div className="stack" data-testid="brief">
+      {onAnalyse && <button className="btwatch" onClick={onAnalyse}><Icon name="sparkle" size={16} /> Analyse the week</button>}
+      <div className="card"><h4><Icon name="clock" size={14} />This week</h4>
+        {b ? <>
+          <div className="kv"><span>Opened<b>{b.weekOpen !== null ? r2(b.weekOpen) : '–'}</b></span><span>Gap<b className={(b.gap ?? 0) >= 0 ? 'up' : 'down'}>{b.gap !== null ? `${b.gap >= 0 ? '+' : ''}${r2(b.gap)}` : '–'}</b></span><span>Range<b>{b.rangeSoFar ? `${r2(b.rangeSoFar.low)}–${r2(b.rangeSoFar.high)}` : '–'}</b></span><span>Daily ATR<b>{b.dailyAtr !== null ? r2(b.dailyAtr) : '–'}</b></span></div>
+          <div className="lvls">{b.levels.map((l) => <span key={l.label} className="tag">{l.label} <b>{r2(l.price)}</b></span>)}</div>
+        </> : <p className="tiny">The brief is built when the data is ready.</p>}
+      </div>
+      <div className="card"><h4><Icon name="news" size={14} />News</h4>
+        {n.upcoming.length > 0 ? n.upcoming.slice(0, 6).map((x, i) => <div key={i} className="nrow"><span className="dot gold" /><b>{x.title}</b><em>{when(x.time)}</em>{(x.forecast || x.previous) && <small>forecast {x.forecast ?? '–'} · previous {x.previous ?? '–'}</small>}</div>) : <p className="tiny">{n.state === 'ok' ? 'No big US events coming.' : 'News feed unavailable.'}</p>}
+        {n.headlines.slice(0, 5).map((h, i) => <div key={i} className="hrow"><span>{h.title}</span><em>{h.source || 'news'} · {ago(h.time)}</em></div>)}
+      </div>
+      <div className="card"><h4><Icon name="scale" size={14} />What worked</h4>
+        {e ? <>
+          {good.length === 0 && weak.length === 0 && <p className="tiny">Nothing has a proven edge yet ({e.trades} trades in {e.days} days).</p>}
+          {good.map((i) => <div key={i.key} className="strow"><span className="dot" style={{ background: 'var(--green)' }} /><b style={{ minWidth: 0, flex: 1 }}>{i.label}</b><span className="sub">{i.trades}</span><em className="up">{R(i.avgR)}</em></div>)}
+          {weak.map((i) => <div key={i.key} className="strow"><span className="dot" style={{ background: 'var(--red)' }} /><b style={{ minWidth: 0, flex: 1 }}>{i.label}</b><span className="sub">{i.trades}</span><em className="down">{R(i.avgR)}</em></div>)}
+          <p className="tiny">Last {e.days} days · only 30+ trades are judged.</p>
+        </> : <p className="tiny">Needs the year of history. It builds itself once it has downloaded.</p>}
+      </div>
+    </div>
+  );
+}

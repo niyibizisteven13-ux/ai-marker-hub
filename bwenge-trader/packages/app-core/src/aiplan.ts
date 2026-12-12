@@ -4,7 +4,7 @@ import type { Drawing, Signal, Timeframe } from '@bwenge/engine';
 export interface AiPlan { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; reason: string }
 export interface CheckedPlan extends AiPlan { rr: number; rr2: number | null; risk: number }
 export type AiMark = { kind: 'level'; price: number; label: string } | { kind: 'zone'; low: number; high: number; label: string };
-export interface PlanContext { price: number; atr: number; open: boolean; minRR?: number }
+export interface PlanContext { price: number; atr: number; open: boolean; minRR?: number; /** Set when planning must wait, for example big news within 30 minutes. */ blocked?: string | null }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -17,6 +17,7 @@ export function validatePlan(p: AiPlan, c: PlanContext): { ok: true; plan: Check
   const nums = [p.entry, p.stop, ...p.targets]; if (!nums.every((n) => Number.isFinite(n) && n > 0)) return { ok: false, error: 'Prices must be positive numbers.' };
   if (p.direction !== 'long' && p.direction !== 'short') return { ok: false, error: 'Direction must be long or short.' };
   if (!c.open) return { ok: false, error: 'The market is closed, so no position can be planned now.' };
+  if (c.blocked) return { ok: false, error: c.blocked };
   if (!(c.atr > 0) || !(c.price > 0)) return { ok: false, error: 'No market data yet.' };
   const targets = p.targets.slice(0, 2); if (!targets.length) return { ok: false, error: 'Give at least one target.' };
   const long = p.direction === 'long', sign = long ? 1 : -1;
