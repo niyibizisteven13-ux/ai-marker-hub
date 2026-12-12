@@ -3,13 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite", "build": "vite build", "typecheck": "tsc -p tsconfig.json", "test": "vitest run", "preview": "vite preview" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "preview": "vite preview"
+  },
   "dependencies": {
     "@bwenge/data": "workspace:*",
     "@bwenge/engine": "workspace:*",
     "lightweight-charts": "^5.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@bwenge/ui": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

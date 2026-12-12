@@ -1,39 +1,35 @@
 import { useState } from 'react';
+import { Icon, type IconName } from '@bwenge/ui';
 import type { Settings, Detector } from '../lib/settings.js';
 import { DEFAULT_SETTINGS } from '../lib/settings.js';
 
-const DET: Array<[Detector, string]> = [['structure', 'Market structure (HH/HL, BOS, CHoCH)'], ['zones', 'Supply and demand zones'], ['orderBlocks', 'Order blocks'], ['fvg', 'Fair value gaps'], ['liquidity', 'Liquidity pools and sweeps'], ['levels', 'Support, resistance, daily/weekly and session levels'], ['patterns', 'Candlestick patterns']];
+const DET: Array<[Detector, IconName, string, string]> = [['structure', 'wave', 'Structure', 'HH/HL, BOS, CHoCH'], ['zones', 'layers', 'Zones', 'Supply and demand'], ['orderBlocks', 'layers', 'OB', 'Order blocks'], ['fvg', 'gap', 'FVG', 'Fair value gaps'], ['liquidity', 'drop', 'Liquidity', 'Equal highs/lows and sweeps'], ['levels', 'flag', 'Levels', 'S/R, daily, weekly, session'], ['patterns', 'candle', 'Candles', 'Pin, engulfing, stars']];
+const Toggle = ({ on, icon, text, tip, onClick }: { on: boolean; icon: IconName; text: string; tip: string; onClick: () => void }) => <button type="button" role="switch" aria-checked={on} className={`toggle ${on ? 'on' : ''}`} title={tip} onClick={onClick}><Icon name={icon} size={15} />{text}</button>;
+const Head = ({ icon, text }: { icon: IconName; text: string }) => <h4><Icon name={icon} size={14} />{text}</h4>;
 
 export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => void }) {
   const [title, setTitle] = useState(''); const [when, setWhen] = useState('');
   const num = (v: string, d: number) => (v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
   const addNews = () => { const t = Date.parse(`${when}:00Z`); if (!title.trim() || !Number.isFinite(t)) return; set({ ...s, news: [...s.news, { time: t, title: title.trim().slice(0, 60) }].sort((a, b) => a.time - b.time) }); setTitle(''); setWhen(''); };
+  const field = (label: string, tip: string, value: number, onChange: (v: number) => void, props: { min?: number; max?: number; step?: number } = {}) => <label className="field" title={tip}>{label}<input aria-label={tip} type="number" value={value} onChange={(e) => onChange(num(e.target.value, value))} {...props} /></label>;
   return (
     <div className="stack" data-testid="settings">
-      <div className="card"><h4>Risk</h4>
-        <label className="field">Account size ($)<input type="number" min={100} value={s.accountSize} onChange={(e) => set({ ...s, accountSize: num(e.target.value, s.accountSize) })} /></label>
-        <label className="field">Risk per trade (%)<input type="number" min={0.05} max={10} step={0.05} value={s.riskPercent} onChange={(e) => set({ ...s, riskPercent: num(e.target.value, s.riskPercent) })} /></label>
-        <p className="tiny">Used for the suggested lot size. 1 lot = 100 oz, so a $1 move on 1 lot is $100.</p>
+      <div className="card"><Head icon="dollar" text="Risk" />
+        {field('Account $', 'Account size ($)', s.accountSize, (v) => set({ ...s, accountSize: v }), { min: 100 })}
+        {field('Risk %', 'Risk per trade (%)', s.riskPercent, (v) => set({ ...s, riskPercent: v }), { min: 0.05, max: 10, step: 0.05 })}
+        {field('Min RR', 'Minimum reward : risk', s.minRR, (v) => set({ ...s, minRR: v }), { min: 1, max: 10, step: 0.5 })}
+        {field('Min score', 'Minimum confidence', s.minConfidence, (v) => set({ ...s, minConfidence: v }), { min: 0, max: 100 })}
+        {field('Spread $', 'Assumed spread ($ per oz)', s.spread, (v) => set({ ...s, spread: v }), { min: 0, step: 0.05 })}
       </div>
-      <div className="card"><h4>Signal rules</h4>
-        <label className="field">Minimum reward : risk<input type="number" min={1} max={10} step={0.5} value={s.minRR} onChange={(e) => set({ ...s, minRR: num(e.target.value, s.minRR) })} /></label>
-        <label className="field">Minimum confidence<input type="number" min={0} max={100} value={s.minConfidence} onChange={(e) => set({ ...s, minConfidence: num(e.target.value, s.minConfidence) })} /></label>
-        <label className="field">Assumed spread ($/oz)<input type="number" min={0} step={0.05} value={s.spread} onChange={(e) => set({ ...s, spread: num(e.target.value, s.spread) })} /></label>
-        <label className="check"><input type="checkbox" checked={s.showEma} onChange={(e) => set({ ...s, showEma: e.target.checked })} /> Show EMA 21 / 50 / 200</label>
+      <div className="card"><Head icon="layers" text="Detectors" /><div className="toggles">{DET.map(([k, icon, text, tip]) => <Toggle key={k} on={s.detectors[k]} icon={icon} text={text} tip={tip} onClick={() => set({ ...s, detectors: { ...s.detectors, [k]: !s.detectors[k] } })} />)}<Toggle on={s.showEma} icon="wave" text="EMA" tip="Show EMA 21 / 50 / 200" onClick={() => set({ ...s, showEma: !s.showEma })} /></div></div>
+      <div className="card"><Head icon="globe" text="Sessions · UTC" /><div className="toggles">{([['asia', 'Asia', '00–07'], ['london', 'London', '07–16'], ['newyork', 'New York', '12–21']] as const).map(([k, text, h]) => <Toggle key={k} on={s.sessions[k]} icon="clock" text={`${text} ${h}`} tip={`Signals allowed during ${text}`} onClick={() => set({ ...s, sessions: { ...s.sessions, [k]: !s.sessions[k] } })} />)}</div></div>
+      <div className="card"><Head icon="news" text="News" />
+        <div className="toggles"><Toggle on={s.newsFilter} icon="news" text="Skip near news" tip="Skip setups near high-impact news" onClick={() => set({ ...s, newsFilter: !s.newsFilter })} /></div>
+        {field('± min', 'Window around the event (minutes)', s.newsWindowMin, (v) => set({ ...s, newsWindowMin: v }), { min: 0, max: 240 })}
+        <div className="addnews"><input placeholder="NFP · FOMC · CPI" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Event name" /><input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="Event time (UTC)" /><button type="button" onClick={addNews} aria-label="Add event"><Icon name="plus" size={16} /></button></div>
+        <ul className="newslist">{s.news.map((n, i) => <li key={i}><span>{new Date(n.time).toISOString().replace('T', ' ').slice(5, 16)} · {n.title}</span><button type="button" onClick={() => set({ ...s, news: s.news.filter((_, j) => j !== i) })} aria-label={`Remove ${n.title}`}><Icon name="trash" size={14} /></button></li>)}</ul>
       </div>
-      <div className="card"><h4>Detectors</h4>{DET.map(([k, label]) => <label key={k} className="check"><input type="checkbox" checked={s.detectors[k]} onChange={(e) => set({ ...s, detectors: { ...s.detectors, [k]: e.target.checked } })} /> {label}</label>)}</div>
-      <div className="card"><h4>Sessions (UTC)</h4>
-        {([['asia', 'Asia 00:00–07:00'], ['london', 'London 07:00–16:00'], ['newyork', 'New York 12:00–21:00']] as const).map(([k, label]) => <label key={k} className="check"><input type="checkbox" checked={s.sessions[k]} onChange={(e) => set({ ...s, sessions: { ...s.sessions, [k]: e.target.checked } })} /> {label}</label>)}
-        <p className="tiny">Signals are only made while one of the ticked sessions is open. Clock changes (daylight saving) are not applied.</p>
-      </div>
-      <div className="card"><h4>News filter</h4>
-        <label className="check"><input type="checkbox" checked={s.newsFilter} onChange={(e) => set({ ...s, newsFilter: e.target.checked })} /> Skip setups near high-impact news</label>
-        <label className="field">Window around the event (minutes)<input type="number" min={0} max={240} value={s.newsWindowMin} onChange={(e) => set({ ...s, newsWindowMin: num(e.target.value, s.newsWindowMin) })} /></label>
-        <div className="addnews"><input placeholder="NFP, FOMC, CPI…" value={title} onChange={(e) => setTitle(e.target.value)} /><input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="Event time (UTC)" /><button onClick={addNews}>Add</button></div>
-        <p className="tiny">Times are UTC. Add the events you want avoided (NFP, FOMC, CPI); there is no free live calendar.</p>
-        <ul className="newslist">{s.news.map((n, i) => <li key={i}><span>{new Date(n.time).toISOString().replace('T', ' ').slice(0, 16)} UTC · {n.title}</span><button onClick={() => set({ ...s, news: s.news.filter((_, j) => j !== i) })} aria-label={`Remove ${n.title}`}>×</button></li>)}</ul>
-      </div>
-      <button className="ghost" onClick={() => set(structuredClone(DEFAULT_SETTINGS))}>Reset to defaults</button>
+      <button type="button" className="ghost" onClick={() => set(structuredClone(DEFAULT_SETTINGS))}>Reset</button>
     </div>
   );
 }

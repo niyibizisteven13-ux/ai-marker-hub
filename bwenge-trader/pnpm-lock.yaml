@@ -29,6 +29,9 @@ importers:
       '@bwenge/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@bwenge/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       lightweight-charts:
         specifier: ^5.0.0
         version: 5.4.0
@@ -78,6 +81,22 @@ importers:
         version: link:../engine
 
   packages/engine: {}
+
+  packages/ui:
+    dependencies:
+      '@bwenge/engine':
+        specifier: workspace:*
+        version: link:../engine
+    devDependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.3
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.3.1(react@19.3.1)
 
 packages:
 
