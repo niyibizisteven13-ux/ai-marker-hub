@@ -16,7 +16,8 @@
     "lightweight-charts": "^5.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@bwenge/ui": "workspace:*"
+    "@bwenge/ui": "workspace:*",
+    "@bwenge/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

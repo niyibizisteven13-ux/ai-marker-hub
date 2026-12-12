@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
-import type { Settings, Detector } from '../lib/settings.js';
-import { DEFAULT_SETTINGS } from '../lib/settings.js';
+import type { Settings, Detector } from '@bwenge/core';
+import { DEFAULT_SETTINGS } from '@bwenge/core';
 
 const DET: Array<[Detector, IconName, string, string]> = [['structure', 'wave', 'Structure', 'HH/HL, BOS, CHoCH'], ['zones', 'layers', 'Zones', 'Supply and demand'], ['orderBlocks', 'layers', 'OB', 'Order blocks'], ['fvg', 'gap', 'FVG', 'Fair value gaps'], ['liquidity', 'drop', 'Liquidity', 'Equal highs/lows and sweeps'], ['levels', 'flag', 'Levels', 'S/R, daily, weekly, session'], ['patterns', 'candle', 'Candles', 'Pin, engulfing, stars']];
 const Toggle = ({ on, icon, text, tip, onClick }: { on: boolean; icon: IconName; text: string; tip: string; onClick: () => void }) => <button type="button" role="switch" aria-checked={on} className={`toggle ${on ? 'on' : ''}`} title={tip} onClick={onClick}><Icon name={icon} size={15} />{text}</button>;

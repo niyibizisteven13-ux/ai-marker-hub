@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, TF_MS, type Analysis, type Candle, type Timeframe } from '@bwenge/engine';
 import { parseCsv } from '@bwenge/data';
 import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot } from './feed.js';
-import { addSignals, advanceAll, type LoggedSignal } from './signalLog.js';
-import { scanHistory } from './scan.js';
-import { loadSettings, saveSettings, toEngine, type Settings } from './settings.js';
+import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
+import { scanHistory } from '@bwenge/core';
+import { loadSettings, saveSettings, toEngine, type Settings } from '@bwenge/core';
 
 export interface LoadedFile { name: string; candles: Candle[]; tf: Timeframe }
 

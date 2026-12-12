@@ -1,5 +1,5 @@
 import { Icon, type IconName } from '@bwenge/ui';
-import { performance, type LoggedSignal } from '../lib/signalLog.js';
+import { performance, type LoggedSignal } from '@bwenge/core';
 
 export function PerformancePage({ log }: { log: LoggedSignal[] }) {
   const p = performance(log);

@@ -1,5 +1,5 @@
 import { Icon, StatusIcon } from '@bwenge/ui';
-import type { LoggedSignal } from '../lib/signalLog.js';
+import type { LoggedSignal } from '@bwenge/core';
 
 export function SignalLog({ log, selectedId, onSelect }: { log: LoggedSignal[]; selectedId: string | null; onSelect: (id: string) => void }) {
   if (!log.length) return <div className="empty"><span className="emptyicon"><Icon name="list" size={26} /></span><h3>No signals yet</h3></div>;
