@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseCsv, buildAllTimeframes } from '@bwenge/data';
 import type { NewsEvent, Timeframe } from '@bwenge/engine';
 import { TF_MS } from '@bwenge/engine';
@@ -33,13 +34,16 @@ function args(argv: string[]) {
 const num = (v: string | true | undefined, d: number) => (typeof v === 'string' && Number.isFinite(Number(v)) ? Number(v) : d);
 const date = (v: string | true | undefined) => (typeof v === 'string' ? Date.parse(v.length <= 10 ? `${v}T00:00:00Z` : v) : undefined);
 
+/** pnpm runs scripts from the package folder; INIT_CWD is where the person typed the command, so relative paths mean what they expect. */
+const here = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
+
 async function main() {
   const { o, pos } = args(process.argv.slice(2));
   if (o.help || (!pos[0] && !o.demo)) { console.log(HELP); return; }
   let base; let baseTf: Timeframe;
   if (o.demo) { base = generateSyntheticGold({ days: 120, seed: 11 }); baseTf = 'M5'; console.log('DEMO: synthetic data. The numbers below mean nothing about real markets.\n'); }
   else {
-    const parsed = parseCsv(readFileSync(pos[0]!, 'utf8'), { utcOffsetMinutes: num(o.offset, 0) }); base = parsed.candles; const r = parsed.report;
+    const parsed = parseCsv(readFileSync(here(pos[0]!), 'utf8'), { utcOffsetMinutes: num(o.offset, 0) }); base = parsed.candles; const r = parsed.report;
     console.error(`Read ${r.kept} candles (${r.skippedUnreadable} unreadable rows skipped, ${r.skippedDuplicate} duplicates, ${r.repairedOhlc} repaired, ${r.unexpectedGaps} unexpected gaps).`);
     baseTf = (typeof o.tf === 'string' ? o.tf.toUpperCase() : r.timeframe) as Timeframe;
     if (!baseTf || !(baseTf in TF_MS)) throw new Error('Could not tell the timeframe of this file. Pass --tf M5 (or M1, M15, H1).');
@@ -48,7 +52,7 @@ async function main() {
   const entry = (typeof o.entry === 'string' ? o.entry.toUpperCase() : 'M15') as Timeframe, bias = (typeof o.bias === 'string' ? o.bias.toUpperCase() : 'H1') as Timeframe;
   const candles = buildAllTimeframes(base, baseTf);
   if (!candles[entry]) throw new Error(`Cannot build ${entry} candles from a ${baseTf} file.`);
-  let news: NewsEvent[] = []; if (typeof o.news === 'string') news = (JSON.parse(readFileSync(o.news, 'utf8')) as Array<{ time: string | number; title: string; impact: NewsEvent['impact'] }>).map((e) => ({ ...e, time: typeof e.time === 'number' ? e.time : Date.parse(e.time) }));
+  let news: NewsEvent[] = []; if (typeof o.news === 'string') news = (JSON.parse(readFileSync(here(o.news), 'utf8')) as Array<{ time: string | number; title: string; impact: NewsEvent['impact'] }>).map((e) => ({ ...e, time: typeof e.time === 'number' ? e.time : Date.parse(e.time) }));
   const t0 = Date.now();
   const result = runBacktest({
     candles, news, engine: { entryTimeframe: entry, biasTimeframe: bias }, from: date(o.from), to: date(o.to),
@@ -58,6 +62,6 @@ async function main() {
   });
   process.stderr.write(`${process.stderr.isTTY ? '\r' : ''}  done in ${((Date.now() - t0) / 1000).toFixed(1)}s            \n\n`);
   console.log(formatReport(result));
-  if (typeof o.json === 'string') { writeFileSync(o.json, JSON.stringify(result, null, 2)); console.log(`\nFull result written to ${o.json}`); }
+  if (typeof o.json === 'string') { writeFileSync(here(o.json), JSON.stringify(result, null, 2)); console.log(`\nFull result written to ${o.json}`); }
 }
 main().catch((e) => { console.error(`\nError: ${e instanceof Error ? e.message : e}`); process.exit(1); });
