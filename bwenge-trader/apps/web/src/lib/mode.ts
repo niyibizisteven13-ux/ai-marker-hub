@@ -1,0 +1,22 @@
+import type { FeedMode } from './feed.js';
+
+const KEY = 'bwenge.mode.v1';
+export type ChartSource = 'bwenge' | 'tv';
+const SRC_KEY = 'bwenge.chart.v1';
+
+/**
+ * Which data to open with: the person's last choice if there is one, otherwise LIVE whenever the server has a data key, otherwise the demo.
+ * File mode is never restored (the file is gone after a reload).
+ */
+export function pickInitialMode(stored: string | null, liveAvailable: boolean | null): FeedMode {
+  if (stored === 'live' && liveAvailable) return 'live';
+  if (stored === 'demo') return 'demo';
+  return liveAvailable ? 'live' : 'demo';
+}
+export const loadStoredMode = (s: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) => { try { return s?.getItem(KEY) ?? null; } catch { return null; } };
+export const saveMode = (m: FeedMode, s: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) => { try { if (m !== 'file') s?.setItem(KEY, m); } catch { /* ignore */ } };
+export const loadChartSource = (s: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined): ChartSource => { try { return s?.getItem(SRC_KEY) === 'tv' ? 'tv' : 'bwenge'; } catch { return 'bwenge'; } };
+export const saveChartSource = (c: ChartSource, s: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) => { try { s?.setItem(SRC_KEY, c); } catch { /* ignore */ } };
+
+/** TradingView's interval codes for our timeframes. */
+export const TV_INTERVAL = { M1: '1', M5: '5', M15: '15', H1: '60', H4: '240', D1: 'D' } as const;

@@ -47,6 +47,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   await page.getByLabel('Risk per trade (%)').fill('1');
   ok('every detector, session and the news filter are toggles', (await page.getByTestId('settings').locator('[role=switch]').count()) >= 12);
 
+  ok('the chart switch offers Bwenge and TradingView', (await page.getByRole('button', { name: 'TradingView chart' }).count()) === 1 && (await page.getByRole('button', { name: 'Bwenge chart with zones' }).count()) === 1);
   // Live is honest when no key is set.
   ok('Live is disabled without a data key', await page.getByRole('button', { name: 'Live' }).isDisabled());
 
