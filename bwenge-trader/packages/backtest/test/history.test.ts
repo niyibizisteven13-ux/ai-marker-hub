@@ -8,19 +8,30 @@ import { downloadHistory, readDotEnv } from '../src/history.js';
 
 const M5 = 300_000, T0 = Date.UTC(2024, 0, 1);
 const candle = (t: number): Candle => ({ time: t, open: 100, high: 101, low: 99, close: 100.5 });
-/** A fake vendor holding `n` candles from T0; answers like the real one: ascending from `from`, at most `limit`. */
-const vendor = (n: number, fail: Array<'RATE_LIMIT' | 'AUTH'> = []) => { const calls: number[] = []; const p: MarketDataProvider = { name: 'fake', async history(r) { calls.push(r.from!); const f = fail.shift(); if (f) throw Object.assign(new Error(f), { code: f }); return Array.from({ length: n }, (_, i) => candle(T0 + i * M5)).filter((c) => c.time >= (r.from ?? 0)).slice(0, r.limit); } }; return { p, calls }; };
+/** A fake vendor holding `n` candles from T0. It answers like Twelve Data: the NEWEST `limit` candles between `from` and `to`, whatever the start date is. */
+const vendor = (n: number, fail: Array<'RATE_LIMIT' | 'AUTH'> = []) => {
+  const calls: Array<{ from?: number; to?: number }> = [];
+  const p: MarketDataProvider = { name: 'fake', async history(r) { calls.push({ from: r.from, to: r.to }); const f = fail.shift(); if (f) throw Object.assign(new Error(f), { code: f });
+    const all = Array.from({ length: n }, (_, i) => candle(T0 + i * M5)).filter((c) => (r.from === undefined || c.time >= r.from) && (r.to === undefined || c.time <= r.to)); return all.slice(-(r.limit ?? 500)); } };
+  return { p, calls };
+};
 const run = (o: Partial<Parameters<typeof downloadHistory>[0]> & { provider: MarketDataProvider; out: string }) => downloadHistory({ days: 60, sleep: async () => {}, pauseMs: 0, now: () => T0 + 12_000 * M5, ...o });
+const csv = (out: string) => parseCsv(readFileSync(out, 'utf8'));
 
 describe('history download', () => {
-  it('fetches in chunks until it reaches the present, and writes a CSV the backtester can read', async () => {
+  it('collects the newest chunk first and then goes back in time until the wanted period is covered', async () => {
     const out = join(mkdtempSync(join(tmpdir(), 'bw-h-')), 'x.csv'); const { p, calls } = vendor(12_000);
-    const r = await run({ provider: p, out, chunk: 5000 }); expect(r.requests).toBeGreaterThanOrEqual(3); expect(r.candles).toBeGreaterThan(11_000); expect(calls[1]).toBe(T0 + 5000 * M5);
-    const back = parseCsv(readFileSync(out, 'utf8')); expect(back.candles).toHaveLength(r.candles); expect(back.report.timeframe).toBe('M5'); expect(back.candles.every((c, i, a) => !i || c.time > a[i - 1]!.time)).toBe(true);
+    const r = await run({ provider: p, out, chunk: 5000, days: 40 }); expect(calls[0]).toEqual({ from: undefined, to: undefined }); expect(calls[1]!.to).toBe(T0 + 7000 * M5 - M5);
+    const back = csv(out); expect(back.candles).toHaveLength(r.candles); expect(back.report.timeframe).toBe('M5'); expect(back.candles.every((c, i, a) => !i || c.time > a[i - 1]!.time)).toBe(true);
+    expect(r.from!).toBeLessThanOrEqual(T0 + 12_000 * M5 - 40 * 288 * M5 + M5 * 288); expect(r.candles).toBeGreaterThan(11_000);
   });
-  it('continues after the last candle already in the file instead of starting again', async () => {
-    const out = join(mkdtempSync(join(tmpdir(), 'bw-h-')), 'x.csv'); const first = vendor(4000); await run({ provider: first.p, out, chunk: 5000, now: () => T0 + 4000 * M5 + 10 * M5 });
-    const second = vendor(8000); const r = await run({ provider: second.p, out, chunk: 5000, now: () => T0 + 8000 * M5 + 10 * M5 }); expect(second.calls[0]).toBe(T0 + 4000 * M5); expect(r.added).toBeGreaterThan(3500); expect(parseCsv(readFileSync(out, 'utf8')).candles).toHaveLength(r.candles);
+  it('a long period is NOT cut short at one chunk (the old forward paging bug)', async () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'bw-h-')), 'x.csv'); const { p } = vendor(12_000);
+    const r = await run({ provider: p, out, chunk: 5000, days: 60 }); expect(r.candles).toBeGreaterThan(10_000); expect(r.requests).toBeGreaterThanOrEqual(3);
+  });
+  it('tops up an existing file with newer candles, then extends it backwards if it is too short', async () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'bw-h-')), 'x.csv'); const first = vendor(4000); await run({ provider: first.p, out, chunk: 5000, days: 5, now: () => T0 + 4000 * M5 + 10 * M5 });
+    const second = vendor(8000); const r = await run({ provider: second.p, out, chunk: 5000, days: 60, now: () => T0 + 8000 * M5 + 10 * M5 }); expect(second.calls[0]!.from).toBe(T0 + 4000 * M5); expect(r.added).toBeGreaterThan(3500); expect(csv(out).candles).toHaveLength(r.candles);
   });
   it('waits a minute and retries when the vendor rate-limits, and stops with a clear message if it keeps refusing', async () => {
     const out = join(mkdtempSync(join(tmpdir(), 'bw-h-')), 'x.csv'); const waits: number[] = []; const v = vendor(3000, ['RATE_LIMIT', 'RATE_LIMIT']);

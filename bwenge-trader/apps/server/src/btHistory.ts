@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
-import { parseCsv, type MarketDataProvider } from '@bwenge/data';
+import { dropClosedMarket, parseCsv, type MarketDataProvider } from '@bwenge/data';
 import { downloadHistory } from '@bwenge/backtest/src/history.js';
 import { TF_MS, type Candle } from '@bwenge/engine';
 import { computeBacktest, normalizeParams, type BtParams, type BtSummary } from './backtester.js';
@@ -18,7 +18,7 @@ export function createBacktestService(o: { provider?: MarketDataProvider; file: 
   const now = o.now ?? Date.now, log = o.log ?? (() => {}), keep = o.keepDays ?? 365;
   let candles: Candle[] = []; let state: BtStatus['state'] = o.provider ? 'ready' : 'off'; let error: string | undefined; let loading: Promise<void> | null = null; let busy = false; let lastRefresh = 0;
   const cache = new Map<string, { at: number; result: BtSummary }>();
-  const load = () => { try { candles = existsSync(o.file) ? parseCsv(readFileSync(o.file, 'utf8')).candles : []; } catch { candles = []; } };
+  const load = () => { try { candles = existsSync(o.file) ? dropClosedMarket(parseCsv(readFileSync(o.file, 'utf8')).candles) : []; } catch { candles = []; } };
   load(); if (!o.provider) state = 'off'; else if (candles.length < 700) state = 'downloading';
   const refresh = async () => {
     if (!o.provider || loading) return loading ?? undefined; state = candles.length >= 700 ? 'ready' : 'downloading'; error = undefined;
