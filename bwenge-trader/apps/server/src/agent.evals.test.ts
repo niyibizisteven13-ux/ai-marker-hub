@@ -59,4 +59,8 @@ describe('agent evaluation scenarios', () => {
     const closed = model([[use('paper_order', { direction: 'long', stop: 2394, target: 2412, reason: 'x' })], [text('Closed.')]]); expect((await agent(closed.f, SAT).agent('buy', [], '10.3.3.3')).proposal).toBeNull();
     const news = model([[use('paper_order', { direction: 'long', stop: 2394, target: 2412, reason: 'x' })], [text('Wait.')]]); const nb = await agent(news.f, WED, { newsBlock: () => 'Big US news: CPI is within 30 minutes. Wait until it has passed.' }).agent('buy', [], '10.4.4.4'); expect(nb.proposal).toBeNull(); expect(results(news.seen, 1)).toMatch(/CPI/);
   });
+  it('the agent instructions keep answers short and send off-topic requests away without tools', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.1.1.1'); const sys = String(m.seen[0].system);
+    expect(sys).toMatch(/HARD LIMIT of 100 words/); expect(sys).toMatch(/not about gold[^.]*call NO tools/i); expect(sys).toMatch(/Bias, Levels, Plan, Risk, News/);
+  });
 });
