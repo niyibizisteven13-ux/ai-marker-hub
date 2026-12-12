@@ -8,6 +8,9 @@ import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
+import { loadChartSource, saveChartSource, type ChartSource } from './lib/mode.js';
+import { TradingViewChart } from './components/TradingViewChart.js';
+import { toPine } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
@@ -21,6 +24,8 @@ export function App() {
   const [tab, setTab] = useState<Tab>('signal');
   const [toast, setToast] = useState<string | null>(null);
   const push = usePush();
+  const [chartSrc, setChartSrcState] = useState<ChartSource>(() => loadChartSource());
+  const setChartSrc = (c: ChartSource) => { saveChartSource(c); setChartSrcState(c); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
   const shown = useMemo(() => entry.slice(-900), [entry]);
@@ -38,6 +43,10 @@ export function App() {
         <div className="brand" title="Bwenge · XAUUSD"><svg width="26" height="26" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg><em>XAU</em></div>
         <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}</small></div>
         <nav className="seg" aria-label="Timeframe">{CHART_TIMEFRAMES.map((tf) => <button key={tf} className={settings.entryTf === tf ? 'on' : ''} onClick={() => b.setSettings({ ...settings, entryTf: tf })}>{tf}</button>)}</nav>
+        <div className="seg" role="group" aria-label="Chart">
+          <button className={chartSrc === 'bwenge' ? 'on' : ''} onClick={() => setChartSrc('bwenge')} aria-label="Bwenge chart with zones" title="Bwenge chart: zones, levels and signal boxes drawn on it"><Icon name="layers" size={16} /></button>
+          <button className={chartSrc === 'tv' ? 'on' : ''} onClick={() => setChartSrc('tv')} aria-label="TradingView chart" title="TradingView's own real-time chart">TV</button>
+        </div>
         <div className="chips" aria-label="Market bias">
           {(['D1', 'H4', 'H1', 'M15'] as const).map((tf) => { const t = analysis?.trends[tf]; return t ? <span key={tf} className={`chip trend ${t}`} title={`${tf} trend`}>{tf}{ARROW[t]}</span> : null; })}
           <span className="chip" title={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}><Icon name="globe" size={13} />{sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'}</span>
@@ -70,8 +79,10 @@ export function App() {
               <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
-          <Chart candles={shown} tf={settings.entryTf} drawings={analysis?.drawings ?? []} signals={chartSignals} showEma={settings.showEma} resetKey={`${b.feed.label}|${settings.entryTf}`} />
-          <div className="status"><span>{snap.status}</span><span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
+          {chartSrc === 'tv'
+            ? <TradingViewChart tf={settings.entryTf} />
+            : <Chart candles={shown} tf={settings.entryTf} drawings={analysis?.drawings ?? []} signals={chartSignals} showEma={settings.showEma} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+          <div className="status"><span>{snap.status}</span>{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
 
         <aside className="side">

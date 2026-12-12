@@ -5,6 +5,7 @@ import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
 import { loadSettings, saveSettings, toEngine, type Settings } from '@bwenge/core';
+import { loadStoredMode, pickInitialMode, saveMode } from './mode.js';
 
 export interface LoadedFile { name: string; candles: Candle[]; tf: Timeframe }
 
@@ -17,11 +18,13 @@ async function fetchHistory(tf: Timeframe, limit: number): Promise<Candle[]> {
 export function useBwenge() {
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   useEffect(() => saveSettings(settings), [settings]);
-  const [mode, setMode] = useState<FeedMode>('demo');
+  const [mode, setModeState] = useState<FeedMode>('demo');
+  const chosen = useRef(loadStoredMode() !== null);
+  const setMode = (m: FeedMode) => { chosen.current = true; saveMode(m); setModeState(m); };
   const [file, setFile] = useState<LoadedFile | null>(null);
   const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => setLiveAvailable(!!j.live)).catch(() => setLiveAvailable(false)); }, []);
+  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { setLiveAvailable(!!j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
 
   const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed(fetchHistory) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed()), [mode, file]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());

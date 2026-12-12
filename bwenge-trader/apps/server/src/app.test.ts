@@ -21,7 +21,7 @@ describe('static files', () => {
     expect((await fetch(`${b}/missing.png`)).status).toBe(404);
   });
   it('sends security headers on everything', async () => {
-    const h = (await fetch(await boot())).headers; expect(h.get('x-content-type-options')).toBe('nosniff'); expect(h.get('content-security-policy')).toContain("frame-ancestors 'none'"); expect(h.get('x-frame-options')).toBe('DENY');
+    const h = (await fetch(await boot())).headers; expect(h.get('x-content-type-options')).toBe('nosniff'); expect(h.get('content-security-policy')).toContain("frame-ancestors 'none'"); expect(h.get('content-security-policy')).toContain('frame-src https://*.tradingview.com'); expect(h.get('content-security-policy')).not.toMatch(/script-src[^;]*unsafe/); expect(h.get('x-frame-options')).toBe('DENY');
   });
   it('refuses to read files outside the web folder', async () => {
     const b = await boot(); const r = await fetch(`${b}/..%2f..%2fetc%2fpasswd`); expect([403, 404, 200]).toContain(r.status); expect(await r.text()).not.toContain('root:');
