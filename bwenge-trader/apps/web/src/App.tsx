@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type PointerEvent as RPtr } from 'react';
-import { sessionsAt, TF_MS, type Trend } from '@bwenge/engine';
+import { sessionsAt, TF_MS, type Signal, type Trend } from '@bwenge/engine';
 import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
 import { SignalPanel } from './components/SignalPanel.js';
@@ -15,11 +15,13 @@ import { BriefPanel } from './components/BriefPanel.js';
 import { AgentCard } from './components/AgentCard.js';
 import { Header } from './components/Header.js';
 import { useMedia } from './lib/useMedia.js';
+import { Mt5Shell, type Deal, type Idea, type M5Sub, type M5Tab } from './components/Mt5Shell.js';
+import { resultR } from '@bwenge/engine';
 import { marketStatus, untilText } from '@bwenge/data';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
 import { clampSize, glassVars, loadLayout, saveLayout, sizeFromPointer, DEFAULT_LAYOUT, type Dock, type Layout } from './lib/layout.js';
-import { toPine, planToSignal } from '@bwenge/core';
+import { toPine, planToSignal, suggestedLots } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
@@ -31,6 +33,8 @@ const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 export function App() {
   const b = useBwenge(); const { settings, snap, entry, analysis, log } = b;
   const [tab, setTab] = useState<Tab>('signal'); const phone = useMedia('(max-width: 900px)'); const [sheet, setSheet] = useState(false);
+  const [skin, setSkinState] = useState<'bwenge' | 'mt5'>(() => { try { return localStorage.getItem('bwenge.skin') === 'bwenge' ? 'bwenge' : 'mt5'; } catch { return 'mt5'; } }); const setSkin = (k: 'bwenge' | 'mt5') => { setSkinState(k); try { localStorage.setItem('bwenge.skin', k); } catch { /* ignore */ } };
+  const mt5 = phone && skin === 'mt5'; const [m5tab, setM5tab] = useState<M5Tab>('chart'); const [m5sub, setM5sub] = useState<M5Sub>(null);
   const openTab = (k: Tab) => { setTab(k); if (phone) setSheet(true); };
   const [toast, setToast] = useState<string | null>(null);
   const push = usePush();
@@ -72,18 +76,8 @@ export function App() {
   const copyPine = () => { if (!analysis) return; void navigator.clipboard?.writeText(toPine([...analysis.drawings, ...ai.layer.drawings], [...(planSig ? [planSig] : []), ...log.map((l) => l.signal)], analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); };
   const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['brief', 'news', 'Brief'], ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
-  return (
-    <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
-      <Header price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={CHART_TIMEFRAMES} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
-        trends={{ D1: analysis?.trends.D1, H4: analysis?.trends.H4, H1: analysis?.trends.H1, M15: analysis?.trends.M15 }} live={b.mode === 'live'} mk={mk} sessions={sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'} sessionTip={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
-        push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
-
-      {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}
-      {b.mode === 'live' && !mk.open && <div className="banner info closedbar"><Icon name="clock" size={14} /> Market closed · reopens in {untilText(mk.changesAt - Date.now())} · showing the last session</div>}
-      {b.mode === 'demo' && <div className="banner info"><Icon name="flask" size={14} /> Demo · synthetic data</div>}
-
-      <main className="main" ref={mainRef}>
-        <section className="chartcol">
+  const chartCol = (
+      <section className="chartcol">
           {r && (
             <div className="replay" data-testid="replay">
               <button onClick={() => (r.playing ? b.feed.pause?.() : b.feed.play?.())} aria-label={r.playing ? 'Pause' : 'Play'} title={r.playing ? 'Pause' : 'Play'}><Icon name={r.playing ? 'pause' : 'play'} size={16} /></button>
@@ -96,19 +90,48 @@ export function App() {
           <div className="chartwrap">
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} />
-            : <Chart candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : [])], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+            : <Chart mt5={mt5} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : [])], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
           </div>
           <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
+  );
+  // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
+  const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];
+  const quote = { price: lastC ? lastC.close : null, bid: lastC ? lastC.close.toFixed(2) : '–', ask: lastC ? (lastC.close + settings.spread).toFixed(2) : '–', up: change >= 0, pct: prev ? (change / prev.close) * 100 : 0, time: lastC ? new Date(lastC.time + TF_MS[settings.entryTf]).toISOString().slice(11, 19) : '', high: hiLo.length ? Math.max(...hiLo.map((c) => c.high)) : null, low: hiLo.length ? Math.min(...hiLo.map((c) => c.low)) : null, spreadPts: Math.round(settings.spread * 100) };
+  const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
+  const ideas: Idea[] = [...(planSig ? [toIdea(planSig, true)] : []), ...log.filter((l) => isActive(l.signal)).reverse().map((l) => toIdea(l.signal, false))];
+  const deals: Deal[] = log.filter((l) => l.signal.status === 'hit_tp' || l.signal.status === 'hit_sl').sort((a, c) => (c.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 80).map((l) => ({ id: l.signal.id, dir: l.signal.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, l.signal.entryPrice, l.signal.stopLoss).lots, entry: l.signal.entryPrice, exit: l.signal.status === 'hit_tp' ? l.signal.takeProfits[0]! : l.signal.stopLoss, r: resultR(l.signal), time: l.closedAt ?? l.signal.time }));
+  if (mt5) return (
+    <>
+      <Mt5Shell tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} tf={settings.entryTf} tfs={CHART_TIMEFRAMES} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
+        marketText={b.mode === 'live' ? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${lastC.open.toFixed(2)}  H ${lastC.high.toFixed(2)}  L ${lastC.low.toFixed(2)}  C ${lastC.close.toFixed(2)}` : ''}
+        ideas={ideas} deals={deals} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
+        onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}
+        pages={{ ai: <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />, brief: <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} /> }} />
+      {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
+    </>
+  );
+  return (
+    <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
+      <Header price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={CHART_TIMEFRAMES} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
+        trends={{ D1: analysis?.trends.D1, H4: analysis?.trends.H4, H1: analysis?.trends.H1, M15: analysis?.trends.M15 }} live={b.mode === 'live'} mk={mk} sessions={sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'} sessionTip={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
+        push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
+
+      {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}
+      {b.mode === 'live' && !mk.open && <div className="banner info closedbar"><Icon name="clock" size={14} /> Market closed · reopens in {untilText(mk.changesAt - Date.now())} · showing the last session</div>}
+      {b.mode === 'demo' && <div className="banner info"><Icon name="flask" size={14} /> Demo · synthetic data</div>}
+
+      <main className="main" ref={mainRef}>
+        {chartCol}
 
         <aside className="side">
           <div className="handle" role="separator" tabIndex={0} aria-orientation={layout.dock === 'bottom' ? 'horizontal' : 'vertical'} aria-label="Resize panel (drag, or use the arrow keys; double-click resets)" title="Drag to resize · double-click to reset" onPointerDown={drag} onKeyDown={nudge} onDoubleClick={() => setLayout({ ...layout, size: layout.dock === 'bottom' ? 280 : DEFAULT_LAYOUT.size })}><i /></div>
           <div className="tabs" role="tablist">{tabs.map(([k, icon, label, n]) => <button key={k} role="tab" aria-selected={tab === k} aria-label={label} title={label} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={icon} size={19} /><span className="tlabel">{label}</span>{n ? <i className="badge">{n}</i> : null}</button>)}</div>
           <button className="grab" onClick={() => setSheet(false)} aria-label="Close panel"><i /></button>
           <div className="panel">
-            {tab === 'more' && <div className="morelist">{([['backtest', 'candle', 'Backtest', 'Test strategies on real gold'], ['log', 'list', 'Signal log', 'Every signal and result'], ['stats', 'chart', 'Performance', 'Win rate and R'], ['settings', 'sliders', 'Settings', 'Risk, strategies, news']] as Array<[Tab, IconName, string, string]>).map(([k, ic, t, d]) => <button key={k} onClick={() => setTab(k)}><Icon name={ic} size={20} /><b>{t}</b><span>{d}</span></button>)}</div>}
+            {tab === 'more' && <div className="morelist"><button onClick={() => setSkin('mt5')}><Icon name="layers" size={20} /><b>MetaTrader style</b><span>The terminal-style phone layout</span></button>{([['backtest', 'candle', 'Backtest', 'Test strategies on real gold'], ['log', 'list', 'Signal log', 'Every signal and result'], ['stats', 'chart', 'Performance', 'Win rate and R'], ['settings', 'sliders', 'Settings', 'Risk, strategies, news']] as Array<[Tab, IconName, string, string]>).map(([k, ic, t, d]) => <button key={k} onClick={() => setTab(k)}><Icon name={ic} size={20} /><b>{t}</b><span>{d}</span></button>)}</div>}
             {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}
             {tab === 'brief' && <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); openTab('ask'); } : undefined} />}

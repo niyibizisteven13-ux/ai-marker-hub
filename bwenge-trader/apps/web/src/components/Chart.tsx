@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import type { LoggedSignal } from '@bwenge/core';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string }
+export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -38,13 +38,13 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift }: ChartProps) {
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5 }: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string } | null>(null);
 
   useEffect(() => {
-    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: '#0b0e13' }, textColor: '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
-    const series = chart.addSeries(CandlestickSeries, { upColor: '#22c59a', downColor: '#f05252', wickUpColor: '#22c59a', wickDownColor: '#f05252', borderVisible: false, priceLineColor: '#e6b84a' });
+    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: mt5 ? '#000000' : '#0b0e13' }, textColor: mt5 ? '#a8a8a8' : '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
+    const series = chart.addSeries(CandlestickSeries, { upColor: mt5 ? '#2ea66a' : '#22c59a', downColor: mt5 ? '#e8453c' : '#f05252', wickUpColor: mt5 ? '#2ea66a' : '#22c59a', wickDownColor: mt5 ? '#e8453c' : '#f05252', borderVisible: false, priceLineColor: mt5 ? '#3d9bff' : '#e6b84a' });
     const prim = new DrawingsPrimitive(); series.attachPrimitive(prim);
     const markers = createSeriesMarkers(series, []);
     const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
