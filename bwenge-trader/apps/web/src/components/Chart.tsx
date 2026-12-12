@@ -4,7 +4,7 @@ import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/e
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import type { LoggedSignal } from '@bwenge/core';
 
-export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; resetKey: string }
+export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -37,12 +37,12 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, resetKey }: ChartProps) {
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey }: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; lastKey: string } | null>(null);
 
   useEffect(() => {
-    const chart = createChart(host.current!, { autoSize: true, layout: { background: { type: ColorType.Solid, color: '#0b0e13' }, textColor: '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
+    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: '#0b0e13' }, textColor: '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
     const series = chart.addSeries(CandlestickSeries, { upColor: '#22c59a', downColor: '#f05252', wickUpColor: '#22c59a', wickDownColor: '#f05252', borderVisible: false, priceLineColor: '#e6b84a' });
     const prim = new DrawingsPrimitive(); series.attachPrimitive(prim);
     const markers = createSeriesMarkers(series, []);
@@ -58,9 +58,9 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, resetKey
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
     const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', text: l.signal.direction === 'long' ? 'BUY' : 'SELL' } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
-    a.markers.setMarkers(ms);
+    a.markers.setMarkers(markers ? ms : []);
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
-  }, [candles, tf, drawings, signals, showEma, clean, resetKey]);
+  }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey]);
 
   return <div ref={host} className="chart" data-testid="chart" />;
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { sessionsAt, TF_MS, type Trend } from '@bwenge/engine';
 import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
@@ -8,7 +8,7 @@ import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
-import { loadChartMode, loadChartSource, saveChartMode, saveChartSource, type ChartMode, type ChartSource } from './lib/mode.js';
+import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
 import { toPine } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
@@ -26,6 +26,9 @@ export function App() {
   const push = usePush();
   const [chartSrc, setChartSrcState] = useState<ChartSource>(() => loadChartSource());
   const setChartSrc = (c: ChartSource) => { saveChartSource(c); setChartSrcState(c); };
+  const [focus, setFocusState] = useState<boolean>(() => loadFocus());
+  const setFocus = (on: boolean) => { saveFocus(on); setFocusState(on); };
+  useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return; if (e.key === 'Escape') setFocus(false); else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) setFocus(!focus); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); });
   const [chartMode, setChartModeState] = useState<ChartMode>(() => loadChartMode());
   const setChartMode = (m: ChartMode) => { saveChartMode(m); setChartModeState(m); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
@@ -40,7 +43,7 @@ export function App() {
   const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   return (
-    <div className="app">
+    <div className={`app${focus ? ' focus' : ''}`}>
       <header className="top">
         <div className="brand" title="Bwenge · XAUUSD"><svg width="26" height="26" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg><em>XAU</em></div>
         <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}</small></div>
@@ -60,6 +63,7 @@ export function App() {
             {push.email && <span className="mailtag" title="Email alerts are on" aria-label="Email alerts on"><Icon name="news" size={15} /></span>}
           </div>
         )}
+        <button className="seg focusbtn" onClick={() => setFocus(!focus)} aria-pressed={focus} aria-label={focus ? 'Show panels' : 'Chart only'} title={focus ? 'Show the panels again (Esc)' : 'Chart only: hide the panels (F)'}><Icon name={focus ? 'shrink' : 'expand'} size={17} /></button>
         <div className="seg feed" role="group" aria-label="Data source">
           <button className={b.mode === 'demo' ? 'on' : ''} onClick={() => b.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>
           <label className={`filebtn ${b.mode === 'file' ? 'on' : ''}`} title="Load a CSV file" aria-label="File"><Icon name="folder" size={16} /><input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void b.loadFile(f); e.target.value = ''; }} /></label>
@@ -83,8 +87,8 @@ export function App() {
           )}
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} />
-            : <Chart candles={shown} tf={settings.entryTf} drawings={analysis?.drawings ?? []} signals={chartSignals} showEma={settings.showEma} clean={chartMode === 'clean'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
-          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
+            : <Chart candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: v.drawings, signals: v.signals, showEma: v.ema, markers: v.markers }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
 
         <aside className="side">
@@ -98,7 +102,7 @@ export function App() {
         </aside>
       </main>
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
-      <footer className="disclaimer"><Icon name="info" size={13} /> {DISCLAIMER}</footer>
+      <footer className="disclaimer"><Icon name="info" size={13} /> {DISCLAIMER}<a className="credit" href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="Charts use TradingView Lightweight Charts, an open-source library">Charts: TradingView Lightweight Charts™</a></footer>
     </div>
   );
 }
