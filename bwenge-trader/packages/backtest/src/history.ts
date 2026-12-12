@@ -4,7 +4,7 @@ import { parseCsv, toCsv, type MarketDataProvider } from '@bwenge/data';
 import { TF_MS, type Candle } from '@bwenge/engine';
 
 export interface DownloadOptions {
-  provider: MarketDataProvider; days: number; out: string; chunk?: number; /** Pause between requests, so the free plan's per-minute limit is respected. */ pauseMs?: number;
+  provider: MarketDataProvider; days: number; out: string; /** Candle size to download (default M5). */ timeframe?: 'M5' | 'M15' | 'H1'; chunk?: number; /** Pause between requests, so the free plan's per-minute limit is respected. */ pauseMs?: number;
   now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (m: string) => void;
 }
 export interface DownloadResult { candles: number; added: number; requests: number; from: number | null; to: number | null }
@@ -14,14 +14,14 @@ export interface DownloadResult { candles: number; added: number; requests: numb
  * candle already in the file. It waits between requests and, if the data vendor says "too many requests", waits a minute and retries.
  */
 export async function downloadHistory(o: DownloadOptions): Promise<DownloadResult> {
-  const now = o.now ?? Date.now, sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), log = o.log ?? (() => {}), step = TF_MS.M5, chunk = o.chunk ?? 5000, pause = o.pauseMs ?? 9000;
+  const now = o.now ?? Date.now, sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), log = o.log ?? (() => {}), tf = o.timeframe ?? 'M5', step = TF_MS[tf], chunk = o.chunk ?? 5000, pause = o.pauseMs ?? 9000;
   let have: Candle[] = existsSync(o.out) ? parseCsv(readFileSync(o.out, 'utf8')).candles : []; const before = have.length;
   const wanted = now() - o.days * 86_400_000; let cursor = have.length ? Math.max(have[have.length - 1]!.time + step, wanted) : wanted; let requests = 0;
   const save = () => { mkdirSync(dirname(o.out), { recursive: true }); const tmp = `${o.out}.tmp`; writeFileSync(tmp, toCsv(have)); renameSync(tmp, o.out); };
   while (cursor < now() - 2 * step) {
     let got: Candle[] | null = null;
     for (let attempt = 0; attempt < 5 && got === null; attempt++) {
-      try { requests++; got = await o.provider.history({ symbol: 'XAUUSD', timeframe: 'M5', from: cursor, limit: chunk }); }
+      try { requests++; got = await o.provider.history({ symbol: 'XAUUSD', timeframe: tf, from: cursor, limit: chunk }); }
       catch (e) { const code = (e as { code?: string }).code; if (code === 'RATE_LIMIT') { log('The data vendor asked us to slow down; waiting a minute…'); await sleep(65_000); } else throw e; }
     }
     if (got === null) throw new Error('The data vendor kept refusing (rate limit). Run the command again in a few minutes; it continues where it stopped.');

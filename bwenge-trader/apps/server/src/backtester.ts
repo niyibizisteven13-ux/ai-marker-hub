@@ -1,0 +1,54 @@
+import { buildAllTimeframes } from '@bwenge/data';
+import { TF_MS, type Candle } from '@bwenge/engine';
+import { computeMetrics, groupStats, runBacktest, type GroupStats, type Trade } from '@bwenge/backtest';
+
+export const DAY_OPTIONS = [30, 90, 180, 365] as const;
+export interface BtParams { days: (typeof DAY_OPTIONS)[number]; strategies: 'both' | 'smc' | 'swift'; exit: 'tp1' | 'tp2' | 'managed' }
+export interface BtCompactTrade { time: number; dir: 'buy' | 'sell'; entry: number; exit: number; outcome: string; r: number; strategy: 'swift' | 'zones' }
+export interface BtSummary {
+  params: BtParams; from: number; to: number; candles: number; ranMs: number;
+  metrics: { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; avgWinR: number; avgLossR: number; profitFactor: number | null; maxDrawdownR: number; maxDrawdownPct: number; returnPct: number; maxLosingStreak: number; reliable: boolean; warning: string | null };
+  byStrategy: Record<'zones' | 'swift', GroupStats>; bySession: Record<string, GroupStats>; byDirection: Record<string, GroupStats>;
+  /** Equity after each trade, as % of the starting account (at most 140 points). */
+  equity: number[];
+  split: { cut: number; before: GroupStats; after: GroupStats; verdict: 'too_few' | 'holds' | 'fails' | 'mixed'; text: string };
+  trades: BtCompactTrade[]; notes: string[];
+}
+
+export const normalizeParams = (b: unknown): BtParams | null => {
+  const o = (b ?? {}) as Record<string, unknown>; const days = DAY_OPTIONS.find((d) => d === Number(o.days));
+  const strategies = o.strategies === 'smc' || o.strategies === 'swift' || o.strategies === 'both' ? o.strategies : null, exit = o.exit === 'tp1' || o.exit === 'tp2' || o.exit === 'managed' ? o.exit : null;
+  return days && strategies && exit ? { days, strategies, exit } : null;
+};
+const strat = (t: Trade): 'swift' | 'zones' => (t.tags.includes('swift') ? 'swift' : 'zones');
+const MIN = 30;
+
+/** Honest read of "did it still work on the newest 30% of the period?" Never a promise. */
+export function verdict(total: number, before: GroupStats, after: GroupStats): BtSummary['split'] {
+  const cut = 0; if (total < MIN || before.trades < 10 || after.trades < 10) return { cut, before, after, verdict: 'too_few', text: `Only ${total} trades. That is too few to trust any result; test a longer period.` };
+  if (before.avgR > 0 && after.avgR > 0) return { cut, before, after, verdict: 'holds', text: 'Positive on the older part and on the newest part. A good sign, but past results never promise the future.' };
+  if (after.avgR <= 0 && before.avgR > 0) return { cut, before, after, verdict: 'fails', text: 'It worked on the older part but lost on the newest part. Treat it as unproven.' };
+  if (before.avgR <= 0 && after.avgR <= 0) return { cut, before, after, verdict: 'fails', text: 'It lost on both parts of the period. Do not rely on it.' };
+  return { cut, before, after, verdict: 'mixed', text: 'It lost on the older part and won on the newest part. Results are unstable.' };
+}
+
+/** Pure, deterministic. M15 gold candles in, a compact report out. Runs inside a worker thread on the server. */
+export function computeBacktest(m15: Candle[], p: BtParams, now = Date.now): BtSummary {
+  const t0 = now(); if (m15.length < 700) throw new Error('Not enough gold history yet. Wait for the download to finish.');
+  const last = m15[m15.length - 1]!.time + TF_MS.M15, from = last - p.days * 86_400_000;
+  const candles = buildAllTimeframes(m15, 'M15'); const smc = p.strategies !== 'swift', swift = p.strategies !== 'smc';
+  const r = runBacktest({ candles, from, engine: { entryTimeframe: 'M15', biasTimeframe: 'H1', strategies: { smc, swift } }, exit: { target: p.exit, partialPct: 0.5, maxBarsOpen: 96 } });
+  const m = r.metrics, trades = r.trades; const cut = trades.length ? Math.round(from + (last - from) * 0.7) : from;
+  const before = groupStats(trades.filter((t) => t.signalTime < cut)), after = groupStats(trades.filter((t) => t.signalTime >= cut));
+  const start = m.startEquity || 10_000; const pct = [0, ...trades.map((t) => Math.round((t.equityAfter / start - 1) * 10_000) / 100)];
+  const step = Math.max(1, Math.ceil(pct.length / 140)); const equity = pct.filter((_, i) => i % step === 0 || i === pct.length - 1);
+  return {
+    params: p, from, to: last, candles: r.candlesTested, ranMs: now() - t0,
+    metrics: { trades: m.trades, wins: m.wins, winRate: m.winRate, ci: m.winRateCI, avgR: m.avgR, avgWinR: m.avgWinR, avgLossR: m.avgLossR, profitFactor: m.profitFactor, maxDrawdownR: m.maxDrawdownR, maxDrawdownPct: m.maxDrawdownPct, returnPct: m.returnPct, maxLosingStreak: m.maxConsecutiveLosses, reliable: m.reliable, warning: m.warning },
+    byStrategy: { zones: groupStats(trades.filter((t) => strat(t) === 'zones')), swift: groupStats(trades.filter((t) => strat(t) === 'swift')) },
+    bySession: r.bySession, byDirection: r.byDirection, equity,
+    split: { ...verdict(m.trades, before, after), cut },
+    trades: trades.slice(-60).reverse().map((t) => ({ time: t.entryTime, dir: t.direction === 'long' ? 'buy' : 'sell', entry: t.entryPrice, exit: t.exitPrice, outcome: t.outcome, r: Math.round(t.r * 100) / 100, strategy: strat(t) })),
+    notes: [`Spread $${r.assumptions.costs.spread.toFixed(2)} and slippage $${r.assumptions.costs.slippage.toFixed(2)} per ounce are included.`, 'Each signal is filled at the next candle open, one trade at a time, using only candles that had closed.', ...r.assumptions.notes.slice(0, 2)],
+  };
+}

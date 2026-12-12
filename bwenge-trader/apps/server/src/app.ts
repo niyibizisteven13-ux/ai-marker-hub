@@ -4,6 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
+import type { BacktestApi } from './btHistory.js';
+import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
 
 export type HistoryFn = (tf: Timeframe, limit: number) => Promise<Candle[]>;
@@ -21,6 +23,8 @@ export interface Billing {
 }
 export interface AppOptions {
   billing?: Billing;
+  /** Real-history backtests. Undefined = no data key. */
+  backtest?: BacktestApi;
   /** The AI analyst. Undefined when no Anthropic key is set. */
   ai?: Analyst;
   alerts?: AlertsApi;
@@ -123,6 +127,18 @@ export function createApp(opts: AppOptions) {
       return json(res, 404, { error: 'Not found.' });
     } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
   }
+  const btHits = new Map<string, number[]>();
+  /** Real-history backtest: same sign-in as everything else, a few runs per person per 10 minutes, one at a time on the server. */
+  async function btRoute(req: IncomingMessage, res: ServerResponse) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
+    if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' });
+    const me = whoIs(req), id = me?.u ?? who(req), t = now(), recent = (btHits.get(id) ?? []).filter((x) => t - x < 600_000);
+    if (recent.length >= 8) return json(res, 429, { error: 'You ran many backtests. Please wait a few minutes.' }, { 'Retry-After': '120' });
+    let body: unknown; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    const p = normalizeParams(body); if (!p) return json(res, 400, { error: 'Bad settings.' });
+    btHits.set(id, [...recent, t]); if (btHits.size > 2000) btHits.clear();
+    try { return json(res, 200, await opts.backtest.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No gold|need the live/.test(m) ? 503 : 500, { error: m }); }
+  }
   const testHits = new Map<string, number[]>();
   async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
     // A custom header cannot be sent by another website without the browser asking first, which blocks cross-site form posts.
@@ -177,11 +193,13 @@ export function createApp(opts: AppOptions) {
         if (path === '/login') return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/' });
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
+      if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
+        if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
         if (path === '/api/status') return json(res, 200, { live: !!opts.history });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/history') {

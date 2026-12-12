@@ -1,0 +1,41 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+import { createHash } from 'node:crypto';
+import { parseCsv, type MarketDataProvider } from '@bwenge/data';
+import { downloadHistory } from '@bwenge/backtest/src/history.js';
+import { TF_MS, type Candle } from '@bwenge/engine';
+import { computeBacktest, normalizeParams, type BtParams, type BtSummary } from './backtester.js';
+
+export interface BtStatus { state: 'off' | 'downloading' | 'ready' | 'error'; candles: number; from: number | null; to: number | null; days: number; error?: string }
+export interface BacktestApi { status(): BtStatus; run(p: BtParams): Promise<BtSummary> }
+
+/**
+ * Real gold history for backtests: one year of M15 candles kept in a file on the server, downloaded once in the background (about six
+ * requests to the data vendor) and topped up daily. Backtests run in a worker thread, one at a time, and finished runs are remembered for a while.
+ */
+export function createBacktestService(o: { provider?: MarketDataProvider; file: string; workerFile?: string; keepDays?: number; now?: () => number; log?: (m: string) => void; pauseMs?: number }): BacktestApi & { refresh(): Promise<void> } {
+  const now = o.now ?? Date.now, log = o.log ?? (() => {}), keep = o.keepDays ?? 365;
+  let candles: Candle[] = []; let state: BtStatus['state'] = o.provider ? 'ready' : 'off'; let error: string | undefined; let loading: Promise<void> | null = null; let busy = false; let lastRefresh = 0;
+  const cache = new Map<string, { at: number; result: BtSummary }>();
+  const load = () => { try { candles = existsSync(o.file) ? parseCsv(readFileSync(o.file, 'utf8')).candles : []; } catch { candles = []; } };
+  load(); if (!o.provider) state = 'off'; else if (candles.length < 700) state = 'downloading';
+  const refresh = async () => {
+    if (!o.provider || loading) return loading ?? undefined; state = candles.length >= 700 ? 'ready' : 'downloading'; error = undefined;
+    loading = (async () => { try { await downloadHistory({ provider: o.provider!, days: keep, out: o.file, timeframe: 'M15', pauseMs: o.pauseMs ?? 9000, now, log }); load(); cache.clear(); lastRefresh = now(); state = candles.length >= 700 ? 'ready' : 'error'; if (state === 'error') error = 'The data vendor returned too little history.'; log(`backtest history ready: ${candles.length} M15 candles`); } catch (e) { error = (e as Error).message; state = candles.length >= 700 ? 'ready' : 'error'; log(`backtest history failed: ${error}`); } finally { loading = null; } })();
+    return loading;
+  };
+  const runInWorker = (p: BtParams): Promise<BtSummary> => !o.workerFile || !existsSync(o.workerFile) ? Promise.resolve().then(() => computeBacktest(candles, p, now)) : new Promise((ok, no) => {
+    const w = new Worker(o.workerFile!, { workerData: { candles, params: p } }); const timer = setTimeout(() => { void w.terminate(); no(new Error('The backtest took too long.')); }, 120_000);
+    w.once('message', (m: { ok: boolean; result?: BtSummary; error?: string }) => { clearTimeout(timer); void w.terminate(); m.ok ? ok(m.result!) : no(new Error(m.error)); }); w.once('error', (e) => { clearTimeout(timer); no(e); });
+  });
+  return {
+    refresh,
+    status: () => { if (o.provider && !loading && state !== 'downloading' && now() - lastRefresh > 20 * 3_600_000) void refresh(); return { state, candles: candles.length, from: candles[0]?.time ?? null, to: candles.length ? candles[candles.length - 1]!.time + TF_MS.M15 : null, days: candles.length ? Math.round((candles[candles.length - 1]!.time - candles[0]!.time) / 86_400_000) : 0, ...(error ? { error } : {}) }; },
+    async run(p) {
+      const q = normalizeParams(p); if (!q) throw new Error('Bad settings.'); if (candles.length < 700) throw new Error(state === 'downloading' ? 'Gold history is still downloading. Try again in a minute.' : state === 'off' ? 'Backtests need the live data key on this server.' : 'No gold history yet.');
+      const key = createHash('sha1').update(JSON.stringify([q, candles.length, candles[candles.length - 1]!.time])).digest('hex'); const hit = cache.get(key); if (hit && now() - hit.at < 30 * 60_000) return hit.result;
+      if (busy) throw new Error('Another backtest is running. Try again in a few seconds.'); busy = true;
+      try { const result = await runInWorker(q); cache.set(key, { at: now(), result }); if (cache.size > 40) cache.delete(cache.keys().next().value as string); return result; } finally { busy = false; }
+    },
+  };
+}

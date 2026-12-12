@@ -10,6 +10,7 @@ import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
 import { useAi } from './lib/useAi.js';
 import { AskPanel } from './components/AskPanel.js';
+import { BacktestPanel } from './components/BacktestPanel.js';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
 import { clampSize, glassVars, loadLayout, saveLayout, sizeFromPointer, DEFAULT_LAYOUT, type Dock, type Layout } from './lib/layout.js';
@@ -17,7 +18,7 @@ import { toPine } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
-type Tab = 'signal' | 'ask' | 'log' | 'stats' | 'settings';
+type Tab = 'signal' | 'ask' | 'backtest' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
 const DOCK_ICON: Record<Dock, string> = { right: 'M3 4h18v16H3zM15 4v16', left: 'M3 4h18v16H3zM9 4v16', bottom: 'M3 4h18v16H3zM3 14h18' };
 const DockIcon = ({ d }: { d: string }) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
@@ -58,12 +59,12 @@ export function App() {
   const r = snap.replay;
 
   const copy = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); setToast(`Copied ${t}`); setTimeout(() => setToast(null), 1400); };
-  const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
+  const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}`} style={appStyle}>
       <header className="top">
-        <div className="brand" title="Bwenge · XAUUSD"><svg width="26" height="26" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg><em>XAU</em>{ai.available && <em className="aichip" title="Powered by AI"><Icon name="sparkle" size={11} /> AI</em>}</div>
+        <div className="brand" title="Bwenge · XAUUSD"><img src="/bwenge.svg" alt="" width={28} height={28} style={{ borderRadius: 8 }} /><em>XAU</em>{ai.available && <em className="aichip" title="Powered by AI"><Icon name="sparkle" size={11} /> AI</em>}</div>
         <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}</small></div>
         <nav className="seg" aria-label="Timeframe">{CHART_TIMEFRAMES.map((tf) => <button key={tf} className={settings.entryTf === tf ? 'on' : ''} onClick={() => b.setSettings({ ...settings, entryTf: tf })}>{tf}</button>)}</nav>
         <div className="seg" role="group" aria-label="Chart">
@@ -119,6 +120,7 @@ export function App() {
           <div className="panel">
             {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}
+            {tab === 'backtest' && <BacktestPanel onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}
             {tab === 'stats' && <PerformancePage log={log} />}
             {tab === 'settings' && <SettingsPanel s={settings} set={b.setSettings} glass={layout.glass} setGlass={(g) => setLayout({ ...layout, glass: g })} />}
