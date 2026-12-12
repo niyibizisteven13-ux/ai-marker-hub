@@ -45,7 +45,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'run_backtest', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'run_backtest', 'technical_read', 'weekly_brief']);
   });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {
@@ -62,5 +62,10 @@ describe('agent evaluation scenarios', () => {
   it('the agent instructions keep answers short and send off-topic requests away without tools', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.1.1.1'); const sys = String(m.seen[0].system);
     expect(sys).toMatch(/HARD LIMIT of 100 words/); expect(sys).toMatch(/not about gold[^.]*call NO tools/i); expect(sys).toMatch(/Bias, Levels, Plan, Risk, News/);
+  });
+  it('reads the technical read tool, and the one-line bias reaches every answer', async () => {
+    const m = model([[use('technical_read', {})], [text('Bias bearish.')]]); const r = await agent(m.f, WED, { getTechnical: () => 'TECHNICAL READ: bias bearish (-42).' }).agent('analyse gold', [], '12.1.1.1'); expect(results(m.seen, 1)).toContain('bias bearish (-42)'); expect(r.steps).toContain('Read the technicals');
+    const c = model([[text('ok')]]); await agent(c.f, WED, { getTechLine: () => 'TECH: bias bullish (51), regime trending.' }).chat('what now?', [], '12.2.2.2'); expect(JSON.stringify(c.seen[0].messages)).toContain('TECH: bias bullish (51)');
+    const none = model([[use('technical_read', {})], [text('ok')]]); await agent(none.f, WED).agent('analyse', [], '12.3.3.3'); expect(results(none.seen, 1)).toContain('not ready');
   });
 });

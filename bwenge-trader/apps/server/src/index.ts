@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket } from '@bwenge/data';
 import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder } from '@bwenge/core';
-import { TF_MS, atr as atrOf } from '@bwenge/engine';
+import { TF_MS, atr as atrOf, technicalRead } from '@bwenge/engine';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -65,7 +65,7 @@ const alerts: AlertsApi | undefined = scanner ? {
   snapshot: (token) => scanner.snapshotByToken(token),
 } : undefined;
 
-const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: () => store.load().run, dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf) => scanner?.latest(tf) ?? [], runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
+const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: () => store.load().run, dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: () => (scanner ? technicalRead(scanner.allSets(), Date.now())?.text : undefined), getTechLine: () => { const t = scanner ? technicalRead(scanner.allSets(), Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf) => scanner?.latest(tf) ?? [], runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
 const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
 // Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans.
 const dataDir = resolve(env.TRADER_DATA || resolve(here, '../../../data'));
