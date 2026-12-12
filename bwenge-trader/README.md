@@ -154,3 +154,7 @@ the stop and the target, the stop is assumed to have been hit first.
 * Free gold data has no bid/ask, so the spread filter uses the spread you give it.
 * The rules are a sound starting design, not proven edge. Phase 2 (the backtester) is how you find out how they behave on real data, and results under 30 trades are flagged unreliable.
 * No setup guarantees profit.
+
+## Swift trend strategy
+
+A second strategy ported from the Swift Trend & Structure Pine indicator: body-midpoint bands, trailing line, reversal with tolerance, BOS/CHoCH, multi-timeframe agreement. Toggle it next to the zone strategy in Settings → Strategies. Signals carry the `swift` tag, so backtests show its edge separately.

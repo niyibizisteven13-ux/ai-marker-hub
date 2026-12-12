@@ -15,12 +15,13 @@ export function advanceAll(log: LoggedSignal[], c: Candle): LoggedSignal[] {
   return changed ? out : log;
 }
 
-/** Adds new signals unless the id is known or an open signal in the same direction is still running (one idea at a time per direction). */
+const strategyOf = (s: Signal) => (s.tags.includes('swift') ? 'swift' : 'smc');
+/** Adds new signals unless the id is known or an open signal of the same strategy and direction is still running (one idea at a time per strategy and direction). */
 export function addSignals(log: LoggedSignal[], incoming: readonly Signal[], source: LoggedSignal['source'], now: number): LoggedSignal[] {
   let out = log;
   for (const s of incoming) {
     if (out.some((l) => l.signal.id === s.id)) continue;
-    if (out.some((l) => isActive(l.signal) && l.signal.direction === s.direction)) continue;
+    if (out.some((l) => isActive(l.signal) && l.signal.direction === s.direction && strategyOf(l.signal) === strategyOf(s))) continue;
     out = [...out, { signal: s, seenAt: now, source }];
   }
   return out;

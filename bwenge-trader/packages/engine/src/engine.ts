@@ -8,6 +8,8 @@ import { clusterLevels, previousDay, previousWeek, sessionRanges } from './level
 import { patternsAt, type Pattern } from './patterns.js';
 import { confluence } from './confluence.js';
 import { generateSignals, signalDrawings, type Rejection } from './signals.js';
+import { swiftSignal } from './swiftSignal.js';
+import { swiftStructure } from './swift.js';
 
 export interface AnalyzeInput {
   candles: CandleSet;
@@ -28,6 +30,8 @@ export interface Analysis {
   rejections: Rejection[];
   indicators: { atr: number; rsi: number; ema21: number; ema50: number; ema200: number };
   patterns: Pattern[];
+  /** The Swift trend line (one point per candle, last 300): colour it by `dir`, and by `pending` while a reversal waits for confirmation. */
+  overlays: { swift: Array<{ time: number; value: number; dir: 1 | -1; pending: boolean }> };
 }
 
 /** Keeps only candles that were fully closed at `time`. This is what makes the engine immune to lookahead, even if the caller passes the whole file. */
@@ -44,7 +48,7 @@ export function lastClosedIndex(c: Candle[], tf: Timeframe, time: number): numbe
   return ans;
 }
 
-const empty = (cfg: EngineConfig, time: number): Analysis => ({ symbol: cfg.symbol, time, trends: {}, bias: 'range', drawings: [], signals: [], rejections: [], indicators: { atr: NaN, rsi: NaN, ema21: NaN, ema50: NaN, ema200: NaN }, patterns: [] });
+const empty = (cfg: EngineConfig, time: number): Analysis => ({ symbol: cfg.symbol, time, trends: {}, bias: 'range', drawings: [], signals: [], rejections: [], indicators: { atr: NaN, rsi: NaN, ema21: NaN, ema50: NaN, ema200: NaN }, patterns: [], overlays: { swift: [] } });
 
 /**
  * The whole analysis, as a pure function. It decides "now" from the last candle of the entry timeframe it is given and ignores
@@ -95,7 +99,10 @@ export function analyze(input: AnalyzeInput): Analysis {
     for (const s of sess) { const n = s.session === 'newyork' ? 'NY' : s.session === 'london' ? 'London' : 'Asia'; drawings.push({ type: 'line', id: `sess:${s.session}:${s.day}:h`, kind: 'session', timeframe: tf, price: s.high, from: s.from, to: s.complete ? s.to : null, label: `${n} high` }, { type: 'line', id: `sess:${s.session}:${s.day}:l`, kind: 'session', timeframe: tf, price: s.low, from: s.from, to: s.complete ? s.to : null, label: `${n} low` }); }
   }
 
-  const { signals, rejections } = generateSignals({ cfg, candles: c, atr: a, rsi: rsiS[last]!, ema21: e21[last]!, ema50: e50[last]!, ema200: e200[last]!, zonesBefore, zonesNow, orderBlocks: obs, fvgs, pools, sweeps, swings, breaks, levels, prevDay: pd, prevWeek: pw, sessions: sess, patterns, trends: conf.trends, bias: conf.bias, news: input.news ?? [], spread: input.spread });
+  const smc = cfg.strategies.smc ? generateSignals({ cfg, candles: c, atr: a, rsi: rsiS[last]!, ema21: e21[last]!, ema50: e50[last]!, ema200: e200[last]!, zonesBefore, zonesNow, orderBlocks: obs, fvgs, pools, sweeps, swings, breaks, levels, prevDay: pd, prevWeek: pw, sessions: sess, patterns, trends: conf.trends, bias: conf.bias, news: input.news ?? [], spread: input.spread }) : { signals: [] as Signal[], rejections: [] as Rejection[] };
+  const sw = cfg.strategies.swift ? swiftSignal(c, sets, cfg, input.news ?? [], input.spread) : null;
+  const signals = [...smc.signals, ...(sw?.signal ? [sw.signal] : [])], rejections = smc.rejections;
+  if (sw && cfg.detectors.structure) for (const b of swiftStructure(c, cfg.swiftConfig.pivotLen).slice(-3)) drawings.push({ type: 'line', id: `swift-brk:${tf}:${c[b.breakIndex]!.time}`, kind: b.kind === 'BOS' ? 'bos' : 'choch', timeframe: tf, price: b.level, from: c[b.pivotIndex]!.time, to: c[b.breakIndex]!.time, label: `${b.kind} ${b.direction === 'up' ? '↑' : '↓'} (Swift)` });
   for (const s of signals) drawings.push(...signalDrawings(s));
-  return { symbol: cfg.symbol, time: now, trends: conf.trends, bias: conf.bias, drawings, signals, rejections, indicators: { atr: a, rsi: rsiS[last]!, ema21: e21[last]!, ema50: e50[last]!, ema200: e200[last]! }, patterns };
+  return { symbol: cfg.symbol, time: now, trends: conf.trends, bias: conf.bias, drawings, signals, rejections, indicators: { atr: a, rsi: rsiS[last]!, ema21: e21[last]!, ema50: e50[last]!, ema200: e200[last]! }, patterns, overlays: { swift: sw?.line ?? [] } };
 }
