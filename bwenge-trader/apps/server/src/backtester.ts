@@ -5,7 +5,11 @@ import { computeMetrics, groupStats, runBacktest, type GroupStats, type Trade } 
 export const DAY_OPTIONS = [30, 90, 180, 365] as const;
 export interface BtParams { days: (typeof DAY_OPTIONS)[number]; strategies: 'both' | 'smc' | 'swift'; exit: 'tp1' | 'tp2' | 'managed' }
 export interface BtCompactTrade { time: number; dir: 'buy' | 'sell'; entry: number; exit: number; outcome: string; r: number; strategy: 'swift' | 'zones' }
+/** Everything the live replay needs to redraw one trade. Times are in seconds. */
+export interface BtReplayTrade { in: number; out: number; dir: 1 | -1; entry: number; exit: number; stop: number; target: number; r: number; eq: number; outcome: string; swift: boolean }
 export interface BtSummary {
+  /** All trades of the run, for the live replay. */
+  replay: BtReplayTrade[];
   params: BtParams; from: number; to: number; candles: number; ranMs: number;
   metrics: { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; avgWinR: number; avgLossR: number; profitFactor: number | null; maxDrawdownR: number; maxDrawdownPct: number; returnPct: number; maxLosingStreak: number; reliable: boolean; warning: string | null };
   byStrategy: Record<'zones' | 'swift', GroupStats>; bySession: Record<string, GroupStats>; byDirection: Record<string, GroupStats>;
@@ -25,11 +29,11 @@ const MIN = 30;
 
 /** Honest read of "did it still work on the newest 30% of the period?" Never a promise. */
 export function verdict(total: number, before: GroupStats, after: GroupStats): BtSummary['split'] {
-  const cut = 0; if (total < MIN || before.trades < 10 || after.trades < 10) return { cut, before, after, verdict: 'too_few', text: `Only ${total} trades. That is too few to trust any result; test a longer period.` };
-  if (before.avgR > 0 && after.avgR > 0) return { cut, before, after, verdict: 'holds', text: 'Positive on the older part and on the newest part. A good sign, but past results never promise the future.' };
-  if (after.avgR <= 0 && before.avgR > 0) return { cut, before, after, verdict: 'fails', text: 'It worked on the older part but lost on the newest part. Treat it as unproven.' };
-  if (before.avgR <= 0 && after.avgR <= 0) return { cut, before, after, verdict: 'fails', text: 'It lost on both parts of the period. Do not rely on it.' };
-  return { cut, before, after, verdict: 'mixed', text: 'It lost on the older part and won on the newest part. Results are unstable.' };
+  const cut = 0; if (total < MIN || before.trades < 10 || after.trades < 10) return { cut, before, after, verdict: 'too_few', text: `Only ${total} trades. Test a longer period.` };
+  if (before.avgR > 0 && after.avgR > 0) return { cut, before, after, verdict: 'holds', text: 'Positive on older and newest data. A good sign, not a promise.' };
+  if (after.avgR <= 0 && before.avgR > 0) return { cut, before, after, verdict: 'fails', text: 'Won on older data, lost on the newest. Unproven.' };
+  if (before.avgR <= 0 && after.avgR <= 0) return { cut, before, after, verdict: 'fails', text: 'Lost on both parts. Do not rely on it.' };
+  return { cut, before, after, verdict: 'mixed', text: 'Lost on older data, won on the newest. Unstable.' };
 }
 
 /** Pure, deterministic. M15 gold candles in, a compact report out. Runs inside a worker thread on the server. */
@@ -48,6 +52,7 @@ export function computeBacktest(m15: Candle[], p: BtParams, now = Date.now): BtS
     byStrategy: { zones: groupStats(trades.filter((t) => strat(t) === 'zones')), swift: groupStats(trades.filter((t) => strat(t) === 'swift')) },
     bySession: r.bySession, byDirection: r.byDirection, equity,
     split: { ...verdict(m.trades, before, after), cut },
+    replay: trades.slice(-1500).map((t) => ({ in: Math.round(t.entryTime / 1000), out: Math.round(t.exitTime / 1000), dir: t.direction === 'long' ? 1 : -1, entry: t.entryPrice, exit: t.exitPrice, stop: t.stopLoss, target: t.target, r: Math.round(t.r * 100) / 100, eq: Math.round(t.equityAfter), outcome: t.outcome, swift: strat(t) === 'swift' })),
     trades: trades.slice(-60).reverse().map((t) => ({ time: t.entryTime, dir: t.direction === 'long' ? 'buy' : 'sell', entry: t.entryPrice, exit: t.exitPrice, outcome: t.outcome, r: Math.round(t.r * 100) / 100, strategy: strat(t) })),
     notes: [`Spread $${r.assumptions.costs.spread.toFixed(2)} and slippage $${r.assumptions.costs.slippage.toFixed(2)} per ounce are included.`, 'Each signal is filled at the next candle open, one trade at a time, using only candles that had closed.', ...r.assumptions.notes.slice(0, 2)],
   };

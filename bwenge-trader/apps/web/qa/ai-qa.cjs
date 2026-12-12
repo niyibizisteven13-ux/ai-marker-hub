@@ -9,7 +9,7 @@ const PORT = 5184, FAKE = 5191, BASE = `http://127.0.0.1:${PORT}`; const seen = 
   try {
     await page.goto(BASE); await page.getByRole('tab', { name: 'Ask AI' }).waitFor({ timeout: 10000 }); ok('the Ask AI tab and the AI badge appear when the server has an AI key', (await page.locator('.aichip').count()) === 1);
     await page.getByRole('tab', { name: 'Ask AI' }).click(); await page.getByTestId('ask').waitFor();
-    ok('it explains that the AI cannot change the levels', await page.getByText(/never changes them/).isVisible());
+    ok("the header names the AI", await page.getByText("Bwenge AI", { exact: true }).first().isVisible());
     await page.getByRole('button', { name: 'Why this setup?' }).click(); await page.locator('.msg.assistant:not(.typing)').first().waitFor({ timeout: 8000 });
     ok('a suggestion sends a question and shows the answer', /pullback into demand/.test(await page.locator('.msg.assistant:not(.typing)').first().innerText()));
     ok('an answer that quotes a price the engine did not give carries a warning', (await page.locator('.flag').count()) === 1);

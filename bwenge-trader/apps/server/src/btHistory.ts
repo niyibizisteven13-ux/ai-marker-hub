@@ -7,7 +7,8 @@ import { TF_MS, type Candle } from '@bwenge/engine';
 import { computeBacktest, normalizeParams, type BtParams, type BtSummary } from './backtester.js';
 
 export interface BtStatus { state: 'off' | 'downloading' | 'ready' | 'error'; candles: number; from: number | null; to: number | null; days: number; error?: string }
-export interface BacktestApi { status(): BtStatus; run(p: BtParams): Promise<BtSummary> }
+export type Bar = [number, number, number, number, number];
+export interface BacktestApi { status(): BtStatus; run(p: BtParams): Promise<BtSummary>; /** The last `days` of M15 candles as [seconds, open, high, low, close], for the live replay. */ candles(days: number): Bar[] }
 
 /**
  * Real gold history for backtests: one year of M15 candles kept in a file on the server, downloaded once in the background (about six
@@ -31,6 +32,7 @@ export function createBacktestService(o: { provider?: MarketDataProvider; file: 
   return {
     refresh,
     status: () => { if (o.provider && !loading && state !== 'downloading' && now() - lastRefresh > 20 * 3_600_000) void refresh(); return { state, candles: candles.length, from: candles[0]?.time ?? null, to: candles.length ? candles[candles.length - 1]!.time + TF_MS.M15 : null, days: candles.length ? Math.round((candles[candles.length - 1]!.time - candles[0]!.time) / 86_400_000) : 0, ...(error ? { error } : {}) }; },
+    candles(days) { const from = (candles[candles.length - 1]?.time ?? 0) - Math.min(120, Math.max(1, days)) * 86_400_000; const out: Bar[] = []; for (const c of candles) if (c.time >= from) out.push([c.time / 1000, c.open, c.high, c.low, c.close]); return out; },
     async run(p) {
       const q = normalizeParams(p); if (!q) throw new Error('Bad settings.'); if (candles.length < 700) throw new Error(state === 'downloading' ? 'Gold history is still downloading. Try again in a minute.' : state === 'off' ? 'Backtests need the live data key on this server.' : 'No gold history yet.');
       const key = createHash('sha1').update(JSON.stringify([q, candles.length, candles[candles.length - 1]!.time])).digest('hex'); const hit = cache.get(key); if (hit && now() - hit.at < 30 * 60_000) return hit.result;

@@ -6,9 +6,9 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
   await p.route('**/api/me', (r) => r.fulfill({ json: { owner: false, email: 'a@b.co', credits: { plan: 'Pro', wallet: 40, dayUsed: 120, dayLimit: 400 } } }));
   let n = 0; await p.route('**/api/ai/chat', (r) => { n++; return n === 1 ? r.fulfill({ json: { answer: '**Entry 3720.06, stop loss 3702.43**, targets 3746.50 and 3772.95.\n- The stop sits beyond the trend band and ATR.\n- Setup is invalid beyond 3702.43 in 2026.', unverified: ['3750'], credits: 4 } }) : r.fulfill({ status: 402, json: { error: 'You have used your credits for today.', upgradeUrl: 'https://www.bwenge.space/upgrade' } }); });
   await p.goto(BASE); await p.getByRole('tab', { name: 'Ask AI' }).click(); await p.getByTestId('credits').waitFor();
-  ok('credit meter shows what is left (280 plan + 40 bought)', (await p.getByTestId('credits').innerText()).includes('320'));
+  ok('a small line shows what is left today', (await p.getByTestId('credits').innerText()).includes('280 of 400'));
   await p.screenshot({ path: `${OUT}/ask-empty.png` });
-  await p.locator('.suggcard').first().click(); await p.locator('.msg.assistant code.px').first().waitFor();
+  await p.locator('.suggpill').first().click(); await p.locator('.msg.assistant code.px').first().waitFor();
   ok('price chips and bold render', (await p.locator('code.px').count()) >= 3 && (await p.locator('.msg strong').count()) === 1);
   ok('the credit cost shows under the reply', (await p.locator('.spent').first().innerText()).includes('−4'));
   await p.getByLabel('Ask the AI analyst').fill('and now?'); await p.getByLabel('Send').click(); await p.getByText('Get credits').waitFor();
