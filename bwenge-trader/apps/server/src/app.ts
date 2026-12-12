@@ -7,12 +7,12 @@ import { cleanSubscription, type PushSubscription, type SendResult } from '@bwen
 import type { BacktestApi } from './btHistory.js';
 import type { RunLog } from './runlog.js';
 import type { PaperSnapshot } from './paper.js';
-import { marketStatus } from '@bwenge/data';
+import { isSymbolId, marketStatus, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
 
-export type HistoryFn = (tf: Timeframe, limit: number) => Promise<Candle[]>;
+export type HistoryFn = (tf: Timeframe, limit: number, symbol?: SymbolId) => Promise<Candle[]>;
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
 export interface AlertsApi {
   publicKey?: string; email: boolean; kinds: string[];
@@ -30,6 +30,7 @@ export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; ed
 export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual' }): { result: string; error?: string }; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan): void }
 export interface AppOptions {
   /** Every AI run is written down here. */
+  /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId) => Promise<void>;
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
@@ -75,7 +76,7 @@ const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 /** The whole server as one request handler, so it can be run by Node's http server or called directly in tests. */
 export function createApp(opts: AppOptions) {
   const now = opts.now ?? Date.now, rate = opts.ratePerMinute ?? 120; const root = resolve(opts.webRoot);
-  const cache = new Map<Timeframe, { at: number; candles: Candle[] }>(); const inflight = new Map<Timeframe, Promise<Candle[]>>();
+  const cache = new Map<string, { at: number; candles: Candle[] }>(); const inflight = new Map<string, Promise<Candle[]>>();
   const hits = new Map<string, { n: number; reset: number }>(); const tries = new Map<string, { n: number; reset: number }>();
   const sessionKey = opts.login || opts.sso ? createHash('sha256').update(`bwenge-session|${opts.login?.password ?? opts.sso!.secret}`).digest() : null;
   const usedTickets = new Map<string, number>();
@@ -109,12 +110,12 @@ export function createApp(opts: AppOptions) {
   const who = (req: IncomingMessage) => { const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''); const xf = loop ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() : ''; return xf || req.socket.remoteAddress || 'unknown'; };
   const limited = (ip: string) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > rate; };
 
-  async function candles(tf: Timeframe): Promise<{ candles: Candle[]; stale: boolean }> {
-    const hit = cache.get(tf);
+  async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
+    const key = `${symbol}:${tf}`, hit = cache.get(key);
     if (hit && now() < validUntil(tf, hit.at)) return { candles: hit.candles, stale: false };
-    let p = inflight.get(tf);
-    if (!p) { p = opts.history!(tf, FETCH_LIMIT).finally(() => inflight.delete(tf)); inflight.set(tf, p); }
-    try { const c = await p; cache.set(tf, { at: now(), candles: c }); return { candles: c, stale: false }; }
+    let p = inflight.get(key);
+    if (!p) { p = opts.history!(tf, FETCH_LIMIT, symbol).finally(() => inflight.delete(key)); inflight.set(key, p); }
+    try { const c = await p; cache.set(key, { at: now(), candles: c }); return { candles: c, stale: false }; }
     catch (e) { if (hit) return { candles: hit.candles, stale: true }; throw e; }
   }
 
@@ -128,20 +129,21 @@ export function createApp(opts: AppOptions) {
     const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
     if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
+    const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD') await opts.warm?.(symbol).catch(() => {});
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
-    const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
-    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, ...rest } = r; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan) opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(credits !== null ? { credits } : {}) }); };
+    const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, ...rest } = r; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan && symbol === 'XAUUSD') opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
-        asked = String(body?.question ?? ''); return await finish(await opts.ai.chat(asked, history, ip), 'chat');
+        asked = String(body?.question ?? ''); return await finish(await opts.ai.chat(asked, history, ip, symbol), 'chat');
       }
       if (path === '/api/ai/agent') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
-        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip), 'agent');
+        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip, symbol), 'agent');
       }
-      if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip), 'analyse'); }
-      if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip), 'explain'); }
+      if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
+      if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
     } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
   }
@@ -240,7 +242,8 @@ export function createApp(opts: AppOptions) {
           const tf = url.searchParams.get('tf') ?? '', limit = Math.min(FETCH_LIMIT, Math.max(10, Number(url.searchParams.get('limit') ?? 500) || 500));
           if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' });
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' });
-          try { const r = await candles(tf as Timeframe); return json(res, 200, { candles: r.candles.slice(-limit) }, r.stale ? { 'X-Bwenge-Stale': '1' } : {}); }
+          const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
+          try { const r = await candles(tf as Timeframe, sym); return json(res, 200, { candles: r.candles.slice(-limit) }, r.stale ? { 'X-Bwenge-Stale': '1' } : {}); }
           catch (e) { const code = (e as { code?: string })?.code; return json(res, code === 'RATE_LIMIT' ? 429 : 502, { error: code === 'RATE_LIMIT' ? 'The data provider is rate limiting. Try again in a minute.' : 'The data provider is not answering.' }); }
         }
         return json(res, 404, { error: 'Not found.' });

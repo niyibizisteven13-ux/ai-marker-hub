@@ -170,3 +170,13 @@ describe('Bwenge credits pay for the AI', () => {
     await expect(createBilling({ secret: SECRET, baseUrl: 'https://www.bwenge.space', fetcher: f }).check('u1')).rejects.toThrow('redirected');
   });
 });
+
+describe('history for more than one market', () => {
+  const rows = (n: number): Candle[] => Array.from({ length: n }, (_, i) => ({ time: i * 900_000, open: 1, high: 2, low: 0.5, close: 1.5 }));
+  it('serves bitcoin and gold separately, keeps their caches apart, and refuses an unknown symbol', async () => {
+    const calls: string[] = []; const b = await boot({ history: async (tf, _l, sym) => { calls.push(`${sym ?? 'XAUUSD'}:${tf}`); return rows(sym === 'BTCUSD' ? 5 : 3); } });
+    const g = (await (await fetch(`${b}/api/history?tf=M15`)).json()) as { candles: unknown[] }, c = (await (await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`)).json()) as { candles: unknown[] };
+    expect(g.candles).toHaveLength(3); expect(c.candles).toHaveLength(5); await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`); await fetch(`${b}/api/history?tf=M15`); expect(calls).toEqual(['XAUUSD:M15', 'BTCUSD:M15']);
+    expect((await fetch(`${b}/api/history?tf=M15&symbol=EURUSD`)).status).toBe(400);
+  });
+});

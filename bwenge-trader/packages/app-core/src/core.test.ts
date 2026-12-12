@@ -139,4 +139,8 @@ describe('position plan', () => {
     expect(planSteps(s, 0.01).map((x) => x.kind)).toEqual(['entry', 'stop', 'partial']); expect(planSteps(s, undefined).some((x) => x.kind === 'final')).toBe(false);
   });
   it('tells the trader what to do after a target', () => { expect(adviceAfterTarget(s)).toBe('Take 50% off, move the stop to 2308.60 and let the rest run to 2322.50.'); expect(adviceAfterTarget({ ...s, takeProfits: [s.takeProfits[0]!] })).toBe('The position is complete.'); expect(DEFAULT_PLAN.partialPct).toBe(0.5); });
+  it('a market that never closes has no trading-session or gold-news filter, and carries its symbol', () => {
+    const gold = toEngine({ ...DEFAULT_SETTINGS, news: [{ time: 9, title: 'CPI' }] }), btc = toEngine({ ...DEFAULT_SETTINGS, news: [{ time: 9, title: 'CPI' }] }, { symbol: 'BTCUSD', always: true });
+    expect(gold.config.allowedSessions!.length).toBeGreaterThan(0); expect(btc.config.allowedSessions).toEqual([]); expect(btc.config.symbol).toBe('BTCUSD'); expect(btc.news).toEqual([]); expect(gold.news).toHaveLength(1); expect(gold.config.symbol).toBeUndefined();
+  });
 });

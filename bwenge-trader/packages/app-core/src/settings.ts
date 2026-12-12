@@ -28,11 +28,12 @@ export const BIAS_FOR: Record<Timeframe, Timeframe> = { M1: 'M15', M5: 'H1', M15
 export const CHART_TIMEFRAMES: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
 
 /** Turns the person's settings into the engine's configuration and news list. */
-export function toEngine(s: Settings): { config: DeepPartial<EngineConfig>; news: NewsEvent[] } {
-  const allowed = (['asia', 'london', 'newyork'] as const).filter((k) => s.sessions[k]);
+export interface Market { symbol: string; /** True for a market that never closes (bitcoin): the gold trading-session and news filters do not apply. */ always: boolean }
+export function toEngine(s: Settings, market?: Market): { config: DeepPartial<EngineConfig>; news: NewsEvent[] } {
+  const allowed = market?.always ? [] : (['asia', 'london', 'newyork'] as const).filter((k) => s.sessions[k]);
   return {
-    config: { entryTimeframe: s.entryTf, biasTimeframe: BIAS_FOR[s.entryTf], risk: { minRR: s.minRR, minConfidence: s.minConfidence }, allowedSessions: allowed, news: { windowBeforeMin: s.newsWindowMin, windowAfterMin: s.newsWindowMin }, detectors: s.detectors, strategies: s.strategies },
-    news: s.newsFilter ? s.news.map((n) => ({ time: n.time, title: n.title, impact: 'high' as const })) : [],
+    config: { ...(market ? { symbol: market.symbol } : {}), entryTimeframe: s.entryTf, biasTimeframe: BIAS_FOR[s.entryTf], risk: { minRR: s.minRR, minConfidence: s.minConfidence }, allowedSessions: allowed, news: { windowBeforeMin: s.newsWindowMin, windowAfterMin: s.newsWindowMin }, detectors: s.detectors, strategies: s.strategies },
+    news: s.newsFilter && !market?.always ? s.news.map((n) => ({ time: n.time, title: n.title, impact: 'high' as const })) : [],
   };
 }
 
