@@ -165,4 +165,8 @@ describe('Bwenge credits pay for the AI', () => {
     const r = await createBilling({ secret: SECRET, baseUrl: 'https://www.bwenge.space/', fetcher: f }).check('u9');
     expect(r).toEqual({ ok: false, status: 402, error: 'Out', upgradeUrl: 'https://www.bwenge.space/upgrade?reason=limit' }); expect(seen[0]!.url).toBe('https://www.bwenge.space/api/internal/trader/check'); expect(seen[0]!.key).toHaveLength(64); expect(seen[0]!.key).not.toContain(SECRET);
   });
+  it('refuses to follow a redirect, so a POST is never silently turned into a GET', async () => {
+    const f = (async (_u: string, init: RequestInit) => { expect(init.redirect).toBe('manual'); return new Response(null, { status: 301, headers: { location: 'https://bwenge.space/api/internal/trader/check' } }); }) as unknown as typeof fetch;
+    await expect(createBilling({ secret: SECRET, baseUrl: 'https://www.bwenge.space', fetcher: f }).check('u1')).rejects.toThrow('redirected');
+  });
 });
