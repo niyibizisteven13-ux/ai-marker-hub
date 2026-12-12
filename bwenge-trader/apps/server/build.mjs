@@ -1,0 +1,4 @@
+import { build } from 'esbuild';
+import { rmSync } from 'node:fs';
+rmSync(new URL('./dist', import.meta.url), { recursive: true, force: true });
+await build({ entryPoints: ['src/index.ts'], outfile: 'dist/server.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', minify: false, sourcemap: false, legalComments: 'none', logLevel: 'info', banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });

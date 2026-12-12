@@ -1,0 +1,9 @@
+{
+  "name": "@bwenge/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "start": "node dist/server.mjs", "typecheck": "tsc -p tsconfig.json", "test": "vitest run" },
+  "dependencies": { "@bwenge/data": "workspace:*", "@bwenge/engine": "workspace:*" },
+  "devDependencies": { "@types/node": "^22.0.0", "esbuild": "^0.21.5" }
+}

@@ -53,6 +53,10 @@ Open **http://127.0.0.1:5174**. It starts in **Demo**: a synthetic gold chart re
 
 Browser check: with `pnpm web` running, `node apps\web\qa\web-qa.cjs`.
 
+## Put it online (trader.bwenge.space)
+
+Run on your own VPS next to the main app: see `deploy/README.md`. In short: DNS record, `.env` with the Twelve Data key and a password, the nginx file, then GitHub Actions, **Deploy trader**. Locally you can try the production server with `pnpm build` then `pnpm start` (http://127.0.0.1:5180).
+
 ## The Chrome extension
 
 ```powershell
