@@ -60,6 +60,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@bwenge/backtest':
+        specifier: workspace:*
+        version: link:../../packages/backtest
       '@bwenge/core':
         specifier: workspace:*
         version: link:../../packages/app-core

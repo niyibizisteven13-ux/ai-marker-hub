@@ -7,6 +7,7 @@ import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createS
 import { createApp, type AlertsApi } from './app.js';
 import { createAnalyst } from './ai.js';
 import { createBilling } from './billing.js';
+import { createBacktestService } from './btHistory.js';
 import { Scanner } from './scanner.js';
 import { JsonStore } from './store.js';
 
@@ -47,11 +48,13 @@ const alerts: AlertsApi | undefined = scanner ? {
 } : undefined;
 
 const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: () => store.load().run, dailyLimit: Number(env.AI_DAILY_LIMIT || 300) }) : undefined;
-const app = createApp({ ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
+const app = createApp({ backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
   scanner?.start();
+  if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
 });

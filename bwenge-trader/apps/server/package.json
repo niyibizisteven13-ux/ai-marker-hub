@@ -12,6 +12,7 @@
   "dependencies": {
     "@bwenge/data": "workspace:*",
     "@bwenge/engine": "workspace:*",
+    "@bwenge/backtest": "workspace:*",
     "@bwenge/core": "workspace:*",
     "@bwenge/notify": "workspace:*",
     "web-push": "^3.6.7",

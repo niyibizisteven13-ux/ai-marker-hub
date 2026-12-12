@@ -158,3 +158,7 @@ the stop and the target, the stop is assumed to have been hit first.
 ## Swift trend strategy
 
 A second strategy ported from the Swift Trend & Structure Pine indicator: body-midpoint bands, trailing line, reversal with tolerance, BOS/CHoCH, multi-timeframe agreement. Toggle it next to the zone strategy in Settings → Strategies. Signals carry the `swift` tag, so backtests show its edge separately.
+
+## Backtest tab (real gold history)
+
+With a data key on the server, a one-year M15 gold history is downloaded once in the background (about six requests) and topped up daily. The **Backtest** tab runs the engine on it in a worker thread: pick the period (1M to 1Y), the strategy (zones, Swift, both) and the exit (TP1, TP2, managed). The report includes costs, win rate with its uncertainty, average R, profit factor, worst drop, an equity curve, a per-strategy split and an honest check on the newest 30% of the period. Fewer than 30 trades is flagged as untrustworthy.
