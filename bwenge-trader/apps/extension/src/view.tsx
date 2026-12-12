@@ -1,5 +1,5 @@
 import { Icon, SignalCard, StatusIcon, Gauge } from '@bwenge/ui';
-import { BIAS_FOR, explainSignal, performance, suggestedLots, toPine, type LoggedSignal } from '@bwenge/core';
+import { BIAS_FOR, explainSignal, performance, planSteps, suggestedLots, toPine, type LoggedSignal } from '@bwenge/core';
 import { TF_MS, type Signal } from '@bwenge/engine';
 import type { ExtView } from './useExt.js';
 
@@ -35,7 +35,7 @@ export function Body({ v, compact, onToast }: { v: ExtView; compact?: boolean; o
       <ul className="whynot">{run.rejections.map((r) => <li key={r.direction}><span className={`dirbadge mini ${r.direction}`}><Icon name={r.direction === 'long' ? 'up' : 'down'} size={14} title={r.direction === 'long' ? 'Buy' : 'Sell'} /></span><span>{r.reason}</span></li>)}</ul></div>
   );
   const lots = suggestedLots(v.settings.accountSize, v.settings.riskPercent, s.entryPrice, s.stopLoss);
-  return <SignalCard signal={s} lots={lots} riskPercent={v.settings.riskPercent} explanation={compact ? undefined : explainSignal(s, BIAS_FOR[v.settings.entryTf])} onCopy={copy} />;
+  return <SignalCard signal={s} lots={lots} riskPercent={v.settings.riskPercent} plan={compact ? undefined : planSteps(s, lots.lots)} explanation={compact ? undefined : explainSignal(s, BIAS_FOR[v.settings.entryTf])} onCopy={copy} />;
 }
 
 export function PineButton({ v, onToast }: { v: ExtView; onToast: (t: string) => void }) {

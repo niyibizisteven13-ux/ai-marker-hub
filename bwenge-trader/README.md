@@ -83,6 +83,17 @@ In Chrome open `chrome://extensions`, switch on **Developer mode**, press **Load
 
 Not built yet: drawing the Long/Short Position box on TradingView itself, and the MT5 web terminal. Those need testing against your logged-in account, so they come as separate, clearly marked steps.
 
+## Prove the edge on real data
+
+```powershell
+pnpm history --days 365                 # downloads real XAUUSD M5 candles to data\xauusd-m5.csv (needs TWELVEDATA_API_KEY in .env)
+pnpm backtest data\xauusd-m5.csv --compare --split 0.7
+```
+
+`pnpm history` downloads in chunks, waits between requests to respect the free plan, retries when told to slow down, and continues where it stopped if you run it again. `--compare` runs the same signals three ways: everything out at TP1, everything out at TP2, and **managed** (take half at TP1, move the stop to entry, let the rest run to TP2). `--split 0.7` tests the first 70% of history and, separately, the last 30%, which the rules were not tuned on: if the later period is much worse, the rules are over-fitted. Each report also splits results by session and by every ingredient (zone type, pin bar, sweep…), so you can switch off what loses.
+
+**Position management.** Every signal card shows the plan with real lot sizes (for example *close 0.10 lot at TP1, then move the stop to entry, close the last 0.11 lot at TP2*), and the "target hit" alert tells you what to do next. The backtester measures whether that plan beats taking everything at one target.
+
 ## Backtest it (Phase 2)
 
 ```powershell

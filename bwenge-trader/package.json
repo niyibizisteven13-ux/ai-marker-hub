@@ -17,7 +17,8 @@
     "build": "pnpm --filter @bwenge/web build && pnpm --filter @bwenge/server build && pnpm --filter @bwenge/extension build",
     "extension": "pnpm --filter @bwenge/extension build",
     "start": "pnpm --filter @bwenge/server start",
-    "vapid": "node scripts/vapid.mjs"
+    "vapid": "node scripts/vapid.mjs",
+    "history": "pnpm --filter @bwenge/backtest history"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

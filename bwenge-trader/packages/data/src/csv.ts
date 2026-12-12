@@ -93,3 +93,9 @@ function isWeekendGap(a: number, b: number): boolean {
   for (let t = Math.floor(a / 86_400_000) * 86_400_000; t < b; t += 86_400_000) if (new Date(t).getUTCDay() === 6) return true;
   return false;
 }
+
+/** Candles as CSV text (`time` in ISO UTC), readable again by `parseCsv`. */
+export function toCsv(candles: Candle[]): string {
+  const hasVol = candles.some((c) => c.volume !== undefined);
+  return `time,open,high,low,close${hasVol ? ',volume' : ''}\n${candles.map((c) => `${new Date(c.time).toISOString().replace('.000Z', 'Z')},${c.open},${c.high},${c.low},${c.close}${hasVol ? `,${c.volume ?? ''}` : ''}`).join('\n')}\n`;
+}
