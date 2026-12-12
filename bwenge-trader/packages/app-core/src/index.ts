@@ -6,3 +6,4 @@ export * from './explain.js';
 export * from './runner.js';
 export * from './pine.js';
 export * from './position.js';
+export * from './aiplan.js';

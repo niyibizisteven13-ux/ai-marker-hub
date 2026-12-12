@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { BIAS_FOR, dueForRefresh, neededTimeframes, stepRun, type Settings } from '@bwenge/core';
 import { diffEvents, formatAlert, Ledger, renderSnapshotSvg, svgToPng, type AlertEvent, type AlertKind, type MailSender, type PushPayload, type PushSubscription, type SendResult } from '@bwenge/notify';
-import type { CandleSet, Signal, Timeframe } from '@bwenge/engine';
+import type { Candle, CandleSet, Signal, Timeframe } from '@bwenge/engine';
 import type { HistoryFn } from './app.js';
 import type { JsonStore } from './store.js';
 
@@ -18,6 +18,8 @@ export interface TickResult { events: number; sent: number; failed: number; skip
  * and the very first run after a fresh start only learns the recent history without alerting.
  */
 export class Scanner {
+  /** The candles the scanner last fetched for a timeframe (read-only copy). */
+  latest(tf: Timeframe): Candle[] { return this.sets[tf] ?? []; }
   private sets: CandleSet = {}; private fetchedAt: Partial<Record<Timeframe, number>> = {}; private timer: ReturnType<typeof setInterval> | null = null; private busy = false;
   constructor(private d: ScannerDeps) {}
   private now() { return (this.d.now ?? Date.now)(); }

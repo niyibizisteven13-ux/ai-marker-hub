@@ -114,3 +114,33 @@ describe('instant analysis (agent)', () => {
   });
   it('tells the chat when the market is closed', () => { expect(buildContext(run, Date.parse('2026-12-12T13:00:00Z')).text).toContain('MARKET: CLOSED'); expect(buildContext(run, Date.parse('2026-12-09T10:00:00Z')).text).toContain('MARKET: OPEN'); expect(SYSTEM).toContain('CLOSED'); });
 });
+
+describe('agent (tools)', () => {
+  const WED = Date.parse('2026-12-09T10:00:00Z'), SAT = Date.parse('2026-12-12T13:00:00Z');
+  const candles = Array.from({ length: 60 }, (_, i) => ({ time: i * 900_000, open: 2400, high: 2402, low: 2398, close: 2400 })); // ATR about 4
+  /** A scripted model: each answer is one response of the Anthropic messages API. */
+  const script = (turns: Array<Array<object>>) => { const seen: any[] = []; let i = 0; const f = (async (_u: unknown, init?: RequestInit) => { seen.push(JSON.parse(String(init?.body))); const content = turns[Math.min(i++, turns.length - 1)]!; return new Response(JSON.stringify({ content, stop_reason: content.some((b: any) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 400, output_tokens: 60 } }), { status: 200 }); }) as unknown as typeof fetch; return { f, seen }; };
+  const use = (name: string, input: object, id = 't1') => ({ type: 'tool_use', id, name, input }); const text = (t: string) => ({ type: 'text', text: t });
+  const at2400 = { ...run, price: 2400 } as RunState; const mkAgent = (f: typeof fetch, now: number, extra: object = {}) => mk(f, { now: () => now, getCandles: () => candles, getRun: () => at2400, ...extra });
+
+  it('reads the market, draws, plans a position through the risk rules, and returns it with the total tokens used', async () => {
+    const { f, seen } = script([[use('market_snapshot', {})], [use('draw_marks', { marks: [{ kind: 'level', price: 2395, label: 'Floor' }, { kind: 'level', price: 9999, label: 'Far' }] }, 't2'), use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'Floor holds' }, 't3')], [text('Buy near the floor, stop under it. Risk: news.')]]);
+    const r = await mkAgent(f, WED).agent('draw me a plan', [], '9.9.9.1');
+    expect(r.plan).toMatchObject({ direction: 'long', entry: 2399, stop: 2393 }); expect(r.drawings).toHaveLength(1); expect(r.steps).toEqual(['Read the market', 'Drew 1 mark', 'Planned a buy']); expect(r.answer).toContain('Buy near'); expect(r.usage).toEqual({ model: 'claude-sonnet-5-5', input: 1200, output: 180 });
+    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'draw_marks', 'plan_position', 'run_backtest']);
+  });
+  it('sends a bad plan back with the reason, so the agent can fix it', async () => {
+    const { f, seen } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2398.5, targets: [2410], reason: 'x' })], [use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' }, 't2')], [text('Done.')]]);
+    const r = await mkAgent(f, WED).agent('plan a buy', [], '9.9.9.2'); expect(JSON.stringify(seen[1].messages)).toContain('REJECTED'); expect(JSON.stringify(seen[1].messages)).toContain('too tight'); expect(r.plan?.stop).toBe(2393); expect(r.steps).toContain('Plan rejected by risk rules');
+  });
+  it('refuses to plan while the market is closed', async () => {
+    const { f } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' })], [text('Gold is closed.')]]);
+    const r = await mkAgent(f, SAT).agent('plan a buy', [], '9.9.9.3'); expect(r.plan).toBeNull(); expect(r.steps).toContain('Plan rejected by risk rules');
+  });
+  it('can backtest through the same research tool the app uses, and stops after six turns at most', async () => {
+    const bt = { params: { days: 90, strategies: 'both', exit: 'managed' }, metrics: { trades: 40, winRate: 0.45, avgR: 0.1, profitFactor: 1.2, maxDrawdownPct: 8, returnPct: 12, reliable: true }, byStrategy: { zones: { trades: 20, avgR: 0.05 }, swift: { trades: 20, avgR: 0.15 } }, split: { text: 'Positive on older and newest data.' } } as never;
+    const { f, seen } = script([[use('run_backtest', { days: 90, strategies: 'both', exit: 'managed' })], [text('It holds up.')]]); const r = await mkAgent(f, WED, { runBacktest: async () => bt }).agent('does swift work?', [], '9.9.9.4');
+    expect(JSON.stringify(seen[1].messages)).toContain('40 trades'); expect(r.steps).toContain('Backtested 90 days');
+    const loop = script([[use('market_snapshot', {})]]); const r2 = await mkAgent(loop.f, WED).agent('loop forever', [], '9.9.9.5').catch((e) => e); expect(loop.seen.length).toBe(6); expect(r2).toBeInstanceOf(AiError);
+  });
+});
