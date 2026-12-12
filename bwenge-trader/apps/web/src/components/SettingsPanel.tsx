@@ -7,13 +7,14 @@ const DET: Array<[Detector, IconName, string, string]> = [['structure', 'wave', 
 const Toggle = ({ on, icon, text, tip, onClick }: { on: boolean; icon: IconName; text: string; tip: string; onClick: () => void }) => <button type="button" role="switch" aria-checked={on} className={`toggle ${on ? 'on' : ''}`} title={tip} onClick={onClick}><Icon name={icon} size={15} />{text}</button>;
 const Head = ({ icon, text }: { icon: IconName; text: string }) => <h4><Icon name={icon} size={14} />{text}</h4>;
 
-export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => void }) {
+export function SettingsPanel({ s, set, glass, setGlass }: { s: Settings; set: (n: Settings) => void; glass?: number; setGlass?: (g: number) => void }) {
   const [title, setTitle] = useState(''); const [when, setWhen] = useState('');
   const num = (v: string, d: number) => (v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
   const addNews = () => { const t = Date.parse(`${when}:00Z`); if (!title.trim() || !Number.isFinite(t)) return; set({ ...s, news: [...s.news, { time: t, title: title.trim().slice(0, 60) }].sort((a, b) => a.time - b.time) }); setTitle(''); setWhen(''); };
   const field = (label: string, tip: string, value: number, onChange: (v: number) => void, props: { min?: number; max?: number; step?: number } = {}) => <label className="field" title={tip}>{label}<input aria-label={tip} type="number" value={value} onChange={(e) => onChange(num(e.target.value, value))} {...props} /></label>;
   return (
     <div className="stack" data-testid="settings">
+      {setGlass && <div className="card"><Head icon="layers" text="Look" /><label className="field" title="How see-through the panels are">Glass<input type="range" min={0} max={100} value={glass ?? 60} onChange={(e) => setGlass(Number(e.target.value))} aria-label="Glass strength" style={{ width: 150, accentColor: 'var(--gold)' }} /></label></div>}
       <div className="card"><Head icon="dollar" text="Risk" />
         {field('Account $', 'Account size ($)', s.accountSize, (v) => set({ ...s, accountSize: v }), { min: 100 })}
         {field('Risk %', 'Risk per trade (%)', s.riskPercent, (v) => set({ ...s, riskPercent: v }), { min: 0.05, max: 10, step: 0.05 })}

@@ -32,7 +32,7 @@ describe('AI analyst', () => {
     const r = await a.chat('Why this buy?', [], '1.1.1.1'); expect(r.answer).toContain('pullback'); expect(r.unverified).toEqual([]);
     const body = JSON.parse(String(call!.init.body)); const h = call!.init.headers as Record<string, string>;
     expect(call!.url).toBe('https://api.anthropic.com/v1/messages'); expect(h['x-api-key']).toBe('sk-ant-SECRET'); expect(h['anthropic-version']).toBe('2023-06-01'); expect(JSON.stringify(body)).not.toContain('SECRET');
-    expect(body.model).toBe('claude-sonnet-5-5'); expect(body.max_tokens).toBeLessThanOrEqual(500); expect(body.system).toBe(SYSTEM); expect(body.system).toMatch(/never create or change a trade|Never invent/i);
+    expect(body.model).toBe('claude-sonnet-5-5'); expect(body.max_tokens).toBeLessThanOrEqual(1000); expect(body.system).toBe(SYSTEM); expect(body.system).toMatch(/never create or change a trade|Never invent/i);
     expect(body.messages.at(-1).content).toContain(`entry ${sig.entryPrice.toFixed(2)}`); expect(body.messages.at(-1).content).toContain('Why this buy?');
   });
   it('flags an answer that quotes a price the engine did not give', async () => {
@@ -78,5 +78,17 @@ describe('AI routes', () => {
     expect((await post(on, '/api/ai/explain', { signalId: sig.id })).status).toBe(200); expect((await post(on, '/api/ai/explain', { signalId: 'nope' })).status).toBe(400);
     const busy = await boot(mk((async () => new Response('{}', { status: 429 })) as unknown as typeof fetch)); expect((await post(busy, '/api/ai/chat', { question: 'Why?' })).status).toBe(502);
     const lim = await boot(mk(reply('ok') as unknown as typeof fetch, { perIpPer10Min: 1 })); await post(lim, '/api/ai/chat', { question: 'one?' }); expect((await post(lim, '/api/ai/chat', { question: 'two?' })).status).toBe(429);
+  });
+});
+
+describe('empty answers', () => {
+  it('retries once with more room when the first answer has no text, then succeeds', async () => {
+    const sizes: number[] = []; let n = 0;
+    const f = (async (_u: unknown, init?: RequestInit) => { sizes.push(JSON.parse(String(init?.body)).max_tokens); return n++ === 0 ? new Response(JSON.stringify({ content: [{ type: 'thinking' }], stop_reason: 'max_tokens' }), { status: 200 }) : new Response(JSON.stringify({ content: [{ type: 'text', text: 'Wait for the candle to close.' }] }), { status: 200 }); }) as unknown as typeof fetch;
+    const r = await mk(f).chat('is my position right', [], '1.1.1.1'); expect(r.answer).toContain('Wait'); expect(sizes[1]!).toBeGreaterThan(sizes[0]!);
+  });
+  it('still reports an honest failure when the AI stays empty', async () => {
+    const f = (async () => new Response(JSON.stringify({ content: [] }), { status: 200 })) as unknown as typeof fetch;
+    await expect(mk(f).chat('hello there', [], '2.2.2.2')).rejects.toMatchObject({ code: 'EMPTY' });
   });
 });
