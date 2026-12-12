@@ -13,7 +13,7 @@ key levels, candle patterns and multi-timeframe bias. It outputs **signals and d
 | 1 | `packages/engine`: detectors, signal rules, status machine, tests | **done** |
 | 2 | `packages/data` (CSV loader, resampling, provider interface) and `packages/backtest` (no-lookahead backtester, report) | **done** |
 | 3 | `apps/web`: live chart with auto-drawn zones, signal boxes, settings, signal log, performance | **done** |
-| 4 | Alerts (web push + email) | |
+| 4 | Alerts: web push to phone and desktop plus email, with a chart picture, from the server (`apps/server`, `packages/notify`) | **done** |
 | 5 | AI explanations (Claude, explain only) | |
 | 6 | Chrome extension: side panel, TradingView overlay, alerts, Pine export (`apps/extension`). Next: draw on chart, MT5 web | **started** |
 
@@ -56,6 +56,10 @@ Browser check: with `pnpm web` running, `node apps\web\qa\web-qa.cjs`.
 ## Put it online (trader.bwenge.space)
 
 Run on your own VPS next to the main app: see `deploy/README.md`. In short: DNS record, `.env` with the Twelve Data key and a password, the nginx file, then GitHub Actions, **Deploy trader**. Locally you can try the production server with `pnpm build` then `pnpm start` (http://127.0.0.1:5180).
+
+## Alerts (Phase 4)
+
+Run on the server (see `deploy/README.md`): when a candle closes it sends, once each, **new signal**, **entry reached**, **target hit**, **stop hit** to every device that pressed the bell in the web app, and to the email in `ALERT_EMAIL_TO`, each with a chart picture. Set it up with `pnpm vapid` for the push keys and the variables in `.env.example`. Alerts never repeat after a restart; failed sends are retried three times; subscriptions are only accepted from real browser push services.
 
 ## The Chrome extension
 

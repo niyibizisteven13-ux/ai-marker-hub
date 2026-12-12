@@ -13,7 +13,8 @@ The trader is a small Node server (`apps/server`) that serves the web app and ke
    Leave `TWELVEDATA_API_KEY` out to run demo-only. Without `TRADER_PASSWORD` the page is public (it only shows analysis).
 3. **Web server (nginx):** `sudo cp bwenge-trader/deploy/nginx-trader.conf /etc/nginx/conf.d/trader.bwenge.space.conf`, then `sudo certbot --nginx -d trader.bwenge.space`, then `sudo nginx -t && sudo systemctl reload nginx`.
    *If you use a Cloudflare Tunnel instead of nginx:* add a public hostname `trader.bwenge.space` pointing to `http://localhost:5180` in the Cloudflare dashboard, and skip step 3.
-4. Node 20 or newer must be on the VPS (`node -v`); PM2 is already used by the main app.
+4. **Alerts (optional but the point of the server):** run `pnpm vapid` once (on your computer or the VPS) and add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT=mailto:you@yourdomain` to `.env`. For email add `ALERT_EMAIL_TO=you@example.com` and either `RESEND_API_KEY=...` or the `SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS` you already use for Bwenge. Set `PUBLIC_URL=https://trader.bwenge.space`. Restart is done by the deploy.
+5. Node 20 or newer must be on the VPS (`node -v`); PM2 is already used by the main app.
 
 ## Every deploy
 
@@ -24,6 +25,15 @@ GitHub, **Actions, "Deploy trader", Run workflow**, ref `main`. It uses the same
 * `curl https://trader.bwenge.space/healthz` returns `{"ok":true}`.
 * `pm2 logs bwenge-trader` shows `live data: on` when the key is read.
 * Open the site and press the live icon (broadcast waves). It is greyed out if the key is missing.
+
+## Alerts
+
+The server keeps watching even when no browser is open. When a candle closes it runs the engine and sends, once each: **a new signal**, **price reached the entry**, **target hit**, **stop hit** (set `ALERT_EVENTS` to change; `expired` is off by default). Each alert has direction, entry, stop, targets, reward:risk and a chart picture. Channels: web push to every device that pressed the bell icon, and email.
+
+* On your phone open https://trader.bwenge.space in Chrome (Android) or Safari (iPhone: first *Share, Add to Home Screen*, then open it from the icon), press the **bell**, allow notifications, then the **lightning** icon sends a test.
+* The server remembers what it sent (`bwenge-trader/data/server-state.json`, back it up if you like), so a restart never repeats an alert; a failed send is retried up to three times.
+* A fresh start only learns recent history. It does not alert about old signals.
+* Logs: `pm2 logs bwenge-trader` shows `alerts: scanner on  push: on  email: on`.
 
 ## Safety
 

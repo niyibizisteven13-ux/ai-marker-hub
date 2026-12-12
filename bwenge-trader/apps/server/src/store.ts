@@ -1,0 +1,23 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import type { RunState } from '@bwenge/core';
+import type { AlertEvent, PushSubscription } from '@bwenge/notify';
+
+export interface ServerState { run?: RunState; /** Alerts that failed to send and will be retried. */ outbox: AlertEvent[]; ledger: Record<string, { attempts: number; done: boolean }>; subs: PushSubscription[]; secret: string }
+
+/** Everything the server must remember across restarts, in one small JSON file, written atomically (write a temp file, then rename). */
+export class JsonStore {
+  private cache: ServerState | null = null;
+  constructor(private file: string) {}
+  load(): ServerState {
+    if (this.cache) return this.cache;
+    let s: Partial<ServerState> = {}; try { if (existsSync(this.file)) s = JSON.parse(readFileSync(this.file, 'utf8')); } catch { /* start fresh if the file is damaged */ }
+    this.cache = { run: s.run, outbox: Array.isArray(s.outbox) ? s.outbox : [], ledger: s.ledger ?? {}, subs: Array.isArray(s.subs) ? s.subs : [], secret: typeof s.secret === 'string' && s.secret.length >= 32 ? s.secret : randomBytes(32).toString('hex') };
+    return this.cache;
+  }
+  save(s: ServerState = this.load()) {
+    this.cache = s; mkdirSync(dirname(this.file), { recursive: true }); const tmp = `${this.file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 }); renameSync(tmp, this.file);
+  }
+}

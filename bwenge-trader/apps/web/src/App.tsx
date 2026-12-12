@@ -7,6 +7,7 @@ import { SignalLog } from './components/SignalLog.js';
 import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { useBwenge } from './lib/useBwenge.js';
+import { usePush } from './lib/usePush.js';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
@@ -19,6 +20,7 @@ export function App() {
   const b = useBwenge(); const { settings, snap, entry, analysis, log } = b;
   const [tab, setTab] = useState<Tab>('signal');
   const [toast, setToast] = useState<string | null>(null);
+  const push = usePush();
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
   const shown = useMemo(() => entry.slice(-900), [entry]);
@@ -40,6 +42,13 @@ export function App() {
           {(['D1', 'H4', 'H1', 'M15'] as const).map((tf) => { const t = analysis?.trends[tf]; return t ? <span key={tf} className={`chip trend ${t}`} title={`${tf} trend`}>{tf}{ARROW[t]}</span> : null; })}
           <span className="chip" title={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}><Icon name="globe" size={13} />{sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'}</span>
         </div>
+        {push.supported && push.serverPush && (
+          <div className="seg" role="group" aria-label="Alerts">
+            <button className={push.on ? 'on' : ''} onClick={() => { void push.toggle(); }} disabled={push.busy || push.denied} aria-pressed={push.on} aria-label={push.on ? 'Alerts on' : 'Alerts off'} title={push.denied ? 'Notifications are blocked for this site in your browser settings' : push.on ? 'Alerts on for this device. Click to turn off' : 'Get alerts on this device'}><Icon name="bell" size={16} /></button>
+            {push.on && <button onClick={() => { void push.test(); }} aria-label="Send a test alert" title="Send a test alert"><Icon name="bolt" size={16} /></button>}
+            {push.email && <span className="mailtag" title="Email alerts are on" aria-label="Email alerts on"><Icon name="news" size={15} /></span>}
+          </div>
+        )}
         <div className="seg feed" role="group" aria-label="Data source">
           <button className={b.mode === 'demo' ? 'on' : ''} onClick={() => b.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>
           <label className={`filebtn ${b.mode === 'file' ? 'on' : ''}`} title="Load a CSV file" aria-label="File"><Icon name="folder" size={16} /><input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void b.loadFile(f); e.target.value = ''; }} /></label>
@@ -75,7 +84,7 @@ export function App() {
           </div>
         </aside>
       </main>
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
       <footer className="disclaimer"><Icon name="info" size={13} /> Analysis only · not financial advice · losses can happen · no orders are ever placed</footer>
     </div>
   );

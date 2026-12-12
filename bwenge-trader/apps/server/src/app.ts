@@ -3,9 +3,17 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
+import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
 
 export type HistoryFn = (tf: Timeframe, limit: number) => Promise<Candle[]>;
+/** What the server offers for alerts; the scanner and the subscription list sit behind it. */
+export interface AlertsApi {
+  publicKey?: string; email: boolean; kinds: string[];
+  subscribe(sub: PushSubscription): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
+  snapshot(token: string): Uint8Array | null;
+}
 export interface AppOptions {
+  alerts?: AlertsApi;
   webRoot: string;
   /** Fetches candles from the data vendor. Undefined = no key configured (live data off). */
   history?: HistoryFn;
@@ -49,18 +57,43 @@ export function createApp(opts: AppOptions) {
     catch (e) { if (hit) return { candles: hit.candles, stale: true }; throw e; }
   }
 
+  const readJson = (req: IncomingMessage): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 8192) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });
+  const testHits = new Map<string, number[]>();
+  async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
+    // A custom header cannot be sent by another website without the browser asking first, which blocks cross-site form posts.
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
+    const ip = who(req); if (limited(ip)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    if (path === '/api/push/unsubscribe') { if (typeof body?.endpoint === 'string') alerts.unsubscribe(body.endpoint); return json(res, 200, { ok: true }); }
+    const sub = cleanSubscription(body?.subscription); if (!sub) return json(res, 400, { error: 'That is not a valid push subscription.' });
+    if (path === '/api/push/subscribe') return alerts.subscribe(sub) === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
+    if (path === '/api/push/test') {
+      const t = now(), recent = (testHits.get(ip) ?? []).filter((x) => t - x < 60_000); if (recent.length >= 3) return json(res, 429, { error: 'Wait a minute before another test.' });
+      testHits.set(ip, [...recent, t]); const r = await alerts.test(sub); return json(res, r === 'ok' ? 200 : 502, { result: r });
+    }
+    return json(res, 404, { error: 'Not found.' });
+  }
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? '/', 'http://local'); const path = decodeURIComponent(url.pathname);
       if (path === '/healthz') return json(res, 200, { ok: true });
+      // Chart pictures for alerts. The address itself is the credential (an HMAC), so notifications and email clients can load it without a login.
+      const snap = /^\/snap\/([A-Za-z0-9_.-]{10,400})\.png$/.exec(path);
+      if (snap && opts.alerts) {
+        if (limited(who(req))) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+        const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
+      }
       if (opts.login) {
         const m = /^Basic (.+)$/.exec(String(req.headers.authorization ?? '')); const [u = '', ...rest] = m ? Buffer.from(m[1]!, 'base64').toString('utf8').split(':') : [];
         if (!(m && same(u, opts.login.user) && same(rest.join(':'), opts.login.password))) return send(res, 401, 'Login required', 'text/plain; charset=utf-8', { 'WWW-Authenticate': 'Basic realm="Bwenge Trader", charset="UTF-8"' });
       }
+      if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/status') return json(res, 200, { live: !!opts.history });
+        if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [] });
         if (path === '/api/history') {
           const tf = url.searchParams.get('tf') ?? '', limit = Math.min(FETCH_LIMIT, Math.max(10, Number(url.searchParams.get('limit') ?? 500) || 500));
           if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' });
