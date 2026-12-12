@@ -1,8 +1,8 @@
 import { Icon, SignalCard } from '@bwenge/ui';
 import type { Analysis, Signal } from '@bwenge/engine';
-import { explainSignal } from '../lib/explain.js';
-import { suggestedLots } from '../lib/sizing.js';
-import { BIAS_FOR, type Settings } from '../lib/settings.js';
+import { explainSignal } from '@bwenge/core';
+import { suggestedLots } from '@bwenge/core';
+import { BIAS_FOR, type Settings } from '@bwenge/core';
 
 export function SignalPanel({ signal, analysis, settings, onCopy }: { signal: Signal | null; analysis: Analysis | null; settings: Settings; onCopy: (t: string) => void }) {
   if (!signal) {

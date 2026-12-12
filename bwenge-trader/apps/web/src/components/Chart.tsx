@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
-import type { LoggedSignal } from '../lib/signalLog.js';
+import type { LoggedSignal } from '@bwenge/core';
 
 export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; resetKey: string }
 

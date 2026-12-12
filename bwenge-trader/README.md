@@ -15,7 +15,7 @@ key levels, candle patterns and multi-timeframe bias. It outputs **signals and d
 | 3 | `apps/web`: live chart with auto-drawn zones, signal boxes, settings, signal log, performance | **done** |
 | 4 | Alerts (web push + email) | |
 | 5 | AI explanations (Claude, explain only) | |
-| 6 | Chrome extension (TradingView overlay, MT5 web adapter) | |
+| 6 | Chrome extension: side panel, TradingView overlay, alerts, Pine export (`apps/extension`). Next: draw on chart, MT5 web | **started** |
 
 ## Run it on Windows
 
@@ -52,6 +52,23 @@ Open **http://127.0.0.1:5174**. It starts in **Demo**: a synthetic gold chart re
 * **Phone and PWA:** the layout is responsive and the app can be installed from the browser menu. Push alerts arrive in Phase 4.
 
 Browser check: with `pnpm web` running, `node apps\web\qa\web-qa.cjs`.
+
+## The Chrome extension
+
+```powershell
+pnpm extension          # builds apps\extension\dist
+```
+
+In Chrome open `chrome://extensions`, switch on **Developer mode**, press **Load unpacked** and choose `bwenge-trader\apps\extension\dist`. Pin the Bwenge icon.
+
+* **Side panel** (click the icon): price, trends, the active signal (entry, stop, targets, confidence ring, lot size, tags), why there is no setup, recent signals and their results.
+* **On TradingView:** open a gold chart (XAUUSD, GOLD) and a small glass card appears in the corner (drag it, collapse it). It reads only the page's symbol and timeframe, and stays invisible on any other chart or if TradingView changes its page.
+* **Pine export:** the Pine button copies a TradingView script that draws the zones, levels and the signal's entry, stop and targets **natively on your chart**. Paste it in *Pine Editor, Add to chart*. It is a snapshot: copy again to refresh.
+* **Alerts:** a desktop notification and a BUY/SELL badge on the icon when a new signal appears, once per signal.
+* **Data:** with no key it runs on the demo chart. Open the extension's settings and paste a free Twelve Data key for live XAUUSD. The key is stored only in the extension on your computer and sent only to Twelve Data. Candles are refreshed once per candle close.
+* Check it in a browser: `pnpm extension`, then `node apps\extension\qa\ext-qa.cjs`.
+
+Not built yet: drawing the Long/Short Position box on TradingView itself, and the MT5 web terminal. Those need testing against your logged-in account, so they come as separate, clearly marked steps.
 
 ## Backtest it (Phase 2)
 

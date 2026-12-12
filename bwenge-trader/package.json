@@ -14,7 +14,8 @@
     "demo": "tsx examples/demo.ts",
     "backtest": "pnpm --filter @bwenge/backtest backtest",
     "web": "pnpm --filter @bwenge/web dev",
-    "build": "pnpm --filter @bwenge/web build"
+    "build": "pnpm --filter @bwenge/web build && pnpm --filter @bwenge/extension build",
+    "extension": "pnpm --filter @bwenge/extension build"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

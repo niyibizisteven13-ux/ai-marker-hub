@@ -1,5 +1,5 @@
 import type { Drawing, Signal, ZoneKind } from '@bwenge/engine';
-import { isActive } from './signalLog.js';
+import { isActive } from '@bwenge/core';
 
 export interface Conv { lastPrice?: number; timeToX(ms: number): number | null; priceToY(p: number): number | null; width: number; height: number; firstTime: number; lastTime: number; barMs: number }
 export type Item =

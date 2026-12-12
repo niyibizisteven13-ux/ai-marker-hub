@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Bwenge · XAUUSD",
+  "version": "0.1.0",
+  "description": "XAUUSD analysis signals beside your chart: zones, entry, stop loss and targets. Analysis only.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "sidePanel", "alarms", "notifications", "clipboardWrite"],
+  "host_permissions": ["https://api.twelvedata.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "options_page": "options.html",
+  "action": { "default_title": "Bwenge · XAUUSD", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "content_scripts": [{ "matches": ["https://*.tradingview.com/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+}

@@ -7,8 +7,8 @@ import { SignalLog } from './components/SignalLog.js';
 import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { useBwenge } from './lib/useBwenge.js';
-import { CHART_TIMEFRAMES, BIAS_FOR } from './lib/settings.js';
-import { isActive } from './lib/signalLog.js';
+import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
+import { isActive } from '@bwenge/core';
 
 type Tab = 'signal' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };

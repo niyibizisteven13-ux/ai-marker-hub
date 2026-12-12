@@ -34,19 +34,20 @@ export function toEngine(s: Settings): { config: DeepPartial<EngineConfig>; news
 }
 
 const KEY = 'bwenge.settings.v1';
+/** Cleans anything that was stored (or typed) into a valid Settings object: wrong types fall back to defaults, numbers are clamped. */
+export function parseSettings(p: Partial<Settings> | null | undefined): Settings {
+  if (!p || typeof p !== 'object') return structuredClone(DEFAULT_SETTINGS);
+  const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  const d = DEFAULT_SETTINGS;
+  return {
+    accountSize: num(p.accountSize, d.accountSize, 100, 1e9), riskPercent: num(p.riskPercent, d.riskPercent, 0.05, 10), minRR: num(p.minRR, d.minRR, 1, 10), minConfidence: num(p.minConfidence, d.minConfidence, 0, 100), spread: num(p.spread, d.spread, 0, 10),
+    detectors: { ...d.detectors, ...(p.detectors ?? {}) }, sessions: { ...d.sessions, ...(p.sessions ?? {}) },
+    newsFilter: typeof p.newsFilter === 'boolean' ? p.newsFilter : d.newsFilter, newsWindowMin: num(p.newsWindowMin, d.newsWindowMin, 0, 240),
+    news: Array.isArray(p.news) ? p.news.filter((n) => n && Number.isFinite(n.time) && typeof n.title === 'string').slice(0, 200).map((n) => ({ time: n.time, title: n.title.slice(0, 60) })) : [],
+    entryTf: (CHART_TIMEFRAMES as string[]).includes(p.entryTf as string) ? (p.entryTf as Timeframe) : d.entryTf, showEma: typeof p.showEma === 'boolean' ? p.showEma : d.showEma,
+  };
+}
 export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined): Settings {
-  try {
-    const raw = storage?.getItem(KEY); if (!raw) return structuredClone(DEFAULT_SETTINGS);
-    const p = JSON.parse(raw) as Partial<Settings>;
-    const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
-    const d = DEFAULT_SETTINGS;
-    return {
-      accountSize: num(p.accountSize, d.accountSize, 100, 1e9), riskPercent: num(p.riskPercent, d.riskPercent, 0.05, 10), minRR: num(p.minRR, d.minRR, 1, 10), minConfidence: num(p.minConfidence, d.minConfidence, 0, 100), spread: num(p.spread, d.spread, 0, 10),
-      detectors: { ...d.detectors, ...(p.detectors ?? {}) }, sessions: { ...d.sessions, ...(p.sessions ?? {}) },
-      newsFilter: typeof p.newsFilter === 'boolean' ? p.newsFilter : d.newsFilter, newsWindowMin: num(p.newsWindowMin, d.newsWindowMin, 0, 240),
-      news: Array.isArray(p.news) ? p.news.filter((n) => n && Number.isFinite(n.time) && typeof n.title === 'string').slice(0, 200).map((n) => ({ time: n.time, title: n.title.slice(0, 60) })) : [],
-      entryTf: (CHART_TIMEFRAMES as string[]).includes(p.entryTf as string) ? (p.entryTf as Timeframe) : d.entryTf, showEma: typeof p.showEma === 'boolean' ? p.showEma : d.showEma,
-    };
-  } catch { return structuredClone(DEFAULT_SETTINGS); }
+  try { const raw = storage?.getItem(KEY); return raw ? parseSettings(JSON.parse(raw)) : structuredClone(DEFAULT_SETTINGS); } catch { return structuredClone(DEFAULT_SETTINGS); }
 }
 export function saveSettings(s: Settings, storage: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) { try { storage?.setItem(KEY, JSON.stringify(s)); } catch { /* storage full or blocked */ } }
