@@ -37,7 +37,7 @@ describe('alert wording', () => {
   });
   it('covers every event kind, marks demo, and shows the result in R', () => {
     const won = advanceSignal(advanceSignal(sig, candle(0, 2308.7, 2309, 2308.2, 2308.9)), candle(1, 2309, 2318, 2308.8, 2317.5));
-    expect(formatAlert({ key: 'k', kind: 'hit_tp', signal: won }).title).toMatch(/Target hit/); expect(formatAlert({ key: 'k', kind: 'hit_tp', signal: won }).text).toMatch(/\+2\.0R/);
+    expect(formatAlert({ key: 'k', kind: 'hit_tp', signal: won }).title).toMatch(/Target hit/); expect(formatAlert({ key: 'k', kind: 'hit_tp', signal: won }).text).toMatch(/\+2\.0R/); expect(formatAlert({ key: 'k', kind: 'hit_tp', signal: won }).text).toMatch(/Take 50% off, move the stop to 2308\.60 and let the rest run to 2322\.50/);
     const lost = advanceSignal(advanceSignal(sig, candle(0, 2308.7, 2309, 2308.2, 2308.9)), candle(1, 2309, 2309.5, 2304, 2304.5)); expect(formatAlert({ key: 'k', kind: 'hit_sl', signal: lost }).text).toMatch(/-1\.0R/);
     expect(formatAlert({ key: 'k', kind: 'triggered', signal: sig }).title).toMatch(/Entry reached/); expect(formatAlert({ key: 'k', kind: 'expired', signal: sig }).title).toMatch(/Expired/);
     expect(formatAlert({ key: 'k', kind: 'created', signal: sig }, true).title.startsWith('Demo · ')).toBe(true);

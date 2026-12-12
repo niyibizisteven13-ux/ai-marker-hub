@@ -13,10 +13,14 @@ export const StatusIcon = ({ status }: { status: Signal['status'] }) => <span cl
 const f2 = (n: number) => n.toFixed(2);
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
-export interface SignalCardProps { signal: Signal; lots?: { lots: number; riskAmount: number; tooBig: boolean }; riskPercent?: number; explanation?: string; onCopy?: (text: string) => void; extra?: React.ReactNode }
+/** One line of the management plan: what kind of step it is and the words for it. */
+export interface PlanItem { kind: 'entry' | 'stop' | 'partial' | 'breakeven' | 'final'; text: string }
+const PLAN_ICON: Record<PlanItem['kind'], IconName> = { entry: 'flag', stop: 'stop', partial: 'target', breakeven: 'check', final: 'target' };
+
+export interface SignalCardProps { plan?: PlanItem[]; signal: Signal; lots?: { lots: number; riskAmount: number; tooBig: boolean }; riskPercent?: number; explanation?: string; onCopy?: (text: string) => void; extra?: React.ReactNode }
 
 /** One signal, icon first: direction, entry / stop / targets, reward:risk, confidence ring, size and expiry; the reasons and the plain-language story open behind the info icon. */
-export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, extra }: SignalCardProps) {
+export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, extra, plan }: SignalCardProps) {
   const [open, setOpen] = useState(false); const long = s.direction === 'long', risk = Math.abs(s.entryPrice - s.stopLoss);
   const copy = (label: string, v: number) => onCopy?.(`${label} ${f2(v)}`);
   const row = (icon: IconName, tone: string, label: string, v: number, sub: string) => (
@@ -41,6 +45,7 @@ export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, 
         <button type="button" className="pill btn" title="Why and how" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="info" size={14} /><Icon name="chevron" size={12} style={{ transform: open ? 'rotate(180deg)' : undefined }} /></button>
       </div>
       <div className="tags">{tagViews(s.tags).map((t) => <span key={t.text + t.icon} className="tag" title={t.tip}><Icon name={t.icon} size={13} />{t.text}</span>)}</div>
+      {plan && plan.length > 1 && <ol className="plan" aria-label="How to manage the position">{plan.filter((p) => p.kind !== 'stop').map((p, i) => <li key={i}><Icon name={PLAN_ICON[p.kind]} size={14} /><span>{p.text}</span></li>)}</ol>}
       {open && <div className="why-open"><ul>{s.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>{explanation && <p>{explanation}</p>}<p className="tiny">Invalid if price closes {long ? 'below' : 'above'} {f2(s.invalidationLevel)}. Confidence = how many signs agree, not a win chance.</p></div>}
       {extra}
     </div>

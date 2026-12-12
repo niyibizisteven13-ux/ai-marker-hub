@@ -3,7 +3,8 @@ import type { CandleSet, DeepPartial, EngineConfig, NewsEvent, Timeframe } from 
 /** Trading costs in PRICE units (dollars per ounce for XAUUSD). Candle prices are treated as BID prices. */
 export interface Costs { spread: number; slippage: number; commissionPerLot: number }
 export interface Account { startEquity: number; riskPercent: number; /** Ounces per lot. */ contractSize: number; lotStep: number; minLot: number; maxLot: number }
-export interface ExitRules { target: 'tp1' | 'tp2'; /** A trade still open after this many entry-timeframe candles is closed at the market. */ maxBarsOpen: number }
+/** `tp1` / `tp2`: the whole position closes at that target. `managed`: close `partialPct` at the first target, move the stop to entry, run the rest to the second target. */
+export interface ExitRules { target: 'tp1' | 'tp2' | 'managed'; partialPct: number; /** A trade still open after this many entry-timeframe candles is closed at the market. */ maxBarsOpen: number }
 
 export interface BacktestOptions {
   candles: CandleSet;
@@ -19,7 +20,8 @@ export interface BacktestOptions {
   onProgress?: (done: number, total: number) => void;
 }
 
-export type Outcome = 'tp' | 'sl' | 'timeout' | 'open_at_end';
+/** `be`: the first target was taken, then the rest was stopped at entry. */
+export type Outcome = 'tp' | 'sl' | 'be' | 'timeout' | 'open_at_end';
 export interface Trade {
   signalId: string; direction: 'long' | 'short'; tags: string[]; confidence: number; session: string;
   signalTime: number; entryTime: number; exitTime: number; entryPrice: number; exitPrice: number; stopLoss: number; target: number;
