@@ -4,14 +4,14 @@ import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/e
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import type { LoggedSignal } from '@bwenge/core';
 
-export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; resetKey: string }
+export interface ChartProps { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; resetKey: string }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
 /** Paints the zones, levels and position boxes on the chart's own canvas, under the candles, in step with scrolling and zooming. */
 class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   private param?: SeriesAttachedParameter<Time>;
-  props: { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[] } = { candles: [], tf: 'M15', drawings: [], signals: [] };
+  props: { candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; clean: boolean } = { candles: [], tf: 'M15', drawings: [], signals: [], clean: true };
   attached(p: SeriesAttachedParameter<Time>) { this.param = p; }
   detached() { this.param = undefined; }
   updateAllViews() { /* computed at draw time */ }
@@ -20,9 +20,9 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   paneViews() { return (['bottom', 'top'] as const).map((layer) => ({ zOrder: () => layer, renderer: () => ({ draw: (target: any) => target.useMediaCoordinateSpace(({ context, mediaSize }: any) => this.paint(context as CanvasRenderingContext2D, mediaSize.width, mediaSize.height, layer)), drawBackground: () => {} }) })); }
 
   private paint(ctx: CanvasRenderingContext2D, width: number, height: number, layer: 'bottom' | 'top') {
-    const p = this.param, { candles, tf, drawings, signals } = this.props; if (!p || candles.length < 2) return;
+    const p = this.param, { candles, tf, drawings, signals, clean } = this.props; if (!p || candles.length < 2) return;
     const barMs = TF_MS[tf], ts = p.chart.timeScale();
-    const conv: Conv = { lastPrice: candles[candles.length - 1]!.close, width, height, barMs, firstTime: candles[0]!.time, lastTime: candles[candles.length - 1]!.time,
+    const conv: Conv = { mode: clean ? 'clean' : 'full', lastPrice: candles[candles.length - 1]!.close, width, height, barMs, firstTime: candles[0]!.time, lastTime: candles[candles.length - 1]!.time,
       timeToX: (ms) => ts.timeToCoordinate(toTime(Math.floor(ms / barMs) * barMs)), priceToY: (price) => p.series.priceToCoordinate(price) };
     const now = conv.lastTime + barMs;
     const ids = new Set(signals.map((s) => s.signal.id));
@@ -37,7 +37,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, resetKey }: ChartProps) {
+export function Chart({ candles, tf, drawings, signals, showEma, clean, resetKey }: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; lastKey: string } | null>(null);
 
@@ -55,12 +55,12 @@ export function Chart({ candles, tf, drawings, signals, showEma, resetKey }: Cha
     const a = api.current; if (!a || candles.length === 0) return;
     a.series.setData(candles.map((c) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
     const closes = candles.map((c) => c.close);
-    [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
+    [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
     const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', text: l.signal.direction === 'long' ? 'BUY' : 'SELL' } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
     a.markers.setMarkers(ms);
-    a.prim.props = { candles, tf, drawings, signals }; a.prim.requestUpdate();
-  }, [candles, tf, drawings, signals, showEma, resetKey]);
+    a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
+  }, [candles, tf, drawings, signals, showEma, clean, resetKey]);
 
   return <div ref={host} className="chart" data-testid="chart" />;
 }

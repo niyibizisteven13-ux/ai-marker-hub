@@ -18,5 +18,10 @@ export const saveMode = (m: FeedMode, s: Pick<Storage, 'setItem'> | undefined = 
 export const loadChartSource = (s: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined): ChartSource => { try { return s?.getItem(SRC_KEY) === 'tv' ? 'tv' : 'bwenge'; } catch { return 'bwenge'; } };
 export const saveChartSource = (c: ChartSource, s: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) => { try { s?.setItem(SRC_KEY, c); } catch { /* ignore */ } };
 
+export type ChartMode = 'clean' | 'full';
+const MODE_KEY = 'bwenge.chartmode.v1';
+export const loadChartMode = (s: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined): ChartMode => { try { return s?.getItem(MODE_KEY) === 'full' ? 'full' : 'clean'; } catch { return 'clean'; } };
+export const saveChartMode = (m: ChartMode, s: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) => { try { s?.setItem(MODE_KEY, m); } catch { /* ignore */ } };
+
 /** TradingView's interval codes for our timeframes. */
 export const TV_INTERVAL = { M1: '1', M5: '5', M15: '15', H1: '60', H4: '240', D1: 'D' } as const;

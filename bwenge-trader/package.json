@@ -2,7 +2,7 @@
   "name": "bwenge-trader",
   "private": true,
   "version": "0.1.0",
-  "description": "Bwenge XAUUSD analysis agent. Signals only: never places orders, never holds broker credentials.",
+  "description": "Bwenge XAUUSD analysis agent. Gives buy and sell signals with entry, stop loss and targets. Not financial advice; trading can lose money.",
   "packageManager": "pnpm@10.28.0",
   "engines": {
     "node": ">=20"

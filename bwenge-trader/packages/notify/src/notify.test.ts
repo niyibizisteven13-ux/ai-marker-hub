@@ -33,7 +33,7 @@ describe('alert wording', () => {
   it('says direction, entry, stop, targets, RR and confidence in a short title and body', () => {
     const m = formatAlert({ key: 'k', kind: 'created', signal: sig });
     expect(m.title).toBe('▲ BUY XAUUSD 2308.60'); expect(m.text).toMatch(/SL 2304\.34 · TP 2317\.30 \/ 2322\.50 · RR 1:2\.0 · \d+%/); expect(m.text).toMatch(/not financial advice/); expect(m.tag).toBe(`bwenge-${sig.id}`);
-    expect(m.html).toContain('cid:chart'); expect(m.html).toContain('Stop loss'); expect(m.html).toMatch(/Never places orders|never places orders/i);
+    expect(m.html).toContain('cid:chart'); expect(m.html).toContain('Stop loss'); expect(m.html).toMatch(/not financial advice/); expect(m.html).toMatch(/can lose money/); expect(m.html).not.toMatch(/never places orders/i);
   });
   it('covers every event kind, marks demo, and shows the result in R', () => {
     const won = advanceSignal(advanceSignal(sig, candle(0, 2308.7, 2309, 2308.2, 2308.9)), candle(1, 2309, 2318, 2308.8, 2317.5));

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { sessionsAt, TF_MS, type Trend } from '@bwenge/engine';
-import { Icon, type IconName } from '@bwenge/ui';
+import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
 import { SignalPanel } from './components/SignalPanel.js';
 import { SignalLog } from './components/SignalLog.js';
@@ -8,7 +8,7 @@ import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
-import { loadChartSource, saveChartSource, type ChartSource } from './lib/mode.js';
+import { loadChartMode, loadChartSource, saveChartMode, saveChartSource, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
 import { toPine } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
@@ -26,6 +26,8 @@ export function App() {
   const push = usePush();
   const [chartSrc, setChartSrcState] = useState<ChartSource>(() => loadChartSource());
   const setChartSrc = (c: ChartSource) => { saveChartSource(c); setChartSrcState(c); };
+  const [chartMode, setChartModeState] = useState<ChartMode>(() => loadChartMode());
+  const setChartMode = (m: ChartMode) => { saveChartMode(m); setChartModeState(m); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
   const shown = useMemo(() => entry.slice(-900), [entry]);
@@ -81,8 +83,8 @@ export function App() {
           )}
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} />
-            : <Chart candles={shown} tf={settings.entryTf} drawings={analysis?.drawings ?? []} signals={chartSignals} showEma={settings.showEma} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
-          <div className="status"><span>{snap.status}</span>{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
+            : <Chart candles={shown} tf={settings.entryTf} drawings={analysis?.drawings ?? []} signals={chartSignals} showEma={settings.showEma} clean={chartMode === 'clean'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
 
         <aside className="side">
@@ -96,7 +98,7 @@ export function App() {
         </aside>
       </main>
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
-      <footer className="disclaimer"><Icon name="info" size={13} /> Analysis only · not financial advice · losses can happen · no orders are ever placed</footer>
+      <footer className="disclaimer"><Icon name="info" size={13} /> {DISCLAIMER}</footer>
     </div>
   );
 }

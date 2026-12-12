@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Icon } from '@bwenge/ui';
+import { DISCLAIMER, Icon } from '@bwenge/ui';
 import uiCss from '@bwenge/ui/src/ui.css';
 import overlayCss from './overlay.css';
 import { readChart, type ChartInfo } from './tradingview.js';
@@ -36,7 +36,7 @@ function Overlay() {
           <div className="body">
             <Body v={v} compact onToast={say} />
             <div className="foot"><PineButton v={v} onToast={say} /><span className="chip" title={v.status?.mode === 'live' ? 'Live data' : 'Demo data'}><Icon name={v.status?.mode === 'live' ? 'live' : 'flask'} size={13} /></span></div>
-            <p className="tiny">Analysis only · not financial advice</p>
+            <p className="tiny">{DISCLAIMER}</p>
           </div>
         )}
         {toast && <div className="toast" role="status">{toast}</div>}

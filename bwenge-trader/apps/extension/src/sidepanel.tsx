@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Icon } from '@bwenge/ui';
+import { DISCLAIMER, Icon } from '@bwenge/ui';
 import { useExt } from './useExt.js';
 import { Body, Header, PineButton, Recent } from './view.js';
 import './panel.css';
@@ -17,7 +17,7 @@ function Panel() {
         <div className="foot"><PineButton v={v} onToast={say} /><button className="ib wide" onClick={() => chrome.runtime.openOptionsPage()} title="Settings" aria-label="Settings"><Icon name="sliders" size={16} /></button></div>
         <Recent v={v} />
       </div>
-      <div className="disclaimer"><Icon name="info" size={12} /> Analysis only · not financial advice · losses can happen · no orders are ever placed</div>
+      <div className="disclaimer"><Icon name="info" size={12} /> {DISCLAIMER}</div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );

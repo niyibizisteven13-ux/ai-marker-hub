@@ -41,7 +41,7 @@ form{width:min(340px,90vw);background:rgba(255,255,255,.045);border:1px solid rg
 input{width:100%;padding:11px 12px;border-radius:11px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:inherit;font:inherit}input:focus{outline:2px solid #e6b84a}
 button{margin-top:12px;width:100%;padding:11px;border-radius:11px;border:0;background:#e6b84a;color:#0a0d12;font:inherit;font-weight:700;cursor:pointer}.err{color:#f08080;font-size:13px;margin:10px 0 0}small{display:block;margin-top:14px;color:#6b7686;font-size:11px;text-align:center}</style></head><body>
 <form method="post" action="/login"><div class="mark"><svg width="26" height="26" viewBox="0 0 128 128"><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-<h1>Bwenge · XAUUSD</h1><p>Private. Enter the password.</p><input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Password"><button type="submit">Sign in</button>${msg ? `<div class="err" role="alert">${msg}</div>` : ''}<small>Analysis only · not financial advice</small></form></body></html>`;
+<h1>Bwenge · XAUUSD</h1><p>Private. Enter the password.</p><input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Password"><button type="submit">Sign in</button>${msg ? `<div class="err" role="alert">${msg}</div>` : ''}<small>AI analysis · not financial advice · trading can lose money</small></form></body></html>`;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
