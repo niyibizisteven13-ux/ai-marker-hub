@@ -4,6 +4,7 @@ import { useAi } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
 import { Spark } from './Spark.js';
 
+const AGENT_SUGGESTIONS: Array<[IconName, string]> = [['layers', 'Draw the key levels'], ['target', 'Plan a trade for me'], ['candle', 'Does Swift trend work?'], ['news', 'Is it safe to trade now?']];
 const SUGGESTIONS: Array<[IconName, string]> = [['target', 'Why this setup?'], ['stop', 'What would make it fail?'], ['scale', 'How do I manage it?'], ['clock', 'Why no signal now?']];
 
 /** A quiet line under the composer, like the main Bwenge chat: what is left today. */
@@ -21,13 +22,13 @@ export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi
   const send = () => { const q = text; setText(''); if (box.current) box.current.style.height = 'auto'; void ai.ask(q); };
   return (
     <div className="ask" data-testid="ask">
-      <div className="askhead"><img className="logo" src="/bwenge.svg" alt="" width={26} height={26} /><b>Bwenge AI</b>{ai.messages.length > 0 && <button className="ib" onClick={ai.clear} aria-label="Clear" title="Clear"><Icon name="trash" size={14} /></button>}</div>
+      <div className="askhead"><img className="logo" src="/bwenge.svg" alt="" width={26} height={26} /><b>Bwenge AI</b><button className={`modechip ${ai.agentMode ? 'on' : ''}`} onClick={() => ai.setAgentMode(!ai.agentMode)} aria-pressed={ai.agentMode} title="Agent: reads the market, draws on the chart, plans a position and can backtest"><Icon name="bolt" size={12} /> Agent</button>{(ai.layer.drawings.length > 0 || ai.layer.plan) && <button className="ib" onClick={ai.clearLayer} aria-label="Clear chart drawings" title="Remove the AI drawings from the chart"><Icon name="layers" size={14} /></button>}{ai.messages.length > 0 && <button className="ib" onClick={ai.clear} aria-label="Clear" title="Clear"><Icon name="trash" size={14} /></button>}</div>
       <div className="msgs" role="log" aria-live="polite">
         {ai.messages.length === 0 && (
           <div className="askempty">
             <img className="logo big" src="/bwenge.svg" alt="" width={48} height={48} />
             <h3>Ask about this chart</h3>
-            <div className="sugg">{SUGGESTIONS.map(([icon, q]) => <button key={q} className="suggpill" onClick={() => void ai.ask(q)} disabled={ai.busy || ai.available !== true}><Icon name={icon} size={14} />{q}</button>)}</div>
+            <div className="sugg">{(ai.agentMode ? AGENT_SUGGESTIONS : SUGGESTIONS).map(([icon, q]) => <button key={q} className="suggpill" onClick={() => void ai.ask(q)} disabled={ai.busy || ai.available !== true}><Icon name={icon} size={14} />{q}</button>)}</div>
           </div>
         )}
         {ai.messages.map((m, i) => (
@@ -35,6 +36,8 @@ export function AskPanel({ ai, seed, onSeedUsed }: { ai: ReturnType<typeof useAi
             {m.role === 'assistant' && <img className="logo tiny" src="/bwenge.svg" alt="" width={24} height={24} />}
             <div className={`msg ${m.role}${m.error ? ' err' : ''}`}>
               {m.role === 'assistant' && !m.error ? <RichText text={m.text} /> : <p>{m.text}</p>}
+              {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
+              {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'BUY' : 'SELL'}</b><span><em>Entry</em>{m.plan.entry.toFixed(2)}</span><span><em>Stop</em>{m.plan.stop.toFixed(2)}</span><span><em>Target</em>{m.plan.targets[0]!.toFixed(2)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Get credits</a>}
               {(m.credits !== undefined || (m.unverified && m.unverified.length > 0)) && (
                 <div className="meta">

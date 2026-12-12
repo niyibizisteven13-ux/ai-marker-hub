@@ -17,7 +17,7 @@ import { marketStatus, untilText } from '@bwenge/data';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
 import { clampSize, glassVars, loadLayout, saveLayout, sizeFromPointer, DEFAULT_LAYOUT, type Dock, type Layout } from './lib/layout.js';
-import { toPine } from '@bwenge/core';
+import { toPine, planToSignal } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
@@ -59,12 +59,14 @@ export function App() {
   const shown = useMemo(() => entry.slice(-900), [entry]);
   const chartSignals = useMemo(() => log.slice(-14), [log]);
   const selected = (b.selectedId ? log.find((l) => l.signal.id === b.selectedId)?.signal : null) ?? [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
+  const planSig = useMemo(() => (ai.layer.plan && last ? planToSignal(ai.layer.plan, last.time, settings.entryTf, TF_MS[settings.entryTf]) : null), [ai.layer.plan, last?.time, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeSig = [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
   useEffect(() => { if (auto && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; void ai.analyse(); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = last && prev ? last.close - prev.close : 0;
   const r = snap.replay;
 
   const copy = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); setToast(`Copied ${t}`); setTimeout(() => setToast(null), 1400); };
+  const copyPine = () => { if (!analysis) return; void navigator.clipboard?.writeText(toPine([...analysis.drawings, ...ai.layer.drawings], [...(planSig ? [planSig] : []), ...log.map((l) => l.signal)], analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); };
   const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   return (
@@ -91,10 +93,11 @@ export function App() {
           <div className="chartwrap">
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} />
-            : <Chart candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: v.drawings, signals: v.signals, showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+            : <Chart candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : [])], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
+          {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
           </div>
-          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={() => { void navigator.clipboard?.writeText(toPine(analysis.drawings, log.map((l) => l.signal), analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); }} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
+          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
 
         <aside className="side">

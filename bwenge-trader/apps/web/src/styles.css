@@ -216,3 +216,12 @@ a.upgrade { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px
   .live-main { grid-template-columns: 1fr; }
 }
 .tabs .tlabel { display: none; }
+
+/* Agent mode in Ask AI */
+.modechip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted); font-size: 11.5px; font-weight: 800; transition: all .15s; } .modechip.on { color: #1d1500; background: linear-gradient(180deg, #f3cd66, #d9a82f); border-color: transparent; box-shadow: 0 4px 14px rgba(230,184,74,.3); }
+.steps { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; } .steps span { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--green); background: rgba(34,197,154,.08); border: 1px solid rgba(34,197,154,.25); padding: 2px 8px; border-radius: 999px; }
+.planmini { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.3); font-variant-numeric: tabular-nums; font-weight: 700; font-size: 12.5px; } .planmini b { font-size: 11px; padding: 2px 7px; border-radius: 7px; } .planmini.long b { color: #04140e; background: var(--green); } .planmini.short b { color: #1a0505; background: var(--red); } .planmini span { display: grid; } .planmini em { font-style: normal; font-weight: 600; font-size: 10px; color: var(--muted); text-transform: uppercase; } .planmini i { margin-left: auto; color: var(--gold); }
+
+.layerbar { position: absolute; z-index: 4; left: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 999px; border: 1px solid rgba(167,139,250,.45); background: rgba(14,12,28,.82); backdrop-filter: blur(14px); color: #d6caff; font-size: 12px; font-weight: 700; max-width: calc(100% - 24px); flex-wrap: wrap; } .layerbar em { font-style: normal; font-weight: 500; color: var(--muted); } .layerbar button { border: 0; border-radius: 999px; padding: 3px 10px; background: rgba(255,255,255,.1); color: var(--text); font-weight: 700; font-size: 12px; }
+@media (max-width: 900px) { .layerbar { bottom: 8px; left: 8px; } }
+.planmini { flex-wrap: wrap; gap: 8px 14px; } .planmini b { white-space: nowrap; } .planmini span { min-width: max-content; }

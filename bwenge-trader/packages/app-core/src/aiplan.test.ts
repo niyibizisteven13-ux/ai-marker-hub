@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { checkMarks, marksToDrawings, planToSignal, validatePlan, type AiPlan } from './aiplan.js';
+
+const ctx = { price: 2400, atr: 4, open: true };
+const long: AiPlan = { direction: 'long', entry: 2399, stop: 2394, targets: [2408, 2414], reason: 'Demand zone holds.' };
+describe('AI position plan: the risk manager', () => {
+  it('accepts a sound plan and computes the numbers itself', () => {
+    const r = validatePlan(long, ctx); expect(r.ok).toBe(true); if (r.ok) { expect(r.plan.rr).toBe(1.8); expect(r.plan.rr2).toBe(3); expect(r.plan.risk).toBe(5); }
+  });
+  it('refuses when the market is closed', () => { const r = validatePlan(long, { ...ctx, open: false }); expect(r.ok).toBe(false); if (!r.ok) expect(r.error).toMatch(/closed/); });
+  it('checks the order of stop, entry and targets for both directions', () => {
+    expect(validatePlan({ ...long, stop: 2402 }, ctx).ok).toBe(false); expect(validatePlan({ ...long, targets: [2395] }, ctx).ok).toBe(false); expect(validatePlan({ ...long, targets: [2414, 2408] }, ctx).ok).toBe(false);
+    expect(validatePlan({ direction: 'short', entry: 2401, stop: 2406, targets: [2392], reason: '' }, ctx).ok).toBe(true); expect(validatePlan({ direction: 'short', entry: 2401, stop: 2396, targets: [2392], reason: '' }, ctx).ok).toBe(false);
+  });
+  it('rejects an entry far from the market, a stop that is too tight or too wide, and a poor reward', () => {
+    expect(validatePlan({ ...long, entry: 2420, stop: 2415, targets: [2430] }, ctx).ok).toBe(false);
+    expect(validatePlan({ ...long, stop: 2398 }, ctx)).toMatchObject({ ok: false }); expect(validatePlan({ ...long, stop: 2380 }, ctx)).toMatchObject({ ok: false });
+    const poor = validatePlan({ ...long, targets: [2402] }, ctx); expect(poor.ok).toBe(false); if (!poor.ok) expect(poor.error).toMatch(/1\.5R/);
+  });
+  it('rejects nonsense numbers and missing targets', () => { expect(validatePlan({ ...long, entry: Number.NaN }, ctx).ok).toBe(false); expect(validatePlan({ ...long, targets: [] }, ctx).ok).toBe(false); expect(validatePlan({ ...long, entry: -1 }, ctx).ok).toBe(false); });
+});
+describe('AI marks', () => {
+  it('keeps marks near the price, drops far or silly ones, and caps the count', () => {
+    const r = checkMarks([{ kind: 'level', price: 2410, label: 'Resistance' }, { kind: 'level', price: 3000, label: 'far' }, { kind: 'zone', low: 2390, high: 2394, label: 'Demand' }, { kind: 'zone', low: 2394, high: 2390, label: 'flipped' }, { kind: 'zone', low: 2300, high: 2420, label: 'huge' }], 2400, 4);
+    expect(r.marks).toHaveLength(2); expect(r.dropped).toHaveLength(3);
+    expect(checkMarks(Array.from({ length: 12 }, (_, i) => ({ kind: 'level' as const, price: 2400 + i * 0.5, label: `L${i}` })), 2400, 4).marks).toHaveLength(8);
+  });
+  it('turns marks into drawings the chart already knows: support under the price, resistance above, bull zone under, bear zone above', () => {
+    const d = marksToDrawings([{ kind: 'level', price: 2390, label: 'Floor' }, { kind: 'level', price: 2410, label: 'Cap' }, { kind: 'zone', low: 2380, high: 2385, label: 'Demand' }, { kind: 'zone', low: 2415, high: 2420, label: 'Supply' }], 2400, 1_000_000, 'M15', 900_000);
+    expect(d.map((x) => (x.type === 'line' ? x.kind : (x as { side: string }).side))).toEqual(['support', 'resistance', 'bull', 'bear']); expect(d[0]!.id).toBe('ai-l0'); expect((d[0] as { label: string }).label).toBe('AI Floor');
+  });
+});
+describe('plan as a signal', () => {
+  it('is drawn like an engine signal but tagged as AI and pending', () => {
+    const v = validatePlan(long, ctx); if (!v.ok) throw new Error('x'); const s = planToSignal(v.plan, 5_000_000, 'M15', 900_000);
+    expect(s.tags).toContain('ai'); expect(s.status).toBe('pending'); expect(s.takeProfits).toEqual([2408, 2414]); expect(s.riskReward).toBe(1.8); expect(s.expiresAt).toBeGreaterThan(s.time); expect(s.id.startsWith('ai-')).toBe(true);
+  });
+});

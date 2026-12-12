@@ -7,7 +7,7 @@ export type Item =
   | { kind: 'line'; x1: number; x2: number; y: number; color: string; dashed?: boolean; width: number }
   | { kind: 'text'; x: number; y: number; text: string; color: string; align?: 'left' | 'right'; size?: number; bg?: string };
 
-export const COLORS = { bull: '34,197,154', bear: '240,82,82', gold: '230,184,74', blue: '96,165,250', grey: '150,160,175' };
+export const COLORS = { bull: '34,197,154', bear: '240,82,82', gold: '230,184,74', blue: '96,165,250', grey: '150,160,175', ai: '167,139,250' };
 const rgba = (c: string, a: number) => `rgba(${c},${a})`;
 const ZONE_COLOR: Record<ZoneKind, { bull: string; bear: string }> = { demand: { bull: COLORS.bull, bear: COLORS.bull }, supply: { bull: COLORS.bear, bear: COLORS.bear }, orderBlock: { bull: '56,189,248', bear: '244,114,182' }, fvg: { bull: '167,139,250', bear: '251,146,60' } };
 
@@ -35,17 +35,18 @@ export function layoutDrawings(drawings: Drawing[], c: Conv, signalIds: Set<stri
   const structure = clean ? [] : ordered.filter((d) => d.type === 'label').slice(0, 8);
   for (const d of ordered) {
     if ([...signalIds].some((id) => d.id.startsWith(`${id}:`))) continue; // signal lines are drawn as position boxes
+    const isAi = d.id.startsWith('ai-'); // what an AI agent drew: always shown, in violet, outside the engine's limits
     const kindKey = d.type === 'zone' ? d.kind : d.type === 'line' ? d.kind : '';
-    const limit = clean ? CLEAN_LIMITS[kindKey] : LIMITS[kindKey]; if (limit !== undefined) { kept[kindKey] = (kept[kindKey] ?? 0) + 1; if (kept[kindKey]! > limit) continue; }
+    const limit = isAi ? undefined : clean ? CLEAN_LIMITS[kindKey] : LIMITS[kindKey]; if (limit !== undefined) { kept[kindKey] = (kept[kindKey] ?? 0) + 1; if (kept[kindKey]! > limit) continue; }
     if (d.type === 'zone') {
       const r = xRange(d.from, d.to, c), y1 = c.priceToY(d.high), y2 = c.priceToY(d.low); if (!r || y1 === null || y2 === null) continue;
-      const col = ZONE_COLOR[d.kind][d.side]; const strong = d.kind === 'demand' || d.kind === 'supply'; const top = Math.min(y1, y2);
-      out.push({ kind: 'rect', x1: r[0], y1: top, x2: r[1], y2: Math.max(y1, y2), fill: rgba(col, strong ? 0.13 : 0.09), stroke: rgba(col, strong ? 0.55 : 0.4), dashed: !strong });
+      const col = isAi ? COLORS.ai : ZONE_COLOR[d.kind][d.side]; const strong = d.kind === 'demand' || d.kind === 'supply'; const top = Math.min(y1, y2);
+      out.push({ kind: 'rect', x1: r[0], y1: top, x2: r[1], y2: Math.max(y1, y2), fill: rgba(col, isAi ? 0.16 : strong ? 0.13 : 0.09), stroke: rgba(col, isAi ? 0.8 : strong ? 0.55 : 0.4), dashed: !strong && !isAi });
       if (fits(r[0] + 4, top + 11, d.label, 10, false)) out.push({ kind: 'text', x: r[0] + 4, y: top + 11, text: d.label, color: rgba(col, 0.95), size: 10 });
     } else if (d.type === 'line') {
       const r = xRange(d.from, d.to, c), y = c.priceToY(d.price); if (!r || y === null) continue;
-      const col = d.kind === 'support' ? COLORS.bull : d.kind === 'resistance' ? COLORS.bear : d.kind === 'liquidity' ? COLORS.gold : d.kind === 'bos' || d.kind === 'choch' ? COLORS.blue : COLORS.grey;
-      out.push({ kind: 'line', x1: r[0], x2: r[1], y, color: rgba(col, d.swept ? 0.3 : 0.65), dashed: d.kind !== 'bos' && d.kind !== 'choch', width: 1 });
+      const col = isAi ? COLORS.ai : d.kind === 'support' ? COLORS.bull : d.kind === 'resistance' ? COLORS.bear : d.kind === 'liquidity' ? COLORS.gold : d.kind === 'bos' || d.kind === 'choch' ? COLORS.blue : COLORS.grey;
+      out.push({ kind: 'line', x1: r[0], x2: r[1], y, color: rgba(col, isAi ? 0.95 : d.swept ? 0.3 : 0.65), dashed: d.kind !== 'bos' && d.kind !== 'choch', width: isAi ? 2 : 1 });
       const lx = Math.min(r[1] - 4, c.width - 4); if (fits(lx, y - 3, d.label, 10, true)) out.push({ kind: 'text', x: lx, y: y - 3, text: d.label, color: rgba(col, 0.95), align: 'right', size: 10 });
     }
   }
@@ -70,7 +71,7 @@ export function layoutSignal(s: Signal, c: Conv, now: number): Item[] {
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yS), y2: Math.max(yE, yS), fill: rgba(COLORS.bear, 0.16 * a), stroke: rgba(COLORS.bear, 0.5 * a) });
   out.push({ kind: 'line', x1, x2, y: yE, color: rgba(COLORS.gold, a), width: 2 });
   const risk = Math.abs(s.entryPrice - s.stopLoss);
-  out.push({ kind: 'text', x: x1 + 4, y: yE - 4, text: `${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)} · ${s.confidence}%`, color: rgba(COLORS.gold, a), size: 11, bg: 'rgba(8,10,14,0.7)' });
+  out.push({ kind: 'text', x: x1 + 4, y: yE - 4, text: s.tags.includes('ai') ? `AI ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : `${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)} · ${s.confidence}%`, color: rgba(COLORS.gold, a), size: 11, bg: 'rgba(8,10,14,0.7)' });
   out.push({ kind: 'text', x: x1 + 4, y: yS + (yS > yE ? 12 : -4), text: `SL ${s.stopLoss.toFixed(2)}`, color: rgba(COLORS.bear, a), size: 10 });
   s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (y === null) return; if (i > 0) out.push({ kind: 'line', x1, x2, y, color: rgba(COLORS.bull, 0.6 * a), dashed: true, width: 1 }); out.push({ kind: 'text', x: x1 + 4, y: y + (tp > s.entryPrice ? -4 : 12), text: `TP${i + 1} ${tp.toFixed(2)} (${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R)`, color: rgba(COLORS.bull, a), size: 10 }); });
   return out;
