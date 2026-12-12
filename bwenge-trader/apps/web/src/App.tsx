@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type PointerEvent as RPtr } from 'react';
 import { sessionsAt, TF_MS, type Trend } from '@bwenge/engine';
 import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
@@ -12,12 +12,15 @@ import { useAi } from './lib/useAi.js';
 import { AskPanel } from './components/AskPanel.js';
 import { loadChartMode, loadChartSource, loadFocus, saveChartMode, saveChartSource, saveFocus, visibleFor, type ChartMode, type ChartSource } from './lib/mode.js';
 import { TradingViewChart } from './components/TradingViewChart.js';
+import { clampSize, glassVars, loadLayout, saveLayout, sizeFromPointer, DEFAULT_LAYOUT, type Dock, type Layout } from './lib/layout.js';
 import { toPine } from '@bwenge/core';
 import { CHART_TIMEFRAMES, BIAS_FOR } from '@bwenge/core';
 import { isActive } from '@bwenge/core';
 
 type Tab = 'signal' | 'ask' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
+const DOCK_ICON: Record<Dock, string> = { right: 'M3 4h18v16H3zM15 4v16', left: 'M3 4h18v16H3zM9 4v16', bottom: 'M3 4h18v16H3zM3 14h18' };
+const DockIcon = ({ d }: { d: string }) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 const SESSION_NAME = { asia: 'Asia', london: 'London', newyork: 'New York' } as const;
 const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 
@@ -32,6 +35,18 @@ export function App() {
   const [focus, setFocusState] = useState<boolean>(() => loadFocus());
   const setFocus = (on: boolean) => { saveFocus(on); setFocusState(on); };
   useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return; if (e.key === 'Escape') setFocus(false); else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) setFocus(!focus); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); });
+  const [layout, setLayoutState] = useState<Layout>(() => loadLayout());
+  const setLayout = (n: Layout) => { saveLayout(n); setLayoutState(n); };
+  const mainRef = useRef<HTMLElement>(null);
+  const size = clampSize(layout.dock, layout.size, typeof window === 'undefined' ? 1600 : window.innerWidth, typeof window === 'undefined' ? 900 : window.innerHeight);
+  const drag = (e: RPtr<HTMLDivElement>) => {
+    const el = mainRef.current; if (!el) return; e.preventDefault(); const h = e.currentTarget; h.setPointerCapture(e.pointerId); const box = el.getBoundingClientRect(); document.body.classList.add('dragging');
+    const move = (m: PointerEvent) => setLayoutState((l) => ({ ...l, size: clampSize(l.dock, sizeFromPointer(l.dock, m.clientX, m.clientY, box), window.innerWidth, window.innerHeight) }));
+    const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); document.body.classList.remove('dragging'); setLayoutState((l) => { saveLayout(l); return l; }); };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  };
+  const nudge = (e: RKey<HTMLDivElement>) => { const grow = layout.dock === 'right' ? 'ArrowLeft' : layout.dock === 'left' ? 'ArrowRight' : 'ArrowUp', shrink = layout.dock === 'right' ? 'ArrowRight' : layout.dock === 'left' ? 'ArrowLeft' : 'ArrowDown'; if (e.key !== grow && e.key !== shrink) return; e.preventDefault(); setLayout({ ...layout, size: clampSize(layout.dock, size + (e.key === grow ? 24 : -24), window.innerWidth, window.innerHeight) }); };
+  const appStyle = { ...glassVars(layout.glass), '--side': `${size}px` } as CSSProperties;
   const [chartMode, setChartModeState] = useState<ChartMode>(() => loadChartMode());
   const setChartMode = (m: ChartMode) => { saveChartMode(m); setChartModeState(m); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
@@ -46,7 +61,7 @@ export function App() {
   const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   return (
-    <div className={`app${focus ? ' focus' : ''}`}>
+    <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}`} style={appStyle}>
       <header className="top">
         <div className="brand" title="Bwenge · XAUUSD"><svg width="26" height="26" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg><em>XAU</em>{ai.available && <em className="aichip" title="Powered by AI"><Icon name="sparkle" size={11} /> AI</em>}</div>
         <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}</small></div>
@@ -66,6 +81,10 @@ export function App() {
             {push.email && <span className="mailtag" title="Email alerts are on" aria-label="Email alerts on"><Icon name="news" size={15} /></span>}
           </div>
         )}
+        <div className="seg docks" role="group" aria-label="Panel position">
+          {(['left', 'bottom', 'right'] as Dock[]).map((d) => <button key={d} className={layout.open && layout.dock === d ? 'on' : ''} aria-pressed={layout.open && layout.dock === d} aria-label={`Panel ${d}`} title={`Panel ${d}`} onClick={() => setLayout({ ...layout, dock: d, open: true, size: d === 'bottom' ? Math.min(layout.size, 320) : Math.max(layout.size, 340) })}><DockIcon d={DOCK_ICON[d]} /></button>)}
+          <button className={!layout.open ? 'on' : ''} aria-pressed={!layout.open} aria-label={layout.open ? 'Hide panel' : 'Show panel'} title={layout.open ? 'Hide the panel' : 'Show the panel'} onClick={() => setLayout({ ...layout, open: !layout.open })}><Icon name="chevron" size={16} /></button>
+        </div>
         <button className="seg focusbtn" onClick={() => setFocus(!focus)} aria-pressed={focus} aria-label={focus ? 'Show panels' : 'Chart only'} title={focus ? 'Show the panels again (Esc)' : 'Chart only: hide the panels (F)'}><Icon name={focus ? 'shrink' : 'expand'} size={17} /></button>
         <div className="seg feed" role="group" aria-label="Data source">
           <button className={b.mode === 'demo' ? 'on' : ''} onClick={() => b.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>
@@ -77,7 +96,7 @@ export function App() {
       {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}
       {b.mode === 'demo' && <div className="banner info"><Icon name="flask" size={14} /> Demo · synthetic data</div>}
 
-      <main className="main">
+      <main className="main" ref={mainRef}>
         <section className="chartcol">
           {r && (
             <div className="replay" data-testid="replay">
@@ -95,13 +114,14 @@ export function App() {
         </section>
 
         <aside className="side">
+          <div className="handle" role="separator" tabIndex={0} aria-orientation={layout.dock === 'bottom' ? 'horizontal' : 'vertical'} aria-label="Resize panel (drag, or use the arrow keys; double-click resets)" title="Drag to resize · double-click to reset" onPointerDown={drag} onKeyDown={nudge} onDoubleClick={() => setLayout({ ...layout, size: layout.dock === 'bottom' ? 280 : DEFAULT_LAYOUT.size })}><i /></div>
           <div className="tabs" role="tablist">{tabs.map(([k, icon, label, n]) => <button key={k} role="tab" aria-selected={tab === k} aria-label={label} title={label} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={icon} size={19} />{n ? <i className="badge">{n}</i> : null}</button>)}</div>
           <div className="panel">
             {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setTab('ask'); } : undefined} />}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} />}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}
             {tab === 'stats' && <PerformancePage log={log} />}
-            {tab === 'settings' && <SettingsPanel s={settings} set={b.setSettings} />}
+            {tab === 'settings' && <SettingsPanel s={settings} set={b.setSettings} glass={layout.glass} setGlass={(g) => setLayout({ ...layout, glass: g })} />}
           </div>
         </aside>
       </main>
