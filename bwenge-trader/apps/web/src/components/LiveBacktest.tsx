@@ -58,7 +58,7 @@ export function LiveBacktest({ report, onClose }: { report: BtReport; onClose: (
   const spark = pts.map((v, i) => `${i ? 'L' : 'M'}${(i / Math.max(1, pts.length - 1)) * 100} ${28 - ((v - lo) / span) * 24}`).join(' ');
   const when = cur.current.time ? new Date(cur.current.time * 1000).toISOString().slice(0, 16).replace('T', ' ') : '';
   return createPortal(
-    <div className="live" role="dialog" aria-label="Live backtest">
+    <div className="btlive" role="dialog" aria-label="Live backtest">
       <header className="live-top"><Spark size={16} /><b>Live backtest</b><span className="chip">{report.params.strategies === 'both' ? 'Zones + Swift' : report.params.strategies === 'smc' ? 'Zones' : 'Swift'}</span><span className="chip">{report.params.exit.toUpperCase()}</span><span className="when">{when && `${when} UTC`}</span><button className="ib" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon name="shrink" size={15} /></button></header>
       <div className="live-main">
         <div className="live-chart">{!bars && !error && <div className="live-load"><Spark size={26} /></div>}{error && <div className="live-load">{error}</div>}<div ref={host} className="live-host" /></div>

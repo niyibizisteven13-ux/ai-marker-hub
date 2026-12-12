@@ -49,7 +49,7 @@ export function Header(h: HeaderProps) {
       </div>
       <div className="hd-right">
         <div className="statuspill" aria-label="Market">
-          {h.live && (h.mk.open ? <span className="chip live" title={`Gold is trading. Closes in ${untilText(h.mk.changesAt - Date.now())}`}><i />LIVE</span> : <span className="chip closed" title="Gold is closed">Closed · {untilText(h.mk.changesAt - Date.now())}</span>)}
+          {h.live && (h.mk.open ? <span className="chip live" title={SYMBOLS[h.symbol].hours === 'always' ? 'Trades all day, every day' : `${SYMBOLS[h.symbol].name} is trading. Closes in ${untilText(h.mk.changesAt - Date.now())}`}><i />LIVE</span> : <span className="chip closed" title={`${SYMBOLS[h.symbol].name} is closed`}>Closed · {untilText(h.mk.changesAt - Date.now())}</span>)}
           <span className="chip quiet" title={h.sessionTip}><Icon name="globe" size={13} />{h.sessions}</span>
           <span className="bias" aria-label="Market bias">{(['D1', 'H4', 'H1', 'M15'] as const).map((t) => { const v = h.trends[t]; return v ? <span key={t} className={`b ${v}`} title={`${t} trend`}>{t}<em>{ARROW[v]}</em></span> : null; })}</span>
         </div>

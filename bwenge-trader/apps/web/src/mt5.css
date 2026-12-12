@@ -27,3 +27,5 @@
 .mt5 .ask { min-height: 0; height: 100%; } .mt5 .toast { bottom: 72px; }
 
 .m5-x { margin-left: 6px; padding: 2px 10px; border-radius: 6px; border: 1px solid #2c3f5a; background: #0b1b30; color: var(--blue); font-size: 12px; } .m5-fl { color: var(--muted); margin-left: 6px; }
+
+.m5-qrow.other { opacity: .78; } .m5-qrow.other .m5-bid { font-size: 18px; }
