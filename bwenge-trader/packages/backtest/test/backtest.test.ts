@@ -59,6 +59,28 @@ describe('backtester: one hand-checked trade', () => {
   });
 });
 
+describe('backtester: managed trades (half off at the first target, stop to entry, rest to the second)', () => {
+  const managed = { exit: { target: 'managed' as const } };
+  const leg1 = (2317.3 - FILL) / RISK, leg2 = (2322.5 - FILL) / RISK;
+  it('takes half at the first target and the rest at the second: the two results blend', () => {
+    const r = longRun([[2308.7, 2309, 2308.2, 2308.9], [2312, 2318, 2310, 2317.5], [2317.5, 2323, 2317, 2322]], managed); const t = r.trades[0]!;
+    expect(t.outcome).toBe('tp'); expect(t.r).toBeCloseTo(0.5 * leg1 + 0.5 * leg2, 2); expect(t.exitPrice).toBe(2322.5); expect(t.r).toBeGreaterThan(leg1);
+  });
+  it('after the first target a fall back to entry costs nothing but the slippage: the trade ends a small win', () => {
+    const r = longRun([[2308.7, 2309, 2308.2, 2308.9], [2312, 2318, 2310, 2317.5], [2317, 2317.2, 2309, 2310]], managed); const t = r.trades[0]!;
+    expect(t.outcome).toBe('be'); expect(t.r).toBeCloseTo(0.5 * leg1 + 0.5 * (-0.1 / RISK), 2); expect(t.r).toBeGreaterThan(0.5); expect(t.r).toBeLessThan(leg1);
+  });
+  it('a stop before the first target is a full loss, exactly as in a plain trade', () => {
+    const t = longRun([[2308.7, 2309, 2304.0, 2304.5]], managed).trades[0]!; expect(t.outcome).toBe('sl'); expect(t.r).toBeCloseTo(((2304.34 - 0.1) - FILL) / RISK, 2);
+  });
+  it('a candle that reaches the first target and also falls back to entry counts as stopped at entry (pessimistic)', () => {
+    const t = longRun([[2308.7, 2318, 2308.5, 2310]], managed).trades[0]!; expect(t.outcome).toBe('be');
+  });
+  it('dollar result uses the same blend', () => {
+    const t = longRun([[2308.7, 2309, 2308.2, 2308.9], [2312, 2318, 2310, 2317.5], [2317.5, 2323, 2317, 2322]], managed).trades[0]!; expect(t.pnl).toBeCloseTo((0.5 * (2317.3 - FILL) + 0.5 * (2322.5 - FILL)) * 100 * t.lots, 0);
+  });
+});
+
 describe('backtester: honesty properties', () => {
   const base = generateSyntheticGold({ days: 45, seed: 3 }); const all = buildAllTimeframes(base, 'M5');
   const cut = (set: CandleSet, time: number): CandleSet => Object.fromEntries(Object.entries(set).map(([tf, c]) => [tf, c!.filter((x) => x.time + TF_MS[tf as keyof typeof TF_MS] <= time)]));

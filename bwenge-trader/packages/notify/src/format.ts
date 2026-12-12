@@ -1,3 +1,4 @@
+import { adviceAfterTarget } from '@bwenge/core';
 import { resultR } from '@bwenge/engine';
 import type { AlertEvent } from './events.js';
 
@@ -14,7 +15,7 @@ export function formatAlert(ev: AlertEvent, demo = false): Message {
   switch (ev.kind) {
     case 'created': title = `${arrow} ${side} XAUUSD ${f(s.entryPrice)}`; line = `SL ${f(s.stopLoss)} · TP ${tps} · RR 1:${s.riskReward.toFixed(1)} · ${s.confidence}%`; break;
     case 'triggered': title = `⚡ Entry reached: ${side} ${f(s.entryPrice)}`; line = `SL ${f(s.stopLoss)} · TP ${tps}`; break;
-    case 'hit_tp': title = `✔ Target hit: ${side} XAUUSD`; line = `+${s.riskReward.toFixed(1)}R · entry ${f(s.entryPrice)} → TP1 ${f(s.takeProfits[0]!)}`; break;
+    case 'hit_tp': title = `✔ Target hit: ${side} XAUUSD`; line = `+${s.riskReward.toFixed(1)}R · TP1 ${f(s.takeProfits[0]!)} reached. ${adviceAfterTarget(s)}`; break;
     case 'hit_sl': title = `✖ Stop hit: ${side} XAUUSD`; line = `${r.toFixed(1)}R · entry ${f(s.entryPrice)} → SL ${f(s.stopLoss)}`; break;
     default: title = `⌛ Expired: ${side} XAUUSD ${f(s.entryPrice)}`; line = 'The setup was not entered in time.'; break;
   }

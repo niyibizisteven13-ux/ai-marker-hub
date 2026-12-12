@@ -23,7 +23,23 @@ export function formatReport(r: BacktestResult): string {
   out.push(`Longest losing streak ${m.maxConsecutiveLosses}   average trade length ${m.avgBarsHeld.toFixed(1)} candles`);
   out.push(`Account       ${m.startEquity.toFixed(0)} to ${m.endEquity.toFixed(0)}   (${m.returnPct >= 0 ? '+' : ''}${r2(m.returnPct)}%, risk ${r.assumptions.account.riskPercent}% per trade)`);
   out.push(...table('By direction', r.byDirection), ...table('By session', r.bySession), ...table('By detector / ingredient (a trade counts under each tag it had)', r.byDetector));
-  out.push('', 'Assumptions', ...r.assumptions.notes.map((n) => `  - ${n}`), `  - spread ${r.assumptions.costs.spread}, slippage ${r.assumptions.costs.slippage} (price units), target ${r.assumptions.exit.target}, trades closed after ${r.assumptions.exit.maxBarsOpen} candles`);
+  out.push('', 'Assumptions', ...r.assumptions.notes.map((n) => `  - ${n}`), `  - spread ${r.assumptions.costs.spread}, slippage ${r.assumptions.costs.slippage} (price units), exit ${r.assumptions.exit.target === 'managed' ? `managed (${Math.round(r.assumptions.exit.partialPct * 100)}% at TP1, stop to entry, rest to TP2)` : `all out at ${r.assumptions.exit.target.toUpperCase()}`}, trades closed after ${r.assumptions.exit.maxBarsOpen} candles`);
   out.push('', 'Past results do not predict future results. Signals are analysis, not financial advice. Losses can happen.');
   return out.join('\n');
+}
+
+const row = (label: string, r: BacktestResult) => { const m = r.metrics; return `  ${label.padEnd(26)} ${String(m.trades).padStart(6)}  ${pct(m.winRate).padStart(6)}  ${r2(m.avgR).padStart(6)}  ${r2(m.totalR).padStart(7)}  ${r2(m.maxDrawdownR).padStart(6)}R  ${(m.profitFactor === null ? 'n/a' : r2(m.profitFactor)).padStart(6)}  ${m.reliable ? '' : 'too few'}`; };
+const head = '  ' + 'name'.padEnd(26) + ' trades    win%    avgR   totalR   maxDD      PF';
+
+/** Several ways of managing the same trades, side by side. */
+export function formatComparison(rows: Array<{ label: string; result: BacktestResult }>): string {
+  const best = [...rows].sort((a, b) => b.result.metrics.totalR - a.result.metrics.totalR)[0];
+  return ['HOW THE TRADES ARE MANAGED (same signals, same costs)', head, ...rows.map((x) => row(x.label, x.result)), '', best ? `Highest total R: ${best.label}. Prefer the one that is also steady (a small drawdown), not only the biggest.` : ''].join('\n');
+}
+
+/** In-sample against out-of-sample: the later part of history was NOT used to look at the rules, so it is the honest test. */
+export function formatSplit(inSample: BacktestResult, outSample: BacktestResult, cutIso: string): string {
+  const a = inSample.metrics, b = outSample.metrics;
+  const verdict = b.trades < 30 ? 'Too few out-of-sample trades to judge. Use more history.' : b.avgR <= 0 ? 'The later period LOSES money. Do not trust these rules yet.' : b.avgR < a.avgR * 0.5 ? 'The later period is much weaker than the earlier one: the rules may be over-fitted to the past.' : 'The later period holds up reasonably well. That is encouraging, not a promise.';
+  return ['SPLIT TEST: earlier history against the later period (the honest test)', head, row(`before ${cutIso} (look)`, inSample), row(`after ${cutIso} (test)`, outSample), '', verdict].join('\n');
 }

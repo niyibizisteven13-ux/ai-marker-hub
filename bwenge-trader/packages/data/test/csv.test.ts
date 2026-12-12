@@ -43,3 +43,12 @@ describe('parseCsv', () => {
   it('empty input is empty, not an error', () => { expect(parseCsv('').candles).toEqual([]); expect(parseCsv('time,open,high,low,close\n').candles).toEqual([]); });
   it('nearestTimeframe maps spacing to a timeframe', () => { expect(nearestTimeframe(300_000)).toBe('M5'); expect(nearestTimeframe(3_600_000)).toBe('H1'); expect(nearestTimeframe(500_000)).toBeNull(); });
 });
+
+import { toCsv } from '../src/csv.js';
+describe('toCsv', () => {
+  it('writes candles that parseCsv reads back exactly', () => {
+    const c = [{ time: Date.UTC(2024, 0, 2), open: 2060, high: 2061.5, low: 2059.25, close: 2060.5, volume: 10 }, { time: Date.UTC(2024, 0, 2, 0, 5), open: 2060.5, high: 2062, low: 2060, close: 2061, volume: 12 }];
+    const back = parseCsv(toCsv(c)); expect(back.candles).toEqual(c); expect(back.report.skippedUnreadable).toBe(0);
+    expect(toCsv([{ time: 0, open: 1, high: 2, low: 1, close: 2 }]).split('\n')[0]).toBe('time,open,high,low,close');
+  });
+});

@@ -5,3 +5,4 @@ export * from './scan.js';
 export * from './explain.js';
 export * from './runner.js';
 export * from './pine.js';
+export * from './position.js';

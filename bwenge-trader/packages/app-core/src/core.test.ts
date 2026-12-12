@@ -126,3 +126,17 @@ describe('strategies', () => {
   });
   it('explains a Swift signal in its own words', () => { const t = explainSignal({ ...baseSignal(), tags: ['swift'], reasons: ['r1', '3 of 4 timeframes agree (M15, H1, H4)'], takeProfits: [104, 106] } as any); expect(t).toMatch(/Swift trend line just turned up/); expect(t).toMatch(/3 of 4 timeframes agree/); expect(t).toMatch(/can be wrong in a sideways market/); });
 });
+
+import { DEFAULT_PLAN, adviceAfterTarget, planSteps, splitLots } from './position.js';
+describe('position plan', () => {
+  const s = analyze({ candles: longScenario().candles }).signals[0]!;
+  it('splits lots into a first-target part and a runner, always leaving a runner when the position can be split', () => {
+    expect(splitLots(0.21, 0.5)).toEqual({ partial: 0.1, runner: 0.11 }); expect(splitLots(0.02, 0.5)).toEqual({ partial: 0.01, runner: 0.01 }); expect(splitLots(0.01, 0.5)).toEqual({ partial: 0.01, runner: 0 }); expect(splitLots(1, 0.9).runner).toBeGreaterThan(0); expect(splitLots(1, 0.1).partial).toBeGreaterThan(0);
+  });
+  it('lists the steps in plain words with the real prices and lot split', () => {
+    const steps = planSteps(s, 0.21); expect(steps.map((x) => x.kind)).toEqual(['entry', 'stop', 'partial', 'breakeven', 'final']);
+    expect(steps[0]!.text).toBe('Buy at 2308.60 (0.21 lot)'); expect(steps[2]!.text).toBe('At 2317.30: close 0.10 lot (50%)'); expect(steps[3]!.text).toBe('Then move the stop to 2308.60 (no loss possible)'); expect(steps[4]!.text).toBe('At 2322.50: close the last 0.11 lot');
+    expect(planSteps(s, 0.01).map((x) => x.kind)).toEqual(['entry', 'stop', 'partial']); expect(planSteps(s, undefined).some((x) => x.kind === 'final')).toBe(false);
+  });
+  it('tells the trader what to do after a target', () => { expect(adviceAfterTarget(s)).toBe('Take 50% off, move the stop to 2308.60 and let the rest run to 2322.50.'); expect(adviceAfterTarget({ ...s, takeProfits: [s.takeProfits[0]!] })).toBe('The position is complete.'); expect(DEFAULT_PLAN.partialPct).toBe(0.5); });
+});
