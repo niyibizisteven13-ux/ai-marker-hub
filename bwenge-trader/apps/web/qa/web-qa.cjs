@@ -10,8 +10,9 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   const painted = await page.getByTestId('chart').locator('canvas').first().evaluate((c) => { const x = c.getContext('2d'); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 40) if (d[i] > 40 || d[i + 1] > 40) n++; return n; });
   ok('candles and drawings are painted (not blank)', painted > 500, String(painted));
   ok('price is shown', /^\d{4}\.\d{2}/.test(await page.getByTestId('price').innerText()));
-  ok('disclaimer is always visible', await page.getByText('not financial advice').isVisible());
+  ok('disclaimer is always visible', await page.getByText(/not financial advice/).isVisible());
   ok('demo banner says the data is not real', await page.getByText(/synthetic/).first().isVisible());
+  ok('screen is mostly icons: few words in the top bar', (await page.locator('header.top').innerText()).split(/\s+/).filter(Boolean).length < 25);
   ok('trend chips show higher-timeframe bias', (await page.locator('.chip.trend').count()) >= 3);
 
   // Replay moves the chart forward.
@@ -22,7 +23,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
 
   // Timeframe switch re-analyses.
   await page.getByRole('button', { name: 'H1', exact: true }).first().click(); await page.waitForTimeout(1500);
-  ok('timeframe switch changes the entry/bias line', /H1 entries · H4 bias/.test(await page.locator('.status').innerText()));
+  ok('timeframe switch changes the entry/bias line', /H1 · H4/.test(await page.locator('.status').innerText()));
   await page.getByRole('button', { name: 'M15', exact: true }).first().click(); await page.waitForTimeout(1500);
 
   // Signal log and panel.
@@ -30,8 +31,10 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   ok('signal log lists signals found in history', rows >= 1, `${rows} rows`);
   if (rows) {
     await page.getByTestId('signal-log').locator('button.logrow').first().click();
-    ok('clicking a log row opens it in the Signal tab', await page.getByText('Take profit 1').isVisible());
-    ok('signal shows entry, stop, position size and reasons', (await page.getByText('Stop loss').count()) >= 1 && (await page.getByText(/lots/).count()) >= 1 && (await page.getByText('In plain words').count()) === 1);
+    ok('clicking a log row opens it in the Signal tab', await page.getByTestId('signal-card').isVisible());
+    ok('signal shows entry, stop, targets, size and tags', (await page.locator('.lv').count()) >= 3 && (await page.getByText(/ lot$/).count()) >= 1 && (await page.locator('.tag').count()) >= 2);
+    await page.getByRole('button', { name: 'Why and how' }).click(); ok('the info button opens the reasons and the plain-language story', (await page.locator('.why-open li').count()) >= 3 && (await page.getByText(/Losses can happen/).count()) >= 1);
+    await page.getByTestId('signal-card').locator('.lv').first().click(); ok('clicking a level copies it', await page.getByRole('status').filter({ hasText: 'Copied' }).isVisible());
     await page.screenshot({ path: process.env.SHOTS ? `${process.env.SHOTS}/signal.png` : undefined });
   }
 
@@ -42,7 +45,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   await page.getByRole('tab', { name: 'Settings' }).click(); const risk = page.getByLabel('Risk per trade (%)'); await risk.fill('2'); await page.waitForTimeout(200);
   await page.reload(); await page.getByRole('tab', { name: 'Settings' }).click(); ok('settings survive a reload', (await page.getByLabel('Risk per trade (%)').inputValue()) === '2');
   await page.getByLabel('Risk per trade (%)').fill('1');
-  ok('every detector can be toggled', (await page.getByTestId('settings').locator('input[type=checkbox]').count()) >= 12);
+  ok('every detector, session and the news filter are toggles', (await page.getByTestId('settings').locator('[role=switch]').count()) >= 12);
 
   // Live is honest when no key is set.
   ok('Live is disabled without a data key', await page.getByRole('button', { name: 'Live' }).isDisabled());

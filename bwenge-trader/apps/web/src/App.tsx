@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { sessionsAt, TF_MS, type Trend } from '@bwenge/engine';
+import { Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
 import { SignalPanel } from './components/SignalPanel.js';
 import { SignalLog } from './components/SignalLog.js';
@@ -12,10 +13,12 @@ import { isActive } from './lib/signalLog.js';
 type Tab = 'signal' | 'log' | 'stats' | 'settings';
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
 const SESSION_NAME = { asia: 'Asia', london: 'London', newyork: 'New York' } as const;
+const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 
 export function App() {
   const b = useBwenge(); const { settings, snap, entry, analysis, log } = b;
   const [tab, setTab] = useState<Tab>('signal');
+  const [toast, setToast] = useState<string | null>(null);
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
   const shown = useMemo(() => entry.slice(-900), [entry]);
@@ -24,51 +27,56 @@ export function App() {
   const change = last && prev ? last.close - prev.close : 0;
   const r = snap.replay;
 
+  const copy = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); setToast(`Copied ${t}`); setTimeout(() => setToast(null), 1400); };
+  const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
+
   return (
     <div className="app">
       <header className="top">
-        <div className="brand"><svg width="26" height="26" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg><span>Bwenge</span><em>XAUUSD</em></div>
-        <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '+' : ''}{change.toFixed(2)}</small></div>
-        <nav className="tfs" aria-label="Timeframe">{CHART_TIMEFRAMES.map((tf) => <button key={tf} className={settings.entryTf === tf ? 'on' : ''} onClick={() => b.setSettings({ ...settings, entryTf: tf })}>{tf}</button>)}</nav>
+        <div className="brand" title="Bwenge · XAUUSD"><svg width="26" height="26" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg><em>XAU</em></div>
+        <div className="price" data-testid="price">{last ? last.close.toFixed(2) : '—'} <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}</small></div>
+        <nav className="seg" aria-label="Timeframe">{CHART_TIMEFRAMES.map((tf) => <button key={tf} className={settings.entryTf === tf ? 'on' : ''} onClick={() => b.setSettings({ ...settings, entryTf: tf })}>{tf}</button>)}</nav>
         <div className="chips" aria-label="Market bias">
-          {(['D1', 'H4', 'H1', 'M15'] as const).map((tf) => { const t = analysis?.trends[tf]; return t ? <span key={tf} className={`chip trend ${t}`} title={`${tf} trend`}>{tf} {ARROW[t]}</span> : null; })}
-          <span className="chip grey" title="Sessions open now (UTC)">{sessions.length ? sessions.map((s) => SESSION_NAME[s]).join(' + ') : 'Off hours'}</span>
+          {(['D1', 'H4', 'H1', 'M15'] as const).map((tf) => { const t = analysis?.trends[tf]; return t ? <span key={tf} className={`chip trend ${t}`} title={`${tf} trend`}>{tf}{ARROW[t]}</span> : null; })}
+          <span className="chip" title={sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}><Icon name="globe" size={13} />{sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'}</span>
         </div>
-        <div className="feed" role="group" aria-label="Data source">
-          <button className={b.mode === 'demo' ? 'on' : ''} onClick={() => b.setMode('demo')}>Demo</button>
-          <label className={`filebtn ${b.mode === 'file' ? 'on' : ''}`}>File<input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void b.loadFile(f); e.target.value = ''; }} /></label>
-          <button className={b.mode === 'live' ? 'on' : ''} disabled={b.liveAvailable === false} title={b.liveAvailable === false ? 'Add TWELVEDATA_API_KEY to bwenge-trader/.env and restart' : 'Live XAUUSD'} onClick={() => b.setMode('live')}>Live</button>
+        <div className="seg feed" role="group" aria-label="Data source">
+          <button className={b.mode === 'demo' ? 'on' : ''} onClick={() => b.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>
+          <label className={`filebtn ${b.mode === 'file' ? 'on' : ''}`} title="Load a CSV file" aria-label="File"><Icon name="folder" size={16} /><input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void b.loadFile(f); e.target.value = ''; }} /></label>
+          <button className={b.mode === 'live' ? 'on' : ''} disabled={b.liveAvailable === false} title={b.liveAvailable === false ? 'Live needs TWELVEDATA_API_KEY in .env' : 'Live XAUUSD'} aria-label="Live" onClick={() => b.setMode('live')}><Icon name="live" size={16} /></button>
         </div>
       </header>
 
-      {(b.fileError || snap.error) && <div className="banner warn" role="alert">{b.fileError ?? snap.error}</div>}
-      {b.mode === 'demo' && <div className="banner info">Demo mode: synthetic gold-like data, replayed like a live chart. Prices and results here are not real. Load a CSV or switch to Live for real data.</div>}
+      {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}
+      {b.mode === 'demo' && <div className="banner info"><Icon name="flask" size={14} /> Demo · synthetic data</div>}
 
       <main className="main">
         <section className="chartcol">
           {r && (
             <div className="replay" data-testid="replay">
-              <button onClick={() => (r.playing ? b.feed.pause?.() : b.feed.play?.())} aria-label={r.playing ? 'Pause' : 'Play'}>{r.playing ? '❚❚' : '▶'}</button>
-              <button onClick={() => b.feed.step?.(1)} aria-label="Next candle">+1</button><button onClick={() => b.feed.step?.(12)} aria-label="Forward one hour">+1h</button>
+              <button onClick={() => (r.playing ? b.feed.pause?.() : b.feed.play?.())} aria-label={r.playing ? 'Pause' : 'Play'} title={r.playing ? 'Pause' : 'Play'}><Icon name={r.playing ? 'pause' : 'play'} size={16} /></button>
+              <button onClick={() => b.feed.step?.(1)} aria-label="Next candle" title="Next candle"><Icon name="step" size={16} /></button>
+              <button onClick={() => b.feed.step?.(12)} aria-label="Forward one hour" title="Forward one hour"><Icon name="fast" size={16} /></button>
               <input type="range" min={0} max={1} step={0.001} value={r.index / r.total} onChange={(e) => b.feed.seek?.(Number(e.target.value))} aria-label="Position in history" />
-              <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v} candles/s</option>)}</select>
+              <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
           <Chart candles={shown} tf={settings.entryTf} drawings={analysis?.drawings ?? []} signals={chartSignals} showEma={settings.showEma} resetKey={`${b.feed.label}|${settings.entryTf}`} />
-          <div className="status"><span>{snap.status}</span><span>{settings.entryTf} entries · {BIAS_FOR[settings.entryTf]} bias · times in UTC</span></div>
+          <div className="status"><span>{snap.status}</span><span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · UTC</span></div>
         </section>
 
         <aside className="side">
-          <div className="tabs" role="tablist">{([['signal', 'Signal'], ['log', `Log${log.length ? ` (${log.length})` : ''}`], ['stats', 'Performance'], ['settings', 'Settings']] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+          <div className="tabs" role="tablist">{tabs.map(([k, icon, label, n]) => <button key={k} role="tab" aria-selected={tab === k} aria-label={label} title={label} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={icon} size={19} />{n ? <i className="badge">{n}</i> : null}</button>)}</div>
           <div className="panel">
-            {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} />}
+            {tab === 'signal' && <SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} />}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}
             {tab === 'stats' && <PerformancePage log={log} />}
             {tab === 'settings' && <SettingsPanel s={settings} set={b.setSettings} />}
           </div>
         </aside>
       </main>
-      <footer className="disclaimer">Signals are analysis, not financial advice. Losses can happen. Bwenge never places orders and holds no broker credentials: you decide and act yourself.</footer>
+      {toast && <div className="toast" role="status">{toast}</div>}
+      <footer className="disclaimer"><Icon name="info" size={13} /> Analysis only · not financial advice · losses can happen · no orders are ever placed</footer>
     </div>
   );
 }
