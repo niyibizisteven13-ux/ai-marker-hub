@@ -199,3 +199,18 @@ describe('outlook route', () => {
     expect(((await (await fetch(`${b}/api/outlook`)).json()) as { outlook: { lean: string } }).outlook.lean).toBe('none'); const n = await boot({}); expect(((await (await fetch(`${n}/api/outlook`)).json()) as { outlook: unknown }).outlook).toBeNull();
   });
 });
+
+describe('live tick route', () => {
+  const c = (close: number) => ({ time: Date.UTC(2026, 11, 9, 10, 0), open: 1, high: 2, low: 0.5, close });
+  it('shares one vendor call between everyone for the interval, and refreshes after it', async () => {
+    let calls = 0, t = Date.UTC(2026, 11, 9, 10, 1); const b = await boot({ history: async (tf: string) => { if (tf === 'M5') calls++; return [c(1.5 + calls)]; }, now: () => t, liveTtlMs: 30_000 } as never);
+    const get = async () => ((await (await fetch(`${b}/api/live`)).json()) as { candle: { close: number } | null; capped: boolean }); expect((await get()).candle!.close).toBe(2.5); await get(); await get(); expect(calls).toBe(1);
+    t += 31_000; expect((await get()).candle!.close).toBe(3.5); expect(calls).toBe(2);
+  });
+  it('stops calling the vendor when the day\'s budget is spent, and does not call it while the market is closed', async () => {
+    let calls = 0, t = Date.UTC(2026, 11, 9, 10, 1); const b = await boot({ history: async () => { calls++; return [c(1)]; }, now: () => t, liveTtlMs: 1000, liveDailyBudget: 2 } as never); const get = async () => ((await (await fetch(`${b}/api/live`)).json()) as { capped: boolean; closed: boolean });
+    await get(); t += 2000; await get(); t += 2000; expect((await get()).capped).toBe(true); expect(calls).toBe(2);
+    t = Date.UTC(2026, 11, 12, 12, 0); const closed = await get(); expect(closed.closed).toBe(true); expect(calls).toBe(2);
+  });
+  it('refuses an unknown symbol', async () => { const b = await boot({ history: async () => [c(1)] } as never); expect((await fetch(`${b}/api/live?symbol=EURUSD`)).status).toBe(400); });
+});

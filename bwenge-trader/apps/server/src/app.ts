@@ -7,7 +7,7 @@ import { cleanSubscription, type PushSubscription, type SendResult } from '@bwen
 import type { BacktestApi } from './btHistory.js';
 import type { RunLog } from './runlog.js';
 import type { PaperSnapshot } from './paper.js';
-import { isSymbolId, marketStatus, type SymbolId } from '@bwenge/data';
+import { isSymbolId, marketStatus, statusFor, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
@@ -32,6 +32,8 @@ export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: 
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** How long the forming candle is shared between viewers (ms, default 30 000) and how many vendor calls a day it may use (default 400, so the free plan keeps room for everything else). */
+  liveTtlMs?: number; liveDailyBudget?: number;
   /** What the learned model expects now for a buy and a sell, with its honest test. Gold only. */
   outlook?: () => (import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null;
   memory?: MemoryApi;
@@ -115,6 +117,18 @@ export function createApp(opts: AppOptions) {
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
   const who = (req: IncomingMessage) => { const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''); const xf = loop ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() : ''; return xf || req.socket.remoteAddress || 'unknown'; };
   const limited = (ip: string) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > rate; };
+
+  // The forming candle, shared by everyone watching: one vendor call per interval no matter how many people have the chart open.
+  const liveCache = new Map<SymbolId, { at: number; candle: Candle | null }>(), liveInflight = new Map<SymbolId, Promise<void>>(); let liveDay = '', liveUsed = 0;
+  async function liveTick(symbol: SymbolId): Promise<{ candle: Candle | null; at: number; capped: boolean; closed: boolean }> {
+    const t = now(), hit = liveCache.get(symbol), ttl = opts.liveTtlMs ?? 30_000, day = new Date(t).toISOString().slice(0, 10); if (day !== liveDay) { liveDay = day; liveUsed = 0; }
+    const base = () => ({ candle: liveCache.get(symbol)?.candle ?? null, at: liveCache.get(symbol)?.at ?? 0 });
+    if (!statusFor(symbol, t).open) return { ...base(), capped: false, closed: true };
+    if (hit && t - hit.at < ttl) return { ...base(), capped: false, closed: false };
+    if (liveUsed >= (opts.liveDailyBudget ?? 400)) return { ...base(), capped: true, closed: false };
+    let p = liveInflight.get(symbol); if (!p) { liveUsed++; p = opts.history!('M5', 2, symbol).then((c) => { liveCache.set(symbol, { at: now(), candle: c[c.length - 1] ?? null }); }).catch(() => { liveCache.set(symbol, { at: now(), candle: hit?.candle ?? null }); }).finally(() => liveInflight.delete(symbol)); liveInflight.set(symbol, p); }
+    await p; return { ...base(), capped: false, closed: false };
+  }
 
   async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
     const key = `${symbol}:${tf}`, hit = cache.get(key);
@@ -247,6 +261,10 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
         if (path === '/api/status') return json(res, 200, { live: !!opts.history });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
+        if (path === '/api/live') {
+          if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
+          const r = await liveTick(sym); return json(res, 200, { candle: r.candle, at: r.at, capped: r.capped, closed: r.closed, everyMs: opts.liveTtlMs ?? 30_000 });
+        }
         if (path === '/api/history') {
           const tf = url.searchParams.get('tf') ?? '', limit = Math.min(FETCH_LIMIT, Math.max(10, Number(url.searchParams.get('limit') ?? 500) || 500));
           if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' });

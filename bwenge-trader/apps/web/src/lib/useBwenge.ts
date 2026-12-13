@@ -14,6 +14,11 @@ async function fetchHistory(tf: Timeframe, limit: number, symbol: SymbolId = 'XA
   if (!r.ok) throw new Error(j.error || `Live data failed (${r.status})`); return j.candles as Candle[];
 }
 
+/** The forming M5 candle, shared by the server between everyone watching. Null when the market is closed or the day's live budget is spent. */
+async function fetchTick(symbol: SymbolId): Promise<Candle | null> {
+  const r = await fetch(`/api/live${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`); if (!r.ok) return null; const j = await r.json().catch(() => null); return j?.candle && typeof j.candle.close === 'number' ? (j.candle as Candle) : null;
+}
+
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */
 export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always' }), [spec.id, spec.hours]);
@@ -29,7 +34,7 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const [fileError, setFileError] = useState<string | null>(null);
   useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { setLiveAvailable(!!j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
 
-  const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
+  const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id)) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());
   useEffect(() => { setSnap(feed.snapshot()); const off = feed.subscribe(() => setSnap(feed.snapshot())); feed.start(); return () => { off(); feed.stop(); }; }, [feed]);
 
