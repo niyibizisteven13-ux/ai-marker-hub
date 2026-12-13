@@ -27,7 +27,7 @@ export function Mt5Shell(p: Mt5Props) {
   const rows: Array<[IconName, string, string, () => void]> = [
     ...(p.hasAi ? [['sparkle', 'Bwenge AI', 'Chat, agent, drawings', () => p.setSub('ai')] as [IconName, string, string, () => void]] : []),
     ['bolt', 'AI bot', 'Demo money it trades by itself', () => p.setSub('bot')], ['scale', 'Paper account', 'Simulated money, scorecard: AI vs engine', () => p.setSub('paper')], ['list', 'Agent log', 'Every AI run, step by step', () => p.setSub('runs')],
-    ['news', 'Weekly brief', 'News, key levels, what worked', () => p.setSub('brief')], ['candle', 'Backtest', 'Strategies on real gold history', () => p.setSub('backtest')], ['sliders', 'Strategies and risk', 'Account, risk, detectors, news filter', () => p.setSub('strategy')],
+    ['news', 'Weekly brief', 'News, key levels, what worked', () => p.setSub('brief')], ['candle', 'Backtest', 'Strategies on real history', () => p.setSub('backtest')], ['sliders', 'Strategies and risk', 'Account, risk, detectors, news filter', () => p.setSub('strategy')],
     ['list', 'Signal log', 'Every signal and its result', () => p.setSub('log')], ['chart', 'Performance', 'Win rate and R', () => p.setSub('stats')],
     ...(p.alerts.supported ? [['bell', p.alerts.on ? 'Alerts: on' : 'Alerts: off', 'Push alerts for new signals', p.alerts.toggle] as [IconName, string, string, () => void]] : []),
     ['layers', 'Style: MetaTrader', 'Tap to use the Bwenge style', p.onSkin],

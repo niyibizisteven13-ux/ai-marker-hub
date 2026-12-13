@@ -1,4 +1,4 @@
-// Bitcoin next to gold: switching, live history by symbol, 24/7 market, gold-only gating, AI with the right symbol, phone Quotes. Needs the dev server (vite --port 5174).
+// Bitcoin next to gold: switching, live history by symbol, 24/7 market, no gold-only gating, AI with the right symbol, phone Quotes. Needs the dev server (vite --port 5174).
 const { chromium, devices } = require('playwright'); const BASE = process.env.BASE || 'http://127.0.0.1:5174/'; const OUT = process.env.SHOTS || '/tmp'; let bad = 0; const ok = (n, c, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' ' + x : ''}`); if (!c) bad++; };
 const STEP = { M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
 const candles = (tf, base) => { const n = 400, end = Math.floor(Date.now() / 1000 / STEP[tf]) * STEP[tf] - STEP[tf], out = []; let prev = base; for (let i = 0; i < n; i++) { const t = (end - (n - 1 - i) * STEP[tf]) * 1000, c = base + base * 0.002 * i / 20 + base * 0.004 * Math.sin(i / 7) + base * 0.0006 * Math.sin(i * 2.3), o = i ? prev : c; out.push({ time: t, open: o, high: Math.max(o, c) + base * 0.0004, low: Math.min(o, c) - base * 0.0004, close: c }); prev = c; } return out; };
@@ -14,8 +14,8 @@ const candles = (tf, base) => { const n = 400, end = Math.floor(Date.now() / 100
   ok('switching to bitcoin loads bitcoin history and shows its price', urls.some((u) => u.includes('symbol=BTCUSD')) && /^(9|10)\d,?\d{3}/.test((await d.getByTestId('price').innerText()).replace(/\s/g, '')) && (await d.locator('.hd-sym').innerText()).includes('BTC/USD'));
   ok('bitcoin is always open: LIVE chip, 24/7, no closed bar', (await d.locator('.chip.live').count()) === 1 && (await d.locator('.statuspill').innerText()).includes('24/7') && (await d.locator('.closedbar').count()) === 0);
   const live = await d.locator('.chip.live').boundingBox(); ok('the LIVE chip is a small chip in the header, not an overlay', live && live.width < 120 && live.height < 40);
-  await d.getByRole('tab', { name: 'Backtest' }).click(); ok('backtest says it is for gold', (await d.getByTestId('gold-only').innerText()).includes('Backtests is for gold'));
-  await d.getByRole('tab', { name: 'Paper' }).click(); ok('paper trading says it is for gold', (await d.getByTestId('gold-only').count()) === 1);
+  await d.getByRole('tab', { name: 'Brief' }).click(); await d.getByTestId('brief').waitFor(); ok('bitcoin has its own weekly brief (nothing is gold-only)', (await d.getByTestId('gold-only').count()) === 0);
+  await d.getByRole('tab', { name: 'Paper' }).click(); ok('paper trading works for bitcoin', (await d.getByTestId('gold-only').count()) === 0);
   await d.getByRole('tab', { name: 'Signal' }).click(); await d.getByTestId('tech').waitFor(); ok('the technical read works for bitcoin', /(Bullish|Bearish|Neutral)/.test(await d.getByTestId('tech').innerText()));
   await d.getByRole('tab', { name: 'Ask AI' }).click(); await d.getByLabel('Ask the AI analyst').fill('range?'); await d.keyboard.press('Enter'); await d.locator('.msg.assistant').first().waitFor(); ok('the AI is asked about bitcoin', asked && asked.symbol === 'BTCUSD');
   await d.screenshot({ path: `${OUT}/btc.png` }); await d.reload(); await d.getByTestId('price').waitFor(); await d.waitForTimeout(1200); ok('the choice is remembered', (await d.locator('.hd-sym').innerText()).includes('BTC/USD'));

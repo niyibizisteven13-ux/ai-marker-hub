@@ -187,7 +187,7 @@ On the paper account you can open your own market order (Paper tab, **New order*
 
 ## More than one market (BTCUSD)
 
-A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history from the same data key (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). The weekly brief, news calendar, edge table, backtests, paper trading, alerts and autopilot are built for gold and say so on bitcoin. Add a market by adding one entry to `SYMBOLS`.
+A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history from the same data key (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). Bitcoin has everything gold has: its own weekly brief (its week starts Monday 00:00 UTC, so there is no weekend gap; the tile shows the week's change instead), the US news calendar, edge table, signal memory, backtests, paper trading, alerts, the AI bot and every agent tool. Its candles and year of history come from Coinbase's public data (no key). Add a market by adding one entry to `SYMBOLS`.
 
 ## AI bot (demo money, trades by itself)
 
@@ -206,7 +206,7 @@ Every signal from the year of real gold history, the winners **and** the losers,
 
 - Winners only would make the agent overconfident, so the memory keeps everything. `GET /api/memory/export.csv` downloads all signals, `?won=1` only the winners (also buttons in the Brief tab).
 - `GET /api/memory` includes an honest check: the oldest 70% rate the newest 30%, and it says whether better-rated setups really did better. Expect "no clear edge" to be a common answer.
-- Rebuilt weekly after the edge table, stored in `data/memory.json`. No outside embedding service is used. Gold only.
+- Rebuilt weekly after the edge table, stored in `data/memory.json`. No outside embedding service is used. Bitcoin has its own (`data/memory-btc.json`).
 
 ### The move book and live learning
 

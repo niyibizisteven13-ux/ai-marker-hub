@@ -7,8 +7,8 @@ const when = dayHm;
 const ago = (t: number) => { const m = Math.max(0, Math.round((Date.now() - t) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
-export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
-  const { data, error } = useBrief(); const mem = useMemory();
+export function BriefPanel({ onAnalyse, symbol = 'XAUUSD' }: { onAnalyse?: () => void; symbol?: string }) {
+  const { data, error } = useBrief(symbol); const mem = useMemory(symbol), q = symbol === 'XAUUSD' ? '' : `symbol=${symbol}`;
   if (!data) return <div className="stack" data-testid="brief"><div className="btdata">{error ? 'Brief unavailable' : <><Spark size={12} /> Loading</>}</div></div>;
   const b = data.brief, e = data.edge, rv = data.review, ap = data.autopilot, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
   return (
@@ -22,7 +22,7 @@ export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
       </div>}
       <div className="card"><h4><Icon name="clock" size={14} />This week</h4>
         {b ? <>
-          <div className="kv"><span>Opened<b>{b.weekOpen !== null ? r2(b.weekOpen) : '–'}</b></span><span>Gap<b className={(b.gap ?? 0) >= 0 ? 'up' : 'down'}>{b.gap !== null ? `${b.gap >= 0 ? '+' : ''}${r2(b.gap)}` : '–'}</b></span><span>Range<b>{b.rangeSoFar ? `${r2(b.rangeSoFar.low)}–${r2(b.rangeSoFar.high)}` : '–'}</b></span><span>Daily ATR<b>{b.dailyAtr !== null ? r2(b.dailyAtr) : '–'}</b></span></div>
+          <div className="kv"><span>Opened<b>{b.weekOpen !== null ? r2(b.weekOpen) : '–'}</b></span>{symbol === 'XAUUSD' ? <span>Gap<b className={(b.gap ?? 0) >= 0 ? 'up' : 'down'}>{b.gap !== null ? `${b.gap >= 0 ? '+' : ''}${r2(b.gap)}` : '–'}</b></span> : <span>Week change<b className={(b.price ?? 0) >= (b.weekOpen ?? 0) ? 'up' : 'down'}>{b.price !== null && b.weekOpen !== null ? `${b.price >= b.weekOpen ? '+' : ''}${r2(b.price - b.weekOpen)}` : '–'}</b></span>}<span>Range<b>{b.rangeSoFar ? `${r2(b.rangeSoFar.low)}–${r2(b.rangeSoFar.high)}` : '–'}</b></span><span>Daily ATR<b>{b.dailyAtr !== null ? r2(b.dailyAtr) : '–'}</b></span></div>
           <div className="lvls">{b.levels.map((l) => <span key={l.label} className="tag">{l.label} <b>{r2(l.price)}</b></span>)}</div>
         </> : <p className="tiny">The brief is built when the data is ready.</p>}
       </div>
@@ -36,7 +36,7 @@ export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
           {mem.size > 0 && <div className="strow"><b style={{ minWidth: 0, flex: 1 }}>Engine signals{mem.bySource?.live ? ` (${mem.bySource.live} live)` : ''}</b><span className="sub">{mem.wins} won</span><em>{mem.size}</em></div>}
           {[mem.moves, mem].map((k, i) => k?.check && k.size > 0 && <p key={i} className="tiny"><span className={`dot ${k.check.verdict === 'helps' ? '' : 'gold'}`} style={k.check.verdict === 'helps' ? { background: 'var(--green)' } : undefined} /> {i === 0 ? 'All entries: ' : 'Signals: '}{k.check.text}</p>)}
           <p className="tiny">The agent compares each new setup with the most similar past ones, winners and losers alike, and every stored move keeps the reason it was taken. Updated {ago(Math.max(mem.builtAt, mem.moves?.builtAt ?? 0))} ago.</p>
-          <div className="row" style={{ gap: 8, marginTop: 6, flexWrap: 'wrap' }}><a className="btn" href="/api/memory/export.csv" download>Signals</a><a className="btn" href="/api/memory/export.csv?won=1" download>Winners only</a>{mem.moves && mem.moves.size > 0 && <a className="btn" href="/api/memory/export.csv?book=moves" download>All entries</a>}</div>
+          <div className="row" style={{ gap: 8, marginTop: 6, flexWrap: 'wrap' }}><a className="btn" href={`/api/memory/export.csv${q ? `?${q}` : ''}`} download>Signals</a><a className="btn" href={`/api/memory/export.csv?won=1${q ? `&${q}` : ''}`} download>Winners only</a>{mem.moves && mem.moves.size > 0 && <a className="btn" href={`/api/memory/export.csv?book=moves${q ? `&${q}` : ''}`} download>All entries</a>}</div>
         </> : <p className="tiny">{mem?.building || mem?.moves?.building ? 'Building from the year of history…' : 'Builds itself once the year of history has downloaded.'}</p>}
       </div>
       <div className="card"><h4><Icon name="scale" size={14} />What worked</h4>

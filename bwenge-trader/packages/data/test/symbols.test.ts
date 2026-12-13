@@ -10,5 +10,5 @@ describe('symbols', () => {
     const sat = Date.parse('2026-12-12T13:00:00Z'), wed = Date.parse('2026-12-09T10:00:00Z'); expect(isOpenFor('XAUUSD', sat)).toBe(false); expect(isOpenFor('BTCUSD', sat)).toBe(true); expect(isOpenFor('XAUUSD', wed)).toBe(true);
     expect(statusFor('BTCUSD', sat).open).toBe(true); expect(statusFor('XAUUSD', sat).open).toBe(false); expect(statusFor('XAUUSD', sat).changesAt).toBe(Date.parse('2026-12-13T23:00:00Z'));
   });
-  it('only gold has the full feature set for now', () => { expect(SYMBOLS.XAUUSD.full).toBe(true); expect(SYMBOLS.BTCUSD.full).toBe(false); });
+  it('gives bitcoin the same full feature set as gold', () => { expect(SYMBOLS.XAUUSD.full).toBe(true); expect(SYMBOLS.BTCUSD.full).toBe(true); });
 });
