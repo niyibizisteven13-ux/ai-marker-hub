@@ -209,3 +209,7 @@ Every signal from the year of real gold history, the winners **and** the losers,
 ### Live chart that moves
 
 Before, the live chart refreshed only when a 5-minute candle closed, so the forming candle sat still. Now the browser asks `GET /api/live` every 5 seconds. The server shares **one** vendor call between everyone watching (default every 30 s; `LIVE_TTL_SECONDS`), stops calling when the market is closed, and caps itself at `LIVE_DAILY_BUDGET` calls a day (default 400) so the free plan (800/day) keeps room for history, BTC and alerts. The forming M5 candle is folded into M15, H1, H4 and D1, the last bar moves (and a new one starts at the bucket change), and the chart follows when you are at the right edge. A paid Twelve Data plan lets you set `LIVE_TTL_SECONDS=5` for near-tick movement.
+
+### Real-time gold with Finnhub (optional)
+
+Set `FINNHUB_API_KEY` in `bwenge-trader/.env` (never in the repo) and restart. The server opens one WebSocket to Finnhub for `OANDA:XAU_USD` (change with `FINNHUB_SYMBOL`), builds the forming 5-minute candle from the ticks, and the browser then polls `/api/live` every second (the server answers from memory, no vendor call). Twelve Data still supplies history and the true candle opens (one call per 5-minute candle). If Finnhub sends nothing for 20 s (market closed, or the symbol is not on your plan) the chart quietly returns to the 30-second Twelve Data path. `GET /api/status` shows `ticks: off | connecting | live | silent | error`, and the journal logs `ticks: subscribed…` or the vendor's error.

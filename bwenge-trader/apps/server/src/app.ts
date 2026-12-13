@@ -32,6 +32,8 @@ export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: 
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** Real-time gold ticks (Finnhub). When flowing, the live candle moves on every tick. */
+  ticks?: import('./ticks.js').TickFeed;
   /** How long the forming candle is shared between viewers (ms, default 30 000) and how many vendor calls a day it may use (default 400, so the free plan keeps room for everything else). */
   liveTtlMs?: number; liveDailyBudget?: number;
   /** What the learned model expects now for a buy and a sell, with its honest test. Gold only. */
@@ -259,11 +261,18 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
         if (path === '/api/backtest/candles') { if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: opts.backtest.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
-        if (path === '/api/status') return json(res, 200, { live: !!opts.history });
+        if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.status().state ?? 'off' });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/live') {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
-          const r = await liveTick(sym); return json(res, 200, { candle: r.candle, at: r.at, capped: r.capped, closed: r.closed, everyMs: opts.liveTtlMs ?? 30_000 });
+          const tk = sym === 'XAUUSD' ? opts.ticks?.latest() : null;
+          if (tk) {
+            // The vendor's candle gives the true open of the 5 minutes; the ticks give the newest price. One vendor call per new candle.
+            let v = liveCache.get(sym)?.candle; if (!v || v.time !== tk.candle.time) { await liveTick(sym); v = liveCache.get(sym)?.candle; }
+            const candle = v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle;
+            return json(res, 200, { candle, at: tk.at, capped: false, closed: false, fast: true, source: 'ticks', everyMs: 1000 });
+          }
+          const r = await liveTick(sym); return json(res, 200, { candle: r.candle, at: r.at, capped: r.capped, closed: r.closed, fast: false, source: 'vendor', everyMs: opts.liveTtlMs ?? 30_000 });
         }
         if (path === '/api/history') {
           const tf = url.searchParams.get('tf') ?? '', limit = Math.min(FETCH_LIMIT, Math.max(10, Number(url.searchParams.get('limit') ?? 500) || 500));
