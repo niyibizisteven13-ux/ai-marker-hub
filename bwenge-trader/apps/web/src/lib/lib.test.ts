@@ -150,3 +150,11 @@ describe('trend lines, Fibonacci, markers and notes on the chart', () => {
     const n = layoutDrawings([{ type: 'note', id: 'ai-n0', ...base, time: 90 * B, price: 2310, text: 'Wait for a close above' }], conv, new Set()).find((i) => i.kind === 'text') as any; expect(n).toMatchObject({ text: 'Wait for a close above', x: 720, y: 100 }); expect(n.bg).toBeTruthy();
   });
 });
+
+import { newlyFired } from './useFired.js';
+describe('alerts that fired', () => {
+  const row = (id: string, status: string, firedAt?: number) => ({ id, symbol: 'BTCUSD', text: `t${id}`, status, firedAt, firedPrice: 1 });
+  it('picks only fired alerts newer than the last one seen, newest first', () => {
+    expect(newlyFired([row('a', 'fired', 100), row('b', 'fired', 300), row('c', 'expired', 400), row('d', 'cancelled'), row('e', 'fired', 200), row('f', 'fired', 50)], 99).map((x) => x.id)).toEqual(['b', 'e', 'a']); expect(newlyFired([row('a', 'fired', 100)], 100)).toEqual([]); expect(newlyFired([], 0)).toEqual([]);
+  });
+});

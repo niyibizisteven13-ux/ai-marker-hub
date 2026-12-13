@@ -12,6 +12,8 @@ import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, se
 import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
 import { Memory } from './memory.js';
 import { Predictor } from './predict.js';
+import { mailFromEnv, mailConfig } from './mail.js';
+import { renderAlertEmail } from './emailTemplate.js';
 import { coinbaseProtocol, createTickHub } from './ticks.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type BotApi, type PaperApi } from './app.js';
@@ -63,11 +65,7 @@ const store = new JsonStore(resolve(env.TRADER_DATA || resolve(here, '../../../d
 const vapid = env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || 'mailto:admin@bwenge.space' } : undefined;
 const pushSender = vapid ? createPushSender(vapid) : undefined;
 const emailTo = (env.ALERT_EMAIL_TO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
-let mail: MailSender | undefined;
-if (env.RESEND_API_KEY || env.SMTP_HOST) {
-  if (env.RESEND_API_KEY) mail = createResendSender(env.RESEND_API_KEY, env.ALERT_EMAIL_FROM || 'Bwenge Trader <alerts@bwenge.space>');
-  else if (env.SMTP_HOST) mail = createSmtpSender({ host: env.SMTP_HOST, port: Number(env.SMTP_PORT || 587), user: env.SMTP_USER, pass: env.SMTP_PASS, from: env.ALERT_EMAIL_FROM || env.SMTP_FROM || 'Bwenge Trader <alerts@bwenge.space>' });
-}
+const mail: MailSender | undefined = mailFromEnv(env); // trader@bwenge.space by default; RESEND_API_KEY or SMTP_HOST turns it on
 
 // The world's news and the week's numbers: a calendar and headlines (free feeds), kept fresh; they keep signals away from big events and feed the agent.
 const news = env.TRADER_NEWS === 'off' ? undefined : createNews({ log });
@@ -334,20 +332,20 @@ const watches = new Watches(resolve(dataDir, 'watches.json'));
 const watchCache = new Map<string, { at: number; c: Candle[] }>(); let watchBusy = false, recheckDay = '', recheckUsed = 0;
 const watchCandles = async (symbol: SymbolId, tf: 'M5' | 'M15' | 'H1') => { const k = `${symbol}:${tf}`, hit = watchCache.get(k); if (hit && Date.now() - hit.at < 25_000) return hit.c; if (!history) return []; const c = await history(tf, 3, symbol); watchCache.set(k, { at: Date.now(), c }); return c; };
 /** An alert goes by email to the person who set it, and to nobody else (no push, no other address). The owner's own alerts use ALERT_EMAIL_TO. */
-const emailWatcher = async (w: Watch, title: string, body: string) => {
+const emailWatcher = async (w: Watch, kind: 'alert' | 'recheck', headline: string, price: number | null, note?: string) => {
   const to = w.email ? [w.email] : emailTo; if (!mail || to.length === 0) { log(`alert for ${w.symbol} could not be emailed (${mail ? 'no address for this person' : 'no mail service set up'})`); return false; }
-  const esc = body.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
-  return mail({ to, subject: title, text: `${body}\n\n${baseUrl}`, html: `<p>${esc}</p><p><a href="${baseUrl}">Open Bwenge</a></p>` }).catch(() => false);
+  const m = renderAlertEmail({ kind, symbol: w.symbol, headline, price, note, url: baseUrl });
+  return mail({ to, subject: m.subject, text: m.text, html: m.html }).catch(() => false);
 };
 const fireWatch = async (w: Watch, price: number | null) => {
   const what = describeWatch(w); log(`alert fired: ${what} (price ${price})`);
-  await emailWatcher(w, `Bwenge alert · ${w.symbol}`, `${what}. Price now ${price ?? '?'}.${w.note ? ` ${w.note}` : ''}`);
+  await emailWatcher(w, 'alert', what.charAt(0).toUpperCase() + what.slice(1), price, w.note);
   const day = new Date().toISOString().slice(0, 10); if (day !== recheckDay) { recheckDay = day; recheckUsed = 0; }
   if (!w.recheck || !ai || recheckUsed >= Math.max(0, Number(env.WATCH_RECHECK_PER_DAY ?? 4))) return; recheckUsed++; const t0 = Date.now();
   try {
     const r = await ai.agent(`An alert you set just fired: ${what} (price ${price}). Re-read the market now. In at most two sentences say what changed and whether a setup exists. Do not set another alert unless there is a clear next level.`, [], 'watch', w.symbol);
     runlog.add({ at: t0, kind: 'agent', symbol: w.symbol, user: 'system', question: `Alert re-check: ${what}`.slice(0, 500), market: 'open', price, steps: r.steps ?? [], trace: r.trace ?? [], answer: r.answer.slice(0, 900), plan: null, marks: 0, ms: Date.now() - t0 });
-    await emailWatcher(w, `Bwenge re-check · ${w.symbol}`, r.answer.split(/(?<=[.!?])\s/).slice(0, 2).join(' ').slice(0, 280));
+    await emailWatcher(w, 'recheck', `Re-check after: ${what}`, null, r.answer.split(/(?<=[.!?])\s/).slice(0, 2).join(' ').slice(0, 280));
   } catch (e) { log(`alert re-check failed: ${(e as Error).message}`); }
 };
 const checkWatches = async () => {
@@ -371,7 +369,7 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
   log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
-  log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
+  log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on, sent from ${mailConfig(env).from} (${emailTo.length} owner address${emailTo.length === 1 ? '' : 'es'}, plus each person's own for alerts)` : 'off (needs RESEND_API_KEY or SMTP_HOST)'}  events: ${kinds.join(',')}`);
   scanner?.start(); goldHub?.start(); btcHub?.start();
   if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
   if (btcBacktest) setTimeout(() => void btcBacktest.refresh(), 150_000); // after gold, so the data vendor's per-minute limit is respected
