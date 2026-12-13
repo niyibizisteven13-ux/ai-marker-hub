@@ -68,7 +68,15 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['bot_status', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'position_size', 'recall_similar', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['auto_trade', 'bot_status', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'position_size', 'recall_similar', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+  });
+  it('switches auto-trading on for the person who asked, and only paper', async () => {
+    const calls: Array<[string, { engine?: boolean; ai?: boolean }]> = [];
+    const m = model([[use('auto_trade', { engine: true, ai: true })], [text('Auto-trading is on.')]]);
+    await agent(m.f, WED, { setAutoTrade: (u: string, p: { engine?: boolean; ai?: boolean }) => { calls.push([u, p]); return 'DONE. Auto-trading: engine signals ON; AI plans ON.'; } }).agent('trade automatically, enter on every signal without asking', [], '6.6.6.9', 'BTCUSD', undefined, 'alice');
+    expect(calls).toEqual([['alice', { engine: true, ai: true }]]); expect(results(m.seen, 1)).toContain('DONE');
+    const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('call auto_trade'); expect(sys).toMatch(/Do NOT invent an entry/); expect(sys).toMatch(/Real-money orders are not possible/);
+    const bad = model([[use('auto_trade', {})], [text('ok')]]); await agent(bad.f, WED, { setAutoTrade: () => 'x' }).agent('auto', [], '6.6.6.10'); expect(results(bad.seen, 1)).toContain('REJECTED');
   });
   it('recall_similar hands the agent the memory text for the market asked about (or says it is not ready)', async () => {
     const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');
