@@ -194,3 +194,10 @@ Every signal from the year of real gold history, the winners **and** the losers,
 - Winners only would make the agent overconfident, so the memory keeps everything. `GET /api/memory/export.csv` downloads all signals, `?won=1` only the winners (also buttons in the Brief tab).
 - `GET /api/memory` includes an honest check: the oldest 70% rate the newest 30%, and it says whether better-rated setups really did better. Expect "no clear edge" to be a common answer.
 - Rebuilt weekly after the edge table, stored in `data/memory.json`. No outside embedding service is used. Gold only.
+
+### The move book and live learning
+
+- **Every possible buy and sell** (`data/moves.json`): on every hour of the year of history, a hypothetical buy **and** sell (stop 1.5 ATR, target 1.5R, 48 candles to play out, spread charged) is stored with its 31-number market vector, the reason (bias, regime and the three strongest reasons the measured read gave) and what happened next. The numbers use closed candles only; a test cuts the history and checks that every earlier vector is unchanged. It tops up every 6 hours. `GET /api/memory/export.csv?book=moves` downloads it.
+- **Live outcomes**: every live engine signal that finishes (target or stop) is added to the signal memory with its reason, win or loss. A weekly rebuild keeps them.
+- The agent reads both books through `recall_similar`: the nearest past setups in the same direction, how they ended, and the base rate beside them.
+- **Time zones**: View menu → Time zone. Server data stays UTC. The chart axis, crosshair, lists, paper history and the TradingView widget follow the chosen zone (default: your device). Sessions are fixed UTC hours.

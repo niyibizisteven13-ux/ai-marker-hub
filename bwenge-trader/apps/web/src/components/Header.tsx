@@ -7,6 +7,7 @@ import type { FeedMode } from '../lib/feed.js';
 import type { Account } from '../lib/useAi.js';
 import type { ChartSource } from '../lib/mode.js';
 import { SYMBOLS, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
+import { ZONES, getZone, offsetLabel, setZone } from '../lib/tz.js';
 import type { usePush } from '../lib/usePush.js';
 
 const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
@@ -68,6 +69,7 @@ export function Header(h: HeaderProps) {
             <label className={`filebtn ${h.mode === 'file' ? 'on' : ''}`} title="Load a CSV file" aria-label="File"><Icon name="folder" size={16} /><input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) h.onFile(f); e.target.value = ''; }} /></label>
             <button data-close className={h.mode === 'live' ? 'on' : ''} disabled={h.liveAvailable === false} title={h.liveAvailable === false ? 'Live needs the data key on the server' : 'Live XAUUSD'} aria-label="Live" onClick={() => h.setMode('live')}><Icon name="live" size={16} /></button>
           </div></div>
+          <label className="mgroup tzpick"><span>Time zone <small>{offsetLabel()}</small></span><select aria-label="Time zone" value={getZone()} onChange={(e) => setZone(e.target.value)}>{ZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select></label>
         </Menu>
         {h.authOn && (
           <Menu label="Account" trigger={<span className="avatar">{initial}</span>}>

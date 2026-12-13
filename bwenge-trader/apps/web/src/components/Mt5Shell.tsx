@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
 import type { PaperSnap } from '../lib/usePaper.js';
 import type { SymbolId } from '@bwenge/data';
+import { full } from '../lib/tz.js';
 import '../mt5.css';
 
 export type M5Tab = 'quotes' | 'chart' | 'trade' | 'history' | 'settings';
@@ -12,7 +13,7 @@ export interface Deal { id: string; dir: 'buy' | 'sell'; lots: number; entry: nu
 const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Quotes'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']];
 const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order' };
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, ' ');
-const dt = (t: number) => { const d = new Date(t); return `${d.toISOString().slice(0, 10).replace(/-/g, '.')} ${d.toISOString().slice(11, 19)}`; };
+const dt = full;
 
 export interface Mt5Props {
   symbol: SymbolId; /** Paper orders and following ideas exist for gold only for now. */ tradeEnabled: boolean; onSymbol: (s: SymbolId) => void; other: { id: SymbolId; price: number | null; pct: number | null };

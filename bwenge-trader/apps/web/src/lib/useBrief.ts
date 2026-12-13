@@ -14,7 +14,8 @@ export function useBrief() {
   return { data, error };
 }
 
-export interface MemoryData { size: number; wins: number; builtAt: number; building: boolean; check: { verdict: 'helps' | 'no_edge' | 'too_few'; text: string; testSize: number } | null }
+export interface MemoryBook { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number>; check: { verdict: 'helps' | 'no_edge' | 'too_few'; text: string; testSize: number } | null }
+export interface MemoryData extends MemoryBook { moves?: MemoryBook | null }
 /** The signal memory: how many past setups the agent can compare with, and whether comparing them has helped. */
 export function useMemory() {
   const [data, setData] = useState<MemoryData | null>(null);

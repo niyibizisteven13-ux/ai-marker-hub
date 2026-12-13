@@ -6,6 +6,7 @@ import { buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
 import { FEATURE_DIM } from '@bwenge/engine';
 import { computeBacktest } from './backtester.js';
 import { Memory, type MemRecord } from './memory.js';
+import type { Signal } from '@bwenge/engine';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'mem-'));
 function rec(i: number, over: Partial<MemRecord> = {}): MemRecord {
@@ -38,6 +39,30 @@ describe('signal memory', () => {
   });
   it('exports every stored signal, or only the winners, with the numbers that describe the market', () => {
     const { m, d } = withMem(Array.from({ length: 10 }, (_, i) => rec(i))); const all = m.csv().trim().split('\n'), won = m.csv(true).trim().split('\n');
-    expect(all).toHaveLength(11); expect(won).toHaveLength(6); expect(all[0]).toContain('H1 trend'); expect(all[0]!.split(',')).toHaveLength(11 + FEATURE_DIM); expect(won.slice(1).every((l) => l.split(',')[7] === '1')).toBe(true); rmSync(d, { recursive: true, force: true });
+    expect(all).toHaveLength(11); expect(won).toHaveLength(6); expect(all[0]).toContain('H1 trend'); expect(all[0]!.split(',')).toHaveLength(13 + FEATURE_DIM); expect(all[0]).toContain('reason'); expect(won.slice(1).every((l) => l.split(',')[8] === '1')).toBe(true); rmSync(d, { recursive: true, force: true });
+  });
+  describe('every possible buy and sell', () => {
+    const m15 = buildAllTimeframes(generateSyntheticGold({ days: 60, seed: 9 }), 'M5').M15!;
+    it('stores a buy AND a sell for each sampled candle, with the reason and what happened next, and charges costs', async () => {
+      const d = dir(), m = new Memory(join(d, 'b.json')), n = await m.rebuildBars(m15, { step: 8 }); expect(n).toBeGreaterThan(100); const all = m.all();
+      expect(all.filter((r) => r.direction === 'long').length).toBe(all.filter((r) => r.direction === 'short').length); expect(all.every((r) => r.source === 'bar' && r.vec.length === FEATURE_DIM && /Buy|Sell/.test(r.reason!) && /Then: /.test(r.reason!))).toBe(true);
+      expect(new Set(all.map((r) => r.outcome))).toEqual(new Set(['target', 'stop', 'timeout'])); const tgt = all.find((r) => r.outcome === 'target')!, stp = all.find((r) => r.outcome === 'stop')!; expect(tgt.r).toBeLessThan(1.5); expect(tgt.r).toBeGreaterThan(1.3); expect(stp.r).toBeLessThan(-1);
+      const mid = all.find((r) => r.direction === 'long')!, twin = all.find((r) => r.time === mid.time && r.direction === 'short')!; expect(twin.stop).toBeGreaterThan(twin.entry); expect(mid.stop).toBeLessThan(mid.entry); expect(m.info().bySource).toEqual({ bar: n }); rmSync(d, { recursive: true, force: true });
+    });
+    it('never looks ahead: cutting the candles after a moment leaves every earlier vector exactly the same', async () => {
+      const d = dir(), full = new Memory(join(d, 'f.json')), cut = new Memory(join(d, 'c.json')); await full.rebuildBars(m15, { step: 8 }); const cutAt = m15[Math.floor(m15.length * 0.7)]!.time; await cut.rebuildBars(m15.filter((c) => c.time < cutAt), { step: 8 });
+      const a = full.all(), b = cut.all(); expect(b.length).toBeGreaterThan(50); for (const r of b) { const same = a.find((x) => x.id === r.id)!; expect(same.vec).toEqual(r.vec); } rmSync(d, { recursive: true, force: true });
+    });
+    it('tops up with only the newer candles and keeps what it had', async () => {
+      const d = dir(), m = new Memory(join(d, 't.json')), half = m15.slice(0, Math.floor(m15.length * 0.6)); const n1 = await m.rebuildBars(half, { step: 8 }); const last = m.latest(); const n2 = await m.rebuildBars(m15, { step: 8, since: last, keep: true });
+      expect(n2).toBeGreaterThan(n1); expect(new Set(m.all().map((r) => r.id)).size).toBe(n2); rmSync(d, { recursive: true, force: true });
+    });
+    it('adds a finished live signal once, with its reason, and ignores one that is still open', async () => {
+      const d = dir(), m = new Memory(join(d, 'l.json')), sets = buildAllTimeframes(m15, 'M15'), t = m15[m15.length - 40]!.time;
+      const sig = (status: Signal['status']): Signal => ({ id: 'abc', symbol: 'XAUUSD', timeframe: 'M15', time: t, direction: 'long', entryPrice: 2400, stopLoss: 2394, takeProfits: [2412], riskReward: 2, confidence: 70, reasons: ['Demand zone retest', 'Pin bar'], tags: [], invalidationLevel: 2392, expiresAt: t + 1e7, status });
+      expect(m.addLive(sets, sig('triggered'))).toBe(false); expect(m.addLive(sets, sig('hit_tp'))).toBe(true); expect(m.addLive(sets, sig('hit_tp'))).toBe(false);
+      const r = m.all()[0]!; expect(r).toMatchObject({ source: 'live', outcome: 'target', won: true }); expect(r.reason).toContain('Demand zone retest'); expect(r.r).toBeGreaterThan(1.9); expect(new Memory(join(d, 'l.json')).size()).toBe(1);
+      const loss = new Memory(join(d, 'l2.json')); loss.addLive(sets, sig('hit_sl')); expect(loss.all()[0]!.r).toBeLessThan(-1); rmSync(d, { recursive: true, force: true });
+    });
   });
 });
