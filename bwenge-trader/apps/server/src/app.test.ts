@@ -191,3 +191,11 @@ describe('signal memory routes', () => {
   });
   it('answers calmly when there is no memory yet', async () => { const b = await boot({}); expect(((await (await fetch(`${b}/api/memory`)).json()) as { size: number }).size).toBe(0); expect((await fetch(`${b}/api/memory/export.csv`)).status).toBe(503); });
 });
+
+describe('outlook route', () => {
+  it('serves the model view, or null when it has none', async () => {
+    const q = { verdict: 'weak' as const, auc: 0.52, testSize: 500, spread: 0.01, brier: 0.24, baseBrier: 0.24, text: 'x' };
+    const b = await boot({ outlook: () => ({ buy: { chance: 0.44, expectedR: 0.02, base: 0.41 }, sell: { chance: 0.38, expectedR: -0.1, base: 0.41 }, lean: 'none' as const, quality: { buy: q, sell: q }, asOf: 1, price: 2400, moves: 9000 }) } as never);
+    expect(((await (await fetch(`${b}/api/outlook`)).json()) as { outlook: { lean: string } }).outlook.lean).toBe('none'); const n = await boot({}); expect(((await (await fetch(`${n}/api/outlook`)).json()) as { outlook: unknown }).outlook).toBeNull();
+  });
+});

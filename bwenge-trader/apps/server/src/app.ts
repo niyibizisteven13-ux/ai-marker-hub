@@ -32,6 +32,8 @@ export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: 
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** What the learned model expects now for a buy and a sell, with its honest test. Gold only. */
+  outlook?: () => (import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null;
   memory?: MemoryApi;
   /** Every AI run is written down here. */
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId) => Promise<void>;
@@ -237,6 +239,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
+        if (path === '/api/outlook') return json(res, 200, { outlook: opts.outlook?.() ?? null });
         if (path === '/api/memory') return json(res, 200, opts.memory ? { ...opts.memory.info(), check: opts.memory.evaluate(), moves: opts.memory.moves ? { ...opts.memory.moves.info(), check: opts.memory.moves.evaluate() } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null });
         if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });

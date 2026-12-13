@@ -201,3 +201,7 @@ Every signal from the year of real gold history, the winners **and** the losers,
 - **Live outcomes**: every live engine signal that finishes (target or stop) is added to the signal memory with its reason, win or loss. A weekly rebuild keeps them.
 - The agent reads both books through `recall_similar`: the nearest past setups in the same direction, how they ended, and the base rate beside them.
 - **Time zones**: View menu → Time zone. Server data stays UTC. The chart axis, crosshair, lists, paper history and the TradingView widget follow the chosen zone (default: your device). Sessions are fixed UTC hours.
+
+### Outlook (the learned model)
+
+`apps/server/src/predict.ts` fits a small logistic regression on the move book, separately for buys and sells: the 31 market numbers in, the chance the trade ends in profit (stop 1.5 ATR, target 1.5R) out. It is trained on the oldest 70% and judged on the newest 30% (AUC, Brier score against guessing the base rate, best-third vs worst-third win rate). It only "leans" when that test says it beat guessing **and** the expected R is positive; otherwise the card says "No edge". `GET /api/outlook`; the agent's `recall_similar` includes the same view. Signal tab → Outlook card. The "Chat with Bwenge" chart button now shows only when the side panel is hidden (chart-only view).
