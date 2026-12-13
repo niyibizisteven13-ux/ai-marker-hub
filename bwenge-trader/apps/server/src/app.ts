@@ -11,6 +11,7 @@ import { isSymbolId, marketStatus, statusFor, type SymbolId } from '@bwenge/data
 import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
+import { describe as describeWatch } from './watches.js';
 
 export type HistoryFn = (tf: Timeframe, limit: number, symbol?: SymbolId) => Promise<Candle[]>;
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
@@ -32,6 +33,8 @@ export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: 
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** Levels the agent was asked to watch. The server (index.ts) checks them and sends the alerts. */
+  watches?: import('./watches.js').Watches;
   /** Real-time gold ticks (Finnhub). When flowing, the live candle moves on every tick. */
   ticks?: import('./ticks.js').TickFeed;
   /** How long the forming candle is shared between viewers (ms, default 30 000) and how many vendor calls a day it may use (default 400, so the free plan keeps room for everything else). */
@@ -167,7 +170,7 @@ export function createApp(opts: AppOptions) {
     const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD') await opts.warm?.(symbol).catch(() => {});
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
-    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, ...rest } = r; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan && symbol === 'XAUUSD') opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(credits !== null ? { credits } : {}) }); };
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan && symbol === 'XAUUSD') opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
@@ -193,6 +196,12 @@ export function createApp(opts: AppOptions) {
     const p = normalizeParams(body); if (!p) return json(res, 400, { error: 'Bad settings.' });
     btHits.set(id, [...recent, t]); if (btHits.size > 2000) btHits.clear();
     try { return json(res, 200, await opts.backtest.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No gold|need the live/.test(m) ? 503 : 500, { error: m }); }
+  }
+  /** Alerts the agent set: cancel one of your own. */
+  async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
+    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
+    if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) }); return json(res, 404, { error: 'Not found.' });
   }
   /** The simulated account: follow a signal or the last AI plan, cancel, switch auto-follow, reset. Same sign-in and app header as everything else. */
   async function paperRoute(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -260,12 +269,14 @@ export function createApp(opts: AppOptions) {
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
+      if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
+        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/outlook') return json(res, 200, { outlook: opts.outlook?.() ?? null });

@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MAX_ACTIVE, Watches, describe as say } from './watches.js';
+
+const T = 1_800_000_000_000; const mk = (over = {}) => Watches.clean({ kind: 'above', price: 48795.26, note: 'break of resistance', ...over })!;
+function rig() { const d = mkdtempSync(join(tmpdir(), 'w-')); let t = T; const w = new Watches(join(d, 'w.json'), () => t); return { w, d, at: (x: number) => { t = x; }, file: join(d, 'w.json') }; }
+describe('watches', () => {
+  it('cleans what the agent sends: kind, price, timeframe and hours are bounded; junk is refused', () => {
+    expect(Watches.clean({ kind: 'above', price: '48795.2649', hours: 9999, tf: 'M1', note: '  a   b ' })).toEqual({ kind: 'above', price: 48795.26, tf: 'M15', note: 'a b', hours: 168, recheck: false });
+    expect(Watches.clean({ kind: 'sideways', price: 1 })).toBeNull(); expect(Watches.clean({ kind: 'below', price: -5 })).toBeNull(); expect(Watches.clean({ kind: 'below', price: 'x' })).toBeNull(); expect(Watches.clean(null)).toBeNull(); expect(Watches.clean({ kind: 'below', price: 5, hours: 0 })!.hours).toBe(24);
+  });
+  it('fires a touch alert once when price reaches the level, in the right direction only', () => {
+    const { w, d } = rig(); const a = w.add('u1', 'BTCUSD', mk()); expect(a.ok).toBe(true); const b = w.add('u1', 'BTCUSD', mk({ kind: 'below', price: 48287.99 }));
+    expect(w.check('BTCUSD', { price: 48600, closed: {} })).toEqual([]); expect(w.check('XAUUSD', { price: 99999, closed: {} })).toEqual([]);
+    const hit = w.check('BTCUSD', { price: 48801, closed: {} }); expect(hit.map((x) => x.id)).toEqual([a.ok ? a.watch.id : '']); expect(hit[0]).toMatchObject({ status: 'fired', firedPrice: 48801 }); expect(w.check('BTCUSD', { price: 48900, closed: {} })).toEqual([]); expect(b.ok && w.active('u1').length).toBe(1); rmSync(d, { recursive: true, force: true });
+  });
+  it('a close alert uses only a candle that CLOSED after the alert was made, never the forming price', () => {
+    const { w, d, at } = rig(); w.add('u1', 'BTCUSD', mk({ kind: 'close_above', tf: 'M15' }));
+    expect(w.check('BTCUSD', { price: 49500, closed: {} })).toEqual([]); expect(w.check('BTCUSD', { price: 49500, closed: { M15: { time: T - 900_000, close: 49000 } } })).toEqual([]); expect(w.check('BTCUSD', { price: 48000, closed: { M5: { time: T + 1, close: 49000 } } })).toEqual([]);
+    at(T + 900_000); expect(w.check('BTCUSD', { price: 48000, closed: { M15: { time: T + 600_000, close: 48790 } } })).toEqual([]); expect(w.check('BTCUSD', { price: 48000, closed: { M15: { time: T + 600_000, close: 48800 } } })).toHaveLength(1); rmSync(d, { recursive: true, force: true });
+  });
+  it('expires, cancels (only your own), limits how many, refuses duplicates, and survives a restart', () => {
+    const { w, d, at, file } = rig(); const a = w.add('u1', 'XAUUSD', mk({ hours: 2 })); expect(w.add('u1', 'XAUUSD', mk({ hours: 2 }))).toMatchObject({ ok: false }); expect(w.cancel('u2', a.ok ? a.watch.id : '')).toBe(false);
+    expect(new Watches(file, () => T).active('u1')).toHaveLength(1); at(T + 3 * 3_600_000); expect(w.active('u1')).toEqual([]); expect(w.recent('u1')[0]!.status).toBe('expired');
+    at(T); for (let i = 0; i < MAX_ACTIVE; i++) expect(w.add('u3', 'XAUUSD', mk({ price: 100 + i })).ok).toBe(true); expect(w.add('u3', 'XAUUSD', mk({ price: 999 }))).toMatchObject({ ok: false }); expect(w.add('u4', 'XAUUSD', mk({ price: 999 })).ok).toBe(true);
+    const c = w.add('u5', 'BTCUSD', mk({ price: 5 })); expect(c.ok && w.cancel('u5', c.watch.id)).toBe(true); expect(say({ kind: 'close_below', price: 5, tf: 'H1', symbol: 'BTCUSD' })).toContain('closes below (H1 candle) 5'); rmSync(d, { recursive: true, force: true });
+  });
+});

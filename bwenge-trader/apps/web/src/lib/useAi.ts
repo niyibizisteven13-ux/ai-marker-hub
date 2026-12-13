@@ -4,7 +4,7 @@ import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
 import type { Drawing } from '@bwenge/engine';
 export interface AiLayer { drawings: Drawing[]; plan: CheckedPlan | null }
 export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
-export interface AiMessage { role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; unverified?: string[]; error?: boolean; credits?: number; link?: string }
+export interface AiMessage { role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
@@ -23,7 +23,7 @@ export function useAi(symbol: string = 'XAUUSD') {
     setMessages((m) => [...m, { role: 'user', text: q }]); setBusy(true);
     try {
       const r = await fetch(agentMode ? '/api/ai/agent' : '/api/ai/chat', { method: 'POST', headers: H, body: JSON.stringify({ question: q, history, symbol }) }); const j = await r.json().catch(() => ({}));
-      setMessages((m) => [...m, r.ok ? { role: 'assistant', text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (r.ok && agentMode && (j.plan || (Array.isArray(j.drawings) && j.drawings.length))) setLayer({ drawings: Array.isArray(j.drawings) ? j.drawings : [], plan: j.plan ?? null }); if (r.ok || r.status === 402) refresh();
+      setMessages((m) => [...m, r.ok ? { role: 'assistant', text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null, alerts: Array.isArray(j.alerts) ? j.alerts : undefined } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (r.ok && agentMode && (j.plan || (Array.isArray(j.drawings) && j.drawings.length))) setLayer({ drawings: Array.isArray(j.drawings) ? j.drawings : [], plan: j.plan ?? null }); if (r.ok || r.status === 402) refresh();
     } catch { setMessages((m) => [...m, { role: 'assistant', text: 'Could not reach the server.', error: true }]); } finally { setBusy(false); }
   }, [busy, refresh, agentMode, symbol]);
   /** The instant call on the chart: take or skip the engine's signal, or say the market is closed. */

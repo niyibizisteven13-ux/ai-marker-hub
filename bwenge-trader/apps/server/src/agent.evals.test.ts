@@ -45,7 +45,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'technical_read', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'set_watch', 'technical_read', 'weekly_brief']);
   });
   it('recall_similar hands the agent the memory text (or says it is not ready), never for another market', async () => {
     const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');
@@ -54,6 +54,15 @@ describe('agent evaluation scenarios', () => {
   });
   it('the prompt tells the agent to check the memory first and that it cannot see the screen, and lets it draw levels when closed', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.2.2.2'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('recall_similar'); expect(sys).toContain("cannot see the person's screen"); expect(sys).toMatch(/MAY still draw/);
+  });
+  it('set_watch: accepts a level on the far side of the price, rejects the wrong side, the far-away and the junk, and caps three per answer', async () => {
+    const m = model([[use('set_watch', { kind: 'above', price: 2410, note: 'break of resistance' }), use('set_watch', { kind: 'above', price: 2390, note: 'x' }, 't2'), use('set_watch', { kind: 'below', price: 2390, tf: 'H1', note: 'floor', recheck: true }, 't3'), use('set_watch', { kind: 'below', price: 1500, note: 'x' }, 't4'), use('set_watch', { kind: 'sideways', price: 1 }, 't5'), use('set_watch', { kind: 'close_above', price: 2420, note: 'a' }, 't6'), use('set_watch', { kind: 'close_above', price: 2430, note: 'b' }, 't7')], [text('Alerts set.')]]);
+    const r = await agent(m.f, WED).agent('tell me when it breaks out', [], '12.1.1.1'); const out = results(m.seen, 1);
+    expect(out).toContain('ACCEPTED'); expect(out).toMatch(/already below the price/); expect(out).toMatch(/more than 15%/); expect(out).toMatch(/REJECTED: give a kind/); expect(out).toMatch(/at most 3 alerts/);
+    expect(r.watches).toEqual([{ kind: 'above', price: 2410, tf: 'M15', note: 'break of resistance', hours: 24, recheck: false }, { kind: 'below', price: 2390, tf: 'H1', note: 'floor', hours: 24, recheck: true }, { kind: 'close_above', price: 2420, tf: 'M15', note: 'a', hours: 24, recheck: false }]); expect(r.steps).toContain('Set an alert');
+  });
+  it('the prompt tells the agent it CAN watch and alert, and to claim it only when the tool accepted', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '12.2.2.2'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('set_watch'); expect(sys).toContain('Never tell the person you cannot watch');
   });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {
