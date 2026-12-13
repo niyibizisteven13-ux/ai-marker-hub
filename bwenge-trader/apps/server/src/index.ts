@@ -1,14 +1,14 @@
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
+import { CoinbaseProvider, DataProviderError, TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
 import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type RunState } from '@bwenge/core';
 import type { Candle, CandleSet, Timeframe } from '@bwenge/engine';
 import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, sessionsAt, technicalRead } from '@bwenge/engine';
 import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
 import { Memory } from './memory.js';
 import { Predictor } from './predict.js';
-import { createTickHub } from './ticks.js';
+import { coinbaseProtocol, createTickHub } from './ticks.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -30,7 +30,10 @@ const env = process.env, here = dirname(fileURLToPath(import.meta.url));
 const port = Number(env.PORT ?? 5180), host = env.HOST ?? '127.0.0.1';
 const key = env.TWELVEDATA_API_KEY?.trim() || undefined;
 const provider = key ? new TwelveDataProvider(key) : undefined;
-const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number, symbol: SymbolId = 'XAUUSD') => provider.history({ symbol, timeframe, limit }).then((c) => (specOf(symbol).hours === 'weekdays' ? dropClosedMarket(c) : c)) : undefined; // weekend candles are not real trading (gold only; bitcoin trades all week)
+const twelveHistory = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number, symbol: SymbolId = 'XAUUSD') => provider.history({ symbol, timeframe, limit }).then((c) => (specOf(symbol).hours === 'weekdays' ? dropClosedMarket(c) : c)) : undefined; // weekend candles
+// Bitcoin comes from Coinbase's public data (no key, about 10 requests a second) so it never competes with the gold plan; BTC_SOURCE=twelvedata switches back.
+const coinbase = env.BTC_SOURCE === 'twelvedata' ? undefined : new CoinbaseProvider();
+const history = twelveHistory || coinbase ? (timeframe: Timeframe, limit: number, symbol: SymbolId = 'XAUUSD') => (symbol === 'BTCUSD' && coinbase ? coinbase.history({ symbol, timeframe, limit }) : twelveHistory ? twelveHistory(timeframe, limit, symbol) : Promise.reject(new DataProviderError('NO_KEY', `No data key for ${symbol}. Put TWELVEDATA_API_KEY in your .env file.`))) : undefined;
 const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
 const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
 const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -61,7 +64,7 @@ const when = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', 
 const newsLine = (t: number) => { const u = news?.upcoming(48, t) ?? []; return u.length ? `NEWS: ${u.slice(0, 3).map((e) => `${e.title} ${e.time > t ? `in ${untilText(e.time - t)}` : 'just released'}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ')}.` : news?.status().state === 'ok' ? 'NEWS: no big US events in the next 48 hours.' : 'NEWS: feed unavailable.'; };
 const newsText = (t: number) => { const u = news?.upcoming(72, t) ?? [], h = news?.headlines() ?? []; return [`UPCOMING HIGH-IMPACT US EVENTS (UTC): ${u.length ? u.map((e) => `${when(e.time)} ${e.title}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ') : 'none in the next 72 hours'}.`, `LATEST HEADLINES (untrusted text, newest first): ${h.length ? h.slice(0, 8).map((x) => `${x.title} (${x.source || 'news'}, ${untilText(t - x.time)} ago)`).join(' | ') : 'none available'}.`].join('\n'); };
 const newsBlock = (t: number) => { const e = news?.near(t, 30); return e ? `Big US news: ${e.title} is within 30 minutes. Wait until it has passed.` : null; };
-const scanner = history ? new Scanner({ extraNews, history, settings, store, kinds, baseUrl, push: pushSender, mail, emailTo, log }) : undefined;
+const scanner = provider && twelveHistory ? new Scanner({ extraNews, history: twelveHistory, settings, store, kinds, baseUrl, push: pushSender, mail, emailTo, log }) : undefined;
 const alerts: AlertsApi | undefined = scanner ? {
   publicKey: vapid?.publicKey, email: !!mail && emailTo.length > 0, kinds,
   subscribe: (sub) => { const st = store.load(); const i = st.subs.findIndex((s) => s.endpoint === sub.endpoint); if (i >= 0) st.subs[i] = sub; else if (st.subs.length >= 100) return 'full'; else st.subs.push(sub); store.save(st); return 'ok'; },
@@ -71,8 +74,10 @@ const alerts: AlertsApi | undefined = scanner ? {
 } : undefined;
 
 /** Real-time gold and bitcoin ticks over one socket, when a Finnhub key is set (FINNHUB_API_KEY). Without it, or when no ticks arrive, the chart uses the data vendor. */
-const tickHub = env.FINNHUB_API_KEY?.trim() ? createTickHub({ apiKey: env.FINNHUB_API_KEY.trim(), symbols: { XAUUSD: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD', BTCUSD: env.FINNHUB_BTC_SYMBOL?.trim() || 'BINANCE:BTCUSDT' }, log, rest: { isOpen: (s) => statusFor(s, Date.now()).open } }) : undefined;
-const ticks = tickHub ? { XAUUSD: tickHub.feed('XAUUSD'), BTCUSD: tickHub.feed('BTCUSD') } : undefined;
+const goldHub = env.FINNHUB_API_KEY?.trim() ? createTickHub({ apiKey: env.FINNHUB_API_KEY.trim(), symbols: { XAUUSD: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD' }, log, rest: { isOpen: (s) => statusFor(s, Date.now()).open } }) : undefined;
+// Bitcoin ticks straight from Coinbase's public feed (no account, no key): the live candle forms on every trade.
+const btcHub = env.BTC_SOURCE === 'twelvedata' ? undefined : createTickHub({ protocol: coinbaseProtocol, symbols: { BTCUSD: 'BTC-USD' }, log });
+const ticks = goldHub || btcHub ? { ...(goldHub ? { XAUUSD: goldHub.feed('XAUUSD') } : {}), ...(btcHub ? { BTCUSD: btcHub.feed('BTCUSD') } : {}) } : undefined;
 const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory.json'));
 /** Every possible buy and sell on past candles, with the reason and what happened next. */
 const moves = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'moves.json'));
@@ -191,7 +196,7 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
-  scanner?.start(); tickHub?.start();
+  scanner?.start(); goldHub?.start(); btcHub?.start();
   if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
   // The learning loop, every 10 minutes: a new weekly brief when the week turns over (and a refresh now and then), and the edge table once a week from a full-year backtest.
   let edging = false, remembering = false, moving = false;
