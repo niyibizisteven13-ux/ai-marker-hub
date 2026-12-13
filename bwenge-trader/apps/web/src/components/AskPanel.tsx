@@ -55,7 +55,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
             </div>
           </div>
         ))}
-        {ai.busy && <div className="row assistant"><img className="logo tiny" src="/bwenge.svg" alt="" width={24} height={24} /><div className="thinking" role="status"><Spark size={16} /><span>Thinking</span></div></div>}
+        {ai.busy && <div className="row assistant"><div className="thinking" role="status"><Spark size={16} /><span>Thinking</span></div></div>}
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
