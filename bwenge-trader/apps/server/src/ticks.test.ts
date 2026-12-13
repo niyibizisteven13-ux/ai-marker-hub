@@ -37,3 +37,11 @@ describe('tick feed: listeners and the free price-endpoint fallback', () => {
     for (let k = 0; k < 4; k++) { await (f as any).__fn(); await new Promise((r) => setImmediate(r)); } expect(waits.at(-1)).toBe(300_000); expect(f.latest()).toBeNull();
   });
 });
+
+describe('tick feed: journal lines', () => {
+  it('writes one line when ticks start flowing (and again after a silence), not one per tick', () => {
+    const lines: string[] = []; let t = T0 + 1000; const socks: Fake[] = []; const f = createTickFeed({ apiKey: 'SECRETKEY123', ws: (u) => { const s = new Fake(u); socks.push(s); return s; }, now: () => t, silentMs: 10_000, log: (m) => lines.push(m), setTimer: (() => 0) as never });
+    f.start(); const s = socks[0]!; s.say({ type: 'trade', data: [{ p: 2400, t: T0 }] }); s.say({ type: 'trade', data: [{ p: 2401, t: T0 + 5 }] }); expect(lines.filter((l) => l.includes('live'))).toHaveLength(1); expect(lines.join()).toContain('2400');
+    t += 60_000; s.say({ type: 'trade', data: [{ p: 2402, t: T0 + 60_000 }] }); expect(lines.filter((l) => l.includes('live'))).toHaveLength(2); expect(lines.join()).not.toContain('SECRETKEY123');
+  });
+});
