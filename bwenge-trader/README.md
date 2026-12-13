@@ -280,3 +280,5 @@ Alerts are emailed from **trader@bwenge.space** (`ALERT_EMAIL_FROM` overrides it
 4. Until the domain is verified, test to your own Resend address with `ALERT_EMAIL_FROM='Bwenge Trader <onboarding@resend.dev>'`.
 
 Whether or not email is set up, a fired alert also shows as a banner on the page (and as a system notification if you allow it).
+
+The alert email is a professional layout (`apps/server/src/emailTemplate.ts`): a dark brand band, a white card with the headline and the price, a details table (market, condition, when it was set and triggered, alert reference), your note, one "Open the chart" button, and a footer saying how to cancel and that nothing was traded. It has a hidden preview line for inbox lists, a plain-text version, and renders the same in Gmail, Outlook and on phones.

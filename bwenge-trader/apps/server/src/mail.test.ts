@@ -16,13 +16,17 @@ describe('the mail service', () => {
   });
 });
 describe('the alert email', () => {
-  const base = { kind: 'alert' as const, symbol: 'BTCUSD', headline: 'BTCUSD trades above 47896.77', price: 47901.2, note: 'Wait for a <close> & retest', url: 'https://trader.bwenge.space' };
-  it('has a clear subject, the price, the level, the note and a button, in html and plain text', () => {
-    const m = renderAlertEmail(base); expect(m.subject).toBe('Bwenge alert · BTCUSD · 47,901.20'); expect(m.html).toContain('BTCUSD trades above 47896.77'); expect(m.html).toContain('47,901.20'); expect(m.html).toContain('Open the chart'); expect(m.html).toContain('href="https://trader.bwenge.space"'); expect(m.html).toContain('no order was placed');
-    expect(m.text).toContain('Alert · BTCUSD'); expect(m.text).toContain('Price now 47,901.20'); expect(m.text).toContain('Note: Wait for a <close> & retest'); expect(m.text).toContain('https://trader.bwenge.space');
+  const base = { kind: 'alert' as const, symbol: 'BTCUSD', headline: 'BTCUSD trades above 47896.77', price: 47901.2, note: 'Wait for a <close> & retest', url: 'https://trader.bwenge.space', rows: [['Market', 'Bitcoin (BTCUSD)'], ['Condition', 'trades above 47896.77'], ['Triggered', '13 Dec 2026, 15:02 UTC']] as Array<[string, string]> };
+  it('has a clear subject, a hidden preview line, the price, a tidy details table, the note and one button, in html and plain text', () => {
+    const m = renderAlertEmail(base); expect(m.subject).toBe('Bwenge alert · BTCUSD trades above 47896.77'); expect(m.html).toContain('BTCUSD trades above 47896.77 · price now 47,901.20'); expect(m.html).toContain('Alert triggered'); expect(m.html).toContain('47,901.20');
+    for (const [k, v] of base.rows) { expect(m.html).toContain(k); expect(m.html).toContain(v); expect(m.text).toContain(`${k}: ${v}`); } expect(m.html.match(/Open the chart/g)).toHaveLength(1); expect(m.html).toContain('href="https://trader.bwenge.space"'); expect(m.html).toContain('No order was placed and nothing was traded'); expect(m.html).toContain('Your note');
+    expect(m.text).toContain('BWENGE TRADER'); expect(m.text).toContain('Price now: 47,901.20'); expect(m.text).toContain('Your note: Wait for a <close> & retest'); expect(m.text).toContain('Open the chart: https://trader.bwenge.space'); expect(m.text).toContain('press Cancel');
   });
-  it('escapes anything that could be markup, and the re-check version has no price line', () => {
-    const m = renderAlertEmail(base); expect(m.html).toContain('Wait for a &lt;close&gt; &amp; retest'); expect(m.html).not.toContain('<close>'); expect(renderAlertEmail({ ...base, headline: '<script>x</script>' }).html).not.toContain('<script>');
-    const r = renderAlertEmail({ ...base, kind: 'recheck', price: null, headline: 'Re-check after: BTCUSD trades above 1' }); expect(r.subject).toBe('Bwenge re-check · BTCUSD'); expect(r.html).not.toContain('price now'); expect(r.text).not.toContain('Price now');
+  it('escapes anything that could be markup, and the re-check version shows the agent note and no price', () => {
+    const m = renderAlertEmail(base); expect(m.html).toContain('Wait for a &lt;close&gt; &amp; retest'); expect(m.html).not.toContain('<close>'); expect(renderAlertEmail({ ...base, headline: '<script>x</script>', rows: [['<b>k</b>', '"v"']] }).html).not.toMatch(/<script>|<b>k<\/b>/);
+    const r = renderAlertEmail({ ...base, kind: 'recheck', price: null, headline: 'Re-check after: BTCUSD trades above 1' }); expect(r.subject).toBe('Bwenge re-check · BTCUSD'); expect(r.html).toContain('Agent re-check'); expect(r.html).toContain('Agent note'); expect(r.html).not.toContain('price now'); expect(r.text).not.toContain('Price now');
+  });
+  it('works with no table and no note, and keeps the subject to a sensible length', () => {
+    const m = renderAlertEmail({ kind: 'alert', symbol: 'XAUUSD', headline: 'x'.repeat(300), url: 'https://t' }); expect(m.subject.length).toBeLessThanOrEqual(120); expect(m.html).not.toContain('Your note'); expect(m.html).not.toContain('border-top:1px solid #e8ebf0">'); expect(m.text).not.toContain('Your note');
   });
 });

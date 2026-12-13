@@ -332,9 +332,12 @@ const watches = new Watches(resolve(dataDir, 'watches.json'));
 const watchCache = new Map<string, { at: number; c: Candle[] }>(); let watchBusy = false, recheckDay = '', recheckUsed = 0;
 const watchCandles = async (symbol: SymbolId, tf: 'M5' | 'M15' | 'H1') => { const k = `${symbol}:${tf}`, hit = watchCache.get(k); if (hit && Date.now() - hit.at < 25_000) return hit.c; if (!history) return []; const c = await history(tf, 3, symbol); watchCache.set(k, { at: Date.now(), c }); return c; };
 /** An alert goes by email to the person who set it, and to nobody else (no push, no other address). The owner's own alerts use ALERT_EMAIL_TO. */
+const utc = (t: number) => `${new Date(t).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })}, ${new Date(t).toISOString().slice(11, 16)} UTC`;
 const emailWatcher = async (w: Watch, kind: 'alert' | 'recheck', headline: string, price: number | null, note?: string) => {
   const to = w.email ? [w.email] : emailTo; if (!mail || to.length === 0) { log(`alert for ${w.symbol} could not be emailed (${mail ? 'no address for this person' : 'no mail service set up'})`); return false; }
-  const m = renderAlertEmail({ kind, symbol: w.symbol, headline, price, note, url: baseUrl });
+  const nameOf = specOf(w.symbol).name, level = describeWatch(w).replace(`${w.symbol} `, '');
+  const rows: Array<[string, string]> = [['Market', `${nameOf} (${w.symbol})`], ['Condition', level], ['Alert set', utc(w.createdAt)], ['Triggered', utc(Date.now())], ['Alert ref', w.id]];
+  const m = renderAlertEmail({ kind, symbol: w.symbol, headline, price, note, url: baseUrl, rows });
   return mail({ to, subject: m.subject, text: m.text, html: m.html }).catch(() => false);
 };
 const fireWatch = async (w: Watch, price: number | null) => {

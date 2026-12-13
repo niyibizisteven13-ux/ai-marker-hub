@@ -10,6 +10,6 @@ if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { console.error('Usage: node 
 const send = mailFromEnv(env);
 if (!send) { console.error('No mail service is set up. Put RESEND_API_KEY (or SMTP_HOST, SMTP_USER, SMTP_PASS) in .env, then run this again.'); process.exit(1); }
 console.log(`Sending a test alert to ${to} from ${c.from} using ${c.kind}...`);
-const mail = renderAlertEmail({ kind: 'alert', symbol: 'BTCUSD', headline: 'BTCUSD trades above 47,896.77 (test)', price: 47901.2, note: 'This is only a test of your alert email.', url: (env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, '') });
+const mail = renderAlertEmail({ kind: 'alert', symbol: 'BTCUSD', headline: 'BTCUSD trades above 47,896.77 (test)', price: 47901.2, note: 'This is only a test of your alert email.', url: (env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, ''), rows: [['Market', 'Bitcoin (BTCUSD)'], ['Condition', 'trades above 47,896.77'], ['Triggered', `${new Date().toISOString().slice(0, 16).replace('T', ', ')} UTC`], ['Alert ref', 'test']] });
 const ok = await send({ to: [to], subject: mail.subject, text: mail.text, html: mail.html });
 if (ok) console.log('Sent. Check the inbox (and the spam folder the first time).'); else { console.error('The mail service refused it. For Resend: the sender domain (bwenge.space) must be verified in your Resend account, or use onboarding@resend.dev as ALERT_EMAIL_FROM to test to your own address.'); process.exit(1); }
