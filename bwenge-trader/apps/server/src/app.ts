@@ -132,6 +132,19 @@ export function createApp(opts: AppOptions) {
     await p; return { ...base(), capped: false, closed: false };
   }
 
+  // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription.
+  const sse = new Set<ServerResponse>(); let sseOff: (() => void) | null = null, ssePending: import('./ticks.js').TickInfo | null = null, sseTimer: ReturnType<typeof setTimeout> | null = null, sseBeat: ReturnType<typeof setInterval> | null = null;
+  const mergeTick = (tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get('XAUUSD')?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
+  const sseFlush = () => { sseTimer = null; const tk = ssePending; ssePending = null; if (!tk || sse.size === 0) return; const v = liveCache.get('XAUUSD')?.candle; if (!v || v.time !== tk.candle.time) void liveTick('XAUUSD').catch(() => {}); const data = `data: ${JSON.stringify({ candle: mergeTick(tk), at: tk.at })}\n\n`; for (const r of sse) r.write(data); };
+  const sseStop = () => { if (sse.size > 0) return; sseOff?.(); sseOff = null; if (sseBeat) clearInterval(sseBeat); sseBeat = null; if (sseTimer) clearTimeout(sseTimer); sseTimer = null; };
+  function sseOpen(req: IncomingMessage, res: ServerResponse) {
+    if (!opts.ticks) return json(res, 404, { error: 'No real-time feed on this server.' }); if (sse.size >= 300) return json(res, 503, { error: 'Too many live viewers.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); sse.add(res);
+    if (!sseOff) { sseOff = opts.ticks.subscribe((tk) => { ssePending = tk; if (!sseTimer) sseTimer = setTimeout(sseFlush, 120); }); sseBeat = setInterval(() => { for (const r of sse) r.write(': ping\n\n'); }, 15_000); sseBeat.unref?.(); }
+    const cur = opts.ticks.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(cur), at: cur.at })}\n\n`);
+    req.on('close', () => { sse.delete(res); sseStop(); });
+  }
+
   async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
     const key = `${symbol}:${tf}`, hit = cache.get(key);
     if (hit && now() < validUntil(tf, hit.at)) return { candles: hit.candles, stale: false };
@@ -263,6 +276,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
         if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.status().state ?? 'off' });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
+        if (path === '/api/live/stream') return sseOpen(req, res);
         if (path === '/api/live') {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
           const tk = sym === 'XAUUSD' ? opts.ticks?.latest() : null;

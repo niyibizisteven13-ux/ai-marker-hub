@@ -213,3 +213,8 @@ Before, the live chart refreshed only when a 5-minute candle closed, so the form
 ### Real-time gold with Finnhub (optional)
 
 Set `FINNHUB_API_KEY` in `bwenge-trader/.env` (never in the repo) and restart. The server opens one WebSocket to Finnhub for `OANDA:XAU_USD` (change with `FINNHUB_SYMBOL`), builds the forming 5-minute candle from the ticks, and the browser then polls `/api/live` every second (the server answers from memory, no vendor call). Twelve Data still supplies history and the true candle opens (one call per 5-minute candle). If Finnhub sends nothing for 20 s (market closed, or the symbol is not on your plan) the chart quietly returns to the 30-second Twelve Data path. `GET /api/status` shows `ticks: off | connecting | live | silent | error`, and the journal logs `ticks: subscribed…` or the vendor's error.
+
+### Instant: live stream and the free price-endpoint fallback
+
+- **Push, not poll**: `GET /api/live/stream` (Server-Sent Events). Every tick is pushed to open charts (batched to about 8 a second, one shared subscription, a ping every 15 s, at most 300 viewers). The browser folds each push into every timeframe and tells the rest of the app at most 4 times a second. Polling `/api/live` stays as the fallback and pauses while pushes arrive. If the server has no feed, the stream route answers 404 and the page just polls.
+- **Free fallback when the socket carries no gold**: with `FINNHUB_API_KEY` set, the server also polls Finnhub's price endpoint every 2 s (about 30 of the free 60 calls a minute) while the socket is silent and gold is open. A reading counts only when its own timestamp moved; if the plan refuses gold it backs off to once every 5 minutes. Nothing here needs a paid plan.

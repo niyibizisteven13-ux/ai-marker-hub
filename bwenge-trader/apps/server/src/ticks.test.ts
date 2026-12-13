@@ -21,3 +21,19 @@ describe('finnhub tick feed', () => {
     const { f, socks, timers } = rig(); f.start(); socks[0]!.onclose(); expect(timers).toHaveLength(1); timers[0]!(); expect(socks).toHaveLength(2); f.stop(); expect(socks[1]!.closed).toBe(true); socks[1]!.onclose?.({}); expect(timers).toHaveLength(1); expect(f.status().state).toBe('off');
   });
 });
+
+describe('tick feed: listeners and the free price-endpoint fallback', () => {
+  const quote = (c: number, t: number, ok = true) => (async () => ({ ok, status: ok ? 200 : 403, json: async () => ({ c, t }) })) as unknown as typeof fetch;
+  it('tells subscribers about every tick, until they unsubscribe', () => {
+    const { f, socks } = rig(); const seen: number[] = []; const off = f.subscribe((t) => seen.push(t.price)); f.start(); socks[0]!.say({ type: 'trade', data: [{ p: 2400, t: T0 }, { p: 2401, t: T0 + 10 }] }); off(); socks[0]!.say({ type: 'trade', data: [{ p: 2402, t: T0 + 20 }] }); expect(seen).toEqual([2400, 2401]);
+  });
+  it('polls the price endpoint while the socket is silent, counts only readings whose time moved, and skips a closed market', async () => {
+    let t = T0 + 1000, open = true, seq = [[2400, 1], [2400, 1], [2401, 2]], i = 0; const timers: Array<() => void> = []; const f = createTickFeed({ apiKey: 'k', ws: () => new Fake('x'), now: () => t, silentMs: 10_000, setTimer: ((fn: () => void) => { timers.push(fn); return 0 as never; }) as never, rest: { fetcher: (async () => { const [c, ts] = seq[Math.min(i++, seq.length - 1)]!; return { ok: true, status: 200, json: async () => ({ c, t: ts }) }; }) as unknown as typeof fetch, isOpen: () => open } });
+    f.start(); const run = async () => { const fn = timers.pop()!; await fn(); await new Promise((r) => setImmediate(r)); };
+    await run(); expect(f.latest()!.price).toBe(2400); const n = f.status().ticks; await run(); expect(f.status().ticks).toBe(n); await run(); expect(f.latest()!.price).toBe(2401); open = false; const before = i; await run(); expect(i).toBe(before);
+  });
+  it('backs off to every five minutes when the endpoint refuses (plan without gold)', async () => {
+    let t = T0 + 1000; const waits: number[] = []; const f = createTickFeed({ apiKey: 'k', ws: () => new Fake('x'), now: () => t, setTimer: ((fn: () => void, ms: number) => { waits.push(ms); (f as any).__fn = fn; return 0 as never; }) as never, rest: { fetcher: quote(0, 0, false) } }); f.start();
+    for (let k = 0; k < 4; k++) { await (f as any).__fn(); await new Promise((r) => setImmediate(r)); } expect(waits.at(-1)).toBe(300_000); expect(f.latest()).toBeNull();
+  });
+});

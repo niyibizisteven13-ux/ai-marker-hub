@@ -14,5 +14,13 @@ const M = { M5: 300_000, M15: 900_000, H1: 3_600_000, H4: 14_400_000, D1: 86_400
   await p.waitForFunction(() => /24[2-9]\d\.\d\d/.test(document.body.innerText), null, { timeout: 20000 }); const first = await read(); await p.waitForTimeout(11_000); const later = await read();
   ok(`the price on screen moves with the ticks (${first} -> ${later})`, Number.isFinite(first) && Number.isFinite(later) && later > first + 1);
   ok('the tick endpoint is polled repeatedly', step >= 2);
-  ok('no page errors', errs.length === 0); if (errs.length) console.log(errs); await b.close(); process.exit(bad);
+  // Pushed ticks (the server's live stream): the price on screen follows within a couple of seconds, with no polling needed.
+  const p2 = await ctx.newPage(); const errs2 = []; p2.on('pageerror', (e) => errs2.push(e.message));
+  await p2.route('**/api/status', (r) => r.fulfill({ json: { live: true, ticks: 'live' } })); await p2.route('**/api/alerts/status', (r) => r.fulfill({ json: { ai: false } }));
+  await p2.route('**/api/history**', (r) => { const tf = new URL(r.request().url()).searchParams.get('tf'); const h = hist(tf); h[h.length - 1] = { ...h[h.length - 1], time: Math.floor(top / M[tf]) * M[tf] }; r.fulfill({ json: { candles: h } }); });
+  await p2.route('**/api/live', (r) => r.fulfill({ json: { candle: null, fast: false } }));
+  const ev = [2431.25, 2432.5, 2433.75].map((v) => `data: ${JSON.stringify({ candle: { time: Math.floor(top / M.M5) * M.M5, open: 2430, high: v + 0.5, low: 2429, close: v }, at: 1 })}\n\n`).join('');
+  await p2.route('**/api/live/stream', (r) => { if (process.env.DBG) console.log('STREAM requested'); r.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: `retry: 60000\n\n${ev}` }); });
+  p2.on('console', (m) => process.env.DBG && console.log('C', m.text().slice(0, 150))); await p2.goto(BASE); await p2.waitForFunction(() => /2433\.75/.test(document.body.innerText), null, { timeout: 8000 }).then(() => ok('pushed ticks reach the screen without polling', true), () => ok('pushed ticks reach the screen without polling', false));
+  ok('no page errors', errs.length === 0 && errs2.length === 0); if (errs.length) console.log(errs); await b.close(); process.exit(bad);
 })();

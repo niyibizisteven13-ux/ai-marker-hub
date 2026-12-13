@@ -14,7 +14,7 @@ import { RunLog } from './runlog.js';
 import { PaperBook, statsOf } from './paper.js';
 import { Autopilot } from './autopilot.js';
 import { collectFacts, dayOf } from './review.js';
-import { marketStatus } from '@bwenge/data';
+import { marketStatus, statusFor } from '@bwenge/data';
 import { createAnalyst } from './ai.js';
 import { createBilling } from './billing.js';
 import { createBacktestService } from './btHistory.js';
@@ -70,7 +70,7 @@ const alerts: AlertsApi | undefined = scanner ? {
 } : undefined;
 
 /** Real-time gold ticks, when a Finnhub key is set (FINNHUB_API_KEY). Without it, or when no ticks arrive, the chart uses the data vendor. */
-const ticks = env.FINNHUB_API_KEY?.trim() ? createTickFeed({ apiKey: env.FINNHUB_API_KEY.trim(), symbol: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD', log }) : undefined;
+const ticks = env.FINNHUB_API_KEY?.trim() ? createTickFeed({ apiKey: env.FINNHUB_API_KEY.trim(), symbol: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD', log, rest: { isOpen: () => statusFor('XAUUSD', Date.now()).open } }) : undefined;
 const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory.json'));
 /** Every possible buy and sell on past candles, with the reason and what happened next. */
 const moves = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'moves.json'));
