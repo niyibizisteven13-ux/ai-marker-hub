@@ -112,6 +112,11 @@ describe('stepRun (what the extension runs on every refresh)', () => {
 });
 
 describe('Pine Script export', () => {
+  it('names the market and warns when pasted on the wrong chart', () => {
+    const gold = toPine([], [], 5, 900_000), btc = toPine([], [], 5, 900_000, 'BTCUSD');
+    expect(gold).toMatch(/indicator\("Bwenge XAUUSD"/); expect(gold).toContain('str.pos(str.upper(syminfo.ticker), "GOLD")');
+    expect(btc).toMatch(/indicator\("Bwenge BTCUSD"/); expect(btc).not.toContain('XAUUSD'); expect(btc).toContain('"XBT"'); expect(btc).toMatch(/if barstate\.islast and not rightChart\n    label\.new\(bar_index, close, "Bwenge: these levels are for BTCUSD/);
+  });
   it('draws zones, levels and the active signal, with safe text', () => {
     const sc = longScenario(); const a = analyze({ candles: sc.candles }); const code = toPine(a.drawings, a.signals, a.time, 900_000);
     expect(code.startsWith('//@version=5')).toBe(true); expect(code).toMatch(/indicator\("Bwenge XAUUSD", overlay=true/); expect(code).toMatch(/box\.new\(\d+, 2306\.90/); expect(code).toMatch(/label\.new\(\d+, 2308\.60, "BUY 2308\.60  RR 1:/); expect(code).toMatch(/SL 2304\.34/); expect(code).toMatch(/TP1 2317\.30/);

@@ -79,7 +79,7 @@ export function App() {
   const shown = useMemo(() => entry.slice(-900), [entry]);
   const chartSignals = useMemo(() => log.slice(-14), [log]);
   const selected = (b.selectedId ? log.find((l) => l.signal.id === b.selectedId)?.signal : null) ?? [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
-  const planSig = useMemo(() => (ai.layer.plan && last ? planToSignal(ai.layer.plan, last.time, settings.entryTf, TF_MS[settings.entryTf]) : null), [ai.layer.plan, last?.time, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const planSig = useMemo(() => (ai.layer.plan && last ? planToSignal(ai.layer.plan, last.time, settings.entryTf, TF_MS[settings.entryTf], symbol) : null), [ai.layer.plan, last?.time, settings.entryTf, symbol]); // eslint-disable-line react-hooks/exhaustive-deps
   const paperIdeas: PaperIdea[] = log.filter((l) => isActive(l.signal)).reverse().map((l) => ({ id: l.signal.id, dir: l.signal.direction === 'long' ? 'buy' : 'sell', entry: l.signal.entryPrice, stop: l.signal.stopLoss, target: l.signal.takeProfits[0]!, rr: l.signal.riskReward }));
   const atrNow = (() => { const a = atrOf(entry.slice(-80), 14); return a.length ? a[a.length - 1]! : null; })(); const market: Market = { price: last ? last.close : null, atr: atrNow };
   const confirmOrder = (p: { direction: 'long' | 'short'; lots?: number; stop: number; target: number }) => paper.act('open', { direction: p.direction, lots: p.lots, stop: p.stop, target: p.target, from: 'ai' });
@@ -93,7 +93,7 @@ export function App() {
   const r = snap.replay;
 
   const copy = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); setToast(`Copied ${t}`); setTimeout(() => setToast(null), 1400); };
-  const copyPine = () => { if (!analysis) return; void navigator.clipboard?.writeText(toPine([...analysis.drawings, ...ai.layer.drawings], [...(planSig ? [planSig] : []), ...log.map((l) => l.signal)], analysis.time, TF_MS[settings.entryTf])).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); };
+  const copyPine = () => { if (!analysis) return; void navigator.clipboard?.writeText(toPine([...analysis.drawings, ...ai.layer.drawings], [...(planSig ? [planSig] : []), ...log.map((l) => l.signal)], analysis.time, TF_MS[settings.entryTf], symbol)).catch(() => {}); setToast('Pine script copied. In TradingView: Pine Editor, paste, Add to chart'); setTimeout(() => setToast(null), 3500); };
   const tabs: Array<[Tab, IconName, string, number?]> = [['signal', 'target', 'Signal'], ...(ai.available ? [['ask', 'sparkle', 'Ask AI'] as [Tab, IconName, string]] : []), ['brief', 'news', 'Brief'], ['bot', 'bolt', 'AI bot'], ['paper', 'dollar', 'Paper'], ['backtest', 'candle', 'Backtest'], ['log', 'list', 'Log', log.length], ['stats', 'chart', 'Performance'], ['settings', 'sliders', 'Settings']];
 
   const chartCol = (

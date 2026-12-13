@@ -145,7 +145,7 @@ export class PaperBook {
   }
 }
 /** An AI plan as a signal on its own market (the id carries the market so a gold and a bitcoin plan never collide). */
-function aiSignal(plan: CheckedPlan, time: number, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol: string): Signal { const s = planToSignal(plan, time, tf, barMs); return symbol === 'XAUUSD' ? s : { ...s, id: `${symbol}-${s.id}`, symbol }; }
+function aiSignal(plan: CheckedPlan, time: number, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol: string): Signal { const s = planToSignal(plan, time, tf, barMs, symbol); return symbol === 'XAUUSD' ? s : { ...s, id: `${symbol}-${s.id}` }; }
 /**
  * Settles an AI plan against real candles after the fact, with the same rules as a live paper order (the stop wins a tie, costs charged).
  * Used to rebuild plans that were never tracked, so the trade memory still learns from them.

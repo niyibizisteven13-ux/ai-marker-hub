@@ -33,7 +33,7 @@ describe('AI marks', () => {
 });
 describe('plan as a signal', () => {
   it('is drawn like an engine signal but tagged as AI and pending', () => {
-    const v = validatePlan(long, ctx); if (!v.ok) throw new Error('x'); const s = planToSignal(v.plan, 5_000_000, 'M15', 900_000);
+    const v = validatePlan(long, ctx); if (!v.ok) throw new Error('x'); const s = planToSignal(v.plan, 5_000_000, 'M15', 900_000); expect(s.symbol).toBe('XAUUSD'); expect(planToSignal(v.plan, 5_000_000, 'M15', 900_000, 'BTCUSD').symbol).toBe('BTCUSD');
     expect(s.tags).toContain('ai'); expect(s.status).toBe('pending'); expect(s.takeProfits).toEqual([2408, 2414]); expect(s.riskReward).toBe(1.8); expect(s.expiresAt).toBeGreaterThan(s.time); expect(s.id.startsWith('ai-')).toBe(true);
   });
 });
