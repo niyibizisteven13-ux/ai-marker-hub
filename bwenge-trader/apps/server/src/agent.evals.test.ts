@@ -38,7 +38,7 @@ describe('agent evaluation scenarios', () => {
   });
   it('reads the person\'s own paper account when asked about an order, and passes the right account', async () => {
     const asked: string[] = []; const m = model([[use('my_orders', {})], [text('Your buy expired unfilled.')]]);
-    const r = await agent(m.f, WED, { getAccount: (u: string) => { asked.push(u); return 'PAPER ACCOUNT: - EXPIRED: the entry price was never reached'; } }).agent('is our order failed', [], '6.6.6.6', undefined, 'alice');
+    const r = await agent(m.f, WED, { getAccount: (u: string) => { asked.push(u); return 'PAPER ACCOUNT: - EXPIRED: the entry price was never reached'; } }).agent('is our order failed', [], '6.6.6.6', undefined, undefined, 'alice');
     expect(asked).toEqual(['alice']); expect(r.steps).toContain('Checked your paper account'); expect(results(m.seen, 1)).toMatch(/EXPIRED/); expect(m.seen[0].tools.map((t: any) => t.name)).toContain('my_orders'); expect(m.seen[0].system).toMatch(/call my_orders FIRST/);
   });
   const rejects: Array<[string, object, number, RegExp]> = [
@@ -61,19 +61,19 @@ describe('agent evaluation scenarios', () => {
   });
   it('drops marks that are far from the price or too many, keeps the good ones', async () => {
     const marks = [{ kind: 'level', price: 2395, label: 'Floor' }, { kind: 'level', price: 9000, label: 'Moon' }, ...Array.from({ length: 10 }, (_, i) => ({ kind: 'level', price: 2396 + i * 0.3, label: `L${i}` }))];
-    const m = model([[use('draw_marks', { marks })], [text('Drawn.')]]); const r = await agent(m.f, WED).agent('draw levels', [], '4.4.4.4'); expect(r.drawings!.length).toBe(8); expect(results(m.seen, 1)).toMatch(/Dropped/);
+    const m = model([[use('draw_marks', { marks })], [text('Drawn.')]]); const r = await agent(m.f, WED).agent('draw levels', [], '4.4.4.4'); expect(r.drawings!.length).toBe(11); expect(results(m.seen, 1)).toMatch(/Dropped/);
   });
   it('survives an unknown tool and garbage inputs without crashing', async () => {
     const m = model([[use('place_real_order', { buy: 'all' }), use('draw_marks', 'not an object', 't2'), use('plan_position', null, 't3')], [text('Done.')]]); const r = await agent(m.f, WED).agent('do something', [], '5.5.5.5');
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['bot_status', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['bot_status', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'position_size', 'recall_similar', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
   });
-  it('recall_similar hands the agent the memory text (or says it is not ready), never for another market', async () => {
+  it('recall_similar hands the agent the memory text for the market asked about (or says it is not ready)', async () => {
     const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');
     const off = model([[use('recall_similar', {})], [text('ok')]]); await agent(off.f, WED).agent('should I buy', [], '11.1.1.2'); expect(results(off.seen, 1)).toContain('not ready');
-    const btc = model([[use('recall_similar', {})], [text('ok')]]); await agent(btc.f, WED, { getRecall: () => 'x' }).agent('btc buy', [], '11.1.1.3', 'BTCUSD'); expect(results(btc.seen, 1)).toContain('Not available');
+    const btc = model([[use('recall_similar', {})], [text('ok')]]); await agent(btc.f, WED, { getRecall: (sym?: string) => `memory for ${sym}` }).agent('btc buy', [], '11.1.1.3', 'BTCUSD'); expect(results(btc.seen, 1)).toContain('memory for BTCUSD');
   });
   it('the prompt tells the agent to check the memory first and that it cannot see the screen, and lets it draw levels when closed', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.2.2.2'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('recall_similar'); expect(sys).toContain("cannot see the person's screen"); expect(sys).toMatch(/MAY still draw/);
@@ -86,6 +86,30 @@ describe('agent evaluation scenarios', () => {
   });
   it('the prompt tells the agent it CAN watch and alert, and to claim it only when the tool accepted', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '12.2.2.2'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('set_watch'); expect(sys).toContain('Never tell the person you cannot watch');
+  });
+  it('reports each step once, in order, while it works (for the live progress line), and works the same without a listener', async () => {
+    const seen: string[] = []; const m = model([[use('market_snapshot', {}), use('technical_read', {}, 't2')], [text('Neutral.')]]); const r = await agent(m.f, WED).agent('how is gold', [], '13.1.1.1', undefined, (s) => seen.push(s));
+    expect(seen).toEqual(['Read the market', 'Read the technicals']); expect(r.steps).toEqual(seen); const m2 = model([[use('market_snapshot', {})], [text('ok')]]); expect((await agent(m2.f, WED).agent('how is gold', [], '13.1.1.2')).steps).toEqual(['Read the market']);
+  });
+  it('the prompt tells the agent to always draw zones and the wait-for-entry zone when asked, and never to invent levels without data', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('draw zones', [], '14.1.1.1'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('ALWAYS draw'); expect(sys).toContain('Wait for entry'); expect(sys).toContain('stay on the chart until the person clears them'); expect(sys).toContain('never invent levels');
+  });
+  it('draws every kind of mark: a sloped line, Fibonacci, a marker, a note, with times from candles-ago, and drops bad ones with the reason', async () => {
+    const m = model([[use('draw_marks', { marks: [{ kind: 'trend', fromBars: 40, fromPrice: 2392, toBars: 3, toPrice: 2399, label: 'Floor' }, { kind: 'fib', fromBars: 50, fromPrice: 2380, toBars: 6, toPrice: 2410, label: 'Fib' }, { kind: 'vline', bars: 12, label: 'Open' }, { kind: 'note', bars: 2, price: 2402, text: 'Wait for a close above' }, { kind: 'trend', fromBars: 999, fromPrice: 2392, toBars: 3, toPrice: 2399, label: 'old' }] })], [text('Drawn.')]]);
+    const r = await agent(m.f, WED).agent('draw a trend line, a fib, mark the open and add a note', [], '15.1.1.1'); expect(r.drawings!.map((d) => d.type)).toEqual(['trend', 'fib', 'vline', 'note']); expect(r.drawings!.every((d) => d.id.startsWith('ai-'))).toBe(true); expect(results(m.seen, 1)).toMatch(/Dropped: Trend line points are invalid/); expect(r.clearDrawings).toBeUndefined();
+  });
+  it('clear_drawings wipes the chart first, and what is drawn after it is kept', async () => {
+    const m = model([[use('clear_drawings', {}), use('draw_marks', { marks: [{ kind: 'level', price: 2395, label: 'Floor' }] }, 't2')], [text('Cleared and redrew.')]]); const r = await agent(m.f, WED).agent('clear everything then mark the floor', [], '15.2.2.2'); expect(r.clearDrawings).toBe(true); expect(r.drawings).toHaveLength(1); expect(r.steps).toEqual(['Cleared the drawings', 'Drew 1 mark']);
+  });
+  it('position_size does the arithmetic for a dollar risk (gold per lot, bitcoin per coin) and refuses a missing stop', async () => {
+    const m = model([[use('position_size', { entry: 2400, stop: 2394, risk_amount: 120 }), use('position_size', { entry: 2400, stop: 2400 }, 't2'), use('position_size', { entry: 2400, stop: 2394 }, 't3')], [text('Sized.')]]); await agent(m.f, WED).agent('how many lots to risk 120 dollars', [], '15.3.3.3'); const out = results(m.seen, 1);
+    expect(out).toContain('size 0.2000 lots'); expect(out).toContain('REJECTED: give an entry price and a different stop'); expect(out).toContain('Risking 100 dollars');
+  });
+  it('set_view asks the page to change timeframe and chart detail, and refuses nonsense', async () => {
+    const m = model([[use('set_view', { timeframe: 'H1', chart_mode: 'clean' }), use('set_view', { timeframe: 'W1' }, 't2')], [text('Switched.')]]); const r = await agent(m.f, WED).agent('show me the hourly chart, clean', [], '15.4.4.4'); expect(r.ui).toEqual({ timeframe: 'H1', chartMode: 'clean' }); expect(results(m.seen, 1)).toContain('REJECTED');
+  });
+  it('the prompt lists what the agent can do so it never says it cannot', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '15.5.5.5'); const sys = JSON.stringify(m.seen[0].system); for (const w of ['whole chart assistant', 'trend lines', 'Fibonacci', 'clear_drawings', 'set_view', 'position_size']) expect(sys).toContain(w);
   });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {

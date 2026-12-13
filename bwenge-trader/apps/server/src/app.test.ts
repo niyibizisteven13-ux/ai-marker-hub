@@ -35,7 +35,7 @@ describe('static files', () => {
 describe('data API', () => {
   const NOW = Date.UTC(2026, 2, 10, 14, 0, 30);
   it('says whether live data is configured, and 503s history when it is not', async () => {
-    const b = await boot(); expect(await (await fetch(`${b}/api/status`)).json()).toEqual({ live: false, ticks: 'off' }); expect((await fetch(`${b}/api/history?tf=M15`)).status).toBe(503);
+    const b = await boot(); expect(await (await fetch(`${b}/api/status`)).json()).toEqual({ live: false, ticks: 'off', feeds: {} }); expect((await fetch(`${b}/api/history?tf=M15`)).status).toBe(503);
   });
   it('rejects unknown timeframes', async () => { const b = await boot({ history: async () => [] }); expect((await fetch(`${b}/api/history?tf=W1`)).status).toBe(400); });
   it('asks the vendor at most once per candle, however many visitors, and trims to the limit', async () => {
@@ -218,15 +218,15 @@ describe('live tick route', () => {
 describe('real-time ticks on the live route', () => {
   const T = Date.UTC(2026, 11, 9, 10, 0), mk = (close: number, time = T) => ({ time, open: 2400, high: 2401, low: 2399, close });
   const feed = (price: number | null, time = T) => ({ subscribe: () => () => {}, start() {}, stop() {}, status: () => ({ state: price === null ? 'silent' as const : 'live' as const, ticks: 5, lastAt: 1 }), latest: () => (price === null ? null : { price, at: 1, candle: { time, open: price, high: price + 1, low: price - 1, close: price } }) });
-  it('serves the tick price on the vendor candle (true open), marked fast, and asks the vendor only once per candle', async () => {
-    let calls = 0; const b = await boot({ ticks: feed(2405.5), history: async () => { calls++; return [mk(2402)]; }, now: () => T + 60_000 } as never);
+  it('serves the candle the ticks built, marked fast, with no vendor call at all while ticks flow', async () => {
+    let calls = 0; const b = await boot({ ticks: { XAUUSD: feed(2405.5) }, history: async () => { calls++; return [mk(2402)]; }, now: () => T + 60_000 } as never);
     const get = async () => ((await (await fetch(`${b}/api/live`)).json()) as { candle: { open: number; high: number; low: number; close: number }; fast: boolean; source: string }); const a = await get(); await get(); await get();
-    expect(a).toMatchObject({ fast: true, source: 'ticks' }); expect(a.candle).toEqual({ time: T, open: 2400, high: 2406.5, low: 2399, close: 2405.5 }); expect(calls).toBe(1);
+    expect(a).toMatchObject({ fast: true, source: 'ticks' }); expect(a.candle).toEqual({ time: T, open: 2405.5, high: 2406.5, low: 2404.5, close: 2405.5 }); expect(calls).toBe(0);
     expect(((await (await fetch(`${b}/api/status`)).json()) as { ticks: string }).ticks).toBe('live');
   });
   it('falls back to the vendor (slow) when ticks are not flowing, and for bitcoin', async () => {
-    const b = await boot({ ticks: feed(null), history: async () => [mk(2402)], now: () => T + 60_000 } as never); const j = (await (await fetch(`${b}/api/live`)).json()) as { fast: boolean; source: string; candle: { close: number } }; expect(j).toMatchObject({ fast: false, source: 'vendor' }); expect(j.candle.close).toBe(2402);
-    const c = await boot({ ticks: feed(2405), history: async () => [mk(70000)], now: () => T + 60_000 } as never); expect(((await (await fetch(`${c}/api/live?symbol=BTCUSD`)).json()) as { source: string }).source).toBe('vendor');
+    const b = await boot({ ticks: { XAUUSD: feed(null) }, history: async () => [mk(2402)], now: () => T + 60_000 } as never); const j = (await (await fetch(`${b}/api/live`)).json()) as { fast: boolean; source: string; candle: { close: number } }; expect(j).toMatchObject({ fast: false, source: 'vendor' }); expect(j.candle.close).toBe(2402);
+    const c = await boot({ ticks: { XAUUSD: feed(2405) }, history: async () => [mk(70000)], now: () => T + 60_000 } as never); expect(((await (await fetch(`${c}/api/live?symbol=BTCUSD`)).json()) as { source: string }).source).toBe('vendor');
   });
 });
 
@@ -235,7 +235,7 @@ describe('live stream (server-sent events)', () => {
   function stream() { const subs = new Set<(t: any) => void>(); let cur: any = null; return { subs, push(price: number) { cur = { price, at: 1, candle: { time: T, open: price, high: price, low: price, close: price } }; for (const s of subs) s(cur); }, feed: { subscribe: (cb: (t: any) => void) => { subs.add(cb); return () => { subs.delete(cb); }; }, start() {}, stop() {}, status: () => ({ state: 'live' as const, ticks: 1, lastAt: 1 }), latest: () => cur } }; }
   const readEvents = async (res: Response, n: number) => { const rd = res.body!.getReader(), dec = new TextDecoder(); let buf = ''; const out: any[] = []; while (out.length < n) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); const parts = buf.split('\n\n'); buf = parts.pop()!; for (const p of parts) if (p.startsWith('data: ')) out.push(JSON.parse(p.slice(6))); } await rd.cancel(); return out; };
   it('pushes every tick to the open chart as an event, merged onto the vendor candle, and tidies up when the page closes', async () => {
-    const s = stream(); const b = await boot({ ticks: s.feed, history: async () => [{ time: T, open: 2400, high: 2401, low: 2399, close: 2400 }], now: () => T + 60_000 } as never); await fetch(`${b}/api/live`); // warm the vendor candle
+    const s = stream(); const b = await boot({ ticks: { XAUUSD: s.feed }, history: async () => [{ time: T, open: 2400, high: 2401, low: 2399, close: 2400 }], now: () => T + 60_000 } as never); await fetch(`${b}/api/live`); // warm the vendor candle
     s.push(2403); const ac = new AbortController(); const res = await fetch(`${b}/api/live/stream`, { signal: ac.signal }); expect(res.headers.get('content-type')).toContain('text/event-stream');
     setTimeout(() => s.push(2406), 50); const ev = await readEvents(res, 2); ac.abort(); expect(ev[0].candle).toMatchObject({ time: T, open: 2400, close: 2403 }); expect(ev[1].candle).toMatchObject({ open: 2400, high: 2406, close: 2406 });
     await new Promise((r) => setTimeout(r, 100)); expect(s.subs.size).toBe(0);
@@ -258,5 +258,85 @@ describe('alerts the agent sets', () => {
     const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); const w = new Watches(join(mkdtempSync(join(tmpdir(), 'wb-')), 'w.json'));
     for (let i = 0; i < 10; i++) w.add('local', 'BTCUSD', { kind: 'above', price: 100 + i, tf: 'M15', note: '', hours: 24, recheck: false });
     const b = await boot({ ai: agentOk([{ kind: 'above', price: 999, tf: 'M15', note: '', hours: 24, recheck: false }]), watches: w } as never); const r = (await (await post(b, '/api/ai/agent', { question: 'alert me', symbol: 'BTCUSD' })).json()) as { alerts: Array<{ ok: boolean; text: string }> }; expect(r.alerts[0]).toMatchObject({ ok: false }); expect(r.alerts[0]!.text).toContain('Cancel one first');
+  });
+});
+
+describe('alerts go only to the person who set them, by email', () => {
+  const SECRET = 'x'.repeat(40);
+  const ticket = (email: string, o: { x?: number; j?: string; secret?: string } = {}) => { const body = Buffer.from(JSON.stringify({ u: 'user-1', e: email, n: '', x: o.x ?? Date.now() + 60_000, j: o.j ?? Math.random().toString(36).slice(2) })).toString('base64url'); return `${body}.${createHmac('sha256', o.secret ?? SECRET).update(body).digest('base64url')}`; };
+  const sso = { secret: SECRET, allowed: '*' as const, loginUrl: 'https://www.bwenge.space/api/auth/trader-sso' };
+  const mk = (watches: unknown, extra: object = {}) => ({ ai: { agent: async () => ({ answer: 'ok', unverified: [], steps: [], watches: [{ kind: 'above', price: 100, tf: 'M15', note: '', hours: 24, recheck: false }] }), chat: async () => ({}), analyse: async () => ({}), explain: async () => ({}) }, watches, ...extra });
+  const mkWatches = async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); return new Watches(join(mkdtempSync(join(tmpdir(), 'we-')), 'w.json')); };
+  it('stores the signed-in account\'s own email (from the signed ticket, lowercased), and shows it back', async () => {
+    const w = await mkWatches(); const b = await boot({ sso, ...mk(w, { canEmail: () => true }) } as never); const r = await fetch(`${b}/sso?t=${encodeURIComponent(ticket('Me@X.com'))}`, { redirect: 'manual' }); const cookie = (r.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const a = (await (await fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge', Cookie: cookie }, body: JSON.stringify({ question: 'alert me please', symbol: 'BTCUSD', email: 'victim@evil.com' }) })).json()) as { alerts: Array<{ ok: boolean; email: string; warning?: string }> };
+    expect(a.alerts[0]).toMatchObject({ ok: true, email: 'me@x.com' }); expect(a.alerts[0]!.warning).toBeUndefined(); expect(w.active(w.active()[0]!.user)[0]!.email).toBe('me@x.com'); expect(w.active()).toHaveLength(1);
+    const l = (await (await fetch(`${b}/api/watches`, { headers: { Cookie: cookie } })).json()) as { active: Array<{ email: string }> }; expect(l.active[0]!.email).toBe('me@x.com');
+  });
+  it('warns when there is no way to email this person (no mail service, or the owner has no address)', async () => {
+    const w = await mkWatches(); const b = await boot(mk(w, { canEmail: () => false }) as never); const a = (await (await fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ question: 'alert me please', symbol: 'BTCUSD' }) })).json()) as { alerts: Array<{ email: string | null; warning: string }> };
+    expect(a.alerts[0]!.email).toBeNull(); expect(a.alerts[0]!.warning).toContain('cannot reach you');
+  });
+});
+
+describe('streamed agent answers', () => {
+  const post = (b: string, accept: string) => fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge', Accept: accept }, body: JSON.stringify({ question: 'what now', symbol: 'XAUUSD' }) });
+  const ai = (steps: string[]) => ({ agent: async (_q: string, _h: unknown, _ip: string, _s: unknown, onStep?: (s: string) => void) => { for (const s of steps) { onStep?.(s); await new Promise((r) => setTimeout(r, 5)); } return { answer: 'Neutral for now.', unverified: [], steps }; }, chat: async () => ({ answer: 'c', unverified: [] }), analyse: async () => ({}), explain: async () => ({}) });
+  it('sends each step as it happens and the answer on the last line, when the page asks for a stream', async () => {
+    const b = await boot({ ai: ai(['Read the market', 'Read the technicals']) } as never); const r = await post(b, 'application/x-ndjson'); expect(r.headers.get('content-type')).toContain('ndjson');
+    const lines = (await r.text()).trim().split('\n').map((l) => JSON.parse(l)); expect(lines.slice(0, 2)).toEqual([{ step: 'Read the market' }, { step: 'Read the technicals' }]); expect(lines[2]).toMatchObject({ status: 200, final: { answer: 'Neutral for now.' } });
+  });
+  it('still answers with plain JSON when no stream is asked for, and when there were no steps', async () => {
+    const b = await boot({ ai: ai(['Read the market']) } as never); const j = (await (await post(b, 'application/json')).json()) as { answer: string }; expect(j.answer).toBe('Neutral for now.');
+    const none = await boot({ ai: ai([]) } as never); const r = await post(none, 'application/x-ndjson'); expect(r.headers.get('content-type')).toContain('application/json'); expect(((await r.json()) as { answer: string }).answer).toBe('Neutral for now.');
+  });
+  it('an error after the first step arrives as the final line with its status', async () => {
+    const bad = { ...ai(['Read the market']), agent: async (_q: string, _h: unknown, _ip: string, _s: unknown, onStep?: (s: string) => void) => { onStep?.('Read the market'); const { AiError } = await import('./ai.js'); throw new AiError('BUSY', 'The AI is busy.'); } };
+    const b = await boot({ ai: bad } as never); const lines = (await (await post(b, 'application/x-ndjson')).text()).trim().split('\n').map((l) => JSON.parse(l)); expect(lines[0]).toEqual({ step: 'Read the market' }); expect(lines.at(-1).status).toBeGreaterThanOrEqual(500); expect(lines.at(-1).final.error).toContain('busy');
+  });
+});
+
+describe('bitcoin ticks use the same live routes', () => {
+  const T = Date.UTC(2026, 11, 13, 9, 0); const tk = (price: number) => ({ price, at: 1, candle: { time: T, open: price, high: price, low: price, close: price } });
+  const feed = (price: number) => { const subs = new Set<(t: any) => void>(); return { subs, feed: { subscribe: (cb: (t: any) => void) => { subs.add(cb); return () => { subs.delete(cb); }; }, start() {}, stop() {}, status: () => ({ state: 'live' as const, ticks: 3, lastAt: 1 }), latest: () => tk(price) } }; };
+  it('serves bitcoin ticks (market open on a Sunday) and keeps gold on its own feed', async () => {
+    const gold = feed(2405), btc = feed(48700.5); const b = await boot({ ticks: { XAUUSD: gold.feed, BTCUSD: btc.feed }, history: async (_tf: string, _l: number, sym?: string) => [{ time: T, open: sym === 'BTCUSD' ? 48600 : 2400, high: 49000, low: 2399, close: 1 }], now: () => T + 60_000 } as never);
+    const j = (await (await fetch(`${b}/api/live?symbol=BTCUSD`)).json()) as { source: string; fast: boolean; candle: { open: number; close: number } }; expect(j).toMatchObject({ source: 'ticks', fast: true }); expect(j.candle).toMatchObject({ open: 48700.5, close: 48700.5 });
+    const g = (await (await fetch(`${b}/api/live`)).json()) as { candle: { close: number } }; expect(g.candle.close).toBe(2405);
+    const st = (await (await fetch(`${b}/api/status`)).json()) as { feeds: Record<string, string> }; expect(st.feeds).toEqual({ XAUUSD: 'live', BTCUSD: 'live' });
+  });
+  it('streams bitcoin on its own channel, and 404s a market with no feed', async () => {
+    const btc = feed(48700.5); const b = await boot({ ticks: { BTCUSD: btc.feed }, history: async () => [{ time: T, open: 1, high: 2, low: 1, close: 1 }], now: () => T + 60_000 } as never);
+    const ac = new AbortController(); const res = await fetch(`${b}/api/live/stream?symbol=BTCUSD`, { signal: ac.signal }); expect(res.status).toBe(200); const rd = res.body!.getReader(); let txt = ''; while (!txt.includes('data: ')) { const { value } = await rd.read(); txt += new TextDecoder().decode(value); } ac.abort(); expect(txt).toContain('48700.5');
+    expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); expect((await fetch(`${b}/api/live/stream?symbol=EURUSD`)).status).toBe(400);
+  });
+});
+
+describe('the agent on bitcoin reads the chart\'s own data', () => {
+  const c = (t: number) => ({ time: t, open: 48000, high: 48100, low: 47900, close: 48050 });
+  const post = (b: string) => fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ question: 'draw zones', symbol: 'BTCUSD' }) });
+  const ai = (ran: { n: number }) => ({ agent: async () => { ran.n++; return { answer: 'ok', unverified: [], steps: [] }; }, chat: async () => ({}), analyse: async () => ({}), explain: async () => ({}) });
+  it('gives the agent the same cached candles the chart loaded (one vendor call per timeframe, not a second burst)', async () => {
+    const calls: string[] = [], ran = { n: 0 }; let got: string[] = [];
+    const b = await boot({ ai: ai(ran), history: async (tf: string, _l: number, sym?: string) => { calls.push(`${sym}:${tf}`); return [c(1)]; }, warm: async (_s: string, get: (tf: string) => Promise<unknown[]>) => { for (const tf of ['M15', 'H1', 'H4', 'D1']) got.push(`${tf}:${(await get(tf)).length}`); } } as never);
+    await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`); await fetch(`${b}/api/history?tf=H1&symbol=BTCUSD`); expect((await post(b)).status).toBe(200); expect(ran.n).toBe(1); expect(got).toEqual(['M15:1', 'H1:1', 'H4:1', 'D1:1']); expect(calls.sort()).toEqual(['BTCUSD:D1', 'BTCUSD:H1', 'BTCUSD:H4', 'BTCUSD:M15']);
+  });
+  it('says plainly that the data is not loaded (and does not call the AI or charge) when there is none', async () => {
+    const ran = { n: 0 }; const err = Object.assign(new Error('limit'), { code: 'RATE_LIMIT' });
+    const b = await boot({ ai: ai(ran), history: async () => { throw err; }, warm: async (_s: string, get: (tf: string) => Promise<unknown[]>) => { await get('M15'); } } as never); const r = await post(b); expect(r.status).toBe(503); expect(((await r.json()) as { error: string }).error).toContain('rate limiting'); expect(ran.n).toBe(0);
+  });
+});
+
+describe('memory and outlook per market', () => {
+  it('asks the outlook for the market in the query (gold by default), warms bitcoin first, and refuses an unknown market', async () => {
+    const asked: string[] = [], warmed: string[] = []; const o = (s: string) => ({ buy: { chance: 0.5, expectedR: 0, base: 0.4 }, sell: { chance: 0.4, expectedR: 0, base: 0.4 }, lean: 'none' as const, quality: { buy: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' }, sell: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' } }, asOf: 1, price: s === 'BTCUSD' ? 48000 : 2400, moves: 9 });
+    const b = await boot({ outlook: (s: string) => { asked.push(s); return o(s); }, warm: async (s: string) => { warmed.push(s); }, history: async () => [] } as never);
+    expect(((await (await fetch(`${b}/api/outlook`)).json()) as { outlook: { price: number } }).outlook.price).toBe(2400); expect(((await (await fetch(`${b}/api/outlook?symbol=BTCUSD`)).json()) as { outlook: { price: number } }).outlook.price).toBe(48000);
+    expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect(warmed).toEqual(['BTCUSD']); expect((await fetch(`${b}/api/outlook?symbol=EURUSD`)).status).toBe(400);
+  });
+  it('reports and exports each market\'s own book', async () => {
+    const seen: string[] = []; const info = (s?: string) => { seen.push(`info:${s}`); return { size: s === 'BTCUSD' ? 700 : 9000, wins: 1, builtAt: 1, building: false }; }; const ev = (s?: string) => ({ verdict: 'weak' as const, trainSize: 1, testSize: 1, topHalfAvgR: 0, bottomHalfAvgR: 0, correlation: 0, text: s ?? '' });
+    const b = await boot({ memory: { info, evaluate: ev, csv: (_w: boolean, book?: string, s?: string) => `csv:${book}:${s}`, moves: { info, evaluate: ev } } } as never);
+    const j = (await (await fetch(`${b}/api/memory?symbol=BTCUSD`)).json()) as { moves: { size: number; check: { text: string } } }; expect(j.moves).toMatchObject({ size: 700, check: { text: 'BTCUSD' } }); expect(await (await fetch(`${b}/api/memory/export.csv?book=moves&symbol=BTCUSD`)).text()).toBe('csv:moves:BTCUSD'); expect(await (await fetch(`${b}/api/memory/export.csv?book=moves`)).text()).toBe('csv:moves:XAUUSD'); expect((await fetch(`${b}/api/memory?symbol=NOPE`)).status).toBe(400);
   });
 });

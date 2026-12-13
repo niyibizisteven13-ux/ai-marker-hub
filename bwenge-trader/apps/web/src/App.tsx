@@ -41,7 +41,7 @@ const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 
 export function App() {
   const [symbol, setSymbolState] = useState<SymbolId>(() => loadSymbol()); const spec = specOf(symbol);
-  const b = useBwenge(symbol); const { settings, snap, entry, analysis, log } = b;
+  const b = useBwenge(symbol); const { settings, snap, entry, analysis, log } = b; const onTick = useMemo(() => b.feed.onTick?.bind(b.feed), [b.feed]);
   const [tab, setTab] = useState<Tab>('signal'); const phone = useMedia('(max-width: 900px)'); const [sheet, setSheet] = useState(false);
   const [skin, setSkinState] = useState<'bwenge' | 'mt5'>(() => { try { return localStorage.getItem('bwenge.skin') === 'bwenge' ? 'bwenge' : 'mt5'; } catch { return 'mt5'; } }); const setSkin = (k: 'bwenge' | 'mt5') => { setSkinState(k); try { localStorage.setItem('bwenge.skin', k); } catch { /* ignore */ } };
   const mt5 = phone && skin === 'mt5'; const [m5tab, setM5tab] = useState<M5Tab>('chart'); const [m5sub, setM5sub] = useState<M5Sub>(null);
@@ -49,7 +49,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const push = usePush();
   const ai = useAi(symbol); const [seed, setSeed] = useState<string | null>(null);
-  const setSymbol = (id: SymbolId) => { if (id === symbol) return; saveSymbol(id); setSymbolState(id); ai.clearLayer(); ai.dismissAgent(); };
+  const setSymbol = (id: SymbolId) => { if (id === symbol) return; saveSymbol(id); setSymbolState(id); ai.dismissAgent(); };
   const [chartSrc, setChartSrcState] = useState<ChartSource>(() => loadChartSource());
   const setChartSrc = (c: ChartSource) => { saveChartSource(c); setChartSrcState(c); };
   const [focus, setFocusState] = useState<boolean>(() => loadFocus());
@@ -110,7 +110,7 @@ export function App() {
           <div className="chartwrap">
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
-            : <Chart mt5={mt5} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+            : <Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
           {!phone && ai.available && tab !== 'ask' && (focus || !layout.open) && <button className="chatfab" onClick={() => { setTab('ask'); setFocus(false); if (!layout.open) setLayout({ ...layout, open: true }); }} aria-label="Chat with Bwenge"><img src="/bwenge.svg" alt="" />Chat with Bwenge</button>}
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
@@ -120,6 +120,9 @@ export function App() {
   );
   // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
   const otherId = SYMBOL_IDS.find((id) => id !== symbol)!, otherQuote = useQuote(otherId, b.mode === 'live');
+  // What the AI chat needs: the price and timeframe (drawing commands work at once) and a way to change the view when the agent asks.
+  ai.drawCtx.current = { price: last ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
+  ai.uiHandler.current = (ui) => { if (ui.timeframe && CHART_TIMEFRAMES.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); if (ui.chartMode) setChartMode(ui.chartMode); };
   const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];
   const quote = { price: lastC ? lastC.close : null, bid: lastC ? lastC.close.toFixed(2) : '–', ask: lastC ? (lastC.close + spec.spread).toFixed(2) : '–', up: change >= 0, pct: prev ? (change / prev.close) * 100 : 0, time: lastC ? new Date(lastC.time + TF_MS[settings.entryTf]).toISOString().slice(11, 19) : '', high: hiLo.length ? Math.max(...hiLo.map((c) => c.high)) : null, low: hiLo.length ? Math.min(...hiLo.map((c) => c.low)) : null, spreadPts: Math.round(spec.spread * 100) };
   const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss, { contractSize: spec.contract }).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
@@ -154,7 +157,7 @@ export function App() {
           <button className="grab" onClick={() => setSheet(false)} aria-label="Close panel"><i /></button>
           <div className="panel">
             {tab === 'more' && <div className="morelist"><button onClick={() => setSkin('mt5')}><Icon name="layers" size={20} /><b>MetaTrader style</b><span>The terminal-style phone layout</span></button>{([['bot', 'bolt', 'AI bot', 'Demo money it trades by itself'], ['paper', 'dollar', 'Paper account', 'Simulated money, scorecard, agent log'], ['backtest', 'candle', 'Backtest', 'Test strategies on real gold'], ['log', 'list', 'Signal log', 'Every signal and result'], ['stats', 'chart', 'Performance', 'Win rate and R'], ['settings', 'sliders', 'Settings', 'Risk, strategies, news']] as Array<[Tab, IconName, string, string]>).map(([k, ic, t, d]) => <button key={k} onClick={() => setTab(k)}><Icon name={ic} size={20} /><b>{t}</b><span>{d}</span></button>)}</div>}
-            {tab === 'signal' && <><SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />{spec.full && <OutlookCard />}{techCard}</>}
+            {tab === 'signal' && <><SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} /><OutlookCard symbol={symbol} />{techCard}</>}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} />}
             {tab === 'bot' && <BotPanel bot={bot} />}
             {tab === 'paper' && (<><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /><div className="seclabel">Agent log</div><RunsPanel bump={ai.layer.plan} /></>)}

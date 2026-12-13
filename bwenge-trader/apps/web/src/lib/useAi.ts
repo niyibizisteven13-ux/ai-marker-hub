@@ -1,29 +1,49 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
-import type { Drawing } from '@bwenge/engine';
+import type { Drawing, Timeframe } from '@bwenge/engine';
+import { marksToDrawings } from '@bwenge/core';
+import { mergeDrawings, parseDrawCommand } from './drawcmd.js';
 export interface AiLayer { drawings: Drawing[]; plan: CheckedPlan | null }
 export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
-export interface AiMessage { role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
+export interface AiMessage { /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
+/** What the AI drew stays on the chart (per market, on this device) until it is cleared or replaced, and for at most a week. */
+const LAYER_KEY = (symbol: string) => `bwenge.ailayer.v1.${symbol}`;
+export function loadLayer(symbol: string, now = Date.now()): AiLayer {
+  try { const j = JSON.parse(localStorage.getItem(LAYER_KEY(symbol)) ?? 'null'); if (j && now - Number(j.at) < 7 * 86_400_000 && Array.isArray(j.drawings)) return { drawings: j.drawings.slice(0, 40), plan: j.plan ?? null }; } catch { /* nothing saved */ }
+  return EMPTY_LAYER;
+}
+export function saveLayer(symbol: string, l: AiLayer, now = Date.now()) { try { if (l.plan || l.drawings.length) localStorage.setItem(LAYER_KEY(symbol), JSON.stringify({ at: now, drawings: l.drawings, plan: l.plan })); else localStorage.removeItem(LAYER_KEY(symbol)); } catch { /* storage full or off */ } }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
 /** The AI analyst chat: asks the server (which holds the key and the engine's current view) and keeps the conversation. */
 export function useAi(symbol: string = 'XAUUSD') {
-  const [available, setAvailable] = useState<boolean | null>(null); const [messages, setMessages] = useState<AiMessage[]>([]); const [busy, setBusy] = useState(false); const [account, setAccount] = useState<Account | null>(null);
-  const [layer, setLayer] = useState<AiLayer>(EMPTY_LAYER); const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agentmode') !== '0'; } catch { return true; } }); const setAgentMode = (on: boolean) => { setAgentModeState(on); try { localStorage.setItem('bwenge.agentmode', on ? '1' : '0'); } catch { /* ignore */ } };
+  const [available, setAvailable] = useState<boolean | null>(null); const [messages, setMessages] = useState<AiMessage[]>([]); const [busy, setBusy] = useState(false); const [liveSteps, setLiveSteps] = useState<string[]>([]); const [account, setAccount] = useState<Account | null>(null);
+  const [layerStore, setLayerStore] = useState<{ sym: string; layer: AiLayer }>(() => ({ sym: symbol, layer: loadLayer(symbol) })); const layer = useMemo(() => (layerStore.sym === symbol ? layerStore.layer : loadLayer(symbol)), [layerStore, symbol]); const setLayer = useCallback((l: AiLayer) => { saveLayer(symbol, l); setLayerStore({ sym: symbol, layer: l }); }, [symbol]); const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agentmode') !== '0'; } catch { return true; } }); const setAgentMode = (on: boolean) => { setAgentModeState(on); try { localStorage.setItem('bwenge.agentmode', on ? '1' : '0'); } catch { /* ignore */ } };
   const [agent, setAgent] = useState<Agent | null>(null); const [agentBusy, setAgentBusy] = useState(false); const [agentError, setAgentError] = useState<string | null>(null);
   const refresh = useCallback(() => { fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((j) => setAccount(j)).catch(() => {}); }, []);
-  const log = useRef<AiMessage[]>([]); log.current = messages;
+  const log = useRef<AiMessage[]>([]); log.current = messages; const layerRef = useRef(layer); layerRef.current = layer;
+  /** The page tells the hook the price and timeframe (so drawing commands work at once) and how to change the view (when the agent asks). */
+  const drawCtx = useRef<{ price: number | null; tf: Timeframe; barMs: number } | null>(null); const uiHandler = useRef<((ui: { timeframe?: Timeframe; chartMode?: 'clean' | 'full' | 'bare' }) => void) | null>(null);
   useEffect(() => { fetch('/api/alerts/status').then((r) => r.json()).then((j) => setAvailable(!!j.ai)).catch(() => setAvailable(false)); refresh(); }, [refresh]);
   const ask = useCallback(async (question: string) => {
     const q = question.trim(); if (q.length < 2 || busy) return;
     const history = log.current.filter((m) => !m.error).slice(-6).map((m) => ({ role: m.role, text: m.text }));
-    setMessages((m) => [...m, { role: 'user', text: q }]); setBusy(true);
+    // A plain drawing command ("draw a line at 48,000", "clear all drawings") is done here, at once, with no model and no credits.
+    const ctx = drawCtx.current, cmd = ctx ? parseDrawCommand(q, ctx.price) : null;
+    if (cmd && ctx) {
+      if (cmd.kind === 'clear') setLayer(EMPTY_LAYER); else if (cmd.kind === 'add') setLayer({ drawings: mergeDrawings(layerRef.current.drawings, marksToDrawings(cmd.marks, ctx.price!, Date.now(), ctx.tf, ctx.barMs, Date.now().toString(36))), plan: layerRef.current.plan });
+      setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), { role: 'user', text: q }, { role: 'assistant', fresh: true, text: cmd.reply, steps: cmd.kind === 'refuse' ? undefined : ['Drew instantly'], unverified: [] }]); return;
+    }
+    setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), { role: 'user', text: q }]); setBusy(true); setLiveSteps([]);
     try {
-      const r = await fetch(agentMode ? '/api/ai/agent' : '/api/ai/chat', { method: 'POST', headers: H, body: JSON.stringify({ question: q, history, symbol }) }); const j = await r.json().catch(() => ({}));
-      setMessages((m) => [...m, r.ok ? { role: 'assistant', text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null, alerts: Array.isArray(j.alerts) ? j.alerts : undefined } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (r.ok && agentMode && (j.plan || (Array.isArray(j.drawings) && j.drawings.length))) setLayer({ drawings: Array.isArray(j.drawings) ? j.drawings : [], plan: j.plan ?? null }); if (r.ok || r.status === 402) refresh();
+      // The agent streams each step as it happens ("Read the market", "Read the technicals"...) so there is never a blank wait; the last line carries the answer.
+      const r = await fetch(agentMode ? '/api/ai/agent' : '/api/ai/chat', { method: 'POST', headers: agentMode ? { ...H, Accept: 'application/x-ndjson' } : H, body: JSON.stringify({ question: q, history, symbol }) });
+      const j: any = await readReply(r, (s) => setLiveSteps((x) => [...x, s])); const ok = j.__ok;
+      setMessages((m) => [...m, ok ? { role: 'assistant', fresh: true, text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null, alerts: Array.isArray(j.alerts) ? j.alerts : undefined } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (ok && agentMode && (j.plan || j.clearDrawings || (Array.isArray(j.drawings) && j.drawings.length))) { const cur = layerRef.current, fresh: Drawing[] = Array.isArray(j.drawings) ? j.drawings : []; setLayer({ drawings: mergeDrawings(j.clearDrawings ? [] : cur.drawings, fresh), plan: j.plan ?? (j.clearDrawings ? null : cur.plan) }); }
+      if (ok && j.ui && uiHandler.current) uiHandler.current(j.ui); if (ok || j.__status === 402) refresh();
     } catch { setMessages((m) => [...m, { role: 'assistant', text: 'Could not reach the server.', error: true }]); } finally { setBusy(false); }
   }, [busy, refresh, agentMode, symbol]);
   /** The instant call on the chart: take or skip the engine's signal, or say the market is closed. */
@@ -32,5 +52,14 @@ export function useAi(symbol: string = 'XAUUSD') {
     try { const r = await fetch('/api/ai/analyse', { method: 'POST', headers: H, body: JSON.stringify({ symbol }) }); const j = await r.json().catch(() => ({})); if (r.ok) { setAgent({ verdict: j.verdict, headline: j.headline, answer: j.answer, signalId: j.signalId, marketClosed: j.marketClosed, credits: typeof j.credits === 'number' ? j.credits : undefined }); refresh(); } else setAgentError(r.status === 402 ? 'Out of credits' : j.error || 'Could not analyse'); }
     catch { setAgentError('Could not reach the server'); } finally { setAgentBusy(false); }
   }, [agentBusy, refresh, symbol]);
-  return { layer, clearLayer: () => setLayer(EMPTY_LAYER), agentMode, setAgentMode, agent, agentBusy, agentError, analyse, dismissAgent: () => setAgent(null), account, available, messages, busy, ask, clear: () => setMessages([]) };
+  return { drawCtx, uiHandler, liveSteps, layer, clearLayer: () => setLayer(EMPTY_LAYER), agentMode, setAgentMode, agent, agentBusy, agentError, analyse, dismissAgent: () => setAgent(null), account, available, messages, busy, ask, clear: () => setMessages([]) };
+}
+
+/** Reads a normal JSON answer, or a stream of lines (`{step}` as they happen, then `{final, status}`), and reports each step. */
+export async function readReply(r: Response, onStep: (s: string) => void): Promise<Record<string, any>> {
+  if (!(r.headers.get('content-type') ?? '').includes('ndjson') || !r.body) { const j = await r.json().catch(() => ({})); return { ...j, __ok: r.ok, __status: r.status }; }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', out: Record<string, any> | null = null;
+  const line = (l: string) => { if (!l.trim()) return; try { const o = JSON.parse(l); if (typeof o.step === 'string') onStep(o.step); else if (o.final) out = { ...o.final, __ok: o.status < 400, __status: o.status }; } catch { /* skip a bad line */ } };
+  for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const parts = buf.split('\n'); buf = parts.pop() ?? ''; parts.forEach(line); }
+  line(buf); return out ?? { error: 'The answer was cut off. Please try again.', __ok: false, __status: 502 };
 }

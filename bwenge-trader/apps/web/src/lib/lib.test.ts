@@ -97,3 +97,56 @@ describe('live stream before the history has loaded', () => {
     f.start(); push({ time: T, open: 1, high: 3, low: 1, close: 2.8 }); release(); await new Promise((r) => setTimeout(r, 30)); expect(f.snapshot().sets.M5!.at(-1)).toMatchObject({ high: 3, close: 2.8 }); f.stop();
   });
 });
+
+import { readReply } from './useAi.js';
+describe('reading a streamed answer', () => {
+  const stream = (chunks: string[], type = 'application/x-ndjson') => new Response(new ReadableStream({ start(c) { const enc = new TextEncoder(); chunks.forEach((x) => c.enqueue(enc.encode(x))); c.close(); } }), { headers: { 'content-type': type } });
+  it('reports each step as it arrives (even split across chunks) and returns the final answer', async () => {
+    const steps: string[] = []; const out = await readReply(stream(['{"step":"Read the ma', 'rket"}\n{"step":"Read the technicals"}\n{"final":{"answer":"ok"},', '"status":200}\n']), (s) => steps.push(s)); expect(steps).toEqual(['Read the market', 'Read the technicals']); expect(out).toMatchObject({ answer: 'ok', __ok: true, __status: 200 });
+  });
+  it('carries an error status from the last line, and treats a cut-off stream as a failure', async () => {
+    expect(await readReply(stream(['{"step":"x"}\n{"final":{"error":"busy"},"status":503}\n']), () => {})).toMatchObject({ error: 'busy', __ok: false, __status: 503 }); expect(await readReply(stream(['{"step":"x"}\n']), () => {})).toMatchObject({ __ok: false });
+  });
+  it('reads a plain JSON answer as before', async () => { expect(await readReply(stream(['{"answer":"hi"}'], 'application/json'), () => {})).toMatchObject({ answer: 'hi', __ok: true }); });
+});
+
+import { loadLayer, saveLayer, EMPTY_LAYER } from './useAi.js';
+describe('what the AI drew is remembered', () => {
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m }; };
+  const layer = { drawings: [{ type: 'zone', id: 'z', kind: 'demand', side: 'bull', timeframe: 'M15', from: 1, to: null, high: 2, low: 1, label: 'Wait for entry' }] as never, plan: null };
+  it('keeps the drawings for a market, loads them back, and keeps each market apart', async () => {
+    const s = store(); (globalThis as any).localStorage = s; saveLayer('BTCUSD', layer, 1000); expect(loadLayer('BTCUSD', 2000).drawings).toHaveLength(1); expect(loadLayer('XAUUSD', 2000)).toBe(EMPTY_LAYER); expect(s.m.has('bwenge.ailayer.v1.BTCUSD')).toBe(true);
+  });
+  it('forgets them after a week, after they are cleared, and when the saved data is broken', async () => {
+    const s = store(); (globalThis as any).localStorage = s; saveLayer('BTCUSD', layer, 1000); expect(loadLayer('BTCUSD', 1000 + 8 * 86_400_000)).toBe(EMPTY_LAYER); saveLayer('BTCUSD', EMPTY_LAYER); expect(s.m.has('bwenge.ailayer.v1.BTCUSD')).toBe(false); s.setItem('bwenge.ailayer.v1.BTCUSD', '{oops'); expect(loadLayer('BTCUSD')).toBe(EMPTY_LAYER);
+  });
+});
+
+describe('raw live ticks for the chart', () => {
+  it('hands every tick to chart listeners at once (not throttled), until they unsubscribe', async () => {
+    const T = Date.UTC(2026, 2, 11, 10, 0); let push: (x: any) => void = () => {}; const f = new LiveFeed(async () => [{ time: T, open: 1, high: 2, low: 1, close: 1.5 }], ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; });
+    const seen: number[] = []; const off = f.onTick((c) => seen.push(c.close)); f.start(); await new Promise((r) => setTimeout(r, 30)); for (let i = 0; i < 20; i++) push({ time: T, open: 1, high: 3, low: 1, close: 2 + i / 100 }); expect(seen).toHaveLength(20); expect(seen.at(-1)).toBeCloseTo(2.19, 5);
+    off(); push({ time: T, open: 1, high: 3, low: 1, close: 9 }); expect(seen).toHaveLength(20); f.stop();
+  });
+});
+
+describe('trend lines, Fibonacci, markers and notes on the chart', () => {
+  const B = 900_000; const conv: Conv = { lastPrice: 2308, width: 800, height: 400, firstTime: 0, lastTime: 99 * B, barMs: B, timeToX: (ms) => (ms >= 0 && ms <= 99 * B ? (ms / B) * 8 : null), priceToY: (p) => (2320 - p) * 10 };
+  const base = { timeframe: 'M15' as const };
+  it('draws a sloped line between its two points and runs it on to the right edge when asked', () => {
+    const d = layoutDrawings([{ type: 'trend', id: 'ai-t0', ...base, t1: 20 * B, p1: 2300, t2: 60 * B, p2: 2310, extend: true, label: 'Floor' }], conv, new Set());
+    const s = d.find((i) => i.kind === 'seg') as any; expect(s).toMatchObject({ x1: 160, y1: 200, x2: 800 }); expect(s.y2).toBeCloseTo(0, 5); expect(d.some((i) => i.kind === 'text' && i.text === 'Floor')).toBe(true);
+    const flat = layoutDrawings([{ type: 'trend', id: 'ai-t1', ...base, t1: 20 * B, p1: 2300, t2: 60 * B, p2: 2310, extend: false, label: '' }], conv, new Set()).find((i) => i.kind === 'seg') as any; expect(flat).toMatchObject({ x2: 480, y2: 100 });
+  });
+  it('places a point that is older than the loaded candles by the chart\'s own candle spacing', () => {
+    const s = layoutDrawings([{ type: 'trend', id: 'ai-t2', ...base, t1: -10 * B, p1: 2300, t2: 40 * B, p2: 2305, extend: false, label: '' }], conv, new Set()).find((i) => i.kind === 'seg') as any; expect(s.x1).toBeCloseTo(-80, 5);
+  });
+  it('draws the Fibonacci levels between the two prices, with the 50% and 61.8% lines stronger', () => {
+    const d = layoutDrawings([{ type: 'fib', id: 'ai-f0', ...base, t1: 10 * B, p1: 2300, t2: 50 * B, p2: 2312, label: '' }], conv, new Set()); const lines = d.filter((i) => i.kind === 'line') as any[]; expect(lines).toHaveLength(7); expect(lines.map((l) => l.y)).toContain((2320 - (2312 + (2300 - 2312) * 0.618)) * 10);
+    expect(d.filter((i) => i.kind === 'text').map((i: any) => i.text)).toContain('61.8%  2304.58'); expect((lines.find((l) => l.width === 1.5) as any)).toBeTruthy();
+  });
+  it('draws a vertical marker (only when on screen) and a note with a background', () => {
+    const v = layoutDrawings([{ type: 'vline', id: 'ai-v0', ...base, time: 30 * B, label: 'Open' }, { type: 'vline', id: 'ai-v1', ...base, time: 500 * B, label: 'Far' }], conv, new Set()); expect(v.filter((i) => i.kind === 'vline')).toHaveLength(1);
+    const n = layoutDrawings([{ type: 'note', id: 'ai-n0', ...base, time: 90 * B, price: 2310, text: 'Wait for a close above' }], conv, new Set()).find((i) => i.kind === 'text') as any; expect(n).toMatchObject({ text: 'Wait for a close above', x: 720, y: 100 }); expect(n.bg).toBeTruthy();
+  });
+});

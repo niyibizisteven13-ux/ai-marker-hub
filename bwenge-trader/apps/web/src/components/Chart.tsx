@@ -3,10 +3,11 @@ import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, LineSeries, cre
 import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import { axis, mdHm } from '../lib/tz.js';
+import { countdownText, msToClose } from '../lib/countdown.js';
 import type { LoggedSignal } from '@bwenge/core';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string }
+export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle) => void) => () => void }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -32,6 +33,8 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip(); ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
     for (const it of items) {
       if (it.kind === 'rect') { ctx.fillStyle = it.fill; ctx.fillRect(it.x1, it.y1, it.x2 - it.x1, it.y2 - it.y1); ctx.strokeStyle = it.stroke; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 3] : []); ctx.strokeRect(it.x1 + 0.5, it.y1 + 0.5, it.x2 - it.x1 - 1, it.y2 - it.y1 - 1); }
+      else if (it.kind === 'seg') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke(); }
+      else if (it.kind === 'vline') { ctx.strokeStyle = it.color; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 4] : []); ctx.beginPath(); ctx.moveTo(it.x, 0); ctx.lineTo(it.x, height); ctx.stroke(); }
       else if (it.kind === 'line') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y); ctx.lineTo(it.x2, it.y); ctx.stroke(); }
       else { ctx.font = `${it.size ?? 10}px ui-sans-serif, system-ui, sans-serif`; ctx.textAlign = it.align ?? 'left'; if (it.bg) { const w = ctx.measureText(it.text).width + 8, x = it.align === 'right' ? it.x - w + 4 : it.x - 4; ctx.fillStyle = it.bg; ctx.fillRect(x, it.y - (it.size ?? 10) - 2, w, (it.size ?? 10) + 6); } ctx.fillStyle = it.color; ctx.fillText(it.text, it.x, it.y); }
     }
@@ -39,9 +42,9 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5 }: ChartProps) {
-  const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null } | null>(null);
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick }: ChartProps) {
+  const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf };
+  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null; liveBar: Candle | null } | null>(null);
 
   useEffect(() => {
     const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: mt5 ? '#000000' : '#0b0e13' }, textColor: mt5 ? '#a8a8a8' : '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10, tickMarkFormatter: (t: number, type: number) => axis(Number(t) * 1000, type < 3) }, localization: { timeFormatter: (t: number) => mdHm(Number(t) * 1000) } });
@@ -50,17 +53,37 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const markers = createSeriesMarkers(series, []);
     const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
     const swift = chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null };
-    return () => { chart.remove(); api.current = null; };
+    api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null, liveBar: null };
+    // The candle countdown, under the last-price tag on the price scale (like TradingView): 05:00 down to 00:00 on a 5-minute chart.
+    const cd = document.createElement('div'); cd.className = 'cdown'; cd.setAttribute('data-testid', 'countdown'); cd.hidden = true; host.current!.appendChild(cd);
+    const tick = () => {
+      const { candles: cs, tf: t } = latest.current, last = cs[cs.length - 1]; const left = last ? msToClose(last.time, t, Date.now()) : null; const y = last ? series.priceToCoordinate(last.close) : null;
+      if (left === null || y === null) { cd.hidden = true; return; }
+      cd.hidden = false; cd.textContent = countdownText(left); cd.style.top = `${Math.round(y) + 11}px`; cd.style.width = `${chart.priceScale('right').width()}px`; cd.className = `cdown ${last!.close >= last!.open ? 'up' : 'down'}`;
+    };
+    tick(); const cdTimer = setInterval(tick, 500);
+    return () => { clearInterval(cdTimer); cd.remove(); chart.remove(); api.current = null; };
   }, []);
+
+  // Every live tick goes straight onto the forming candle (what makes TradingView feel instant); the page's own re-render catches up a moment later.
+  useEffect(() => {
+    if (!onTick) return;
+    return onTick((c) => {
+      const a = api.current, cs = latest.current.candles, last = cs[cs.length - 1]; if (!a || !last) return; const ms = TF_MS[latest.current.tf], bucket = Math.floor(c.time / ms) * ms;
+      const base = a.liveBar && a.liveBar.time === bucket ? a.liveBar : bucket === last.time ? last : bucket > last.time ? null : undefined; if (base === undefined) return;
+      const next: Candle = base ? { ...base, high: Math.max(base.high, c.high), low: Math.min(base.low, c.low), close: c.close } : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close };
+      a.series.update({ time: toTime(next.time), open: next.open, high: next.high, low: next.low, close: next.close }); a.liveBar = next;
+    });
+  }, [onTick]);
 
   useEffect(() => {
     const a = api.current; if (!a || candles.length === 0) return;
     const bar = (c: { time: number; open: number; high: number; low: number; close: number }) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close }), prev = a.seen, n = candles.length;
     // A live tick or one new candle: move only the last bar(s), so the chart keeps the person's scroll and follows when they are at the right edge. Anything else: replace all.
-    if (prev && a.lastKey === resetKey && n === prev.n && candles[n - 1]!.time === prev.t) a.series.update(bar(candles[n - 1]!));
-    else if (prev && a.lastKey === resetKey && n === prev.n + 1 && n > 1 && candles[n - 2]!.time === prev.t) { a.series.update(bar(candles[n - 2]!)); a.series.update(bar(candles[n - 1]!)); }
-    else a.series.setData(candles.map(bar));
+    const withLive = (c: Candle): Candle => { const lb = a.liveBar; return lb && lb.time === c.time ? { ...c, high: Math.max(c.high, lb.high), low: Math.min(c.low, lb.low), close: lb.close } : c; };
+    if (prev && a.lastKey === resetKey && n === prev.n && candles[n - 1]!.time === prev.t) a.series.update(bar(withLive(candles[n - 1]!)));
+    else if (prev && a.lastKey === resetKey && n === prev.n + 1 && n > 1 && candles[n - 2]!.time === prev.t) { a.series.update(bar(candles[n - 2]!)); a.series.update(bar(withLive(candles[n - 1]!))); }
+    else { a.series.setData(candles.map(bar)); a.liveBar = null; }
     a.seen = { n, t: candles[n - 1]!.time };
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });

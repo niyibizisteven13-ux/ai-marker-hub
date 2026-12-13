@@ -28,3 +28,10 @@ describe('watches', () => {
     const c = w.add('u5', 'BTCUSD', mk({ price: 5 })); expect(c.ok && w.cancel('u5', c.watch.id)).toBe(true); expect(say({ kind: 'close_below', price: 5, tf: 'H1', symbol: 'BTCUSD' })).toContain('closes below (H1 candle) 5'); rmSync(d, { recursive: true, force: true });
   });
 });
+
+describe('who an alert is emailed to', () => {
+  it('keeps a valid address (lowercased) and ignores a bad one', () => {
+    const { w, d } = rig(); const a = w.add('u1', 'XAUUSD', mk({ price: 1 }), 'Me@X.com'), b = w.add('u2', 'XAUUSD', mk({ price: 2 }), 'not an email'), c = w.add('u3', 'XAUUSD', mk({ price: 3 }));
+    expect(a.ok && a.watch.email).toBe('me@x.com'); expect(b.ok && b.watch.email).toBeUndefined(); expect(c.ok && c.watch.email).toBeUndefined(); rmSync(d, { recursive: true, force: true });
+  });
+});

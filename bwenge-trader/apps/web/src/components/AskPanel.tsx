@@ -13,6 +13,12 @@ function CreditLine({ c }: { c: NonNullable<NonNullable<ReturnType<typeof useAi>
   return <div className="creditline" data-testid="credits" title={`${c.plan} plan · ${c.dayUsed} used today${c.wallet ? ` · ${c.wallet} bought credits` : ''}`}><Icon name="bolt" size={12} /><span>{left === null ? 'Unlimited' : <><b>{left.toLocaleString()}</b> of {c.dayLimit!.toLocaleString()} left today</>}{c.wallet > 0 && <> · +{c.wallet.toLocaleString()}</>}</span><i aria-hidden><u style={{ width: `${pct}%` }} /></i></div>;
 }
 
+/** A new answer appears within a blink: it is revealed in about half a second instead of dropping in all at once (instantly for anyone who prefers reduced motion). */
+export function Typed({ text }: { text: string }) {
+  const [n, setN] = useState(() => (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches ? text.length : 0));
+  useEffect(() => { if (n >= text.length) return; const step = Math.max(4, Math.ceil(text.length / 36)); const t = setTimeout(() => setN((v) => Math.min(text.length, v + step)), 16); return () => clearTimeout(t); }, [n, text]);
+  return <RichText text={n >= text.length ? text : text.slice(0, n)} />;
+}
 export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: NonNullable<AiMessage['proposal']>) => Promise<string | null> }) {
   const [decided, setDecided] = useState<Record<number, string>>({}); const [working, setWorking] = useState<number | null>(null); const [gone, setGone] = useState<Record<string, boolean>>({});
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
@@ -36,7 +42,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
           <div key={i} className={`row ${m.role}`}>
             {m.role === 'assistant' && <img className="logo tiny" src="/bwenge.svg" alt="" width={24} height={24} />}
             <div className={`msg ${m.role}${m.error ? ' err' : ''}`}>
-              {m.role === 'assistant' && !m.error ? <RichText text={m.text} /> : <p>{m.text}</p>}
+              {m.role === 'assistant' && !m.error ? (m.fresh ? <Typed text={m.text} /> : <RichText text={m.text} />) : <p>{m.text}</p>}
               {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
               {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'BUY' : 'SELL'}</b><span><em>Entry</em>{m.plan.entry.toFixed(2)}</span><span><em>Stop</em>{m.plan.stop.toFixed(2)}</span><span><em>Target</em>{m.plan.targets[0]!.toFixed(2)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}
               {m.proposal && <div className={`proposal ${m.proposal.direction}`}>
@@ -45,7 +51,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
                 {decided[i] ? <small role="status">{decided[i]}</small> : <div className="pa"><button className="go" disabled={working === i || !onConfirmOrder} onClick={async () => { if (!onConfirmOrder) return; setWorking(i); const problem = await onConfirmOrder(m.proposal!); setWorking(null); setDecided((d) => ({ ...d, [i]: problem ? `Not opened: ${problem}` : 'Opened on your paper account.' })); }}>{working === i ? 'Opening' : 'Confirm'}</button><button disabled={working === i} onClick={() => setDecided((d) => ({ ...d, [i]: 'Dismissed. Nothing was opened.' }))}>Dismiss</button></div>}
                 {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
               </div>}
-              {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
+              {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Get credits</a>}
               {(m.credits !== undefined || (m.unverified && m.unverified.length > 0)) && (
                 <div className="meta">
@@ -56,7 +62,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
             </div>
           </div>
         ))}
-        {ai.busy && <div className="row assistant"><div className="thinking" role="status"><Spark size={16} /><span>Thinking</span></div></div>}
+        {ai.busy && <div className="row assistant"><div className="thinking" role="status"><Spark size={16} /><span>{ai.liveSteps.length ? `${ai.liveSteps[ai.liveSteps.length - 1]}…` : 'Thinking'}</span></div></div>}
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>

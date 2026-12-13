@@ -7,6 +7,8 @@ export interface Snapshot { sets: CandleSet; /** Changes whenever new candles ar
 export interface Feed {
   readonly mode: FeedMode; readonly label: string;
   snapshot(): Snapshot; subscribe(cb: () => void): () => void; start(): void; stop(): void;
+  /** The raw forming candle on every live tick, with no waiting: the chart draws it straight away. Live feeds only. */
+  onTick?(cb: (c: Candle) => void): () => void;
   /** Replay controls (demo and file feeds only). */
   play?(): void; pause?(): void; step?(n?: number): void; setSpeed?(candlesPerSecond: number): void; seek?(fraction: number): void;
 }
@@ -67,6 +69,7 @@ export class LiveFeed extends Base implements Feed {
   constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol} (Twelve Data)`; }
   snapshot(): Snapshot { return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null }; }
   private ticker: ReturnType<typeof setTimeout> | null = null; private ticking = false; private fast = false; tickedAt = 0;
+  private raw = new Set<(c: Candle) => void>(); onTick(cb: (c: Candle) => void) { this.raw.add(cb); return () => { this.raw.delete(cb); }; }
   private unstream: (() => void) | null = null; private streamAt = 0; private waiting: Candle | null = null; private lastEmit = 0; private emitTimer: ReturnType<typeof setTimeout> | null = null;
   start() {
     this.stopped = false; void this.refresh(this.tfs); if (this.fetchTick && !this.ticker) this.loop();
@@ -75,7 +78,7 @@ export class LiveFeed extends Base implements Feed {
   stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; if (this.ticker) clearTimeout(this.ticker); this.ticker = null; this.unstream?.(); this.unstream = null; if (this.emitTimer) clearTimeout(this.emitTimer); this.emitTimer = null; }
   /** Folds one forming candle into every timeframe. Pushed ticks tell subscribers at most four times a second, so the analysis is not redone for every tick. */
   private fold(c: Candle, throttle: boolean) {
-    const m5 = this.sets.M5; if (!m5?.length) { this.waiting = c; return; } if (c.time < (m5.at(-1)?.time ?? 0)) return; const next = applyTick(this.sets, c); if (next === this.sets) return; this.sets = next; this.tickedAt = this.now();
+    const m5 = this.sets.M5; if (!m5?.length) { this.waiting = c; return; } if (c.time < (m5.at(-1)?.time ?? 0)) return; for (const l of this.raw) l(c); const next = applyTick(this.sets, c); if (next === this.sets) return; this.sets = next; this.tickedAt = this.now();
     if (!throttle) { this.emit(); return; } const wait = 250 - (Date.now() - this.lastEmit); if (wait <= 0) { this.lastEmit = Date.now(); this.emit(); } else if (!this.emitTimer) this.emitTimer = setTimeout(() => { this.emitTimer = null; this.lastEmit = Date.now(); if (!this.stopped) this.emit(); }, wait);
   }
   /** Every few seconds, or every second while the server has real-time ticks. */

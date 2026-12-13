@@ -5,6 +5,8 @@ export interface Conv { /** 'clean' draws only what matters for the trade; 'full
 export type Item =
   | { kind: 'rect'; x1: number; y1: number; x2: number; y2: number; fill: string; stroke: string; dashed?: boolean }
   | { kind: 'line'; x1: number; x2: number; y: number; color: string; dashed?: boolean; width: number }
+  | { kind: 'seg'; x1: number; y1: number; x2: number; y2: number; color: string; dashed?: boolean; width: number }
+  | { kind: 'vline'; x: number; color: string; dashed?: boolean }
   | { kind: 'text'; x: number; y: number; text: string; color: string; align?: 'left' | 'right'; size?: number; bg?: string };
 
 export const COLORS = { bull: '34,197,154', bear: '240,82,82', gold: '230,184,74', blue: '96,165,250', grey: '150,160,175', ai: '167,139,250' };
@@ -15,6 +17,30 @@ function xRange(from: number, to: number | null, c: Conv): [number, number] | nu
   const a = from <= c.firstTime ? 0 : c.timeToX(from);
   const b = to === null ? c.width : to >= c.lastTime + c.barMs ? c.width : c.timeToX(to);
   if (a === null || b === null) return null; return b > a ? [a, b] : null;
+}
+
+/** Where a moment is on the screen, even when it is off the loaded candles: measured from the newest candle at the chart's own pixels-per-candle. */
+function xAt(t: number, c: Conv): number | null {
+  const direct = c.timeToX(Math.floor(t / c.barMs) * c.barMs); if (direct !== null) return direct;
+  const a = c.timeToX(Math.floor(c.lastTime / c.barMs) * c.barMs), b = c.timeToX(Math.floor(c.firstTime / c.barMs) * c.barMs); const bars = (c.lastTime - c.firstTime) / c.barMs; if (a === null || b === null || bars <= 0) return null;
+  return a - ((c.lastTime - t) / c.barMs) * ((a - b) / bars);
+}
+const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+/** Trend lines, Fibonacci, vertical markers and notes (what the AI or the person drew). */
+function layoutShape(d: Drawing, c: Conv, out: Item[]) {
+  const col = COLORS.ai;
+  if (d.type === 'trend') {
+    const x1 = xAt(d.t1, c), x2 = xAt(d.t2, c), y1 = c.priceToY(d.p1), y2 = c.priceToY(d.p2); if (x1 === null || x2 === null || y1 === null || y2 === null) return;
+    let ex = x2, ey = y2; if (d.extend && x2 !== x1) { ex = c.width; ey = y2 + ((y2 - y1) / (x2 - x1)) * (ex - x2); }
+    out.push({ kind: 'seg', x1, y1, x2: ex, y2: ey, color: rgba(col, 0.95), width: 2 }); if (d.label) out.push({ kind: 'text', x: Math.min(Math.max(x2, 40), c.width - 4), y: y2 - 6, text: d.label, color: rgba(col, 0.95), align: 'right', size: 10 });
+  } else if (d.type === 'fib') {
+    const x1 = xAt(Math.min(d.t1, d.t2), c); if (x1 === null) return; const from = Math.max(0, x1);
+    for (const r of FIB) { const price = d.p2 + (d.p1 - d.p2) * r, y = c.priceToY(price); if (y === null) continue; const key = r === 0.618 || r === 0.5; out.push({ kind: 'line', x1: from, x2: c.width, y, color: rgba(key ? COLORS.gold : col, key ? 0.9 : 0.55), dashed: !key, width: key ? 1.5 : 1 }); out.push({ kind: 'text', x: c.width - 4, y: y - 3, text: `${d.label ? `${d.label} ` : ''}${(r * 100).toFixed(1)}%  ${price.toFixed(2)}`, color: rgba(key ? COLORS.gold : col, 0.95), align: 'right', size: 10 }); }
+  } else if (d.type === 'vline') {
+    const x = xAt(d.time, c); if (x === null || x < 0 || x > c.width) return; out.push({ kind: 'vline', x, color: rgba(col, 0.7), dashed: true }); if (d.label) out.push({ kind: 'text', x: x + 4, y: 14, text: d.label, color: rgba(col, 0.95), size: 10 });
+  } else if (d.type === 'note') {
+    const x = xAt(d.time, c), y = c.priceToY(d.price); if (x === null || y === null) return; out.push({ kind: 'text', x: Math.min(x, c.width - 6), y, text: d.text, color: '#fff', size: 11, bg: rgba(col, 0.85) });
+  }
 }
 
 const LIMITS: Partial<Record<string, number>> = { orderBlock: 3, fvg: 3, support: 3, resistance: 3, liquidity: 3 };
@@ -34,6 +60,7 @@ export function layoutDrawings(drawings: Drawing[], c: Conv, signalIds: Set<stri
   const clean = c.mode === 'clean';
   const structure = clean ? [] : ordered.filter((d) => d.type === 'label').slice(0, 8);
   for (const d of ordered) {
+    if (d.type === 'trend' || d.type === 'fib' || d.type === 'vline' || d.type === 'note') { layoutShape(d, c, out); continue; }
     if ([...signalIds].some((id) => d.id.startsWith(`${id}:`))) continue; // signal lines are drawn as position boxes
     const isAi = d.id.startsWith('ai-'); // what an AI agent drew: always shown, in violet, outside the engine's limits
     const kindKey = d.type === 'zone' ? d.kind : d.type === 'line' ? d.kind : '';

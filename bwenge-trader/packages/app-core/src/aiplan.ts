@@ -3,7 +3,15 @@ import type { Drawing, Signal, Timeframe } from '@bwenge/engine';
 /** What an AI agent may put on the chart. Everything is checked here, in code, before it is drawn: the model's words are never trusted for prices. */
 export interface AiPlan { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; reason: string }
 export interface CheckedPlan extends AiPlan { rr: number; rr2: number | null; risk: number }
-export type AiMark = { kind: 'level'; price: number; label: string } | { kind: 'zone'; low: number; high: number; label: string };
+/** Positions are given as "bars ago" (0 = the newest candle) so the model never has to produce timestamps. */
+export type AiMark =
+  | { kind: 'level'; price: number; label: string }
+  | { kind: 'zone'; low: number; high: number; label: string }
+  | { kind: 'trend'; fromBars: number; fromPrice: number; toBars: number; toPrice: number; extend?: boolean; label: string }
+  | { kind: 'fib'; fromBars: number; fromPrice: number; toBars: number; toPrice: number; label: string }
+  | { kind: 'vline'; bars: number; label: string }
+  | { kind: 'note'; bars: number; price: number; text: string };
+export const MAX_MARKS = 12;
 export interface PlanContext { price: number; atr: number; open: boolean; minRR?: number; /** Set when planning must wait, for example big news within 30 minutes. */ blocked?: string | null }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -33,13 +41,24 @@ export function validatePlan(p: AiPlan, c: PlanContext): { ok: true; plan: Check
   return { ok: true, plan: { direction: p.direction, entry: r2(p.entry), stop: r2(p.stop), targets: targets.map(r2), reason: String(p.reason ?? '').slice(0, 160), rr: r2(rr), rr2: targets[1] === undefined ? null : r2(Math.abs(targets[1] - p.entry) / risk), risk: r2(risk) } };
 }
 
-/** Marks must be near the price (within 8 ATR) and there are at most `max` of them. Returns the good ones and the reasons the rest were dropped. */
-export function checkMarks(marks: AiMark[], price: number, atr: number, max = 8): { marks: AiMark[]; dropped: string[] } {
-  const keep: AiMark[] = [], dropped: string[] = [], near = (n: number) => Number.isFinite(n) && n > 0 && Math.abs(n - price) <= 8 * atr;
+/**
+ * Marks must be sensible: levels, zones and notes near the price (8 to 12 ATR), the ends of a trend line or Fibonacci within 25 ATR (swings can be old),
+ * positions within the last 400 candles, and at most `max` of them. Returns the good ones, rounded, and the reasons the rest were dropped.
+ */
+export function checkMarks(marks: AiMark[], price: number, atr: number, max = MAX_MARKS): { marks: AiMark[]; dropped: string[] } {
+  const keep: AiMark[] = [], dropped: string[] = [], within = (n: number, k: number) => Number.isFinite(n) && n > 0 && Math.abs(n - price) <= k * atr, near = (n: number) => within(n, 8), bar = (n: number) => Number.isFinite(n) && n >= 0 && n <= 400;
+  const text = (s: string, n = 24) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
   for (const m of marks) {
-    if (keep.length >= max) { dropped.push('Too many marks (max 8).'); break; }
-    if (m.kind === 'level' ? near(m.price) : near(m.low) && near(m.high) && m.high > m.low && m.high - m.low <= 4 * atr) keep.push(m.kind === 'level' ? { ...m, price: r2(m.price), label: m.label.slice(0, 24) } : { ...m, low: r2(m.low), high: r2(m.high), label: m.label.slice(0, 24) });
-    else dropped.push(m.kind === 'level' ? `Level ${m.price} is too far from the price.` : `Zone ${m.low}-${m.high} is invalid or too far or too tall.`);
+    if (keep.length >= max) { dropped.push(`Too many marks (max ${max}).`); break; }
+    if (m.kind === 'level') { if (near(m.price)) keep.push({ ...m, price: r2(m.price), label: text(m.label) }); else dropped.push(`Level ${m.price} is too far from the price.`); }
+    else if (m.kind === 'zone') { if (near(m.low) && near(m.high) && m.high > m.low && m.high - m.low <= 4 * atr) keep.push({ ...m, low: r2(m.low), high: r2(m.high), label: text(m.label) }); else dropped.push(`Zone ${m.low}-${m.high} is invalid or too far or too tall.`); }
+    else if (m.kind === 'trend' || m.kind === 'fib') {
+      const ok = bar(m.fromBars) && bar(m.toBars) && within(m.fromPrice, 25) && within(m.toPrice, 25) && (m.kind === 'fib' ? Math.abs(m.fromPrice - m.toPrice) >= 0.3 * atr && m.fromBars !== m.toBars : m.fromBars !== m.toBars || m.fromPrice !== m.toPrice);
+      if (ok) keep.push(m.kind === 'trend' ? { kind: 'trend', fromBars: Math.round(m.fromBars), fromPrice: r2(m.fromPrice), toBars: Math.round(m.toBars), toPrice: r2(m.toPrice), extend: m.extend !== false, label: text(m.label) } : { kind: 'fib', fromBars: Math.round(m.fromBars), fromPrice: r2(m.fromPrice), toBars: Math.round(m.toBars), toPrice: r2(m.toPrice), label: text(m.label) });
+      else dropped.push(`${m.kind === 'trend' ? 'Trend line' : 'Fibonacci'} points are invalid (positions 0 to 400 candles ago, prices near the chart${m.kind === 'fib' ? ', and a real move between them' : ''}).`);
+    }
+    else if (m.kind === 'vline') { if (bar(m.bars)) keep.push({ kind: 'vline', bars: Math.round(m.bars), label: text(m.label) }); else dropped.push('A vertical marker must be within the last 400 candles.'); }
+    else if (m.kind === 'note') { if (bar(m.bars) && within(m.price, 12) && text(m.text, 60)) keep.push({ kind: 'note', bars: Math.round(m.bars), price: r2(m.price), text: text(m.text, 60) }); else dropped.push('A note needs a price near the chart, a position within 400 candles and some text.'); }
   }
   return { marks: keep, dropped };
 }
@@ -48,11 +67,23 @@ export function checkMarks(marks: AiMark[], price: number, atr: number, max = 8)
 export function planToSignal(p: CheckedPlan, now: number, tf: Timeframe, barMs: number, symbol = 'XAUUSD'): Signal {
   return { id: `ai-${p.direction}-${Math.round(p.entry * 100)}-${Math.round(p.stop * 100)}`, symbol, timeframe: tf, time: now, direction: p.direction, entryPrice: p.entry, stopLoss: p.stop, takeProfits: p.targets, riskReward: p.rr, confidence: 0, reasons: [p.reason], tags: ['ai'], invalidationLevel: p.stop, expiresAt: now + 24 * barMs, status: 'pending' };
 }
-/** Marks as chart drawings. A level below the price is support, above it resistance; a zone below is bullish, above bearish. */
-export function marksToDrawings(marks: AiMark[], price: number, now: number, tf: Timeframe, barMs: number): Drawing[] {
-  return marks.map((m, i): Drawing => m.kind === 'level'
-    ? { type: 'line', id: `ai-l${i}`, kind: m.price <= price ? 'support' : 'resistance', timeframe: tf, price: m.price, from: now - 60 * barMs, to: null, label: `AI ${m.label}`.trim() }
-    : { type: 'zone', id: `ai-z${i}`, kind: 'orderBlock', side: m.high <= price ? 'bull' : 'bear', timeframe: tf, from: now - 60 * barMs, to: null, high: m.high, low: m.low, label: `AI ${m.label}`.trim() });
+/**
+ * Marks as chart drawings. A level below the price is support, above it resistance; a zone below is bullish, above bearish. `stamp` keeps the ids of later answers
+ * apart from earlier ones (drawings stay on the chart), and every id starts with "ai-" so the chart paints them as the AI's.
+ */
+export function marksToDrawings(marks: AiMark[], price: number, now: number, tf: Timeframe, barMs: number, stamp = ''): Drawing[] {
+  const t0 = Math.floor(now / barMs) * barMs, at = (bars: number) => t0 - Math.round(bars) * barMs;
+  return marks.map((m, i): Drawing => {
+    const id = (k: string) => `ai-${stamp}${k}${i}`;
+    switch (m.kind) {
+      case 'level': return { type: 'line', id: id('l'), kind: m.price <= price ? 'support' : 'resistance', timeframe: tf, price: m.price, from: now - 60 * barMs, to: null, label: `AI ${m.label}`.trim() };
+      case 'zone': return { type: 'zone', id: id('z'), kind: 'orderBlock', side: m.high <= price ? 'bull' : 'bear', timeframe: tf, from: now - 60 * barMs, to: null, high: m.high, low: m.low, label: `AI ${m.label}`.trim() };
+      case 'trend': return { type: 'trend', id: id('t'), timeframe: tf, t1: at(m.fromBars), p1: m.fromPrice, t2: at(m.toBars), p2: m.toPrice, extend: m.extend !== false, label: m.label };
+      case 'fib': return { type: 'fib', id: id('f'), timeframe: tf, t1: at(m.fromBars), p1: m.fromPrice, t2: at(m.toBars), p2: m.toPrice, label: m.label };
+      case 'vline': return { type: 'vline', id: id('v'), timeframe: tf, time: at(m.bars), label: m.label };
+      case 'note': return { type: 'note', id: id('n'), timeframe: tf, time: at(m.bars), price: m.price, text: m.text };
+    }
+  });
 }
 
 /** An order on the paper account at the current market price. */

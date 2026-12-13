@@ -24,7 +24,7 @@ describe('AI marks', () => {
   it('keeps marks near the price, drops far or silly ones, and caps the count', () => {
     const r = checkMarks([{ kind: 'level', price: 2410, label: 'Resistance' }, { kind: 'level', price: 3000, label: 'far' }, { kind: 'zone', low: 2390, high: 2394, label: 'Demand' }, { kind: 'zone', low: 2394, high: 2390, label: 'flipped' }, { kind: 'zone', low: 2300, high: 2420, label: 'huge' }], 2400, 4);
     expect(r.marks).toHaveLength(2); expect(r.dropped).toHaveLength(3);
-    expect(checkMarks(Array.from({ length: 12 }, (_, i) => ({ kind: 'level' as const, price: 2400 + i * 0.5, label: `L${i}` })), 2400, 4).marks).toHaveLength(8);
+    expect(checkMarks(Array.from({ length: 14 }, (_, i) => ({ kind: 'level' as const, price: 2400 + i * 0.5, label: `L${i}` })), 2400, 4).marks).toHaveLength(12);
   });
   it('turns marks into drawings the chart already knows: support under the price, resistance above, bull zone under, bear zone above', () => {
     const d = marksToDrawings([{ kind: 'level', price: 2390, label: 'Floor' }, { kind: 'level', price: 2410, label: 'Cap' }, { kind: 'zone', low: 2380, high: 2385, label: 'Demand' }, { kind: 'zone', low: 2415, high: 2420, label: 'Supply' }], 2400, 1_000_000, 'M15', 900_000);
@@ -51,3 +51,25 @@ describe('market order check', () => {
   });
   it('can demand a minimum reward to risk (for AI proposals)', () => { const r = validateOrder({ direction: 'long', stop: 2395, target: 2402 }, { ...c, minRR: 1.5 }); expect(r.ok).toBe(false); if (!r.ok) expect(r.error).toMatch(/1\.5R/); expect(validateOrder({ direction: 'long', stop: 2395, target: 2410 }, { ...c, minRR: 1.5 }).ok).toBe(true); });
 });
+
+describe('more kinds of AI drawing', () => {
+  const NOW = Date.UTC(2026, 11, 13, 10, 7), M15 = 900_000, T0 = Math.floor(NOW / M15) * M15;
+  it('keeps good trend lines, Fibonacci, markers and notes (positions as candles ago) and rounds them', () => {
+    const r = checkMarks([
+      { kind: 'trend', fromBars: 40.4, fromPrice: 2390.123, toBars: 3, toPrice: 2402.456, label: '  Rising   floor ' },
+      { kind: 'fib', fromBars: 60, fromPrice: 2380, toBars: 5, toPrice: 2410, label: 'Fib' },
+      { kind: 'vline', bars: 12, label: 'London open' }, { kind: 'note', bars: 2, price: 2405, text: 'Wait for a close above' },
+    ], 2400, 4); expect(r.dropped).toEqual([]); expect(r.marks).toHaveLength(4); expect(r.marks[0]).toEqual({ kind: 'trend', fromBars: 40, fromPrice: 2390.12, toBars: 3, toPrice: 2402.46, extend: true, label: 'Rising floor' });
+  });
+  it('drops the silly ones with a reason: too old, too far, a flat Fibonacci, an empty note', () => {
+    const r = checkMarks([
+      { kind: 'trend', fromBars: 900, fromPrice: 2400, toBars: 3, toPrice: 2402, label: 'old' }, { kind: 'trend', fromBars: 10, fromPrice: 9000, toBars: 3, toPrice: 2402, label: 'far' },
+      { kind: 'fib', fromBars: 20, fromPrice: 2400, toBars: 5, toPrice: 2400.2, label: 'flat' }, { kind: 'vline', bars: -3, label: 'x' }, { kind: 'note', bars: 1, price: 2400, text: '   ' },
+    ], 2400, 4); expect(r.marks).toEqual([]); expect(r.dropped).toHaveLength(5);
+  });
+  it('turns them into drawings with real times from "candles ago", unique ids per answer, all painted as the AI\'s', () => {
+    const d = marksToDrawings([{ kind: 'trend', fromBars: 40, fromPrice: 2390, toBars: 3, toPrice: 2402, extend: false, label: 'Floor' }, { kind: 'fib', fromBars: 60, fromPrice: 2380, toBars: 5, toPrice: 2410, label: 'Fib' }, { kind: 'vline', bars: 12, label: 'Open' }, { kind: 'note', bars: 2, price: 2405, text: 'Wait' }], 2400, NOW, 'M15', M15, 'k9');
+    expect(d.map((x) => x.id)).toEqual(['ai-k9t0', 'ai-k9f1', 'ai-k9v2', 'ai-k9n3']); expect(d[0]).toMatchObject({ type: 'trend', t1: T0 - 40 * M15, t2: T0 - 3 * M15, extend: false }); expect(d[2]).toMatchObject({ type: 'vline', time: T0 - 12 * M15 }); expect(d[3]).toMatchObject({ type: 'note', time: T0 - 2 * M15, price: 2405 });
+  });
+});
+

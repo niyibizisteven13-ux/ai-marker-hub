@@ -4,7 +4,8 @@ import { parseCsv, toCsv, type MarketDataProvider } from '@bwenge/data';
 import { TF_MS, type Candle } from '@bwenge/engine';
 
 export interface DownloadOptions {
-  provider: MarketDataProvider; days: number; out: string; /** Market to download (default gold). */ symbol?: 'XAUUSD' | 'BTCUSD'; /** Candle size to download (default M5). */ timeframe?: 'M5' | 'M15' | 'H1'; chunk?: number; /** Pause between requests, so the free plan's per-minute limit is respected. */ pauseMs?: number;
+  /** Which market (default XAUUSD). */ symbol?: string;
+  provider: MarketDataProvider; days: number; out: string; /** Candle size to download (default M5). */ timeframe?: 'M5' | 'M15' | 'H1'; chunk?: number; /** Pause between requests, so the free plan's per-minute limit is respected. */ pauseMs?: number;
   now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (m: string) => void;
 }
 export interface DownloadResult { candles: number; added: number; requests: number; from: number | null; to: number | null }

@@ -33,19 +33,21 @@ export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: 
 export interface BotApi { status(): object; control(p: { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean } }): object; fund(amount: number): { ok: boolean; error?: string }; train(): object }
 /** The signal memory: how similar past setups ended, and a CSV of every stored signal. */
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
-export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
+export interface MemoryApi { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves', symbol?: SymbolId): string; /** The book of every possible buy and sell. */ moves?: { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** Whether an alert can be emailed to this address (undefined = the owner's ALERT_EMAIL_TO list). False when no mail service is set up. */
+  canEmail?: (email?: string) => boolean;
   /** Levels the agent was asked to watch. The server (index.ts) checks them and sends the alerts. */
   watches?: import('./watches.js').Watches;
-  /** Real-time gold ticks (Finnhub). When flowing, the live candle moves on every tick. */
-  ticks?: import('./ticks.js').TickFeed;
+  /** Real-time ticks per market (Finnhub). When flowing, that market's live candle moves on every tick. */
+  ticks?: Partial<Record<SymbolId, import('./ticks.js').TickFeed>>;
   /** How long the forming candle is shared between viewers (ms, default 30 000) and how many vendor calls a day it may use (default 400, so the free plan keeps room for everything else). */
   liveTtlMs?: number; liveDailyBudget?: number;
   /** What the learned model expects now for a buy and a sell, with its honest test. Gold only. */
-  outlook?: () => (import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null;
+  outlook?: (symbol: SymbolId) => Promise<(import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null> | (import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null;
   memory?: MemoryApi;
   /** Every AI run is written down here. */
-  /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId) => Promise<void>;
+  /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId, get: (tf: Timeframe) => Promise<Candle[]>) => Promise<void>;
   /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
@@ -120,6 +122,8 @@ export function createApp(opts: AppOptions) {
   const readForm = (req: IncomingMessage): Promise<URLSearchParams> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 2048) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => ok(new URLSearchParams(Buffer.concat(parts).toString('utf8')))); req.on('error', no); });
 
   const send = (res: ServerResponse, code: number, body: string | Buffer, type: string, extra: Record<string, string> = {}) => {
+    // A streamed answer has already sent its headers: the last line carries the result and its status.
+    if (res.headersSent) { if (!res.writableEnded) res.end(`{"final":${body.toString()},"status":${code}}\n`); return; }
     res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP, 'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', ...extra }); res.end(body);
   };
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
@@ -138,17 +142,18 @@ export function createApp(opts: AppOptions) {
     await p; return { ...base(), capped: false, closed: false };
   }
 
-  // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription.
-  const sse = new Set<ServerResponse>(); let sseOff: (() => void) | null = null, ssePending: import('./ticks.js').TickInfo | null = null, sseTimer: ReturnType<typeof setTimeout> | null = null, sseBeat: ReturnType<typeof setInterval> | null = null;
-  const mergeTick = (tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get('XAUUSD')?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
-  const sseFlush = () => { sseTimer = null; const tk = ssePending; ssePending = null; if (!tk || sse.size === 0) return; const v = liveCache.get('XAUUSD')?.candle; if (!v || v.time !== tk.candle.time) void liveTick('XAUUSD').catch(() => {}); const data = `data: ${JSON.stringify({ candle: mergeTick(tk), at: tk.at })}\n\n`; for (const r of sse) r.write(data); };
-  const sseStop = () => { if (sse.size > 0) return; sseOff?.(); sseOff = null; if (sseBeat) clearInterval(sseBeat); sseBeat = null; if (sseTimer) clearTimeout(sseTimer); sseTimer = null; };
-  function sseOpen(req: IncomingMessage, res: ServerResponse) {
-    if (!opts.ticks) return json(res, 404, { error: 'No real-time feed on this server.' }); if (sse.size >= 300) return json(res, 503, { error: 'Too many live viewers.' });
-    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); sse.add(res);
-    if (!sseOff) { sseOff = opts.ticks.subscribe((tk) => { ssePending = tk; if (!sseTimer) sseTimer = setTimeout(sseFlush, 120); }); sseBeat = setInterval(() => { for (const r of sse) r.write(': ping\n\n'); }, 15_000); sseBeat.unref?.(); }
-    const cur = opts.ticks.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(cur), at: cur.at })}\n\n`);
-    req.on('close', () => { sse.delete(res); sseStop(); });
+  // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription per market.
+  type Sse = { clients: Set<ServerResponse>; off: (() => void) | null; pending: import('./ticks.js').TickInfo | null; timer: ReturnType<typeof setTimeout> | null; beat: ReturnType<typeof setInterval> | null };
+  const sseBy = new Map<SymbolId, Sse>(); const sseOf = (s: SymbolId): Sse => { let x = sseBy.get(s); if (!x) { x = { clients: new Set(), off: null, pending: null, timer: null, beat: null }; sseBy.set(s, x); } return x; };
+  const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get(sym)?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
+  const sseFlush = (sym: SymbolId) => { const x = sseOf(sym); x.timer = null; const tk = x.pending; x.pending = null; if (!tk || x.clients.size === 0) return; const data = `data: ${JSON.stringify({ candle: mergeTick(sym, tk), at: tk.at })}\n\n`; for (const r of x.clients) r.write(data); };
+  const sseStop = (sym: SymbolId) => { const x = sseOf(sym); if (x.clients.size > 0) return; x.off?.(); x.off = null; if (x.beat) clearInterval(x.beat); x.beat = null; if (x.timer) clearTimeout(x.timer); x.timer = null; };
+  function sseOpen(req: IncomingMessage, res: ServerResponse, sym: SymbolId) {
+    const feed = opts.ticks?.[sym]; if (!feed) return json(res, 404, { error: 'No real-time feed for this market on this server.' }); const x = sseOf(sym); if ([...sseBy.values()].reduce((n, y) => n + y.clients.size, 0) >= 300) return json(res, 503, { error: 'Too many live viewers.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); x.clients.add(res);
+    if (!x.off) { x.off = feed.subscribe((tk) => { x.pending = tk; if (!x.timer) x.timer = setTimeout(() => sseFlush(sym), 40); }); x.beat = setInterval(() => { for (const r of x.clients) r.write(': ping\n\n'); }, 15_000); x.beat.unref?.(); }
+    const cur = feed.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(sym, cur), at: cur.at })}\n\n`);
+    req.on('close', () => { x.clients.delete(res); sseStop(sym); });
   }
 
   async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
@@ -170,10 +175,14 @@ export function createApp(opts: AppOptions) {
     const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
     if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
-    const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD') await opts.warm?.(symbol).catch(() => {});
+    const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD' && opts.warm) {
+      // The agent reads the same cached candles the chart just loaded (no second burst of vendor calls). If there are none at all, say so plainly instead of letting the agent answer blind.
+      try { await opts.warm(symbol, async (tf) => (await candles(tf, symbol)).candles); }
+      catch (e) { const rate = (e as { code?: string })?.code === 'RATE_LIMIT'; return json(res, 503, { error: rate ? `${symbol} data is not loaded because the data provider is rate limiting. Try again in a minute.` : `${symbol} data could not be loaded right now. Try again in a minute.` }); }
+    }
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
-    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
@@ -181,7 +190,11 @@ export function createApp(opts: AppOptions) {
       }
       if (path === '/api/ai/agent') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
-        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip, symbol, user), 'agent');
+        asked = String(body?.question ?? '');
+        // The page asks for a stream so it can show each step as it happens (reading the market, the technicals...) instead of a blank wait.
+        const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson');
+        const onStep = wantsStream ? (s: string) => { if (res.writableEnded) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify({ step: s })}\n`); } : undefined;
+        return await finish(await opts.ai.agent(asked, history, ip, symbol, onStep, user), 'agent');
       }
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
@@ -294,26 +307,24 @@ export function createApp(opts: AppOptions) {
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
-        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
+        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
-        if (path === '/api/outlook') return json(res, 200, { outlook: opts.outlook?.() ?? null });
-        if (path === '/api/memory') return json(res, 200, opts.memory ? { ...opts.memory.info(), check: opts.memory.evaluate(), moves: opts.memory.moves ? { ...opts.memory.moves.info(), check: opts.memory.moves.evaluate() } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null });
-        if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
+        if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
+        if (path === '/api/memory') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.memory ? { ...opts.memory.info(sym), check: opts.memory.evaluate(sym), moves: opts.memory.moves ? { ...opts.memory.moves.info(sym), check: opts.memory.moves.evaluate(sym) } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null }); }
+        if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals', isSymbolId(url.searchParams.get('symbol')) ? (url.searchParams.get('symbol') as SymbolId) : 'XAUUSD'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
-        if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.status().state ?? 'off' });
+        if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
-        if (path === '/api/live/stream') return sseOpen(req, res);
+        if (path === '/api/live/stream') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return sseOpen(req, res, sym); }
         if (path === '/api/live') {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
-          const tk = sym === 'XAUUSD' ? opts.ticks?.latest() : null;
+          const tk = opts.ticks?.[sym]?.latest() ?? null;
           if (tk) {
-            // The vendor's candle gives the true open of the 5 minutes; the ticks give the newest price. One vendor call per new candle.
-            let v = liveCache.get(sym)?.candle; if (!v || v.time !== tk.candle.time) { await liveTick(sym); v = liveCache.get(sym)?.candle; }
-            const candle = v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle;
+            const candle = mergeTick(sym, tk); // the ticks build the forming candle; no vendor call is needed while they flow
             return json(res, 200, { candle, at: tk.at, capped: false, closed: false, fast: true, source: 'ticks', everyMs: 1000 });
           }
           const r = await liveTick(sym); return json(res, 200, { candle: r.candle, at: r.at, capped: r.capped, closed: r.closed, fast: false, source: 'vendor', everyMs: opts.liveTtlMs ?? 30_000 });

@@ -26,7 +26,7 @@ const stats = (xs: MemRecord[]) => ({ winRate: xs.length ? xs.filter((x) => x.wo
  */
 export class Memory {
   private records: MemRecord[] = []; private builtAt = 0; private building = false; private cache: { key: string; value: Evaluation } | null = null;
-  /** `cost` is the market's spread in price units (gold 0.3), charged to every stored outcome. */
+  /** `cost` is the market's typical spread in price units (gold 0.3, bitcoin 12), charged to every stored outcome. */
   constructor(private file: string, private cost = 0.3) {
     try { if (existsSync(file)) { const j = JSON.parse(readFileSync(file, 'utf8')) as { builtAt?: number; records?: MemRecord[] }; if (Array.isArray(j.records)) { this.records = j.records.filter((r) => Array.isArray(r.vec) && r.vec.length === FEATURE_NAMES.length); this.builtAt = j.builtAt ?? 0; } } } catch { this.records = []; }
   }
