@@ -33,6 +33,8 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip(); ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
     for (const it of items) {
       if (it.kind === 'rect') { ctx.fillStyle = it.fill; ctx.fillRect(it.x1, it.y1, it.x2 - it.x1, it.y2 - it.y1); ctx.strokeStyle = it.stroke; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 3] : []); ctx.strokeRect(it.x1 + 0.5, it.y1 + 0.5, it.x2 - it.x1 - 1, it.y2 - it.y1 - 1); }
+      else if (it.kind === 'seg') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke(); }
+      else if (it.kind === 'vline') { ctx.strokeStyle = it.color; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 4] : []); ctx.beginPath(); ctx.moveTo(it.x, 0); ctx.lineTo(it.x, height); ctx.stroke(); }
       else if (it.kind === 'line') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y); ctx.lineTo(it.x2, it.y); ctx.stroke(); }
       else { ctx.font = `${it.size ?? 10}px ui-sans-serif, system-ui, sans-serif`; ctx.textAlign = it.align ?? 'left'; if (it.bg) { const w = ctx.measureText(it.text).width + 8, x = it.align === 'right' ? it.x - w + 4 : it.x - 4; ctx.fillStyle = it.bg; ctx.fillRect(x, it.y - (it.size ?? 10) - 2, w, (it.size ?? 10) + 6); } ctx.fillStyle = it.color; ctx.fillText(it.text, it.x, it.y); }
     }

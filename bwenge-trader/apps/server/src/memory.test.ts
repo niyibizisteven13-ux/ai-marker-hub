@@ -49,6 +49,10 @@ describe('signal memory', () => {
       expect(new Set(all.map((r) => r.outcome))).toEqual(new Set(['target', 'stop', 'timeout'])); const tgt = all.find((r) => r.outcome === 'target')!, stp = all.find((r) => r.outcome === 'stop')!; expect(tgt.r).toBeLessThan(1.5); expect(tgt.r).toBeGreaterThan(1.3); expect(stp.r).toBeLessThan(-1);
       const mid = all.find((r) => r.direction === 'long')!, twin = all.find((r) => r.time === mid.time && r.direction === 'short')!; expect(twin.stop).toBeGreaterThan(twin.entry); expect(mid.stop).toBeLessThan(mid.entry); expect(m.info().bySource).toEqual({ bar: n }); rmSync(d, { recursive: true, force: true });
     });
+    it('charges each market its own spread: a wider-spread market (bitcoin) scores the same moves lower', async () => {
+      const d = dir(), gold = new Memory(join(d, 'g.json'), 0.3), btc = new Memory(join(d, 'b.json'), 12); await gold.rebuildBars(m15, { step: 16 }); await btc.rebuildBars(m15, { step: 16 });
+      const g = gold.all(), b = btc.all(); expect(b.length).toBe(g.length); const same = g.find((x) => x.outcome === 'target')!, twin = b.find((x) => x.id === same.id)!; expect(twin.r).toBeLessThan(same.r - 0.3); expect(b.filter((x) => x.won).length).toBeLessThan(g.filter((x) => x.won).length); rmSync(d, { recursive: true, force: true });
+    });
     it('never looks ahead: cutting the candles after a moment leaves every earlier vector exactly the same', async () => {
       const d = dir(), full = new Memory(join(d, 'f.json')), cut = new Memory(join(d, 'c.json')); await full.rebuildBars(m15, { step: 8 }); const cutAt = m15[Math.floor(m15.length * 0.7)]!.time; await cut.rebuildBars(m15.filter((c) => c.time < cutAt), { step: 8 });
       const a = full.all(), b = cut.all(); expect(b.length).toBeGreaterThan(50); for (const r of b) { const same = a.find((x) => x.id === r.id)!; expect(same.vec).toEqual(r.vec); } rmSync(d, { recursive: true, force: true });

@@ -326,3 +326,17 @@ describe('the agent on bitcoin reads the chart\'s own data', () => {
     const b = await boot({ ai: ai(ran), history: async () => { throw err; }, warm: async (_s: string, get: (tf: string) => Promise<unknown[]>) => { await get('M15'); } } as never); const r = await post(b); expect(r.status).toBe(503); expect(((await r.json()) as { error: string }).error).toContain('rate limiting'); expect(ran.n).toBe(0);
   });
 });
+
+describe('memory and outlook per market', () => {
+  it('asks the outlook for the market in the query (gold by default), warms bitcoin first, and refuses an unknown market', async () => {
+    const asked: string[] = [], warmed: string[] = []; const o = (s: string) => ({ buy: { chance: 0.5, expectedR: 0, base: 0.4 }, sell: { chance: 0.4, expectedR: 0, base: 0.4 }, lean: 'none' as const, quality: { buy: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' }, sell: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' } }, asOf: 1, price: s === 'BTCUSD' ? 48000 : 2400, moves: 9 });
+    const b = await boot({ outlook: (s: string) => { asked.push(s); return o(s); }, warm: async (s: string) => { warmed.push(s); }, history: async () => [] } as never);
+    expect(((await (await fetch(`${b}/api/outlook`)).json()) as { outlook: { price: number } }).outlook.price).toBe(2400); expect(((await (await fetch(`${b}/api/outlook?symbol=BTCUSD`)).json()) as { outlook: { price: number } }).outlook.price).toBe(48000);
+    expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect(warmed).toEqual(['BTCUSD']); expect((await fetch(`${b}/api/outlook?symbol=EURUSD`)).status).toBe(400);
+  });
+  it('reports and exports each market\'s own book', async () => {
+    const seen: string[] = []; const info = (s?: string) => { seen.push(`info:${s}`); return { size: s === 'BTCUSD' ? 700 : 9000, wins: 1, builtAt: 1, building: false }; }; const ev = (s?: string) => ({ verdict: 'weak' as const, trainSize: 1, testSize: 1, topHalfAvgR: 0, bottomHalfAvgR: 0, correlation: 0, text: s ?? '' });
+    const b = await boot({ memory: { info, evaluate: ev, csv: (_w: boolean, book?: string, s?: string) => `csv:${book}:${s}`, moves: { info, evaluate: ev } } } as never);
+    const j = (await (await fetch(`${b}/api/memory?symbol=BTCUSD`)).json()) as { moves: { size: number; check: { text: string } } }; expect(j.moves).toMatchObject({ size: 700, check: { text: 'BTCUSD' } }); expect(await (await fetch(`${b}/api/memory/export.csv?book=moves&symbol=BTCUSD`)).text()).toBe('csv:moves:BTCUSD'); expect(await (await fetch(`${b}/api/memory/export.csv?book=moves`)).text()).toBe('csv:moves:XAUUSD'); expect((await fetch(`${b}/api/memory?symbol=NOPE`)).status).toBe(400);
+  });
+});

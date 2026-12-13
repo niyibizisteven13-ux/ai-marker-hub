@@ -7,9 +7,9 @@ interface Outlook { buy: Side; sell: Side; lean: 'buy' | 'sell' | 'none'; qualit
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 /** What the learned model expects now: the chance a buy and a sell would end in profit, and whether the model has earned any trust. */
-export function OutlookCard() {
+export function OutlookCard({ symbol = 'XAUUSD' }: { symbol?: string }) {
   const [o, setO] = useState<Outlook | null>(null);
-  useEffect(() => { let alive = true; const load = () => fetch('/api/outlook').then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { if (alive) setO(j.outlook); }).catch(() => {}); load(); const t = setInterval(load, 5 * 60_000); return () => { alive = false; clearInterval(t); }; }, []);
+  useEffect(() => { let alive = true; setO(null); const load = () => fetch(`/api/outlook${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`).then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { if (alive) setO(j.outlook); }).catch(() => {}); load(); const t = setInterval(load, 5 * 60_000); return () => { alive = false; clearInterval(t); }; }, [symbol]);
   if (!o) return null;
   const trusted = o.quality.buy.verdict === 'useful' || o.quality.sell.verdict === 'useful';
   const Bar = ({ label, s, cls }: { label: string; s: Side; cls: string }) => <div className="olrow"><span>{label}</span><div className="olbar"><i className={cls} style={{ width: `${Math.min(100, s.chance * 100)}%` }} /><b style={{ left: `${Math.min(100, s.base * 100)}%` }} title={`Typical: ${pct(s.base)}`} /></div><em>{pct(s.chance)}</em></div>;

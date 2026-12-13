@@ -10,5 +10,8 @@ const q = (v) => ({ verdict: v, auc: 0.52, testSize: 800, text: 'x' });
   ok('says the model beat guessing when it did', t.includes('beat guessing'));
   await p.unroute('**/api/outlook'); await p.route('**/api/outlook', (r) => r.fulfill({ json: { outlook: { buy: { chance: 0.42, expectedR: 0, base: 0.41 }, sell: { chance: 0.4, expectedR: 0, base: 0.41 }, lean: 'none', quality: { buy: q('weak'), sell: q('weak') }, asOf: Date.now(), moves: 9000 } } }));
   await p.reload(); await p.getByTestId('outlook').waitFor(); const w = await p.getByTestId('outlook').innerText(); ok('says no edge and warns when the model is weak', /no edge/i.test(w) && w.includes('do not lean on it'));
+  // Bitcoin gets its own outlook (the card asks for it by market).
+  const asked = []; await p.unroute('**/api/outlook'); await p.route('**/api/outlook**', (r) => { asked.push(new URL(r.request().url()).searchParams.get('symbol')); r.fulfill({ json: { outlook: { buy: { chance: 0.44, expectedR: 0, base: 0.41 }, sell: { chance: 0.43, expectedR: 0, base: 0.41 }, lean: 'none', quality: { buy: q('weak'), sell: q('weak') }, asOf: Date.now(), moves: 9000 } } }); });
+  await p.getByRole('button', { name: 'Bitcoin' }).click(); await p.waitForTimeout(1500); ok('switching to Bitcoin asks for the Bitcoin outlook', asked.includes('BTCUSD') && (await p.getByTestId('outlook').count()) === 1);
   ok('no page errors', errs.length === 0); await b.close(); process.exit(bad);
 })();
