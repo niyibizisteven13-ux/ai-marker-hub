@@ -47,7 +47,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const push = usePush();
   const ai = useAi(symbol); const [seed, setSeed] = useState<string | null>(null);
-  const setSymbol = (id: SymbolId) => { if (id === symbol) return; saveSymbol(id); setSymbolState(id); ai.clearLayer(); ai.dismissAgent(); };
+  const setSymbol = (id: SymbolId) => { if (id === symbol) return; saveSymbol(id); setSymbolState(id); ai.dismissAgent(); };
   const [chartSrc, setChartSrcState] = useState<ChartSource>(() => loadChartSource());
   const setChartSrc = (c: ChartSource) => { saveChartSource(c); setChartSrcState(c); };
   const [focus, setFocusState] = useState<boolean>(() => loadFocus());

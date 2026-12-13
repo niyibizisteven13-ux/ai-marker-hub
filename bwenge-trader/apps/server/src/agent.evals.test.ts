@@ -68,6 +68,9 @@ describe('agent evaluation scenarios', () => {
     const seen: string[] = []; const m = model([[use('market_snapshot', {}), use('technical_read', {}, 't2')], [text('Neutral.')]]); const r = await agent(m.f, WED).agent('how is gold', [], '13.1.1.1', undefined, (s) => seen.push(s));
     expect(seen).toEqual(['Read the market', 'Read the technicals']); expect(r.steps).toEqual(seen); const m2 = model([[use('market_snapshot', {})], [text('ok')]]); expect((await agent(m2.f, WED).agent('how is gold', [], '13.1.1.2')).steps).toEqual(['Read the market']);
   });
+  it('the prompt tells the agent to always draw zones and the wait-for-entry zone when asked, and never to invent levels without data', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('draw zones', [], '14.1.1.1'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('ALWAYS draw'); expect(sys).toContain('Wait for entry'); expect(sys).toContain('stay on the chart until the person clears them'); expect(sys).toContain('never invent levels');
+  });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {
     await expect(agent(model([[text('x')]], 529).f, WED).agent('hello there', [], '8.8.8.1')).rejects.toMatchObject({ code: 'BUSY' }); await expect(agent(model([[text('x')]], 500).f, WED).agent('hello there', [], '8.8.8.2')).rejects.toMatchObject({ code: 'FAILED' });

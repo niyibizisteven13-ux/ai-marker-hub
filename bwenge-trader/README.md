@@ -236,3 +236,10 @@ The agent used to say "I can't watch the market or send alerts". Now it has a `s
 ### Candle countdown
 
 Like TradingView, the chart shows the time left in the forming candle under the last price: `05:00` down to `00:00` on a 5-minute chart, `mm:ss` up to an hour, `h:mm:ss` above (M15, H1, H4, D1 follow the timeframe). It is green or red like the candle, sits on the price scale, and is hidden whenever the newest candle is not the one forming now (market closed, replay or demo, stale data). `apps/web/src/lib/countdown.ts`.
+
+### The agent on Bitcoin, drawings that stay, and a steadier countdown
+
+- **Bitcoin answers were blind** because the agent fetched its own candles with a burst of four vendor calls, which the free plan's rate limit refused, and the failure was swallowed. It now reads the same cached candles the chart already loaded (no second burst). If there are none at all it says so plainly ("BTCUSD data is not loaded because the data provider is rate limiting…") without spending any credits.
+- **Ask it to draw** and it always draws: the nearest support and resistance, the measured zones, and the zone to wait in (labelled "Wait for entry"), even when it proposes no trade; with a clear setup it also plans the entry, stop and targets. It never invents levels when a tool returns no price.
+- **Drawings stay**: what the AI drew is kept on this device per market (up to a week) and survives reloads and switching between gold and Bitcoin, until you press × on the AI layer bar or it draws again.
+- **Countdown** is counted on the candles' own clock, so it keeps running when the data vendor is a candle or two behind; it hides only when the newest candle is old (market closed, replay, stale data). On the TradingView (TV) chart, use its own switch: Settings, Scales and lines, "Countdown to bar close".

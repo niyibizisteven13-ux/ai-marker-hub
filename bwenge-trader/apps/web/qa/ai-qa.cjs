@@ -11,6 +11,7 @@ const PORT = 5184, FAKE = 5191, BASE = `http://127.0.0.1:${PORT}`; const seen = 
     await page.getByRole('tab', { name: 'Ask AI' }).click(); await page.getByTestId('ask').waitFor();
     ok("the header names the AI", await page.getByText("Bwenge AI", { exact: true }).first().isVisible());
     await page.getByRole('button', { name: 'Why this setup?' }).click(); await page.locator('.msg.assistant:not(.typing)').first().waitFor({ timeout: 8000 });
+    await page.waitForFunction(() => /pullback into demand/.test(document.body.innerText), null, { timeout: 5000 }).catch(() => {});
     ok('a suggestion sends a question and shows the answer', /pullback into demand/.test(await page.locator('.msg.assistant:not(.typing)').first().innerText()));
     ok('an answer that quotes a price the engine did not give carries a warning', (await page.locator('.flag').count()) === 1);
     await page.getByLabel('Ask the AI analyst').fill('What is the risk?'); await page.getByRole('button', { name: 'Send' }).click(); await page.waitForFunction(() => document.querySelectorAll('.msg.assistant:not(.typing)').length >= 2, null, { timeout: 8000 }); ok('typing a question works and the conversation continues', true);

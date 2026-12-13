@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
 import type { Drawing } from '@bwenge/engine';
@@ -7,12 +7,19 @@ export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
 export interface AiMessage { /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
+/** What the AI drew stays on the chart (per market, on this device) until it is cleared or replaced, and for at most a week. */
+const LAYER_KEY = (symbol: string) => `bwenge.ailayer.v1.${symbol}`;
+export function loadLayer(symbol: string, now = Date.now()): AiLayer {
+  try { const j = JSON.parse(localStorage.getItem(LAYER_KEY(symbol)) ?? 'null'); if (j && now - Number(j.at) < 7 * 86_400_000 && Array.isArray(j.drawings)) return { drawings: j.drawings.slice(0, 40), plan: j.plan ?? null }; } catch { /* nothing saved */ }
+  return EMPTY_LAYER;
+}
+export function saveLayer(symbol: string, l: AiLayer, now = Date.now()) { try { if (l.plan || l.drawings.length) localStorage.setItem(LAYER_KEY(symbol), JSON.stringify({ at: now, drawings: l.drawings, plan: l.plan })); else localStorage.removeItem(LAYER_KEY(symbol)); } catch { /* storage full or off */ } }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
 /** The AI analyst chat: asks the server (which holds the key and the engine's current view) and keeps the conversation. */
 export function useAi(symbol: string = 'XAUUSD') {
   const [available, setAvailable] = useState<boolean | null>(null); const [messages, setMessages] = useState<AiMessage[]>([]); const [busy, setBusy] = useState(false); const [liveSteps, setLiveSteps] = useState<string[]>([]); const [account, setAccount] = useState<Account | null>(null);
-  const [layer, setLayer] = useState<AiLayer>(EMPTY_LAYER); const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agentmode') !== '0'; } catch { return true; } }); const setAgentMode = (on: boolean) => { setAgentModeState(on); try { localStorage.setItem('bwenge.agentmode', on ? '1' : '0'); } catch { /* ignore */ } };
+  const [layerStore, setLayerStore] = useState<{ sym: string; layer: AiLayer }>(() => ({ sym: symbol, layer: loadLayer(symbol) })); const layer = useMemo(() => (layerStore.sym === symbol ? layerStore.layer : loadLayer(symbol)), [layerStore, symbol]); const setLayer = useCallback((l: AiLayer) => { saveLayer(symbol, l); setLayerStore({ sym: symbol, layer: l }); }, [symbol]); const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agentmode') !== '0'; } catch { return true; } }); const setAgentMode = (on: boolean) => { setAgentModeState(on); try { localStorage.setItem('bwenge.agentmode', on ? '1' : '0'); } catch { /* ignore */ } };
   const [agent, setAgent] = useState<Agent | null>(null); const [agentBusy, setAgentBusy] = useState(false); const [agentError, setAgentError] = useState<string | null>(null);
   const refresh = useCallback(() => { fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((j) => setAccount(j)).catch(() => {}); }, []);
   const log = useRef<AiMessage[]>([]); log.current = messages;

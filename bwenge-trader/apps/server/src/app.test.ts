@@ -311,3 +311,18 @@ describe('bitcoin ticks use the same live routes', () => {
     expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); expect((await fetch(`${b}/api/live/stream?symbol=EURUSD`)).status).toBe(400);
   });
 });
+
+describe('the agent on bitcoin reads the chart\'s own data', () => {
+  const c = (t: number) => ({ time: t, open: 48000, high: 48100, low: 47900, close: 48050 });
+  const post = (b: string) => fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ question: 'draw zones', symbol: 'BTCUSD' }) });
+  const ai = (ran: { n: number }) => ({ agent: async () => { ran.n++; return { answer: 'ok', unverified: [], steps: [] }; }, chat: async () => ({}), analyse: async () => ({}), explain: async () => ({}) });
+  it('gives the agent the same cached candles the chart loaded (one vendor call per timeframe, not a second burst)', async () => {
+    const calls: string[] = [], ran = { n: 0 }; let got: string[] = [];
+    const b = await boot({ ai: ai(ran), history: async (tf: string, _l: number, sym?: string) => { calls.push(`${sym}:${tf}`); return [c(1)]; }, warm: async (_s: string, get: (tf: string) => Promise<unknown[]>) => { for (const tf of ['M15', 'H1', 'H4', 'D1']) got.push(`${tf}:${(await get(tf)).length}`); } } as never);
+    await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`); await fetch(`${b}/api/history?tf=H1&symbol=BTCUSD`); expect((await post(b)).status).toBe(200); expect(ran.n).toBe(1); expect(got).toEqual(['M15:1', 'H1:1', 'H4:1', 'D1:1']); expect(calls.sort()).toEqual(['BTCUSD:D1', 'BTCUSD:H1', 'BTCUSD:H4', 'BTCUSD:M15']);
+  });
+  it('says plainly that the data is not loaded (and does not call the AI or charge) when there is none', async () => {
+    const ran = { n: 0 }; const err = Object.assign(new Error('limit'), { code: 'RATE_LIMIT' });
+    const b = await boot({ ai: ai(ran), history: async () => { throw err; }, warm: async (_s: string, get: (tf: string) => Promise<unknown[]>) => { await get('M15'); } } as never); const r = await post(b); expect(r.status).toBe(503); expect(((await r.json()) as { error: string }).error).toContain('rate limiting'); expect(ran.n).toBe(0);
+  });
+});
