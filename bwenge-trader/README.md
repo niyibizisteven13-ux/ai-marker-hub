@@ -232,3 +232,7 @@ The agent used to say "I can't watch the market or send alerts". Now it has a `s
 
 - **BTC is live too.** One Finnhub socket carries both markets (`OANDA:XAU_USD` and `BINANCE:BTCUSDT`; change with `FINNHUB_SYMBOL` and `FINNHUB_BTC_SYMBOL`). Each market has its own live stream (`/api/live/stream?symbol=BTCUSD`), forming candle and fallback. Bitcoin trades 24/7, so unlike gold it can be checked on a Sunday. Alerts on BTC use its ticks too. `/api/status` lists each feed's state under `feeds`. The journal prints `ticks: BTCUSD live, socket gave …` when it starts flowing.
 - **The chat shows progress at once.** The agent now streams each step as it happens ("Read the market…", "Read the technicals…") on the thinking line, and the answer is revealed in about half a second instead of dropping in (instantly with reduced motion). The page asks for the stream with `Accept: application/x-ndjson`; plain JSON still works.
+
+### Candle countdown
+
+Like TradingView, the chart shows the time left in the forming candle under the last price: `05:00` down to `00:00` on a 5-minute chart, `mm:ss` up to an hour, `h:mm:ss` above (M15, H1, H4, D1 follow the timeframe). It is green or red like the candle, sits on the price scale, and is hidden whenever the newest candle is not the one forming now (market closed, replay or demo, stale data). `apps/web/src/lib/countdown.ts`.

@@ -3,6 +3,7 @@ import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, LineSeries, cre
 import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import { axis, mdHm } from '../lib/tz.js';
+import { countdownText, msToClose } from '../lib/countdown.js';
 import type { LoggedSignal } from '@bwenge/core';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
@@ -40,7 +41,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 }
 
 export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5 }: ChartProps) {
-  const host = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf };
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null } | null>(null);
 
   useEffect(() => {
@@ -51,7 +52,15 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
     const swift = chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null };
-    return () => { chart.remove(); api.current = null; };
+    // The candle countdown, under the last-price tag on the price scale (like TradingView): 05:00 down to 00:00 on a 5-minute chart.
+    const cd = document.createElement('div'); cd.className = 'cdown'; cd.setAttribute('data-testid', 'countdown'); cd.hidden = true; host.current!.appendChild(cd);
+    const tick = () => {
+      const { candles: cs, tf: t } = latest.current, last = cs[cs.length - 1]; const left = last ? msToClose(last.time, t, Date.now()) : null; const y = last ? series.priceToCoordinate(last.close) : null;
+      if (left === null || y === null) { cd.hidden = true; return; }
+      cd.hidden = false; cd.textContent = countdownText(left); cd.style.top = `${Math.round(y) + 11}px`; cd.style.width = `${chart.priceScale('right').width()}px`; cd.className = `cdown ${last!.close >= last!.open ? 'up' : 'down'}`;
+    };
+    tick(); const cdTimer = setInterval(tick, 500);
+    return () => { clearInterval(cdTimer); cd.remove(); chart.remove(); api.current = null; };
   }, []);
 
   useEffect(() => {
