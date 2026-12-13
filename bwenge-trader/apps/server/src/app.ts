@@ -28,7 +28,10 @@ export interface Billing {
 export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; review?: import('./review.js').Review; autopilot?: unknown; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
 /** The simulated account. Every call is for one person; nothing here can place a real order. */
 export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual' }): { result: string; error?: string }; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan): void }
+/** The signal memory: how similar past setups ended, and a CSV of every stored signal. */
+export interface MemoryApi { info(): { size: number; wins: number; builtAt: number; building: boolean }; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean): string }
 export interface AppOptions {
+  memory?: MemoryApi;
   /** Every AI run is written down here. */
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId) => Promise<void>;
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
@@ -233,6 +236,8 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
+        if (path === '/api/memory') return json(res, 200, opts.memory ? { ...opts.memory.info(), check: opts.memory.evaluate() } : { size: 0, wins: 0, builtAt: 0, building: false, check: null });
+        if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-signals-${won ? 'winners' : 'all'}.csv"` }); }
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
         if (path === '/api/backtest/candles') { if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: opts.backtest.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });

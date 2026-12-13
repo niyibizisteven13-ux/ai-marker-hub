@@ -1,5 +1,5 @@
 import { Icon } from '@bwenge/ui';
-import { useBrief } from '../lib/useBrief.js';
+import { useBrief, useMemory } from '../lib/useBrief.js';
 import { Spark } from './Spark.js';
 
 const when = (t: number) => { const d = new Date(t); return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
@@ -7,7 +7,7 @@ const ago = (t: number) => { const m = Math.max(0, Math.round((Date.now() - t) /
 const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
 export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
-  const { data, error } = useBrief();
+  const { data, error } = useBrief(); const mem = useMemory();
   if (!data) return <div className="stack" data-testid="brief"><div className="btdata">{error ? 'Brief unavailable' : <><Spark size={12} /> Loading</>}</div></div>;
   const b = data.brief, e = data.edge, rv = data.review, ap = data.autopilot, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
   return (
@@ -28,6 +28,14 @@ export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
       <div className="card"><h4><Icon name="news" size={14} />News</h4>
         {n.upcoming.length > 0 ? n.upcoming.slice(0, 6).map((x, i) => <div key={i} className="nrow"><span className="dot gold" /><b>{x.title}</b><em>{when(x.time)}</em>{(x.forecast || x.previous) && <small>forecast {x.forecast ?? '–'} · previous {x.previous ?? '–'}</small>}</div>) : <p className="tiny">{n.state === 'ok' ? 'No big US events coming.' : 'News feed unavailable.'}</p>}
         {n.headlines.slice(0, 5).map((h, i) => <div key={i} className="hrow"><span>{h.title}</span><em>{h.source || 'news'} · {ago(h.time)}</em></div>)}
+      </div>
+      <div className="card" data-testid="memory"><h4><Icon name="scale" size={14} />Signal memory</h4>
+        {mem && mem.size > 0 ? <>
+          <div className="strow"><b style={{ minWidth: 0, flex: 1 }}>Past setups stored</b><span className="sub">{mem.wins} won</span><em>{mem.size}</em></div>
+          {mem.check && <p className="tiny"><span className={`dot ${mem.check.verdict === 'helps' ? '' : 'gold'}`} style={mem.check.verdict === 'helps' ? { background: 'var(--green)' } : undefined} /> {mem.check.text}</p>}
+          <p className="tiny">The agent compares each new setup with the most similar past ones, winners and losers alike. Built {ago(mem.builtAt)} ago.</p>
+          <div className="row" style={{ gap: 8, marginTop: 6 }}><a className="btn" href="/api/memory/export.csv" download>All signals</a><a className="btn" href="/api/memory/export.csv?won=1" download>Winners only</a></div>
+        </> : <p className="tiny">{mem?.building ? 'Building from the year of history…' : 'Builds itself once the year of history has downloaded.'}</p>}
       </div>
       <div className="card"><h4><Icon name="scale" size={14} />What worked</h4>
         {e ? <>

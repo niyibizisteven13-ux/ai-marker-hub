@@ -45,7 +45,15 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'run_backtest', 'technical_read', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'technical_read', 'weekly_brief']);
+  });
+  it('recall_similar hands the agent the memory text (or says it is not ready), never for another market', async () => {
+    const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');
+    const off = model([[use('recall_similar', {})], [text('ok')]]); await agent(off.f, WED).agent('should I buy', [], '11.1.1.2'); expect(results(off.seen, 1)).toContain('not ready');
+    const btc = model([[use('recall_similar', {})], [text('ok')]]); await agent(btc.f, WED, { getRecall: () => 'x' }).agent('btc buy', [], '11.1.1.3', 'BTCUSD'); expect(results(btc.seen, 1)).toContain('Not available');
+  });
+  it('the prompt tells the agent to check the memory first and that it cannot see the screen, and lets it draw levels when closed', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.2.2.2'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('recall_similar'); expect(sys).toContain("cannot see the person's screen"); expect(sys).toMatch(/MAY still draw/);
   });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {

@@ -180,3 +180,13 @@ describe('history for more than one market', () => {
     expect((await fetch(`${b}/api/history?tf=M15&symbol=EURUSD`)).status).toBe(400);
   });
 });
+
+describe('signal memory routes', () => {
+  const mem = { info: () => ({ size: 3, wins: 2, builtAt: 99, building: false }), evaluate: () => ({ verdict: 'no_edge' as const, trainSize: 2, testSize: 1, topHalfAvgR: 0, bottomHalfAvgR: 0, correlation: 0, text: 'x' }), csv: (won: boolean) => (won ? 'a\nwin\n' : 'a\nwin\nloss\n') };
+  it('reports the memory with its check, and downloads all signals or only the winners as CSV', async () => {
+    const b = await boot({ memory: mem } as never); const j = (await (await fetch(`${b}/api/memory`)).json()) as { size: number; check: { verdict: string } }; expect(j.size).toBe(3); expect(j.check.verdict).toBe('no_edge');
+    const all = await fetch(`${b}/api/memory/export.csv`); expect(all.headers.get('content-type')).toContain('text/csv'); expect(all.headers.get('content-disposition')).toContain('all.csv'); expect(await all.text()).toContain('loss');
+    const won = await fetch(`${b}/api/memory/export.csv?won=1`); expect(won.headers.get('content-disposition')).toContain('winners.csv'); expect(await won.text()).not.toContain('loss');
+  });
+  it('answers calmly when there is no memory yet', async () => { const b = await boot({}); expect(((await (await fetch(`${b}/api/memory`)).json()) as { size: number }).size).toBe(0); expect((await fetch(`${b}/api/memory/export.csv`)).status).toBe(503); });
+});
