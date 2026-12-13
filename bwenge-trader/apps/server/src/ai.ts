@@ -124,13 +124,14 @@ export function createAnalyst(o: AiOptions) {
      * The agent: asks the model with tools, runs the tools in code, and returns the answer plus what to draw. The model never writes prices onto the chart
      * directly. Marks are range-checked and the position goes through the risk rules (validatePlan); a bad plan is sent back to the model with the reason.
      */
-    async agent(question: string, history: AiTurn[], ip: string, symbol?: string): Promise<AiReply> {
+    async agent(question: string, history: AiTurn[], ip: string, symbol?: string, onStep?: (step: string) => void): Promise<AiReply> {
       const sp = specOf(symbol);
       const q = question.replace(/\s+/g, ' ').trim().slice(0, 500); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.'); gate(ip);
       const t = now(), mk = statusFor(sp.id, t), run = o.getRun(sp.id), tf = (run?.entryTf ?? 'M15') as Timeframe, candles = o.getCandles?.(tf, sp.id) ?? [];
       const a = atrOf(candles, 14), atr = a.length ? a[a.length - 1]! : (run?.price ?? 2400) * 0.0015, price = run?.price ?? candles[candles.length - 1]?.close ?? 0, barMs = tf === 'M5' ? 300_000 : tf === 'H1' ? 3_600_000 : 900_000;
       const steps: string[] = [], trace: Array<{ tool: string; input: string; result: string }> = []; let watches: WatchRequest[] = [], marks: AiMark[] = [], plan: CheckedPlan | null = null, proposal: (CheckedOrder & { reason: string }) | null = null; let spent = { input: 0, output: 0 };
       const messages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [...history.slice(-4).map((h) => ({ role: h.role, content: h.text.slice(0, 500) })), { role: 'user', content: q }];
+      let stepsSent = 0;
       const exec = async (name: string, input: any): Promise<string> => {
         if (name === 'market_snapshot') { steps.push('Read the market'); const ctx = buildContext(run, t, sp.id); const zones = (run?.drawings ?? []).slice(0, 12).map((d) => (d.type === 'zone' ? `${d.kind} zone ${d.low.toFixed(2)}-${d.high.toFixed(2)}` : d.type === 'line' ? `${d.kind} ${d.price.toFixed(2)} (${d.label})` : '')).filter(Boolean); return `${ctx.text}\n${sp.full ? o.getNewsLine?.(t) ?? '' : ''}\n${o.getTechLine?.(sp.id) ?? ''}\nATR(14) on ${tf}: ${atr.toFixed(2)}\nLevels and zones: ${zones.join('; ') || 'none'}`; }
         if (name === 'technical_read') { steps.push('Read the technicals'); return o.getTechnical?.(sp.id) ?? 'The technical read is not ready yet.'; }
@@ -162,7 +163,7 @@ export function createAnalyst(o: AiOptions) {
         answer = blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n').trim();
         if (!uses.length) break;
         messages.push({ role: 'assistant', content: blocks });
-        const results = []; for (const u of uses) { const out = await exec(u.name ?? '', u.input); trace.push({ tool: u.name ?? '?', input: JSON.stringify(u.input ?? {}).slice(0, 300), result: out.slice(0, 600) }); results.push({ type: 'tool_result', tool_use_id: u.id, content: out }); }
+        const results = []; for (const u of uses) { const out = await exec(u.name ?? '', u.input); while (stepsSent < steps.length) { const st = steps[stepsSent++]!; if (onStep) onStep(st); } trace.push({ tool: u.name ?? '?', input: JSON.stringify(u.input ?? {}).slice(0, 300), result: out.slice(0, 600) }); results.push({ type: 'tool_result', tool_use_id: u.id, content: out }); }
         messages.push({ role: 'user', content: results });
       }
       if (!answer) answer = plan ? 'The plan is on the chart.' : marks.length ? 'The marks are on the chart.' : '';

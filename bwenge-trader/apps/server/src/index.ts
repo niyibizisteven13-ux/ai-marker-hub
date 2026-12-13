@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, se
 import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
 import { Memory } from './memory.js';
 import { Predictor } from './predict.js';
-import { createTickFeed } from './ticks.js';
+import { createTickHub } from './ticks.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -70,8 +70,9 @@ const alerts: AlertsApi | undefined = scanner ? {
   snapshot: (token) => scanner.snapshotByToken(token),
 } : undefined;
 
-/** Real-time gold ticks, when a Finnhub key is set (FINNHUB_API_KEY). Without it, or when no ticks arrive, the chart uses the data vendor. */
-const ticks = env.FINNHUB_API_KEY?.trim() ? createTickFeed({ apiKey: env.FINNHUB_API_KEY.trim(), symbol: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD', log, rest: { isOpen: () => statusFor('XAUUSD', Date.now()).open } }) : undefined;
+/** Real-time gold and bitcoin ticks over one socket, when a Finnhub key is set (FINNHUB_API_KEY). Without it, or when no ticks arrive, the chart uses the data vendor. */
+const tickHub = env.FINNHUB_API_KEY?.trim() ? createTickHub({ apiKey: env.FINNHUB_API_KEY.trim(), symbols: { XAUUSD: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD', BTCUSD: env.FINNHUB_BTC_SYMBOL?.trim() || 'BINANCE:BTCUSDT' }, log, rest: { isOpen: (s) => statusFor(s, Date.now()).open } }) : undefined;
+const ticks = tickHub ? { XAUUSD: tickHub.feed('XAUUSD'), BTCUSD: tickHub.feed('BTCUSD') } : undefined;
 const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory.json'));
 /** Every possible buy and sell on past candles, with the reason and what happened next. */
 const moves = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'moves.json'));
@@ -175,7 +176,7 @@ const checkWatches = async () => {
       const now = Date.now(); if (!statusFor(symbol, now).open) continue;
       try {
         const closed: WatchInput['closed'] = {}; for (const tf of watches.tfsFor(symbol)) { const c = await watchCandles(symbol, tf), i = lastClosedIndex(c, tf, now); if (i >= 0) closed[tf] = { time: c[i]!.time + TF_MS[tf], close: c[i]!.close }; }
-        let price: number | null = symbol === 'XAUUSD' ? ticks?.latest()?.price ?? null : null; if (price === null) price = (await watchCandles(symbol, 'M5')).at(-1)?.close ?? null;
+        let price: number | null = ticks?.[symbol]?.latest()?.price ?? null; if (price === null) price = (await watchCandles(symbol, 'M5')).at(-1)?.close ?? null;
         for (const w of watches.check(symbol, { price, closed })) await fireWatch(w, price);
       } catch (e) { log(`alert check ${symbol} failed: ${(e as Error).message}`); }
     }
@@ -190,7 +191,7 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
-  scanner?.start(); ticks?.start();
+  scanner?.start(); tickHub?.start();
   if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
   // The learning loop, every 10 minutes: a new weekly brief when the week turns over (and a refresh now and then), and the edge table once a week from a full-year backtest.
   let edging = false, remembering = false, moving = false;

@@ -9,6 +9,7 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
   ok('a small line shows what is left today', (await p.getByTestId('credits').innerText()).includes('280 of 400'));
   await p.screenshot({ path: `${OUT}/ask-empty.png` });
   await p.locator('.suggpill').first().click(); await p.locator('.msg.assistant code.px').first().waitFor();
+  await p.waitForFunction(() => document.querySelectorAll('code.px').length >= 3, null, { timeout: 5000 }).catch(() => {});
   ok('price chips and bold render', (await p.locator('code.px').count()) >= 3 && (await p.locator('.msg strong').count()) === 1);
   ok('the credit cost shows under the reply', (await p.locator('.spent').first().innerText()).includes('−4'));
   await p.getByLabel('Ask the AI analyst').fill('and now?'); await p.getByLabel('Send').click(); await p.getByText('Get credits').waitFor();

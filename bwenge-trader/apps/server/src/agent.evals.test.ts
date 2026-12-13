@@ -64,6 +64,10 @@ describe('agent evaluation scenarios', () => {
   it('the prompt tells the agent it CAN watch and alert, and to claim it only when the tool accepted', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '12.2.2.2'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('set_watch'); expect(sys).toContain('Never tell the person you cannot watch');
   });
+  it('reports each step once, in order, while it works (for the live progress line), and works the same without a listener', async () => {
+    const seen: string[] = []; const m = model([[use('market_snapshot', {}), use('technical_read', {}, 't2')], [text('Neutral.')]]); const r = await agent(m.f, WED).agent('how is gold', [], '13.1.1.1', undefined, (s) => seen.push(s));
+    expect(seen).toEqual(['Read the market', 'Read the technicals']); expect(r.steps).toEqual(seen); const m2 = model([[use('market_snapshot', {})], [text('ok')]]); expect((await agent(m2.f, WED).agent('how is gold', [], '13.1.1.2')).steps).toEqual(['Read the market']);
+  });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {
     await expect(agent(model([[text('x')]], 529).f, WED).agent('hello there', [], '8.8.8.1')).rejects.toMatchObject({ code: 'BUSY' }); await expect(agent(model([[text('x')]], 500).f, WED).agent('hello there', [], '8.8.8.2')).rejects.toMatchObject({ code: 'FAILED' });

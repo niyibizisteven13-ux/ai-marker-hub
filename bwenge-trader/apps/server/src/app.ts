@@ -37,8 +37,8 @@ export interface AppOptions {
   canEmail?: (email?: string) => boolean;
   /** Levels the agent was asked to watch. The server (index.ts) checks them and sends the alerts. */
   watches?: import('./watches.js').Watches;
-  /** Real-time gold ticks (Finnhub). When flowing, the live candle moves on every tick. */
-  ticks?: import('./ticks.js').TickFeed;
+  /** Real-time ticks per market (Finnhub). When flowing, that market's live candle moves on every tick. */
+  ticks?: Partial<Record<SymbolId, import('./ticks.js').TickFeed>>;
   /** How long the forming candle is shared between viewers (ms, default 30 000) and how many vendor calls a day it may use (default 400, so the free plan keeps room for everything else). */
   liveTtlMs?: number; liveDailyBudget?: number;
   /** What the learned model expects now for a buy and a sell, with its honest test. Gold only. */
@@ -119,6 +119,8 @@ export function createApp(opts: AppOptions) {
   const readForm = (req: IncomingMessage): Promise<URLSearchParams> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 2048) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => ok(new URLSearchParams(Buffer.concat(parts).toString('utf8')))); req.on('error', no); });
 
   const send = (res: ServerResponse, code: number, body: string | Buffer, type: string, extra: Record<string, string> = {}) => {
+    // A streamed answer has already sent its headers: the last line carries the result and its status.
+    if (res.headersSent) { if (!res.writableEnded) res.end(`{"final":${body.toString()},"status":${code}}\n`); return; }
     res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP, 'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', ...extra }); res.end(body);
   };
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
@@ -137,17 +139,18 @@ export function createApp(opts: AppOptions) {
     await p; return { ...base(), capped: false, closed: false };
   }
 
-  // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription.
-  const sse = new Set<ServerResponse>(); let sseOff: (() => void) | null = null, ssePending: import('./ticks.js').TickInfo | null = null, sseTimer: ReturnType<typeof setTimeout> | null = null, sseBeat: ReturnType<typeof setInterval> | null = null;
-  const mergeTick = (tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get('XAUUSD')?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
-  const sseFlush = () => { sseTimer = null; const tk = ssePending; ssePending = null; if (!tk || sse.size === 0) return; const v = liveCache.get('XAUUSD')?.candle; if (!v || v.time !== tk.candle.time) void liveTick('XAUUSD').catch(() => {}); const data = `data: ${JSON.stringify({ candle: mergeTick(tk), at: tk.at })}\n\n`; for (const r of sse) r.write(data); };
-  const sseStop = () => { if (sse.size > 0) return; sseOff?.(); sseOff = null; if (sseBeat) clearInterval(sseBeat); sseBeat = null; if (sseTimer) clearTimeout(sseTimer); sseTimer = null; };
-  function sseOpen(req: IncomingMessage, res: ServerResponse) {
-    if (!opts.ticks) return json(res, 404, { error: 'No real-time feed on this server.' }); if (sse.size >= 300) return json(res, 503, { error: 'Too many live viewers.' });
-    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); sse.add(res);
-    if (!sseOff) { sseOff = opts.ticks.subscribe((tk) => { ssePending = tk; if (!sseTimer) sseTimer = setTimeout(sseFlush, 120); }); sseBeat = setInterval(() => { for (const r of sse) r.write(': ping\n\n'); }, 15_000); sseBeat.unref?.(); }
-    const cur = opts.ticks.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(cur), at: cur.at })}\n\n`);
-    req.on('close', () => { sse.delete(res); sseStop(); });
+  // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription per market.
+  type Sse = { clients: Set<ServerResponse>; off: (() => void) | null; pending: import('./ticks.js').TickInfo | null; timer: ReturnType<typeof setTimeout> | null; beat: ReturnType<typeof setInterval> | null };
+  const sseBy = new Map<SymbolId, Sse>(); const sseOf = (s: SymbolId): Sse => { let x = sseBy.get(s); if (!x) { x = { clients: new Set(), off: null, pending: null, timer: null, beat: null }; sseBy.set(s, x); } return x; };
+  const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get(sym)?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
+  const sseFlush = (sym: SymbolId) => { const x = sseOf(sym); x.timer = null; const tk = x.pending; x.pending = null; if (!tk || x.clients.size === 0) return; const v = liveCache.get(sym)?.candle; if (!v || v.time !== tk.candle.time) void liveTick(sym).catch(() => {}); const data = `data: ${JSON.stringify({ candle: mergeTick(sym, tk), at: tk.at })}\n\n`; for (const r of x.clients) r.write(data); };
+  const sseStop = (sym: SymbolId) => { const x = sseOf(sym); if (x.clients.size > 0) return; x.off?.(); x.off = null; if (x.beat) clearInterval(x.beat); x.beat = null; if (x.timer) clearTimeout(x.timer); x.timer = null; };
+  function sseOpen(req: IncomingMessage, res: ServerResponse, sym: SymbolId) {
+    const feed = opts.ticks?.[sym]; if (!feed) return json(res, 404, { error: 'No real-time feed for this market on this server.' }); const x = sseOf(sym); if ([...sseBy.values()].reduce((n, y) => n + y.clients.size, 0) >= 300) return json(res, 503, { error: 'Too many live viewers.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); x.clients.add(res);
+    if (!x.off) { x.off = feed.subscribe((tk) => { x.pending = tk; if (!x.timer) x.timer = setTimeout(() => sseFlush(sym), 120); }); x.beat = setInterval(() => { for (const r of x.clients) r.write(': ping\n\n'); }, 15_000); x.beat.unref?.(); }
+    const cur = feed.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(sym, cur), at: cur.at })}\n\n`);
+    req.on('close', () => { x.clients.delete(res); sseStop(sym); });
   }
 
   async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
@@ -180,7 +183,11 @@ export function createApp(opts: AppOptions) {
       }
       if (path === '/api/ai/agent') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
-        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip, symbol), 'agent');
+        asked = String(body?.question ?? '');
+        // The page asks for a stream so it can show each step as it happens (reading the market, the technicals...) instead of a blank wait.
+        const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson');
+        const onStep = wantsStream ? (s: string) => { if (res.writableEnded) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify({ step: s })}\n`); } : undefined;
+        return await finish(await opts.ai.agent(asked, history, ip, symbol, onStep), 'agent');
       }
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
@@ -287,16 +294,15 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
         if (path === '/api/backtest/candles') { if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: opts.backtest.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
-        if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.status().state ?? 'off' });
+        if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
-        if (path === '/api/live/stream') return sseOpen(req, res);
+        if (path === '/api/live/stream') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return sseOpen(req, res, sym); }
         if (path === '/api/live') {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
-          const tk = sym === 'XAUUSD' ? opts.ticks?.latest() : null;
+          const tk = opts.ticks?.[sym]?.latest() ?? null;
           if (tk) {
             // The vendor's candle gives the true open of the 5 minutes; the ticks give the newest price. One vendor call per new candle.
-            let v = liveCache.get(sym)?.candle; if (!v || v.time !== tk.candle.time) { await liveTick(sym); v = liveCache.get(sym)?.candle; }
-            const candle = v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle;
+            const v0 = liveCache.get(sym)?.candle; if (!v0 || v0.time !== tk.candle.time) await liveTick(sym); const candle = mergeTick(sym, tk);
             return json(res, 200, { candle, at: tk.at, capped: false, closed: false, fast: true, source: 'ticks', everyMs: 1000 });
           }
           const r = await liveTick(sym); return json(res, 200, { candle: r.candle, at: r.at, capped: r.capped, closed: r.closed, fast: false, source: 'vendor', everyMs: opts.liveTtlMs ?? 30_000 });

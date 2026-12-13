@@ -97,3 +97,15 @@ describe('live stream before the history has loaded', () => {
     f.start(); push({ time: T, open: 1, high: 3, low: 1, close: 2.8 }); release(); await new Promise((r) => setTimeout(r, 30)); expect(f.snapshot().sets.M5!.at(-1)).toMatchObject({ high: 3, close: 2.8 }); f.stop();
   });
 });
+
+import { readReply } from './useAi.js';
+describe('reading a streamed answer', () => {
+  const stream = (chunks: string[], type = 'application/x-ndjson') => new Response(new ReadableStream({ start(c) { const enc = new TextEncoder(); chunks.forEach((x) => c.enqueue(enc.encode(x))); c.close(); } }), { headers: { 'content-type': type } });
+  it('reports each step as it arrives (even split across chunks) and returns the final answer', async () => {
+    const steps: string[] = []; const out = await readReply(stream(['{"step":"Read the ma', 'rket"}\n{"step":"Read the technicals"}\n{"final":{"answer":"ok"},', '"status":200}\n']), (s) => steps.push(s)); expect(steps).toEqual(['Read the market', 'Read the technicals']); expect(out).toMatchObject({ answer: 'ok', __ok: true, __status: 200 });
+  });
+  it('carries an error status from the last line, and treats a cut-off stream as a failure', async () => {
+    expect(await readReply(stream(['{"step":"x"}\n{"final":{"error":"busy"},"status":503}\n']), () => {})).toMatchObject({ error: 'busy', __ok: false, __status: 503 }); expect(await readReply(stream(['{"step":"x"}\n']), () => {})).toMatchObject({ __ok: false });
+  });
+  it('reads a plain JSON answer as before', async () => { expect(await readReply(stream(['{"answer":"hi"}'], 'application/json'), () => {})).toMatchObject({ answer: 'hi', __ok: true }); });
+});
