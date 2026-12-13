@@ -77,3 +77,23 @@ describe('live feed speed', () => {
     const slow = await run(false), quick = await run(true); expect(quick).toBeGreaterThan(slow); expect(quick).toBeGreaterThanOrEqual(3);
   }, 20_000);
 });
+
+describe('live stream', () => {
+  const c = (time: number, close: number) => ({ time, open: 1, high: Math.max(1, close), low: Math.min(1, close), close });
+  const T0 = Date.UTC(2026, 2, 11, 10, 0);
+  it('moves the candle on every pushed tick, tells the page at most four times a second, skips polling while pushes arrive, and closes with the feed', async () => {
+    let push: (x: ReturnType<typeof c>) => void = () => {}, closed = false, polls = 0;
+    const f = new LiveFeed(async () => [c(T0, 1.5)], ['M5'], 500, Date.now, 'XAUUSD', async () => { polls++; return { candle: c(T0, 9), fast: false }; }, 20, (on) => { push = on; return () => { closed = true; }; });
+    let told = 0; f.subscribe(() => told++); f.start(); await new Promise((r) => setTimeout(r, 40)); const base = told;
+    for (let i = 0; i < 30; i++) { push(c(T0, 2 + i / 100)); } expect(f.snapshot().sets.M5!.at(-1)!.close).toBeCloseTo(2.29, 5); await new Promise((r) => setTimeout(r, 400));
+    expect(told - base).toBeLessThanOrEqual(3); expect(told - base).toBeGreaterThanOrEqual(1); const p = polls; await new Promise((r) => setTimeout(r, 100)); expect(polls).toBe(p); f.stop(); expect(closed).toBe(true);
+  });
+});
+
+describe('live stream before the history has loaded', () => {
+  it('keeps the newest pushed candle and applies it once the history arrives', async () => {
+    const T = Date.UTC(2026, 2, 11, 10, 0); let push: (x: any) => void = () => {}; let release: () => void = () => {};
+    const f = new LiveFeed(() => new Promise((ok) => { release = () => ok([{ time: T, open: 1, high: 2, low: 1, close: 1.5 }]); }), ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; });
+    f.start(); push({ time: T, open: 1, high: 3, low: 1, close: 2.8 }); release(); await new Promise((r) => setTimeout(r, 30)); expect(f.snapshot().sets.M5!.at(-1)).toMatchObject({ high: 3, close: 2.8 }); f.stop();
+  });
+});

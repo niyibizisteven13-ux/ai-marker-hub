@@ -40,6 +40,8 @@ export const demoFeed = (scale = 1, name = 'gold') => new ReplayFeed('demo', `De
 
 export type HistoryFetcher = (tf: Timeframe, limit: number) => Promise<Candle[]>;
 /** The forming M5 candle, shared by the server between everyone watching. */
+/** Opens the server's live stream; calls back for every pushed candle and returns a way to close it. */
+export type StreamOpener = (onCandle: (c: Candle) => void, onState: (open: boolean) => void) => () => void;
 export type TickFetcher = () => Promise<{ candle: Candle; fast?: boolean } | null>;
 const TICK_TFS: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
 /**
@@ -62,23 +64,33 @@ export function applyTick(sets: CandleSet, tick: Candle): CandleSet {
 export class LiveFeed extends Base implements Feed {
   readonly mode = 'live' as const; readonly label: string;
   private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
-  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000) { super(); this.label = `Live ${symbol} (Twelve Data)`; }
+  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol} (Twelve Data)`; }
   snapshot(): Snapshot { return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null }; }
   private ticker: ReturnType<typeof setTimeout> | null = null; private ticking = false; private fast = false; tickedAt = 0;
-  start() { this.stopped = false; void this.refresh(this.tfs); if (this.fetchTick && !this.ticker) this.loop(); }
-  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; if (this.ticker) clearTimeout(this.ticker); this.ticker = null; }
+  private unstream: (() => void) | null = null; private streamAt = 0; private waiting: Candle | null = null; private lastEmit = 0; private emitTimer: ReturnType<typeof setTimeout> | null = null;
+  start() {
+    this.stopped = false; void this.refresh(this.tfs); if (this.fetchTick && !this.ticker) this.loop();
+    if (this.openStream && !this.unstream) this.unstream = this.openStream((c) => { this.streamAt = this.now(); this.fold(c, true); }, () => {});
+  }
+  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; if (this.ticker) clearTimeout(this.ticker); this.ticker = null; this.unstream?.(); this.unstream = null; if (this.emitTimer) clearTimeout(this.emitTimer); this.emitTimer = null; }
+  /** Folds one forming candle into every timeframe. Pushed ticks tell subscribers at most four times a second, so the analysis is not redone for every tick. */
+  private fold(c: Candle, throttle: boolean) {
+    const m5 = this.sets.M5; if (!m5?.length) { this.waiting = c; return; } if (c.time < (m5.at(-1)?.time ?? 0)) return; const next = applyTick(this.sets, c); if (next === this.sets) return; this.sets = next; this.tickedAt = this.now();
+    if (!throttle) { this.emit(); return; } const wait = 250 - (Date.now() - this.lastEmit); if (wait <= 0) { this.lastEmit = Date.now(); this.emit(); } else if (!this.emitTimer) this.emitTimer = setTimeout(() => { this.emitTimer = null; this.lastEmit = Date.now(); if (!this.stopped) this.emit(); }, wait);
+  }
   /** Every few seconds, or every second while the server has real-time ticks. */
   private loop() { this.ticker = setTimeout(() => { void this.tick().finally(() => { if (!this.stopped) this.loop(); }); }, this.fast ? Math.min(1000, this.tickEveryMs) : this.tickEveryMs); }
   /** Moves the forming candle: asks the server (which shares one vendor call between everyone) and folds the answer into every timeframe. */
   async tick() {
-    if (this.ticking || !this.fetchTick || this.stopped || !this.sets.M5?.length) return; this.ticking = true;
-    try { const r = await this.fetchTick(); this.fast = !!r?.fast; const c = r?.candle; if (c && c.time >= (this.sets.M5.at(-1)?.time ?? 0)) { const next = applyTick(this.sets, c); if (next !== this.sets) { this.sets = next; this.tickedAt = this.now(); this.emit(); } } } catch { /* the next tick will try again */ } finally { this.ticking = false; }
+    if (this.ticking || !this.fetchTick || this.stopped || !this.sets.M5?.length) return; if (this.streamAt && this.now() - this.streamAt < 8000) return; this.ticking = true;
+    try { const r = await this.fetchTick(); this.fast = !!r?.fast; if (r?.candle) this.fold(r.candle, false); } catch { /* the next tick will try again */ } finally { this.ticking = false; }
   }
   private async refresh(tfs: Timeframe[]) {
     try {
       for (const tf of tfs) { const c = await this.fetchHistory(tf, this.limit); if (c.length) this.sets = { ...this.sets, [tf]: c }; }
       this.error = null; const last = this.sets.M15?.at(-1); this.status = last ? `Live · last M15 candle ${new Date(last.time).toISOString().slice(11, 16)} UTC` : 'Live';
     } catch (e) { this.error = e instanceof Error ? e.message : 'Could not load live data.'; this.status = 'Live feed problem'; }
+    if (this.waiting && this.sets.M5?.length) { const w = this.waiting; this.waiting = null; this.sets = applyTick(this.sets, w); }
     this.emit(); if (!this.stopped) this.schedule();
   }
   /** The next wake-up is just after the next candle close, so the free plan's daily limit is not wasted on polling. */

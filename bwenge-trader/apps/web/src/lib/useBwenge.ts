@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, TF_MS, type Analysis, type Candle, type Timeframe } from '@bwenge/engine';
 import { parseCsv, specOf, type SymbolId } from '@bwenge/data';
-import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot } from './feed.js';
+import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot, type StreamOpener } from './feed.js';
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
 import { loadSettings, saveSettings, toEngine, type Settings } from '@bwenge/core';
@@ -19,6 +19,13 @@ async function fetchTick(symbol: SymbolId): Promise<{ candle: Candle; fast?: boo
   const r = await fetch(`/api/live${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`); if (!r.ok) return null; const j = await r.json().catch(() => null); return j?.candle && typeof j.candle.close === 'number' ? { candle: j.candle as Candle, fast: !!j.fast } : null;
 }
 
+/** The server's live stream (gold): every tick is pushed as it happens. If it cannot open, the feed's polling carries on. */
+const openStream: StreamOpener = (onCandle, onState) => {
+  if (typeof EventSource === 'undefined') return () => {}; const es = new EventSource('/api/live/stream');
+  es.onmessage = (e) => { try { const j = JSON.parse(e.data); if (j?.candle && typeof j.candle.close === 'number') onCandle(j.candle as Candle); } catch { /* skip a bad frame */ } };
+  es.onopen = () => onState(true); es.onerror = () => onState(false); return () => es.close();
+};
+
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */
 export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always' }), [spec.id, spec.hours]);
@@ -34,7 +41,7 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const [fileError, setFileError] = useState<string | null>(null);
   useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { setLiveAvailable(!!j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
 
-  const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id)) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
+  const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id), undefined, spec.id === 'XAUUSD' ? openStream : undefined) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());
   useEffect(() => { setSnap(feed.snapshot()); const off = feed.subscribe(() => setSnap(feed.snapshot())); feed.start(); return () => { off(); feed.stop(); }; }, [feed]);
 

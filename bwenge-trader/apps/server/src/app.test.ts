@@ -217,7 +217,7 @@ describe('live tick route', () => {
 
 describe('real-time ticks on the live route', () => {
   const T = Date.UTC(2026, 11, 9, 10, 0), mk = (close: number, time = T) => ({ time, open: 2400, high: 2401, low: 2399, close });
-  const feed = (price: number | null, time = T) => ({ start() {}, stop() {}, status: () => ({ state: price === null ? 'silent' as const : 'live' as const, ticks: 5, lastAt: 1 }), latest: () => (price === null ? null : { price, at: 1, candle: { time, open: price, high: price + 1, low: price - 1, close: price } }) });
+  const feed = (price: number | null, time = T) => ({ subscribe: () => () => {}, start() {}, stop() {}, status: () => ({ state: price === null ? 'silent' as const : 'live' as const, ticks: 5, lastAt: 1 }), latest: () => (price === null ? null : { price, at: 1, candle: { time, open: price, high: price + 1, low: price - 1, close: price } }) });
   it('serves the tick price on the vendor candle (true open), marked fast, and asks the vendor only once per candle', async () => {
     let calls = 0; const b = await boot({ ticks: feed(2405.5), history: async () => { calls++; return [mk(2402)]; }, now: () => T + 60_000 } as never);
     const get = async () => ((await (await fetch(`${b}/api/live`)).json()) as { candle: { open: number; high: number; low: number; close: number }; fast: boolean; source: string }); const a = await get(); await get(); await get();
@@ -228,4 +228,17 @@ describe('real-time ticks on the live route', () => {
     const b = await boot({ ticks: feed(null), history: async () => [mk(2402)], now: () => T + 60_000 } as never); const j = (await (await fetch(`${b}/api/live`)).json()) as { fast: boolean; source: string; candle: { close: number } }; expect(j).toMatchObject({ fast: false, source: 'vendor' }); expect(j.candle.close).toBe(2402);
     const c = await boot({ ticks: feed(2405), history: async () => [mk(70000)], now: () => T + 60_000 } as never); expect(((await (await fetch(`${c}/api/live?symbol=BTCUSD`)).json()) as { source: string }).source).toBe('vendor');
   });
+});
+
+describe('live stream (server-sent events)', () => {
+  const T = Date.UTC(2026, 11, 9, 10, 0);
+  function stream() { const subs = new Set<(t: any) => void>(); let cur: any = null; return { subs, push(price: number) { cur = { price, at: 1, candle: { time: T, open: price, high: price, low: price, close: price } }; for (const s of subs) s(cur); }, feed: { subscribe: (cb: (t: any) => void) => { subs.add(cb); return () => { subs.delete(cb); }; }, start() {}, stop() {}, status: () => ({ state: 'live' as const, ticks: 1, lastAt: 1 }), latest: () => cur } }; }
+  const readEvents = async (res: Response, n: number) => { const rd = res.body!.getReader(), dec = new TextDecoder(); let buf = ''; const out: any[] = []; while (out.length < n) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); const parts = buf.split('\n\n'); buf = parts.pop()!; for (const p of parts) if (p.startsWith('data: ')) out.push(JSON.parse(p.slice(6))); } await rd.cancel(); return out; };
+  it('pushes every tick to the open chart as an event, merged onto the vendor candle, and tidies up when the page closes', async () => {
+    const s = stream(); const b = await boot({ ticks: s.feed, history: async () => [{ time: T, open: 2400, high: 2401, low: 2399, close: 2400 }], now: () => T + 60_000 } as never); await fetch(`${b}/api/live`); // warm the vendor candle
+    s.push(2403); const ac = new AbortController(); const res = await fetch(`${b}/api/live/stream`, { signal: ac.signal }); expect(res.headers.get('content-type')).toContain('text/event-stream');
+    setTimeout(() => s.push(2406), 50); const ev = await readEvents(res, 2); ac.abort(); expect(ev[0].candle).toMatchObject({ time: T, open: 2400, close: 2403 }); expect(ev[1].candle).toMatchObject({ open: 2400, high: 2406, close: 2406 });
+    await new Promise((r) => setTimeout(r, 100)); expect(s.subs.size).toBe(0);
+  });
+  it('says 404 when the server has no real-time feed, so the page falls back to polling', async () => { const b = await boot({} as never); expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); });
 });
