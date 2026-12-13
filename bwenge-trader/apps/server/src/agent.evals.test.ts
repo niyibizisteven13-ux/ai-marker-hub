@@ -18,6 +18,11 @@ const GOOD = { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reas
 const results = (seen: any[], turn: number) => JSON.stringify(seen[turn].messages.at(-1).content);
 
 describe('agent evaluation scenarios', () => {
+  it('reads the person\'s own paper account when asked about an order, and passes the right account', async () => {
+    const asked: string[] = []; const m = model([[use('my_orders', {})], [text('Your buy expired unfilled.')]]);
+    const r = await agent(m.f, WED, { getAccount: (u: string) => { asked.push(u); return 'PAPER ACCOUNT: - EXPIRED: the entry price was never reached'; } }).agent('is our order failed', [], '6.6.6.6', undefined, 'alice');
+    expect(asked).toEqual(['alice']); expect(r.steps).toContain('Checked your paper account'); expect(results(m.seen, 1)).toMatch(/EXPIRED/); expect(m.seen[0].tools.map((t: any) => t.name)).toContain('my_orders'); expect(m.seen[0].system).toMatch(/call my_orders FIRST/);
+  });
   const rejects: Array<[string, object, number, RegExp]> = [
     ['market closed', GOOD, SAT, /closed/i], ['entry far from the price', { ...GOOD, entry: 2450, stop: 2444, targets: [2470] }, WED, /too far/], ['stop too tight', { ...GOOD, stop: 2398.5 }, WED, /too tight/], ['stop too wide', { ...GOOD, stop: 2370 }, WED, /too wide/],
     ['poor reward', { ...GOOD, targets: [2402] }, WED, /1\.5R/], ['wrong order for a long', { ...GOOD, stop: 2405 }, WED, /stop must be below/], ['target on the wrong side', { ...GOOD, targets: [2390] }, WED, /targets must be above/], ['numbers as words', { ...GOOD, entry: 'high' }, WED, /positive numbers/], ['no targets', { ...GOOD, targets: [] }, WED, /at least one target/],
@@ -45,7 +50,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'set_watch', 'technical_read', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'set_watch', 'technical_read', 'weekly_brief']);
   });
   it('recall_similar hands the agent the memory text (or says it is not ready), never for another market', async () => {
     const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');

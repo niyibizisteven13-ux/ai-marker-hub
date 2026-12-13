@@ -178,7 +178,7 @@ export function createApp(opts: AppOptions) {
       }
       if (path === '/api/ai/agent') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
-        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip, symbol), 'agent');
+        asked = String(body?.question ?? ''); return await finish(await opts.ai.agent(asked, history, ip, symbol, user), 'agent');
       }
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }

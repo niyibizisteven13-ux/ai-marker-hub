@@ -13,6 +13,13 @@ const bar = (i: number, low: number, high: number, close = (low + high) / 2): Ca
 const mk = (start?: number) => new PaperBook(join(mkdtempSync(join(tmpdir(), 'paper-')), 'p.json'), { now: () => T0, start });
 
 describe('paper trading', () => {
+  it('describes the account for the agent: an expired order reads as never filled, and refusals are kept (newest first, at most 5)', () => {
+    const b = mk(); b.follow('u1', 'engine', sig({ expiresAt: T0 + 2 * M }), T0); b.advance([bar(1, 2405, 2408), bar(2, 2405, 2408), bar(3, 2405, 2408)]);
+    for (let i = 1; i <= 6; i++) b.noteRefusal('u1', `refusal ${i}`);
+    const d = b.describe('u1', 2406); expect(d).toMatch(/EXPIRED: the entry price was never reached/); expect(d).toMatch(/Open and waiting \(0\)/); expect(d).toMatch(/AI plans ON/);
+    expect(d).toMatch(/refusal 6[\s\S]*refusal 2/); expect(d).not.toMatch(/refusal 1\b/);
+    b.follow('u2', 'engine', sig(), T0); expect(b.describe('u2', 2406)).toMatch(/WAITING for entry \(not filled yet\)/);
+  });
   it('sizes the trade from the account, then triggers, shows a floating result, and closes at the target after costs', () => {
     const b = mk(); const o = b.follow('u1', 'engine', sig(), T0); if (typeof o === 'string') throw new Error(o);
     expect(o.lots).toBeCloseTo(0.2, 2); expect(o.riskAmount).toBeCloseTo(100, 0); expect(o.status).toBe('pending');
