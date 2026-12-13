@@ -49,7 +49,7 @@ export interface AppOptions {
   brain?: BrainApi;
   billing?: Billing;
   /** Real-history backtests. Undefined = no data key. */
-  backtest?: BacktestApi;
+  backtest?: BacktestApi; /** Backtests of other markets (bitcoin), when this server keeps their history. */ backtests?: Partial<Record<SymbolId, BacktestApi>>;
   /** The AI analyst. Undefined when no Anthropic key is set. */
   ai?: Analyst;
   alerts?: AlertsApi;
@@ -187,6 +187,8 @@ export function createApp(opts: AppOptions) {
   }
   const btHits = new Map<string, number[]>();
   /** Real-history backtest: same sign-in as everything else, a few runs per person per 10 minutes, one at a time on the server. */
+  /** The backtest service of a market: gold is the default; bitcoin when the server keeps its history. */
+  const btOf = (sym: unknown): BacktestApi | undefined => (isSymbolId(sym) && sym !== 'XAUUSD' ? opts.backtests?.[sym] : opts.backtest);
   async function btRoute(req: IncomingMessage, res: ServerResponse) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
     if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' });
@@ -194,8 +196,9 @@ export function createApp(opts: AppOptions) {
     if (recent.length >= 8) return json(res, 429, { error: 'You ran many backtests. Please wait a few minutes.' }, { 'Retry-After': '120' });
     let body: unknown; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
     const p = normalizeParams(body); if (!p) return json(res, 400, { error: 'Bad settings.' });
+    const bt = btOf((body as { symbol?: unknown } | null)?.symbol); if (!bt) return json(res, 503, { error: 'Backtests for that market are not set up on this server.' });
     btHits.set(id, [...recent, t]); if (btHits.size > 2000) btHits.clear();
-    try { return json(res, 200, await opts.backtest.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No gold|need the live/.test(m) ? 503 : 500, { error: m }); }
+    try { return json(res, 200, await bt.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No \w+ history|need the live/.test(m) ? 503 : 500, { error: m }); }
   }
   /** Alerts the agent set: cancel one of your own. */
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -283,8 +286,8 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/memory') return json(res, 200, opts.memory ? { ...opts.memory.info(), check: opts.memory.evaluate(), moves: opts.memory.moves ? { ...opts.memory.moves.info(), check: opts.memory.moves.evaluate() } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null });
         if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
         if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
-        if (path === '/api/backtest/candles') { if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: opts.backtest.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
-        if (path === '/api/backtest/status') return json(res, 200, opts.backtest ? opts.backtest.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 });
+        if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
+        if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
         if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.status().state ?? 'off' });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/live/stream') return sseOpen(req, res);

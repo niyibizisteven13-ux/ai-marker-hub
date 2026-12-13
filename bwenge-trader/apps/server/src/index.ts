@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
@@ -77,19 +78,25 @@ const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../dat
 /** Every possible buy and sell on past candles, with the reason and what happened next. */
 const moves = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'moves.json'));
 const predictor = new Predictor();
+/** Bitcoin keeps its own history, signal memory and move book (its spread is charged to every stored outcome), unless TRADER_BTC_HISTORY=off. */
+const btcOn = !!provider && env.TRADER_BTC_HISTORY !== 'off', btcSpec = specOf('BTCUSD');
+const btcMemory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory-btc.json'), btcSpec.spread), btcMoves = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'moves-btc.json'), btcSpec.spread);
+const booksOf = (sym?: string) => (sym && sym !== 'XAUUSD' ? { memory: btcMemory, moves: btcMoves, gold: false } : { memory, moves, gold: true });
+let btcEdge: { builtAt: number; text: string } | undefined; try { btcEdge = JSON.parse(readFileSync(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'edge-btc.json'), 'utf8')); } catch { btcEdge = undefined; }
 /** The learned model's view of the market right now (refit only when the move book changes). */
 const outlookNow = () => { const sets = scanner?.allSets(); if (!sets || moves.size() < 400) return null; predictor.fit(moves.all(), `${moves.size()}:${moves.info().builtAt}`); const t = technicalRead(sets, Date.now()); if (!t) return null; const o = predictor.predict(featureVector(t, sessionsAt(Date.now(), DEFAULT_CONFIG.sessions))); return o ? { ...o, asOf: Date.now(), price: t.price, moves: moves.size() } : null; };
 const memoryApi = { info: () => memory.info(), evaluate: () => memory.evaluate(), csv: (w: boolean, b?: 'signals' | 'moves') => (b === 'moves' ? moves : memory).csv(w), moves: { info: () => moves.info(), evaluate: () => moves.evaluate() } };
 /** How the most similar past setups ended, for the setup the market shows right now. */
-const recallNow = (): { text: string; line: string } | undefined => {
-  const sets = scanner?.allSets(); if (!sets || (memory.size() < 30 && moves.size() < 200)) return undefined; const t = technicalRead(sets, Date.now()); if (!t) return undefined; const v = featureVector(t, sessionsAt(Date.now(), DEFAULT_CONFIG.sessions));
-  const mo = outlookNow(), l = memory.recall(v, 'long'), s = memory.recall(v, 'short'), ml = moves.recall(v, 'long', 40), ms = moves.recall(v, 'short', 40); const parts = [`SIGNAL MEMORY (${memory.size()} past engine signals, winners and losers)\n${l.text}\n${s.text}`];
+const recallNow = (sym = 'XAUUSD'): { text: string; line: string } | undefined => {
+  const { memory, moves, gold } = booksOf(sym), sets = gold ? scanner?.allSets() : desk.sets(sym); if (!sets || (memory.size() < 30 && moves.size() < 200)) return undefined; const t = technicalRead(sets, Date.now()); if (!t) return undefined; const v = featureVector(t, sessionsAt(Date.now(), DEFAULT_CONFIG.sessions));
+  const mo = gold ? outlookNow() : null, l = memory.recall(v, 'long'), s = memory.recall(v, 'short'), ml = moves.recall(v, 'long', 40), ms = moves.recall(v, 'short', 40); const parts = [`SIGNAL MEMORY (${memory.size()} past engine signals, winners and losers)\n${l.text}\n${s.text}`];
   if (moves.size() >= 200) parts.push(`ALL POSSIBLE ENTRIES (${moves.size()} hypothetical buys and sells on past candles, stop 1.5 ATR, target 1.5R, costs charged)\n${ml.text}\n${ms.text}`);
   if (mo) parts.push(`LEARNED MODEL (logistic regression on the move book; chance a trade taken now ends in profit with stop 1.5 ATR and target 1.5R)\nBuy ${Math.round(mo.buy.chance * 100)}% (typical ${Math.round(mo.buy.base * 100)}%), expected ${mo.buy.expectedR}R. Sell ${Math.round(mo.sell.chance * 100)}% (typical ${Math.round(mo.sell.base * 100)}%), expected ${mo.sell.expectedR}R. Lean: ${mo.lean}. Test on newer data: buy ${mo.quality.buy.text} Sell ${mo.quality.sell.text} It is a statistical estimate, not a promise.`);
   return { text: parts.join('\n\n'), line: `MEMORY: similar buys ${l.wins}/${l.n} won (avg ${l.avgR}R${l.reliable ? '' : ', weak'}), sells ${s.wins}/${s.n} (avg ${s.avgR}R${s.reliable ? '' : ', weak'}); all-entries book: buys ${Math.round(ml.winRate * 100)}% won, sells ${Math.round(ms.winRate * 100)}% won.` };
 };
-const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => (!sym || sym === 'XAUUSD' ? store.load().brief?.text : (() => { const sets = desk.sets(sym); return sets?.H1?.length && sets.D1?.length ? buildBrief(sets, (desk.run(sym)?.trends ?? {}) as Record<string, string>, news?.events() ?? [], Date.now()).text : undefined; })()), getEdge: () => store.load().edge?.text, getRecall: () => recallNow()?.text, getRecallLine: () => recallNow()?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
+const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => (!sym || sym === 'XAUUSD' ? store.load().brief?.text : (() => { const sets = desk.sets(sym); return sets?.H1?.length && sets.D1?.length ? buildBrief(sets, (desk.run(sym)?.trends ?? {}) as Record<string, string>, news?.events() ?? [], Date.now()).text : undefined; })()), getEdge: (sym) => (sym && sym !== 'XAUUSD' ? btcEdge?.text : store.load().edge?.text), getRecall: (sym) => recallNow(sym)?.text, getRecallLine: (sym) => recallNow(sym)?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p, sym) => { const bt = sym && sym !== 'XAUUSD' ? btcBacktest : backtest; return bt ? bt.run(p) : Promise.reject(new Error('Backtests for this market need the live data key on this server.')); }, multiMarket: btcOn }) : undefined;
 const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
+const btcBacktest = btcOn && provider ? createBacktestService({ provider, symbol: 'BTCUSD', file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'btcusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
 // Other markets (bitcoin): the AI reads them on demand from a small cache (the scanner, alerts, paper account and backtests are gold only for now).
 const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState }>();
 const desk = {
@@ -234,7 +241,7 @@ const checkWatches = async () => {
 };
 setInterval(() => void checkWatches(), 15_000);
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, backtests: btcBacktest ? { BTCUSD: btcBacktest } : undefined, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
@@ -243,6 +250,7 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on (${emailTo.length} recipient${emailTo.length > 1 ? 's' : ''})` : 'off'}  events: ${kinds.join(',')}`);
   scanner?.start(); ticks?.start();
   if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
+  if (btcBacktest) setTimeout(() => void btcBacktest.refresh(), 150_000); // after gold, so the data vendor's per-minute limit is respected
   // The learning loop, every 10 minutes: a new weekly brief when the week turns over (and a refresh now and then), and the edge table once a week from a full-year backtest.
   let edging = false, remembering = false, moving = false;
   const learn = () => {
@@ -253,5 +261,21 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
     { const live = (st.run?.log ?? []).filter((l) => l.source === 'live'); let added = 0; for (const l of live) if (sets && memory.addLive(sets, l.signal)) added++; if (added) log(`signal memory: ${added} finished live signal${added > 1 ? 's' : ''} learned`); }
     if (backtest && !edging && backtest.status().state === 'ready' && backtest.status().days >= 60 && (!st.edge || t - st.edge.builtAt > 7 * 86_400_000)) { edging = true; backtest.run({ days: 365, strategies: 'both', exit: 'managed' }).then((r) => { store.patch({ edge: buildEdge(r, Date.now()) }); log('edge table updated'); }).catch((e) => log(`edge table failed: ${(e as Error).message}`)).finally(() => { edging = false; }); }
   };
+  // The same learning for bitcoin from its own year of history: signal memory, move book and edge table.
+  let btcBusy = false;
+  const learnBtc = () => {
+    const bt = btcBacktest; if (!bt || btcBusy || bt.status().state !== 'ready' || bt.status().days < 60) return; const t = Date.now();
+    const memoryDue = btcMemory.size() === 0 || t - btcMemory.info().builtAt > 7 * 86_400_000, movesDue = btcMoves.size() === 0 || t - btcMoves.info().builtAt > 6 * 3_600_000, edgeDue = !btcEdge || t - btcEdge.builtAt > 7 * 86_400_000;
+    if (!memoryDue && !movesDue && !edgeDue) return; btcBusy = true;
+    void (async () => {
+      try {
+        if (memoryDue || edgeDue) { const r = await bt.run({ days: 365, strategies: 'both', exit: 'managed' });
+          if (memoryDue) log(`bitcoin signal memory built: ${await btcMemory.rebuild(bt.all?.() ?? [], r.replay)} setups`);
+          if (edgeDue) { btcEdge = buildEdge(r, Date.now()); btcEdge.text = btcEdge.text.replace('EDGE TABLE', 'BITCOIN EDGE TABLE'); try { writeFileSync(resolve(dataDir, 'edge-btc.json'), JSON.stringify(btcEdge)); } catch { /* kept in memory */ } log('bitcoin edge table updated'); } }
+        if (movesDue) { const first = btcMoves.size() === 0; const n = await btcMoves.rebuildBars(bt.all?.() ?? [], first ? {} : { since: btcMoves.latest(), keep: true }); btcMoves.evaluate(); log(`bitcoin move book ${first ? 'built' : 'topped up'}: ${n} possible entries`); }
+      } catch (e) { log(`bitcoin learning failed: ${(e as Error).message}`); } finally { btcBusy = false; }
+    })();
+  };
+  setTimeout(learnBtc, 200_000); setInterval(learnBtc, 10 * 60_000);
   setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000); setTimeout(() => void rebuildMissed(), 60_000); setInterval(() => void rebuildMissed(), 3_600_000); setInterval(() => void otherMarkets(), Math.max(60, Number(env.PAPER_POLL_SECONDS || 180)) * 1000); setInterval(() => void autopilot.tick(), 60_000);
 });

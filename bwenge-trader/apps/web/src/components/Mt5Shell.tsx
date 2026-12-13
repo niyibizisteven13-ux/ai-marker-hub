@@ -16,7 +16,7 @@ const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 
 const dt = full;
 
 export interface Mt5Props {
-  symbol: SymbolId; /** Paper orders and following ideas exist for gold only for now. */ tradeEnabled: boolean; onSymbol: (s: SymbolId) => void; other: { id: SymbolId; price: number | null; pct: number | null };
+  symbol: SymbolId; /** Paper orders and following ideas (gold and bitcoin). */ tradeEnabled: boolean; onSymbol: (s: SymbolId) => void; other: { id: SymbolId; price: number | null; pct: number | null };
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   chartSrc: 'bwenge' | 'tv'; onChartSrc: (c: 'bwenge' | 'tv') => void; marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
   paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;

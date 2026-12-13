@@ -13,12 +13,12 @@ const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 0 
 const r1 = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
 /** Watch the backtest happen: candles form tick by tick, trades open and close on the chart, and the results build up as you watch. */
-export function LiveBacktest({ report, onClose }: { report: BtReport; onClose: () => void }) {
+export function LiveBacktest({ report, onClose, symbol = 'XAUUSD' }: { report: BtReport; onClose: () => void; symbol?: string }) {
   const host = useRef<HTMLDivElement>(null); const [bars, setBars] = useState<Bar[] | null>(null); const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(true); const [speed, setSpeed] = useState(1); const [, tick] = useState(0);
   const pos = useRef(START), playRef = useRef(true), speedRef = useRef(1), jump = useRef(false);
   playRef.current = playing; speedRef.current = speed;
-  useEffect(() => { const days = Math.min(90, report.params.days); fetch(`/api/backtest/candles?days=${days}`).then((r) => (r.ok ? r.json() : Promise.reject())).then((j: { bars: Bar[] }) => (j.bars?.length > START + 10 ? setBars(j.bars) : setError('Not enough candles to replay.'))).catch(() => setError('Could not load the candles.')); }, [report]);
+  useEffect(() => { const days = Math.min(90, report.params.days); fetch(`/api/backtest/candles?days=${days}&symbol=${symbol}`).then((r) => (r.ok ? r.json() : Promise.reject())).then((j: { bars: Bar[] }) => (j.bars?.length > START + 10 ? setBars(j.bars) : setError('Not enough candles to replay.'))).catch(() => setError('Could not load the candles.')); }, [report]);
   const placed = useMemo(() => (bars ? place(report.replay, bars) : []), [bars, report]);
   const first = placed[0]?.inPos;
   useEffect(() => { if (bars && first !== undefined) pos.current = Math.max(START, first - 40); jump.current = true; }, [bars, first]);

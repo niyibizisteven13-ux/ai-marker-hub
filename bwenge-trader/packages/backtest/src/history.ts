@@ -4,7 +4,7 @@ import { parseCsv, toCsv, type MarketDataProvider } from '@bwenge/data';
 import { TF_MS, type Candle } from '@bwenge/engine';
 
 export interface DownloadOptions {
-  provider: MarketDataProvider; days: number; out: string; /** Candle size to download (default M5). */ timeframe?: 'M5' | 'M15' | 'H1'; chunk?: number; /** Pause between requests, so the free plan's per-minute limit is respected. */ pauseMs?: number;
+  provider: MarketDataProvider; days: number; out: string; /** Market to download (default gold). */ symbol?: 'XAUUSD' | 'BTCUSD'; /** Candle size to download (default M5). */ timeframe?: 'M5' | 'M15' | 'H1'; chunk?: number; /** Pause between requests, so the free plan's per-minute limit is respected. */ pauseMs?: number;
   now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (m: string) => void;
 }
 export interface DownloadResult { candles: number; added: number; requests: number; from: number | null; to: number | null }
@@ -22,7 +22,7 @@ export async function downloadHistory(o: DownloadOptions): Promise<DownloadResul
   const save = () => { mkdirSync(dirname(o.out), { recursive: true }); const tmp = `${o.out}.tmp`; writeFileSync(tmp, toCsv(have)); renameSync(tmp, o.out); };
   const fetchChunk = async (req: { from?: number; to?: number }): Promise<Candle[]> => {
     for (let attempt = 0; attempt < 5; attempt++) {
-      try { requests++; return await o.provider.history({ symbol: 'XAUUSD', timeframe: tf, limit: chunk, ...req }); }
+      try { requests++; return await o.provider.history({ symbol: o.symbol ?? 'XAUUSD', timeframe: tf, limit: chunk, ...req }); }
       catch (e) { const code = (e as { code?: string }).code; if (code === 'RATE_LIMIT') { log('The data vendor asked us to slow down; waiting a minute…'); await sleep(65_000); } else throw e; }
     }
     throw new Error('The data vendor kept refusing (rate limit). Run the command again in a few minutes; it continues where it stopped.');

@@ -11,7 +11,6 @@ export interface Recall {
   examples: Array<{ time: number; strategy: string; session: string; outcome: string; r: number; sim: number }>; text: string;
 }
 export interface Evaluation { verdict: 'helps' | 'no_edge' | 'too_few'; trainSize: number; testSize: number; topHalfAvgR: number; bottomHalfAvgR: number; correlation: number; text: string }
-const COST = 0.3; // gold spread in price units, charged to every stored outcome
 const r2 = (n: number) => Math.round(n * 100) / 100, sgn = (n: number) => (n >= 0 ? '+' : '');
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 
@@ -27,7 +26,8 @@ const stats = (xs: MemRecord[]) => ({ winRate: xs.length ? xs.filter((x) => x.wo
  */
 export class Memory {
   private records: MemRecord[] = []; private builtAt = 0; private building = false; private cache: { key: string; value: Evaluation } | null = null;
-  constructor(private file: string) {
+  /** `cost` is the market's spread in price units (gold 0.3), charged to every stored outcome. */
+  constructor(private file: string, private cost = 0.3) {
     try { if (existsSync(file)) { const j = JSON.parse(readFileSync(file, 'utf8')) as { builtAt?: number; records?: MemRecord[] }; if (Array.isArray(j.records)) { this.records = j.records.filter((r) => Array.isArray(r.vec) && r.vec.length === FEATURE_NAMES.length); this.builtAt = j.builtAt ?? 0; } } } catch { this.records = []; }
   }
   size() { return this.records.length; } info() { const by: Record<string, number> = {}; for (const r of this.records) by[r.source ?? 'backtest'] = (by[r.source ?? 'backtest'] ?? 0) + 1; return { size: this.records.length, builtAt: this.builtAt, wins: this.records.filter((r) => r.won).length, building: this.building, bySource: by }; } all() { return [...this.records]; }
@@ -69,7 +69,7 @@ export class Memory {
         for (const dir of ['long', 'short'] as const) {
           const d = dir === 'long' ? 1 : -1, stop = entry - d * risk, target = entry + d * risk * 1.5; let outcome = 'timeout', r = 0, bars = horizon;
           for (let k = j + 1; k <= j + horizon; k++) { const hitStop = dir === 'long' ? c[k]!.low <= stop : c[k]!.high >= stop, hitTarget = dir === 'long' ? c[k]!.high >= target : c[k]!.low <= target; if (hitStop) { outcome = 'stop'; r = -1; bars = k - j; break; } if (hitTarget) { outcome = 'target'; r = 1.5; bars = k - j; break; } }
-          if (outcome === 'timeout') r = Math.max(-1, Math.min(1.5, ((c[j + horizon]!.close - entry) * d) / risk)); r = Math.round((r - COST / risk) * 100) / 100;
+          if (outcome === 'timeout') r = Math.max(-1, Math.min(1.5, ((c[j + horizon]!.close - entry) * d) / risk)); r = Math.round((r - this.cost / risk) * 100) / 100;
           out.push({ id: `bar-${closeT}-${dir}`, source: 'bar', reason: `${this.why(st.read, dir, entry)} Then: ${outcome}${outcome === 'timeout' ? '' : ` after ${bars} candles`}.`, time: closeT, direction: dir, strategy: 'zones', session: st.session, outcome, r, won: r > 0, entry: Math.round(entry * 100) / 100, stop: Math.round(stop * 100) / 100, target: Math.round(target * 100) / 100, vec: st.vec });
         }
       }
@@ -82,7 +82,7 @@ export class Memory {
   /** Adds one finished live signal (a win or a loss) with the market as it was when it appeared. Returns false if it was already stored or cannot be described. */
   addLive(sets: CandleSet, sig: Signal, now = Date.now()): boolean {
     const id = `live-${sig.id}`; if (this.has(id) || (sig.status !== 'hit_tp' && sig.status !== 'hit_sl')) return false;
-    const st = this.stateAt(sets, sig.time); if (!st) return false; const direction = sig.direction === 'long' ? 'long' as const : 'short' as const, risk = Math.abs(sig.entryPrice - sig.stopLoss) || 1, tp = sig.takeProfits[0] ?? sig.entryPrice, r = sig.status === 'hit_tp' ? Math.round((Math.abs(tp - sig.entryPrice) / risk - COST / risk) * 100) / 100 : Math.round((-1 - COST / risk) * 100) / 100;
+    const st = this.stateAt(sets, sig.time); if (!st) return false; const direction = sig.direction === 'long' ? 'long' as const : 'short' as const, risk = Math.abs(sig.entryPrice - sig.stopLoss) || 1, tp = sig.takeProfits[0] ?? sig.entryPrice, r = sig.status === 'hit_tp' ? Math.round((Math.abs(tp - sig.entryPrice) / risk - this.cost / risk) * 100) / 100 : Math.round((-1 - this.cost / risk) * 100) / 100;
     this.records.push({ id, source: 'live', reason: `Live signal (${sig.reasons.slice(0, 3).join('; ') || 'rules engine'}). ${this.why(st.read, direction, sig.entryPrice)}`, time: sig.time, direction, strategy: sig.tags.includes('swift') ? 'swift' : 'zones', session: st.session, outcome: sig.status === 'hit_tp' ? 'target' : 'stop', r, won: r > 0, entry: sig.entryPrice, stop: sig.stopLoss, target: tp, vec: st.vec });
     this.builtAt = Math.max(this.builtAt, now); this.cache = null; this.save(); return true;
   }
