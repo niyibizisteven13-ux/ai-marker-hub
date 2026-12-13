@@ -15,8 +15,8 @@ async function fetchHistory(tf: Timeframe, limit: number, symbol: SymbolId = 'XA
 }
 
 /** The forming M5 candle, shared by the server between everyone watching. Null when the market is closed or the day's live budget is spent. */
-async function fetchTick(symbol: SymbolId): Promise<Candle | null> {
-  const r = await fetch(`/api/live${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`); if (!r.ok) return null; const j = await r.json().catch(() => null); return j?.candle && typeof j.candle.close === 'number' ? (j.candle as Candle) : null;
+async function fetchTick(symbol: SymbolId): Promise<{ candle: Candle; fast?: boolean } | null> {
+  const r = await fetch(`/api/live${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`); if (!r.ok) return null; const j = await r.json().catch(() => null); return j?.candle && typeof j.candle.close === 'number' ? { candle: j.candle as Candle, fast: !!j.fast } : null;
 }
 
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */

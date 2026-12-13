@@ -65,7 +65,15 @@ describe('live tick', () => {
     const s = sets(); expect(applyTick(s, c(T0, 1.5, 2, 1, 1.8))).toBe(s); expect(applyTick(s, c(T0 - 10 * M5, 9, 9, 9, 9))).toBe(s);
   });
   it('a live feed asks for the tick, shows the moving candle to subscribers, and stops with the feed', async () => {
-    let calls = 0; const f = new LiveFeed(async (tf) => (tf === 'M5' ? [c(T0, 1, 2, 1, 1.5)] : [c(T0, 1, 2, 1, 1.5)]), ['M5', 'M15'], 500, () => T0, 'XAUUSD', async () => { calls++; return c(T0, 1, 2.6, 1, 2.4); }, 10);
+    let calls = 0; const f = new LiveFeed(async (tf) => (tf === 'M5' ? [c(T0, 1, 2, 1, 1.5)] : [c(T0, 1, 2, 1, 1.5)]), ['M5', 'M15'], 500, () => T0, 'XAUUSD', async () => { calls++; return { candle: c(T0, 1, 2.6, 1, 2.4), fast: true }; }, 10);
     let seen = 0; f.subscribe(() => seen++); f.start(); await new Promise((r) => setTimeout(r, 60)); expect(f.snapshot().sets.M5!.at(-1)!.close).toBe(2.4); expect(f.snapshot().sets.M15!.at(-1)!.high).toBe(2.6); const n = calls; f.stop(); await new Promise((r) => setTimeout(r, 40)); expect(calls).toBe(n);
   });
+});
+
+describe('live feed speed', () => {
+  it('polls every second while the server has real-time ticks, and slowly otherwise', async () => {
+    const stamps: number[] = []; const mk = (fast: boolean) => async () => { stamps.push(Date.now()); return { candle: { time: 0, open: 1, high: 1, low: 1, close: 1 }, fast }; };
+    const run = async (fast: boolean) => { stamps.length = 0; const f = new LiveFeed(async () => [{ time: 0, open: 1, high: 1, low: 1, close: 1 }], ['M5'], 500, Date.now, 'XAUUSD', mk(fast), 1500); f.start(); await new Promise((r) => setTimeout(r, 4300)); f.stop(); return stamps.length; };
+    const slow = await run(false), quick = await run(true); expect(quick).toBeGreaterThan(slow); expect(quick).toBeGreaterThanOrEqual(3);
+  }, 20_000);
 });

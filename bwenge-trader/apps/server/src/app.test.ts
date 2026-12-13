@@ -35,7 +35,7 @@ describe('static files', () => {
 describe('data API', () => {
   const NOW = Date.UTC(2026, 2, 10, 14, 0, 30);
   it('says whether live data is configured, and 503s history when it is not', async () => {
-    const b = await boot(); expect(await (await fetch(`${b}/api/status`)).json()).toEqual({ live: false }); expect((await fetch(`${b}/api/history?tf=M15`)).status).toBe(503);
+    const b = await boot(); expect(await (await fetch(`${b}/api/status`)).json()).toEqual({ live: false, ticks: 'off' }); expect((await fetch(`${b}/api/history?tf=M15`)).status).toBe(503);
   });
   it('rejects unknown timeframes', async () => { const b = await boot({ history: async () => [] }); expect((await fetch(`${b}/api/history?tf=W1`)).status).toBe(400); });
   it('asks the vendor at most once per candle, however many visitors, and trims to the limit', async () => {
@@ -213,4 +213,19 @@ describe('live tick route', () => {
     t = Date.UTC(2026, 11, 12, 12, 0); const closed = await get(); expect(closed.closed).toBe(true); expect(calls).toBe(2);
   });
   it('refuses an unknown symbol', async () => { const b = await boot({ history: async () => [c(1)] } as never); expect((await fetch(`${b}/api/live?symbol=EURUSD`)).status).toBe(400); });
+});
+
+describe('real-time ticks on the live route', () => {
+  const T = Date.UTC(2026, 11, 9, 10, 0), mk = (close: number, time = T) => ({ time, open: 2400, high: 2401, low: 2399, close });
+  const feed = (price: number | null, time = T) => ({ start() {}, stop() {}, status: () => ({ state: price === null ? 'silent' as const : 'live' as const, ticks: 5, lastAt: 1 }), latest: () => (price === null ? null : { price, at: 1, candle: { time, open: price, high: price + 1, low: price - 1, close: price } }) });
+  it('serves the tick price on the vendor candle (true open), marked fast, and asks the vendor only once per candle', async () => {
+    let calls = 0; const b = await boot({ ticks: feed(2405.5), history: async () => { calls++; return [mk(2402)]; }, now: () => T + 60_000 } as never);
+    const get = async () => ((await (await fetch(`${b}/api/live`)).json()) as { candle: { open: number; high: number; low: number; close: number }; fast: boolean; source: string }); const a = await get(); await get(); await get();
+    expect(a).toMatchObject({ fast: true, source: 'ticks' }); expect(a.candle).toEqual({ time: T, open: 2400, high: 2406.5, low: 2399, close: 2405.5 }); expect(calls).toBe(1);
+    expect(((await (await fetch(`${b}/api/status`)).json()) as { ticks: string }).ticks).toBe('live');
+  });
+  it('falls back to the vendor (slow) when ticks are not flowing, and for bitcoin', async () => {
+    const b = await boot({ ticks: feed(null), history: async () => [mk(2402)], now: () => T + 60_000 } as never); const j = (await (await fetch(`${b}/api/live`)).json()) as { fast: boolean; source: string; candle: { close: number } }; expect(j).toMatchObject({ fast: false, source: 'vendor' }); expect(j.candle.close).toBe(2402);
+    const c = await boot({ ticks: feed(2405), history: async () => [mk(70000)], now: () => T + 60_000 } as never); expect(((await (await fetch(`${c}/api/live?symbol=BTCUSD`)).json()) as { source: string }).source).toBe('vendor');
+  });
 });
