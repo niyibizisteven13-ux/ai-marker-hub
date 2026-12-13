@@ -19,7 +19,7 @@ export function createTickFeed(o: { apiKey: string; symbol?: string; ws?: WsFact
   const listeners = new Set<(t: TickInfo) => void>();
   let wsAt = 0;
   const onTick = (p: number, t: number, rest = false) => {
-    if (!Number.isFinite(p) || p <= 0) return; const when = Number.isFinite(t) && t > 0 ? t : now(), bucket = Math.floor(when / M5) * M5; price = p; lastAt = now(); if (!rest) wsAt = lastAt; ticks++; state = 'live'; retry = 0;
+    if (!Number.isFinite(p) || p <= 0) return; const when = Number.isFinite(t) && t > 0 ? t : now(), bucket = Math.floor(when / M5) * M5; const wasLive = state === 'live' && lastAt > 0 && now() - lastAt <= silentMs; price = p; lastAt = now(); if (!rest) wsAt = lastAt; ticks++; state = 'live'; retry = 0; if (!wasLive) log(`ticks: live, ${rest ? 'price endpoint' : 'socket'} gave ${p} (${ticks} so far)`);
     if (candle && candle.time === bucket) candle = { ...candle, high: Math.max(candle.high, p), low: Math.min(candle.low, p), close: p }; else if (!candle || bucket > candle.time) candle = { time: bucket, open: p, high: p, low: p, close: p };
     for (const l of listeners) l({ price, at: lastAt, candle: candle! });
   };
