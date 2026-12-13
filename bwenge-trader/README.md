@@ -269,3 +269,14 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 - **More to draw.** Sloped trend lines (optionally running on to the right edge), Fibonacci retracements, vertical markers and text notes join levels and zones. The agent gives positions as "bars ago", never timestamps; every mark is checked in code (near the price, within the last 400 candles, at most 12) and drawn in violet. New drawings join the old ones (deduplicated, at most 40) and stay on the chart across reloads until you clear them.
 - **More the agent can do.** `clear_drawings`, `position_size` (lots, or coins on Bitcoin, for a dollar risk), `set_view` (switches timeframe and chart detail on your behalf) next to drawing, alerts, trade plans, paper orders, backtests, news and memory. The prompt lists them all and tells it to do the request, or say in one sentence what it cannot (a real order, your screen).
 - **Memory for Bitcoin too.** Bitcoin gets its own book of every possible buy and sell (`data/moves-btc.json`, built from a year of Coinbase M15 candles kept in `data/btcusd-m15.csv`), its own learned Outlook model and its own recall, each judged on newer data and charged Bitcoin's own spread (12) instead of gold's (0.3). The agent's `recall_similar` and the Outlook card now work on both markets; `GET /api/outlook?symbol=BTCUSD`, `/api/memory?symbol=BTCUSD`, `/api/memory/export.csv?book=moves&symbol=BTCUSD`. The first build takes a few minutes in the background; the journal prints `bitcoin move book built: N possible entries`.
+
+### Email, set up properly
+
+Alerts are emailed from **trader@bwenge.space** (`ALERT_EMAIL_FROM` overrides it) as a clean dark HTML email with a plain-text twin: the level that was reached, the price, your note and an "Open the chart" button. Each alert goes only to the person who set it (their signed-in Bwenge address; the owner's go to `ALERT_EMAIL_TO`).
+
+1. Make a free account at resend.com, add the domain `bwenge.space` (Domains, Add), and add the DNS records it shows (SPF, DKIM and a return path) at your DNS host. Wait until Resend shows the domain as *Verified*.
+2. Create an API key (Sending access) and put it in `bwenge-trader/.env` as `RESEND_API_KEY=...` (never in the repo or in chat). Any SMTP server also works: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`.
+3. Restart the service and send yourself a test: `cd /opt/nexus/bwenge-trader && set -a && . ./.env && set +a && node apps/server/dist/mailtest.mjs you@example.com`.
+4. Until the domain is verified, test to your own Resend address with `ALERT_EMAIL_FROM='Bwenge Trader <onboarding@resend.dev>'`.
+
+Whether or not email is set up, a fired alert also shows as a banner on the page (and as a system notification if you allow it).

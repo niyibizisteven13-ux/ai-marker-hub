@@ -111,6 +111,9 @@ describe('agent evaluation scenarios', () => {
   it('the prompt lists what the agent can do so it never says it cannot', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '15.5.5.5'); const sys = JSON.stringify(m.seen[0].system); for (const w of ['whole chart assistant', 'trend lines', 'Fibonacci', 'clear_drawings', 'set_view', 'position_size']) expect(sys).toContain(w);
   });
+  it('the prompt tells the agent to always set a conditional entry (with the alert) when asked, even with no engine signal', async () => {
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('set entry signal', [], '16.1.1.1'); const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('ALWAYS call plan_position with a conditional entry'); expect(sys).toContain('pending idea'); expect(sys).toContain('set_watch at the entry price');
+  });
   it('stops after six turns even if the model keeps calling tools', async () => { const m = model([[use('market_snapshot', {})]]); await expect(agent(m.f, WED).agent('loop', [], '7.7.7.7')).rejects.toBeInstanceOf(AiError); expect(m.seen.length).toBe(6); });
   it('reports a busy or failing AI honestly', async () => {
     await expect(agent(model([[text('x')]], 529).f, WED).agent('hello there', [], '8.8.8.1')).rejects.toMatchObject({ code: 'BUSY' }); await expect(agent(model([[text('x')]], 500).f, WED).agent('hello there', [], '8.8.8.2')).rejects.toMatchObject({ code: 'FAILED' });

@@ -43,7 +43,8 @@ export function useAi(symbol: string = 'XAUUSD') {
       const r = await fetch(agentMode ? '/api/ai/agent' : '/api/ai/chat', { method: 'POST', headers: agentMode ? { ...H, Accept: 'application/x-ndjson' } : H, body: JSON.stringify({ question: q, history, symbol }) });
       const j: any = await readReply(r, (s) => setLiveSteps((x) => [...x, s])); const ok = j.__ok;
       setMessages((m) => [...m, ok ? { role: 'assistant', fresh: true, text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null, alerts: Array.isArray(j.alerts) ? j.alerts : undefined } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (ok && agentMode && (j.plan || j.clearDrawings || (Array.isArray(j.drawings) && j.drawings.length))) { const cur = layerRef.current, fresh: Drawing[] = Array.isArray(j.drawings) ? j.drawings : []; setLayer({ drawings: mergeDrawings(j.clearDrawings ? [] : cur.drawings, fresh), plan: j.plan ?? (j.clearDrawings ? null : cur.plan) }); }
-      if (ok && j.ui && uiHandler.current) uiHandler.current(j.ui); if (ok || j.__status === 402) refresh();
+      if (ok && j.ui && uiHandler.current) uiHandler.current(j.ui);
+      if (ok && Array.isArray(j.alerts) && j.alerts.some((a: { ok?: boolean }) => a.ok) && typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission().catch(() => {}); if (ok || j.__status === 402) refresh();
     } catch { setMessages((m) => [...m, { role: 'assistant', text: 'Could not reach the server.', error: true }]); } finally { setBusy(false); }
   }, [busy, refresh, agentMode, symbol]);
   /** The instant call on the chart: take or skip the engine's signal, or say the market is closed. */

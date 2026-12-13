@@ -20,6 +20,8 @@ import { AgentCard } from './components/AgentCard.js';
 import { Header } from './components/Header.js';
 import { TechCard } from './components/TechCard.js';
 import { OutlookCard } from './components/OutlookCard.js';
+import { useFired } from './lib/useFired.js';
+import { AlertToasts } from './components/AlertToasts.js';
 import { useMedia } from './lib/useMedia.js';
 import { Mt5Shell, type Deal, type Idea, type M5Sub, type M5Tab } from './components/Mt5Shell.js';
 import { resultR } from '@bwenge/engine';
@@ -48,7 +50,7 @@ export function App() {
   const openTab = (k: Tab) => { setTab(k); if (phone) setSheet(true); };
   const [toast, setToast] = useState<string | null>(null);
   const push = usePush();
-  const ai = useAi(symbol); const [seed, setSeed] = useState<string | null>(null);
+  const ai = useAi(symbol); const alertsFired = useFired(ai.available === true); const [seed, setSeed] = useState<string | null>(null);
   const setSymbol = (id: SymbolId) => { if (id === symbol) return; saveSymbol(id); setSymbolState(id); ai.dismissAgent(); };
   const [chartSrc, setChartSrcState] = useState<ChartSource>(() => loadChartSource());
   const setChartSrc = (c: ChartSource) => { saveChartSource(c); setChartSrcState(c); };
@@ -128,8 +130,10 @@ export function App() {
   const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss, { contractSize: spec.contract }).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
   const ideas: Idea[] = [...(planSig ? [toIdea(planSig, true)] : []), ...log.filter((l) => isActive(l.signal)).reverse().map((l) => toIdea(l.signal, false))];
   const deals: Deal[] = log.filter((l) => l.signal.status === 'hit_tp' || l.signal.status === 'hit_sl').sort((a, c) => (c.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 80).map((l) => ({ id: l.signal.id, dir: l.signal.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, l.signal.entryPrice, l.signal.stopLoss, { contractSize: spec.contract }).lots, entry: l.signal.entryPrice, exit: l.signal.status === 'hit_tp' ? l.signal.takeProfits[0]! : l.signal.stopLoss, r: resultR(l.signal), time: l.closedAt ?? l.signal.time }));
+  const toasts = <AlertToasts fired={alertsFired.fired} onDismiss={alertsFired.dismiss} />;
   if (mt5) return (
     <>
+      {toasts}
       <Mt5Shell symbol={symbol} tradeEnabled onSymbol={setSymbol} other={{ id: otherId, price: otherQuote?.price ?? null, pct: otherQuote?.pct ?? null }} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} tf={settings.entryTf} tfs={CHART_TIMEFRAMES} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
         marketText={b.mode === 'live' ? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${lastC.open.toFixed(2)}  H ${lastC.high.toFixed(2)}  L ${lastC.low.toFixed(2)}  C ${lastC.close.toFixed(2)}` : ''}
         ideas={ideas} deals={deals} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
@@ -140,6 +144,7 @@ export function App() {
   );
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
+      {toasts}
       <Header symbol={symbol} onSymbol={setSymbol} price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={CHART_TIMEFRAMES} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
         trends={{ D1: analysis?.trends.D1, H4: analysis?.trends.H4, H1: analysis?.trends.H1, M15: analysis?.trends.M15 }} live={b.mode === 'live'} mk={mk} sessions={spec.hours === 'always' ? '24/7' : sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'} sessionTip={spec.hours === 'always' ? 'Bitcoin trades all day, every day' : sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
         push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
