@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type
 import type { CandleSet } from '@bwenge/engine';
 import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, sessionsAt, technicalRead } from '@bwenge/engine';
 import { Memory } from './memory.js';
+import { Predictor } from './predict.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -70,12 +71,16 @@ const alerts: AlertsApi | undefined = scanner ? {
 const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory.json'));
 /** Every possible buy and sell on past candles, with the reason and what happened next. */
 const moves = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'moves.json'));
+const predictor = new Predictor();
+/** The learned model's view of the market right now (refit only when the move book changes). */
+const outlookNow = () => { const sets = scanner?.allSets(); if (!sets || moves.size() < 400) return null; predictor.fit(moves.all(), `${moves.size()}:${moves.info().builtAt}`); const t = technicalRead(sets, Date.now()); if (!t) return null; const o = predictor.predict(featureVector(t, sessionsAt(Date.now(), DEFAULT_CONFIG.sessions))); return o ? { ...o, asOf: Date.now(), price: t.price, moves: moves.size() } : null; };
 const memoryApi = { info: () => memory.info(), evaluate: () => memory.evaluate(), csv: (w: boolean, b?: 'signals' | 'moves') => (b === 'moves' ? moves : memory).csv(w), moves: { info: () => moves.info(), evaluate: () => moves.evaluate() } };
 /** How the most similar past setups ended, for the setup the market shows right now. */
 const recallNow = (): { text: string; line: string } | undefined => {
   const sets = scanner?.allSets(); if (!sets || (memory.size() < 30 && moves.size() < 200)) return undefined; const t = technicalRead(sets, Date.now()); if (!t) return undefined; const v = featureVector(t, sessionsAt(Date.now(), DEFAULT_CONFIG.sessions));
-  const l = memory.recall(v, 'long'), s = memory.recall(v, 'short'), ml = moves.recall(v, 'long', 40), ms = moves.recall(v, 'short', 40); const parts = [`SIGNAL MEMORY (${memory.size()} past engine signals, winners and losers)\n${l.text}\n${s.text}`];
+  const mo = outlookNow(), l = memory.recall(v, 'long'), s = memory.recall(v, 'short'), ml = moves.recall(v, 'long', 40), ms = moves.recall(v, 'short', 40); const parts = [`SIGNAL MEMORY (${memory.size()} past engine signals, winners and losers)\n${l.text}\n${s.text}`];
   if (moves.size() >= 200) parts.push(`ALL POSSIBLE ENTRIES (${moves.size()} hypothetical buys and sells on past candles, stop 1.5 ATR, target 1.5R, costs charged)\n${ml.text}\n${ms.text}`);
+  if (mo) parts.push(`LEARNED MODEL (logistic regression on the move book; chance a trade taken now ends in profit with stop 1.5 ATR and target 1.5R)\nBuy ${Math.round(mo.buy.chance * 100)}% (typical ${Math.round(mo.buy.base * 100)}%), expected ${mo.buy.expectedR}R. Sell ${Math.round(mo.sell.chance * 100)}% (typical ${Math.round(mo.sell.base * 100)}%), expected ${mo.sell.expectedR}R. Lean: ${mo.lean}. Test on newer data: buy ${mo.quality.buy.text} Sell ${mo.quality.sell.text} It is a statistical estimate, not a promise.`);
   return { text: parts.join('\n\n'), line: `MEMORY: similar buys ${l.wins}/${l.n} won (avg ${l.avgR}R${l.reliable ? '' : ', weak'}), sells ${s.wins}/${s.n} (avg ${s.avgR}R${s.reliable ? '' : ', weak'}); all-entries book: buys ${Math.round(ml.winRate * 100)}% won, sells ${Math.round(ms.winRate * 100)}% won.` };
 };
 const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getRecall: () => recallNow()?.text, getRecallLine: () => recallNow()?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
@@ -139,7 +144,7 @@ const autopilot = new Autopilot({
   },
 });
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ memory: memoryApi, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
