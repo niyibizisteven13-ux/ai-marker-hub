@@ -14,16 +14,17 @@ export interface BtSettings { days: 30 | 90 | 180 | 365; strategies: 'both' | 's
 export const DEFAULT_BT: BtSettings = { days: 90, strategies: 'both', exit: 'managed' };
 
 /** Backtests on the server's real gold history. The page only shows what the server computed. */
-export function useBacktest() {
+export function useBacktest(symbol = 'XAUUSD') {
   const [status, setStatus] = useState<BtStatus | null>(null); const [report, setReport] = useState<BtReport | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setReport(null); setStatus(null); }, [symbol]); // a gold report is never shown as bitcoin's
   const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const load = useCallback(() => { fetch('/api/backtest/status').then((r) => (r.ok ? r.json() : null)).then((j) => { if (alive.current && j) setStatus(j); }).catch(() => {}); }, []);
+  const load = useCallback(() => { fetch(`/api/backtest/status?symbol=${symbol}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (alive.current && j) setStatus(j); }).catch(() => {}); }, [symbol]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (status?.state !== 'downloading') return; const t = setInterval(load, 5000); return () => clearInterval(t); }, [status?.state, load]);
   const run = useCallback(async (s: BtSettings) => {
     setBusy(true); setError(null);
-    try { const r = await fetch('/api/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' }, body: JSON.stringify(s) }); const j = await r.json().catch(() => ({})); if (r.ok) setReport(j as BtReport); else setError(j.error || 'The backtest failed.'); }
+    try { const r = await fetch('/api/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' }, body: JSON.stringify({ ...s, symbol }) }); const j = await r.json().catch(() => ({})); if (r.ok) setReport(j as BtReport); else setError(j.error || 'The backtest failed.'); }
     catch { setError('Could not reach the server.'); } finally { setBusy(false); load(); }
-  }, [load]);
+  }, [load, symbol]);
   return { status, report, busy, error, run };
 }

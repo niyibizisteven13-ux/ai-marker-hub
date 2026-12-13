@@ -11,7 +11,7 @@ const stamp = mdHm;
 export interface Market { price: number | null; atr: number | null }
 export interface Idea { id: string; dir: 'buy' | 'sell'; entry: number; stop: number; target: number; rr: number }
 
-function Curve({ pts }: { pts: number[] }) {
+export function Curve({ pts }: { pts: number[] }) {
   if (pts.length < 2) return <p className="tiny">The curve appears after the first finished trade.</p>;
   const W = 300, H = 70, lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), span = hi - lo || 1, x = (i: number) => (i / (pts.length - 1)) * W, y = (v: number) => H - 4 - ((v - lo) / span) * (H - 8), up = pts[pts.length - 1]! >= 0, col = up ? 'var(--green)' : 'var(--red)';
   const d = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
@@ -32,13 +32,13 @@ export function OrderTicket({ paper, market, balance, riskPercent }: { paper: Re
     </div>
   );
 }
-function Col({ title, s, tone }: { title: string; s: PaperStats; tone: string }) {
+export function Col({ title, s, tone }: { title: string; s: PaperStats; tone: string }) {
   return <div className="sccol"><b className={tone}>{title}</b><div><span>Trades</span><em>{s.trades}</em></div><div><span>Win rate</span><em title={s.trades ? `95% range ${pct(s.ci[0])} to ${pct(s.ci[1])}` : ''}>{s.trades ? pct(s.winRate) : '–'}</em></div><div><span>Avg</span><em className={s.avgR >= 0 ? 'up' : 'down'}>{s.trades ? R(s.avgR) : '–'}</em></div><div><span>Total</span><em className={s.totalR >= 0 ? 'up' : 'down'}>{s.trades ? R(s.totalR) : '–'}</em></div>{!s.reliable && <small>{s.trades < 30 ? `${30 - s.trades} more trades to trust it` : ''}</small>}</div>;
 }
-function Row({ o, onCancel }: { o: PaperOrder; onCancel?: () => void }) {
+export function Row({ o, onCancel }: { o: PaperOrder; onCancel?: () => void }) {
   const long = o.signal.direction === 'long', closed = o.status === 'closed' || o.status === 'cancelled', r = closed ? o.rNet ?? 0 : o.floatingR ?? null, p = closed ? o.pnl ?? 0 : o.floatingPnl ?? null;
-  return <div className="prow"><span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span><span className={`src ${o.source}`}>{o.source === 'ai' ? 'AI' : o.source === 'manual' ? 'You' : 'Engine'}</span>
-    <div className="pmid"><b>{o.signal.entryPrice.toFixed(2)}</b><small>S/L {o.signal.stopLoss.toFixed(2)} · T/P {o.signal.takeProfits[0]!.toFixed(2)} · {o.lots.toFixed(2)} lot</small>{closed && <small>{o.outcome === 'tp' ? 'Target hit' : o.outcome === 'sl' ? 'Stopped' : o.outcome === 'manual' ? 'Closed by you' : o.outcome === 'expired' ? 'Never triggered' : 'Cancelled'} · {o.closedAt ? stamp(o.closedAt) : ''}</small>}{!closed && <small>{o.status === 'pending' ? 'Waiting for the entry price' : 'Open'}</small>}</div>
+  return <div className="prow"><span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span><span className={`src ${o.source}`}>{o.signal.symbol === 'BTCUSD' ? 'BTC · ' : 'XAU · '}{o.source === 'ai' ? 'AI' : o.source === 'manual' ? 'You' : o.source === 'bot' ? `Bot${o.tag ? ` ${o.tag}` : ''}` : 'Engine'}</span>
+    <div className="pmid"><b>{o.signal.entryPrice.toFixed(2)}</b><small>S/L {o.signal.stopLoss.toFixed(2)} · T/P {o.signal.takeProfits[0]!.toFixed(2)} · {o.lots.toFixed(2)} {o.signal.symbol === 'BTCUSD' ? 'BTC' : 'lot'}</small>{closed && <small>{o.outcome === 'tp' ? 'Target hit' : o.outcome === 'sl' ? 'Stopped' : o.outcome === 'manual' ? 'Closed by you' : o.outcome === 'expired' ? 'Never triggered' : o.outcome === 'timeout' ? 'Closed on time' : 'Cancelled'} · {o.closedAt ? stamp(o.closedAt) : ''}</small>}{closed && o.why && o.outcome !== 'tp' && <small className="why" title={o.why}>Why: {o.why}</small>}{!closed && <small>{o.status === 'pending' ? 'Waiting for the entry price' : 'Open'}</small>}</div>
     <div className="pres">{r !== null && <b className={r >= 0 ? 'up' : 'down'}>{R(r)}</b>}{p !== null && <small className={p >= 0 ? 'up' : 'down'}>{p >= 0 ? '+' : '−'}${money(Math.abs(p))}</small>}{onCancel && <button className="ghost" onClick={onCancel} aria-label={o.status === 'open' ? 'Close trade' : 'Cancel'}>{o.status === 'open' ? 'Close' : '×'}</button>}</div></div>;
 }
 

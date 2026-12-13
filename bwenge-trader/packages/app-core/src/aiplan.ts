@@ -64,8 +64,8 @@ export function checkMarks(marks: AiMark[], price: number, atr: number, max = MA
 }
 
 /** The plan as a signal object, so it is drawn by the same code as the engine's own (box with entry, stop and targets). Tagged `ai` so it is labelled as an AI idea. */
-export function planToSignal(p: CheckedPlan, now: number, tf: Timeframe, barMs: number): Signal {
-  return { id: `ai-${p.direction}-${Math.round(p.entry * 100)}-${Math.round(p.stop * 100)}`, symbol: 'XAUUSD', timeframe: tf, time: now, direction: p.direction, entryPrice: p.entry, stopLoss: p.stop, takeProfits: p.targets, riskReward: p.rr, confidence: 0, reasons: [p.reason], tags: ['ai'], invalidationLevel: p.stop, expiresAt: now + 24 * barMs, status: 'pending' };
+export function planToSignal(p: CheckedPlan, now: number, tf: Timeframe, barMs: number, symbol = 'XAUUSD'): Signal {
+  return { id: `ai-${p.direction}-${Math.round(p.entry * 100)}-${Math.round(p.stop * 100)}`, symbol, timeframe: tf, time: now, direction: p.direction, entryPrice: p.entry, stopLoss: p.stop, takeProfits: p.targets, riskReward: p.rr, confidence: 0, reasons: [p.reason], tags: ['ai'], invalidationLevel: p.stop, expiresAt: now + 24 * barMs, status: 'pending' };
 }
 /**
  * Marks as chart drawings. A level below the price is support, above it resistance; a zone below is bullish, above bearish. `stamp` keeps the ids of later answers

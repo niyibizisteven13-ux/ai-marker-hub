@@ -49,8 +49,8 @@ function Result({ r, onAsk, onWatch }: { r: BtReport; onAsk?: (q: string) => voi
   );
 }
 
-export function BacktestPanel({ onAsk }: { onAsk?: (q: string) => void }) {
-  const bt = useBacktest(); const [s, setS] = useState<BtSettings>(DEFAULT_BT); const [live, setLive] = useState(false); const st = bt.status;
+export function BacktestPanel({ onAsk, symbol = 'XAUUSD' }: { onAsk?: (q: string) => void; symbol?: string }) {
+  const bt = useBacktest(symbol); const [s, setS] = useState<BtSettings>(DEFAULT_BT); const [live, setLive] = useState(false); const st = bt.status;
   const off = st?.state === 'off', loading = st?.state === 'downloading', ready = st?.state === 'ready';
   return (
     <div className="stack" data-testid="backtest">
@@ -63,7 +63,7 @@ export function BacktestPanel({ onAsk }: { onAsk?: (q: string) => void }) {
       </div>
       {bt.error && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {bt.error}</div>}
       {bt.report && <Result r={bt.report} onAsk={onAsk} onWatch={() => setLive(true)} />}
-      {live && bt.report && <LiveBacktest report={bt.report} onClose={() => setLive(false)} />}
+      {live && bt.report && <LiveBacktest symbol={symbol} report={bt.report} onClose={() => setLive(false)} />}
     </div>
   );
 }
