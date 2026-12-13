@@ -39,11 +39,11 @@ export function verdict(total: number, before: GroupStats, after: GroupStats): B
 }
 
 /** Pure, deterministic. M15 gold candles in, a compact report out. Runs inside a worker thread on the server. */
-export function computeBacktest(m15: Candle[], p: BtParams, now = Date.now, market: { name: string; spread: number; slippage: number } = { name: 'gold', spread: 0.3, slippage: 0.1 }): BtSummary {
+export function computeBacktest(m15: Candle[], p: BtParams, now = Date.now, market: { name: string; spread: number; slippage: number; contract?: number; maxSpread?: number; always?: boolean } = { name: 'gold', spread: 0.3, slippage: 0.1 }): BtSummary {
   const t0 = now(); if (m15.length < 700) throw new Error(`Not enough ${market.name} history yet. Wait for the download to finish.`);
   const last = m15[m15.length - 1]!.time + TF_MS.M15, from = Math.max(m15[0]!.time, last - p.days * 86_400_000);
   const candles = buildAllTimeframes(m15, 'M15'); const smc = p.strategies !== 'swift', swift = p.strategies !== 'smc';
-  const r = runBacktest({ candles, from, engine: { entryTimeframe: 'M15', biasTimeframe: 'H1', strategies: { smc, swift } }, exit: { target: p.exit, partialPct: 0.5, maxBarsOpen: 96 }, costs: { spread: market.spread, slippage: market.slippage } });
+  const r = runBacktest({ candles, from, engine: { entryTimeframe: 'M15', biasTimeframe: 'H1', strategies: { smc, swift }, ...(market.maxSpread ? { risk: { maxSpreadPrice: market.maxSpread } } : {}), ...(market.always ? { allowedSessions: [] } : {}) }, ...(market.contract ? { account: { contractSize: market.contract } } : {}), exit: { target: p.exit, partialPct: 0.5, maxBarsOpen: 96 }, costs: { spread: market.spread, slippage: market.slippage } });
   const m = r.metrics, trades = r.trades; const cut = trades.length ? Math.round(from + (last - from) * 0.7) : from;
   const before = groupStats(trades.filter((t) => t.signalTime < cut)), after = groupStats(trades.filter((t) => t.signalTime >= cut));
   const start = m.startEquity || 10_000; const pct = [0, ...trades.map((t) => Math.round((t.equityAfter / start - 1) * 10_000) / 100)];

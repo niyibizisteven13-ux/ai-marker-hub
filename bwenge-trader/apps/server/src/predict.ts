@@ -36,10 +36,13 @@ function judge(rows: MemRecord[]): Quality {
 /** The model behind the Outlook card. Refit when the move book changes; judged honestly each time. */
 export class Predictor {
   private key = ''; private models: { long: Model | null; short: Model | null } = { long: null, short: null }; private q: { long: Quality; short: Quality } | null = null;
+  private n = 0; private at = 0;
   ready() { return !!this.models.long && !!this.models.short && !!this.q; }
+  /** How it was trained and how it did on newer data it never saw (null before the first training). */
+  info(): { samples: number; trainedAt: number; quality: { buy: Quality; sell: Quality } } | null { return this.q ? { samples: this.n, trainedAt: this.at, quality: { buy: this.q.long, sell: this.q.short } } : null; }
   fit(records: MemRecord[], key: string) {
     if (key === this.key) return; const long = records.filter((r) => r.direction === 'long'), short = records.filter((r) => r.direction === 'short');
-    this.models = { long: fit(long), short: fit(short) }; this.q = { long: judge(long), short: judge(short) }; this.key = key;
+    this.models = { long: fit(long), short: fit(short) }; this.q = { long: judge(long), short: judge(short) }; this.key = key; this.n = records.length; this.at = Date.now();
   }
   predict(vec: number[]): Outlook | null {
     const { long, short } = this.models; if (!long || !short || !this.q) return null; const side = (m: Model): Side => { const p = score(m, vec); return { chance: r2(p), expectedR: r2(p * 1.5 - (1 - p) - COST), base: r2(m.base) }; };

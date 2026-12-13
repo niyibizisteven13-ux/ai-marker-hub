@@ -12,7 +12,7 @@ import type { TechRead, Trend } from '@bwenge/engine';
 /** The market when a trade was planned or opened. */
 export interface TradeContext { price?: number; bias?: TechRead['bias']['label']; biasScore?: number; regime?: TechRead['regime']; trends?: Partial<Record<string, Trend>>; session?: string; atr?: number; why?: string }
 export type Alignment = 'aligned' | 'mixed' | 'against' | 'unknown';
-export interface TradeLike { symbol: string; direction: 'long' | 'short'; entry: number; stop: number; target?: number; outcome: 'tp' | 'sl' | 'expired' | 'manual' | 'cancelled'; r?: number | null; best?: number; nearest?: number; ctx?: TradeContext }
+export interface TradeLike { symbol: string; direction: 'long' | 'short'; entry: number; stop: number; target?: number; outcome: 'tp' | 'sl' | 'expired' | 'manual' | 'cancelled' | 'timeout'; r?: number | null; /** Candles it was open (time exits). */ bars?: number; best?: number; nearest?: number; ctx?: TradeContext }
 export interface JournalEntry extends TradeLike { id: string; user: string; source: string; rr?: number; openedAt: number; closedAt: number; why: string; align: Alignment; reconstructed?: boolean }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -53,6 +53,7 @@ export function explainOutcome(t: TradeLike): string {
   if (t.outcome === 'expired') return `It never filled: the price did not reach the entry ${t.entry}${t.nearest !== undefined ? ` (the closest it got was ${t.nearest})` : ''} before the order expired, so nothing was lost.`;
   if (t.outcome === 'cancelled') return 'Cancelled before it finished.';
   if (t.outcome === 'manual') return `Closed by you at ${r}R.`;
+  if (t.outcome === 'timeout') return `Neither the stop nor the target was hit within ${t.bars ?? 'the'} candles (the time limit the model was trained with), so it was closed at the market for ${r}R.${r < 0 && causes.length ? ` Against the trade at entry: ${causes.join('; ')}.` : ''}`;
   if (t.outcome === 'tp') return `It reached the target${t.target !== undefined ? ` ${t.target}` : ''} for ${r}R.${causes.length ? ` It won even though ${causes.join('; ')}.` : ''}`;
   const parts = [`It filled at ${t.entry} and hit the stop ${t.stop} (${r}R).`];
   if (t.best !== undefined) { const b = R(t.best); parts.push(b < 0.25 ? `It never moved in its favour (best ${t.best}, ${b}R): the price kept going the other way right after the entry.` : b >= 1 ? `It was ${b}R in profit first (best ${t.best}); taking part or moving the stop to the entry would have saved it.` : `At best it reached ${t.best} (${b}R) before turning.`); }
@@ -92,7 +93,7 @@ export class TradeJournal {
     const s = this.similar(symbol, direction, ctx); if (s && s.n >= 5 && s.sumR < 0 && s.wins / s.n < 0.4) return `TRADE MEMORY WARNING: ${s.n} past ${direction === 'long' ? 'buys' : 'sells'} on ${specOf(symbol).name} in these conditions (${ALIGN_TEXT[alignmentOf(direction, ctx)].toLowerCase()}${ctx?.regime ? `, ${ctx.regime}` : ''}) won only ${s.wins} (avg ${r2(s.sumR / s.n)}R).`;
     return null;
   }
-  private filled(symbol: string) { return this.entries.filter((e) => e.symbol === symbol && (e.outcome === 'tp' || e.outcome === 'sl' || e.outcome === 'manual') && typeof e.r === 'number'); }
+  private filled(symbol: string) { return this.entries.filter((e) => e.symbol === symbol && (e.outcome === 'tp' || e.outcome === 'sl' || e.outcome === 'manual' || e.outcome === 'timeout') && typeof e.r === 'number'); }
 
   /** The memory as text for the agent: what worked, what failed and why, and how trades in conditions like now have ended. */
   lessons(symbol: string, now?: TradeContext): string {

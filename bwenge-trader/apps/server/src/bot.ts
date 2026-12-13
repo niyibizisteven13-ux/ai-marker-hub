@@ -1,0 +1,79 @@
+import { specOf } from '@bwenge/data';
+import type { Signal } from '@bwenge/engine';
+import type { Outlook } from './predict.js';
+import type { PaperOrder } from './paper.js';
+
+/**
+ * The AI bot: trades a demo account on its own, with two "brains" kept apart so their results can be compared honestly.
+ *  - model:  the logistic-regression model trained on every possible entry of the last year; it trades only when that model, tested on newer
+ *            data it never saw, is better than guessing AND sees an edge now. It uses exactly the rules the model learned
+ *            (enter at the close, stop 1.5 ATR, target 1.5R, out after 48 bars).
+ *  - engine: follows the rules engine's own signals (its entry, stop and target).
+ * Every trade still passes the same limits: market open, fresh data, no big news, one trade per brain per market, a daily loss stop, and the
+ * trade memory's warning when trades like it have mostly lost. Paper money only: no real order is ever placed.
+ */
+export type Brain = 'model' | 'engine';
+export interface BotConfig { on: boolean; riskPercent: number; dailyLossR: number; brains: Record<Brain, boolean> }
+export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true } };
+/** The rules the move book (the model's training data) used, so the model's numbers mean what they say. */
+export const MODEL_RULES = { stopAtr: 1.5, rr: 1.5, maxBars: 48 } as const;
+
+export interface MarketView {
+  symbol: string; price: number; /** ATR(14) of the M15 candles, as in training. */ atr: number; open: boolean; /** A reason not to trade on this data (stale, delayed, missing). */ dataProblem?: string;
+  newsBlock?: string | null; outlook: Outlook | null; /** Why the model cannot be used yet, when there is no outlook. */ modelNote?: string; engineSignal?: Signal;
+}
+export type Decision =
+  | { brain: 'model'; direction: 'long' | 'short'; entry: number; stop: number; target: number; rr: number; why: string }
+  | { brain: 'engine'; signal: Signal; why: string }
+  | { brain: Brain | 'all'; skip: string };
+
+const r2 = (n: number, d = 2) => { const f = 10 ** d; return Math.round(n * f) / f; };
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/** What the bot would do on this market right now. Pure: the caller executes the trades and logs the skips. */
+export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR: number, warn: (direction: 'long' | 'short', why: string) => string | null): Decision[] {
+  const name = specOf(v.symbol).name;
+  if (!cfg.on) return [{ brain: 'all', skip: 'The bot is switched off.' }];
+  if (!v.open) return [{ brain: 'all', skip: `${name} is closed.` }];
+  if (v.dataProblem) return [{ brain: 'all', skip: v.dataProblem }];
+  if (todayR <= -cfg.dailyLossR) return [{ brain: 'all', skip: `Daily loss stop: ${r2(todayR)}R today (limit -${cfg.dailyLossR}R). Trading again tomorrow (UTC).` }];
+  if (v.newsBlock) return [{ brain: 'all', skip: v.newsBlock }];
+  const live = (b: Brain) => mine.some((o) => (o.status === 'pending' || o.status === 'open') && o.tag === b);
+  const out: Decision[] = [];
+
+  if (cfg.brains.model) {
+    const o = v.outlook;
+    if (live('model')) out.push({ brain: 'model', skip: 'Already in a model trade on this market.' });
+    else if (!o) out.push({ brain: 'model', skip: v.modelNote ?? 'The model is not trained yet.' });
+    else if (o.lean === 'none') {
+      const q = o.quality.buy.verdict === 'useful' || o.quality.sell.verdict === 'useful' ? 'no edge right now' : 'the model is not better than guessing on newer data, so it does not trade';
+      out.push({ brain: 'model', skip: `Model: ${q} (buy ${pct(o.buy.chance)} vs typical ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs typical ${pct(o.sell.base)}).` });
+    } else if (!(v.atr > 0) || !(v.price > 0)) out.push({ brain: 'model', skip: 'No ATR or price to size the stop.' });
+    else {
+      const dir = o.lean === 'buy' ? 'long' as const : 'short' as const, side = o.lean === 'buy' ? o.buy : o.sell, d = dir === 'long' ? 1 : -1;
+      const risk = v.atr * MODEL_RULES.stopAtr, entry = r2(v.price), stop = r2(v.price - d * risk), target = r2(v.price + d * risk * MODEL_RULES.rr);
+      const why = `Model: ${o.lean} chance ${pct(side.chance)} vs typical ${pct(side.base)}, expected ${side.expectedR}R; tested on newer data: ${(o.lean === 'buy' ? o.quality.buy : o.quality.sell).text}`;
+      const w = warn(dir, why); if (w) out.push({ brain: 'model', skip: w }); else out.push({ brain: 'model', direction: dir, entry, stop, target, rr: MODEL_RULES.rr, why });
+    }
+  }
+  if (cfg.brains.engine) {
+    const s = v.engineSignal;
+    if (live('engine')) out.push({ brain: 'engine', skip: 'Already in an engine trade on this market.' });
+    else if (!s) out.push({ brain: 'engine', skip: 'The engine has no active signal.' });
+    else if (mine.some((o) => o.signal.id === botSignalId(s))) out.push({ brain: 'engine', skip: 'Already took this engine signal.' });
+    else { const why = `Engine signal: ${s.reasons.slice(0, 2).join('; ') || 'rules met'}`, w = warn(s.direction, why); out.push(w ? { brain: 'engine', skip: w } : { brain: 'engine', signal: { ...s, id: botSignalId(s), tags: [...s.tags.filter((t) => t !== 'ai'), 'bot'] }, why }); }
+  }
+  return out;
+}
+/** The bot's copy of an engine signal (its own id, so it never collides with a person following the same signal). */
+export const botSignalId = (s: Signal) => (s.id.startsWith('bot-') ? s.id : `bot-${s.id}`);
+
+/** A plain verdict on whether the bot is making money, that never overstates a small sample. */
+export function verdictOf(st: { trades: number; totalR: number; profitFactor: number | null; winRate: number }, balance: number, start: number): string {
+  const money = `${balance >= start ? '+' : '-'}$${Math.abs(Math.round(balance - start)).toLocaleString('en-US')}`;
+  if (!st.trades) return 'No finished trades yet. The bot trades only when its rules and limits allow, so this can take hours.';
+  if (st.trades < 30) return `Too early to judge: ${st.trades} finished trade${st.trades > 1 ? 's' : ''} (${money}, ${st.totalR >= 0 ? '+' : ''}${st.totalR}R). About 30 trades are needed before the result means anything.`;
+  if (st.totalR > 0 && (st.profitFactor ?? 0) >= 1.1) return `Making money so far on paper: ${money}, ${st.totalR}R over ${st.trades} trades (profit factor ${st.profitFactor}). Real trading has extra costs; keep watching.`;
+  if (st.totalR > 0) return `Slightly up on paper (${money}, ${st.totalR}R over ${st.trades} trades), but the profit factor (${st.profitFactor ?? '-'}) is too thin to rely on.`;
+  return `Losing money on paper: ${money}, ${st.totalR}R over ${st.trades} trades. Do not trade this for real.`;
+}

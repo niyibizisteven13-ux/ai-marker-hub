@@ -68,7 +68,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['bot_status', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'recall_similar', 'run_backtest', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
   });
   it('recall_similar hands the agent the memory text (or says it is not ready), never for another market', async () => {
     const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');

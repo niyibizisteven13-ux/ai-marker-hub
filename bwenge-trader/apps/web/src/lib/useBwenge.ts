@@ -28,7 +28,7 @@ const openStream: StreamOpener = (onCandle, onState) => {
 
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */
 export function useBwenge(symbol: SymbolId = 'XAUUSD') {
-  const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always' }), [spec.id, spec.hours]);
+  const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always', maxSpread: spec.maxSpread }), [spec.id, spec.hours, spec.maxSpread]);
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   // The engine's costs follow the market: a bitcoin spread is not a gold spread.
   const eff = useMemo<Settings>(() => (spec.id === 'XAUUSD' ? settings : { ...settings, spread: spec.spread }), [settings, spec.id, spec.spread]);

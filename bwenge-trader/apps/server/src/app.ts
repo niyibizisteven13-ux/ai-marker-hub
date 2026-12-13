@@ -29,6 +29,8 @@ export interface Billing {
 export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; review?: import('./review.js').Review; autopilot?: unknown; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
 /** The simulated account. Every call is for one person; nothing here can place a real order. */
 export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
+/** The AI bot that trades a demo account by itself. */
+export interface BotApi { status(): object; control(p: { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean } }): object; fund(amount: number): { ok: boolean; error?: string }; train(): object }
 /** The signal memory: how similar past setups ended, and a CSV of every stored signal. */
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
@@ -44,6 +46,7 @@ export interface AppOptions {
   memory?: MemoryApi;
   /** Every AI run is written down here. */
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId) => Promise<void>;
+  /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
@@ -207,6 +210,17 @@ export function createApp(opts: AppOptions) {
     if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) }); return json(res, 404, { error: 'Not found.' });
   }
   /** The simulated account: follow a signal or the last AI plan, cancel, switch auto-follow, reset. Same sign-in and app header as everything else. */
+  /** Who may switch, fund or retrain the bot: the owner, listed emails (BOT_ADMINS), or anyone when the site has no sign-in. */
+  const canControlBot = (req: IncomingMessage) => { if (!opts.login && !opts.sso) return true; const w = whoIs(req); return !!w && (w.u === 'owner' || (!!w.e && (opts.botAdmins ?? []).includes(w.e.toLowerCase()))); };
+  async function botRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.bot) return json(res, 503, { error: 'The bot is not set up on this server.' });
+    if (!canControlBot(req)) return json(res, 403, { error: 'Only the owner can control the bot.' });
+    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    if (path === '/api/bot/control') return json(res, 200, opts.bot.control({ on: typeof body?.on === 'boolean' ? body.on : undefined, riskPercent: body?.riskPercent === undefined ? undefined : Number(body.riskPercent), dailyLossR: body?.dailyLossR === undefined ? undefined : Number(body.dailyLossR), brains: body?.brains && typeof body.brains === 'object' ? { model: typeof body.brains.model === 'boolean' ? body.brains.model : undefined, engine: typeof body.brains.engine === 'boolean' ? body.brains.engine : undefined } : undefined }));
+    if (path === '/api/bot/fund') { const r = opts.bot.fund(Number(body?.amount)); return json(res, r.ok ? 200 : 400, r); }
+    if (path === '/api/bot/train') return json(res, 200, opts.bot.train());
+    return json(res, 404, { error: 'Not found.' });
+  }
   async function paperRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.paper) return json(res, 503, { error: 'Paper trading is not set up.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local', ps = opts.paper;
@@ -274,12 +288,14 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
       if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
+      if (req.method === 'POST' && path.startsWith('/api/bot/')) return await botRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
         if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
+        if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/outlook') return json(res, 200, { outlook: opts.outlook?.() ?? null });

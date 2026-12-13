@@ -26,6 +26,11 @@ describe('backtest report', () => {
     const z = computeBacktest(m15, { ...P, strategies: 'smc' }), s = computeBacktest(m15, { ...P, strategies: 'swift' });
     expect(z.byStrategy.swift.trades).toBe(0); expect(s.byStrategy.zones.trades).toBe(0); expect(s.metrics.trades).toBeGreaterThan(0);
   });
+  it('finds bitcoin trades with bitcoin costs (a gold-sized spread limit used to block every one)', () => {
+    const btc = m15.map((c) => ({ ...c, open: c.open * 40, high: c.high * 40, low: c.low * 40, close: c.close * 40 })), spec = { name: 'bitcoin', spread: 12, slippage: 6 };
+    expect(computeBacktest(btc, P, Date.now, spec).metrics.trades).toBe(0);
+    expect(computeBacktest(btc, P, Date.now, { ...spec, maxSpread: 40, always: true, contract: 1 }).metrics.trades).toBeGreaterThan(20);
+  });
   it('is deterministic', () => { const a = computeBacktest(m15, P, () => 0), b = computeBacktest(m15, P, () => 0); expect(a).toEqual(b); });
   it('refuses to run on too little history', () => { expect(() => computeBacktest(m15.slice(0, 300), P)).toThrow(/Not enough/); });
   it('only accepts known settings', () => { expect(normalizeParams({ days: 90, strategies: 'both', exit: 'tp1' })).toEqual({ days: 90, strategies: 'both', exit: 'tp1' }); expect(normalizeParams({ days: 7, strategies: 'both', exit: 'tp1' })).toBeNull(); expect(normalizeParams({ days: 90, strategies: 'x', exit: 'tp1' })).toBeNull(); expect(normalizeParams(null)).toBeNull(); });

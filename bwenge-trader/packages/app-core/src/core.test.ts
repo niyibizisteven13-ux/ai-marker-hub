@@ -32,6 +32,11 @@ describe('settings', () => {
     expect(toEngine({ ...DEFAULT_SETTINGS, newsFilter: false, news: [{ time: 9, title: 'x' }] }).news).toEqual([]);
     expect(BIAS_FOR.M15).toBe('H1');
   });
+  it('uses the own spread limit of each market, so a bitcoin spread does not block every signal', () => {
+    expect(toEngine(DEFAULT_SETTINGS).config.risk).not.toHaveProperty('maxSpreadPrice');
+    const btc = toEngine({ ...DEFAULT_SETTINGS, spread: 12 }, { symbol: 'BTCUSD', always: true, maxSpread: 40 });
+    expect(btc.config.risk).toMatchObject({ maxSpreadPrice: 40 }); expect(btc.config.allowedSessions).toEqual([]);
+  });
 });
 
 const baseSignal = (over: Partial<Signal> = {}): Signal => Object.freeze({ id: 'a', symbol: 'XAUUSD', timeframe: 'M15', time: 1000, direction: 'long', entryPrice: 100, stopLoss: 98, takeProfits: Object.freeze([104]), riskReward: 2, confidence: 70, reasons: Object.freeze(['r']), tags: Object.freeze(['demand', 'fresh', 'pin_bar']), invalidationLevel: 99, expiresAt: 1000 + 8 * 900_000, status: 'pending', ...over });
