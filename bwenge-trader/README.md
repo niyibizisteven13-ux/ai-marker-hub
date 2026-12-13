@@ -227,3 +227,8 @@ The agent used to say "I can't watch the market or send alerts". Now it has a `s
 - When it fires it sends an **email only to the person who set it**: the address of their signed-in Bwenge account (taken from the signed single-sign-on ticket; the browser cannot supply one). No push, no other address. The owner's password login has no account address, so the owner's alerts go to `ALERT_EMAIL_TO`. Email needs `RESEND_API_KEY` or `SMTP_HOST` (no longer tied to `ALERT_EMAIL_TO`); if there is no way to email someone, the chat says so when the alert is set.
 - Optional `recheck`: the agent re-reads the market when the alert fires and sends a two-sentence follow-up. Capped by `WATCH_RECHECK_PER_DAY` (default 4), paid by the server key.
 - The chat shows an "Alert set · …" chip with Cancel; `GET /api/watches` lists yours.
+
+### Bitcoin ticks, and a chat that never looks stuck
+
+- **BTC is live too.** One Finnhub socket carries both markets (`OANDA:XAU_USD` and `BINANCE:BTCUSDT`; change with `FINNHUB_SYMBOL` and `FINNHUB_BTC_SYMBOL`). Each market has its own live stream (`/api/live/stream?symbol=BTCUSD`), forming candle and fallback. Bitcoin trades 24/7, so unlike gold it can be checked on a Sunday. Alerts on BTC use its ticks too. `/api/status` lists each feed's state under `feeds`. The journal prints `ticks: BTCUSD live, socket gave …` when it starts flowing.
+- **The chat shows progress at once.** The agent now streams each step as it happens ("Read the market…", "Read the technicals…") on the thinking line, and the answer is revealed in about half a second instead of dropping in (instantly with reduced motion). The page asks for the stream with `Accept: application/x-ndjson`; plain JSON still works.

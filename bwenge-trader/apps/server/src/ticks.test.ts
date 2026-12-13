@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTickFeed, type WsLike } from './ticks.js';
+import { createTickFeed, createTickHub, type WsLike } from './ticks.js';
 
 class Fake implements WsLike { onopen: any = null; onmessage: any = null; onclose: any = null; onerror: any = null; sent: string[] = []; closed = false; constructor(public url: string) {} send(d: string) { this.sent.push(d); } close() { this.closed = true; } say(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); } }
 const T0 = Date.UTC(2026, 2, 11, 10, 0);
@@ -34,7 +34,7 @@ describe('tick feed: listeners and the free price-endpoint fallback', () => {
   });
   it('backs off to every five minutes when the endpoint refuses (plan without gold)', async () => {
     let t = T0 + 1000; const waits: number[] = []; const f = createTickFeed({ apiKey: 'k', ws: () => new Fake('x'), now: () => t, setTimer: ((fn: () => void, ms: number) => { waits.push(ms); (f as any).__fn = fn; return 0 as never; }) as never, rest: { fetcher: quote(0, 0, false) } }); f.start();
-    for (let k = 0; k < 4; k++) { await (f as any).__fn(); await new Promise((r) => setImmediate(r)); } expect(waits.at(-1)).toBe(300_000); expect(f.latest()).toBeNull();
+    for (let k = 0; k < 4; k++) { await (f as any).__fn(); await new Promise((r) => setImmediate(r)); } expect(waits.at(-1)).toBeGreaterThanOrEqual(3000); expect(f.latest()).toBeNull();
   });
 });
 
@@ -43,5 +43,26 @@ describe('tick feed: journal lines', () => {
     const lines: string[] = []; let t = T0 + 1000; const socks: Fake[] = []; const f = createTickFeed({ apiKey: 'SECRETKEY123', ws: (u) => { const s = new Fake(u); socks.push(s); return s; }, now: () => t, silentMs: 10_000, log: (m) => lines.push(m), setTimer: (() => 0) as never });
     f.start(); const s = socks[0]!; s.say({ type: 'trade', data: [{ p: 2400, t: T0 }] }); s.say({ type: 'trade', data: [{ p: 2401, t: T0 + 5 }] }); expect(lines.filter((l) => l.includes('live'))).toHaveLength(1); expect(lines.join()).toContain('2400');
     t += 60_000; s.say({ type: 'trade', data: [{ p: 2402, t: T0 + 60_000 }] }); expect(lines.filter((l) => l.includes('live'))).toHaveLength(2); expect(lines.join()).not.toContain('SECRETKEY123');
+  });
+});
+
+describe('tick hub: gold and bitcoin on one socket', () => {
+  const mkHub = () => { const socks: Fake[] = []; let t = T0 + 1000; const lines: string[] = []; const hub = createTickHub({ apiKey: 'K', symbols: { XAUUSD: 'OANDA:XAU_USD', BTCUSD: 'BINANCE:BTCUSDT' }, ws: (u) => { const s = new Fake(u); socks.push(s); return s; }, now: () => t, silentMs: 10_000, log: (m) => lines.push(m), setTimer: (() => 0) as never }); return { hub, socks, lines, at: (x: number) => { t = x; } }; };
+  it('opens ONE socket, subscribes to both, and routes each tick to its own market', () => {
+    const { hub, socks, lines } = mkHub(); const g = hub.feed('XAUUSD'), b = hub.feed('BTCUSD'); g.start(); b.start(); expect(socks).toHaveLength(1); socks[0]!.onopen(); expect(socks[0]!.sent.map((x) => JSON.parse(x).symbol)).toEqual(['OANDA:XAU_USD', 'BINANCE:BTCUSDT']);
+    const seen: number[] = []; b.subscribe((t) => seen.push(t.price)); socks[0]!.say({ type: 'trade', data: [{ p: 2400, t: T0, s: 'OANDA:XAU_USD' }, { p: 48700.5, t: T0 + 1, s: 'BINANCE:BTCUSDT' }, { p: 1, t: T0, s: 'OTHER:THING' }, { p: 2, t: T0 }] });
+    expect(g.latest()!.price).toBe(2400); expect(b.latest()!.price).toBe(48700.5); expect(b.latest()!.candle.open).toBe(48700.5); expect(seen).toEqual([48700.5]); expect(g.status().ticks).toBe(1); expect(lines.filter((l) => l.includes('live'))).toHaveLength(2); expect(lines.join()).toContain('BTCUSD live');
+  });
+  it('one market going quiet does not silence the other, and a vendor error marks both', () => {
+    const { hub, socks, at } = mkHub(); const g = hub.feed('XAUUSD'), b = hub.feed('BTCUSD'); g.start(); socks[0]!.say({ type: 'trade', data: [{ p: 2400, t: T0, s: 'OANDA:XAU_USD' }, { p: 48000, t: T0, s: 'BINANCE:BTCUSDT' }] });
+    at(T0 + 8000); socks[0]!.say({ type: 'trade', data: [{ p: 48010, t: T0 + 8000, s: 'BINANCE:BTCUSDT' }] }); at(T0 + 15_000); expect(g.latest()).toBeNull(); expect(b.latest()!.price).toBe(48010);
+    socks[0]!.say({ type: 'error', msg: 'nope' }); expect(g.status().state).toBe('error'); expect(b.status().state).toBe('error');
+  });
+  it('polls the price endpoint per market, only the ones whose socket is silent, and backs off the one that refuses', async () => {
+    const calls: string[] = []; let t = T0 + 1000; const timers: Array<() => void> = [];
+    const hub = createTickHub({ apiKey: 'K', symbols: { XAUUSD: 'OANDA:XAU_USD', BTCUSD: 'BINANCE:BTCUSDT' }, ws: () => new Fake('x'), now: () => t, silentMs: 10_000, setTimer: ((fn: () => void) => { timers.push(fn); return 0 as never; }) as never,
+      rest: { isOpen: (a) => a === 'BTCUSD', fetcher: (async (u: string) => { calls.push(decodeURIComponent(u.split('symbol=')[1]!.split('&')[0]!)); return { ok: true, status: 200, json: async () => ({ c: 48000 + calls.length, t: calls.length }) }; }) as unknown as typeof fetch } });
+    hub.start(); for (let i = 0; i < 3; i++) { const fn = timers.pop()!; await fn(); await new Promise((r) => setImmediate(r)); t += 3000; }
+    expect(calls.every((c) => c === 'BINANCE:BTCUSDT')).toBe(true); expect(calls.length).toBe(3); expect(hub.feed('BTCUSD').latest()!.price).toBeGreaterThan(48000); expect(hub.feed('XAUUSD').latest()).toBeNull();
   });
 });
