@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
-import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type RunState } from '@bwenge/core';
+import { DEFAULT_SETTINGS, parseSettings, isActive, setsAt, validateOrder, stepRun, type CheckedPlan, type RunState } from '@bwenge/core';
 import type { Candle, CandleSet } from '@bwenge/engine';
 import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, sessionsAt, technicalRead } from '@bwenge/engine';
 import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
@@ -12,7 +12,8 @@ import { createTickFeed } from './ticks.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
-import { PaperBook, statsOf } from './paper.js';
+import { PaperBook, replayPlan, statsOf, symbolOf, type PaperOrder } from './paper.js';
+import { TradeJournal, contextOf } from './lessons.js';
 import { Autopilot } from './autopilot.js';
 import { collectFacts, dayOf } from './review.js';
 import { marketStatus, statusFor } from '@bwenge/data';
@@ -64,7 +65,7 @@ const newsBlock = (t: number) => { const e = news?.near(t, 30); return e ? `Big 
 const scanner = history ? new Scanner({ extraNews, history, settings, store, kinds, baseUrl, push: pushSender, mail, emailTo, log }) : undefined;
 const alerts: AlertsApi | undefined = scanner ? {
   publicKey: vapid?.publicKey, email: !!mail && emailTo.length > 0, kinds,
-  subscribe: (sub) => { const st = store.load(); const i = st.subs.findIndex((s) => s.endpoint === sub.endpoint); if (i >= 0) st.subs[i] = sub; else if (st.subs.length >= 100) return 'full'; else st.subs.push(sub); store.save(st); return 'ok'; },
+  subscribe: (sub, user) => { const st = store.load(), mine = { ...sub, ...(user ? { user } : {}) }; const i = st.subs.findIndex((s) => s.endpoint === sub.endpoint); if (i >= 0) st.subs[i] = mine; else if (st.subs.length >= 100) return 'full'; else st.subs.push(mine); store.save(st); return 'ok'; },
   unsubscribe: (endpoint) => { const st = store.load(); st.subs = st.subs.filter((s) => s.endpoint !== endpoint); store.save(st); },
   test: async (sub) => (pushSender ? pushSender(cleanSubscription(sub)!, { title: 'Bwenge test alert', body: 'Alerts are working on this device.', tag: 'bwenge-test', url: baseUrl }) : 'error'),
   snapshot: (token) => scanner.snapshotByToken(token),
@@ -87,7 +88,7 @@ const recallNow = (): { text: string; line: string } | undefined => {
   if (mo) parts.push(`LEARNED MODEL (logistic regression on the move book; chance a trade taken now ends in profit with stop 1.5 ATR and target 1.5R)\nBuy ${Math.round(mo.buy.chance * 100)}% (typical ${Math.round(mo.buy.base * 100)}%), expected ${mo.buy.expectedR}R. Sell ${Math.round(mo.sell.chance * 100)}% (typical ${Math.round(mo.sell.base * 100)}%), expected ${mo.sell.expectedR}R. Lean: ${mo.lean}. Test on newer data: buy ${mo.quality.buy.text} Sell ${mo.quality.sell.text} It is a statistical estimate, not a promise.`);
   return { text: parts.join('\n\n'), line: `MEMORY: similar buys ${l.wins}/${l.n} won (avg ${l.avgR}R${l.reliable ? '' : ', weak'}), sells ${s.wins}/${s.n} (avg ${s.avgR}R${s.reliable ? '' : ', weak'}); all-entries book: buys ${Math.round(ml.winRate * 100)}% won, sells ${Math.round(ms.winRate * 100)}% won.` };
 };
-const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ getAccount: (u) => book.describe(u, lastCandle()?.close ?? null), apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getRecall: () => recallNow()?.text, getRecallLine: () => recallNow()?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
+const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => (!sym || sym === 'XAUUSD' ? store.load().brief?.text : (() => { const sets = desk.sets(sym); return sets?.H1?.length && sets.D1?.length ? buildBrief(sets, (desk.run(sym)?.trends ?? {}) as Record<string, string>, news?.events() ?? [], Date.now()).text : undefined; })()), getEdge: () => store.load().edge?.text, getRecall: () => recallNow()?.text, getRecallLine: () => recallNow()?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
 const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
 // Other markets (bitcoin): the AI reads them on demand from a small cache (the scanner, alerts, paper account and backtests are gold only for now).
 const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState }>();
@@ -100,25 +101,81 @@ const desk = {
   run: (symbol?: string) => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.run : store.load().run),
   sets: (symbol?: string): CandleSet | undefined => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.sets : scanner?.allSets()),
 };
-// Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans.
+// Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans, on gold and bitcoin.
 const dataDir = resolve(env.TRADER_DATA || resolve(here, '../../../data'));
 const runlog = new RunLog(resolve(dataDir, 'agent-runs.jsonl'));
-const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1 });
-const entryTf = settings.entryTf, barMs = TF_MS[entryTf]; const lastCandle = () => scanner?.latest(entryTf).at(-1);
+/** The trade memory: every finished paper trade with the conditions at entry and why it ended that way. */
+const journal = new TradeJournal(resolve(dataDir, 'trade-memory.json'));
+const entryTf = settings.entryTf, barMs = TF_MS[entryTf];
+/** Recent candles of the entry timeframe for each market: gold from the scanner, bitcoin from a small feed that only runs while bitcoin orders exist. */
+const feed = new Map<string, { at: number; c: Candle[] }>();
+const candlesOf = (sym: string): Candle[] => { if (sym === 'XAUUSD') return scanner?.latest(entryTf) ?? []; const f = feed.get(sym)?.c ?? [], d = desk.sets(sym)?.[entryTf] ?? []; return (d.at(-1)?.time ?? 0) > (f.at(-1)?.time ?? 0) ? d : f; };
+const lastCandleOf = (sym: string) => candlesOf(sym).at(-1);
+const priceOf = (sym: string): number | null => lastCandleOf(sym)?.close ?? null;
+const lastCandle = () => lastCandleOf('XAUUSD');
+/** The market right now, kept with every order so the memory knows the conditions each trade was taken in. */
+const ctxNow = (sym: string, why?: string) => { const sets = desk.sets(sym), t = Date.now(), read = sets ? technicalRead(sets, t) : null, a = atrOf(candlesOf(sym), 14); return contextOf(read, desk.run(sym)?.trends as Record<string, 'up' | 'down' | 'range'> | undefined, t, a.length ? a[a.length - 1] : undefined, why); };
+/** Push to the devices of the person the trade belongs to (all devices for the shared autopilot account), and email the owner about their own trades. */
+const notifyUser = async (user: string, title: string, body: string, tag: string, mailToo: boolean) => {
+  const st = store.load(), mine = st.subs.filter((s) => user === 'system' || s.user === user || (!s.user && (user === 'owner' || user === 'local')));
+  if (pushSender) for (const sub of mine) { const r = await pushSender(sub, { title, body, tag, url: baseUrl }).catch(() => 'error' as const); if (r === 'gone') st.subs.splice(st.subs.indexOf(sub), 1); }
+  if (mailToo && mail && emailTo.length && (user === 'owner' || user === 'local' || user === 'system')) await mail({ to: emailTo, subject: title, text: `${body}\n\n${baseUrl}`, html: `<p>${body.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)}</p><p><a href="${baseUrl}">Open Bwenge</a></p>` }).catch(() => false);
+  store.save();
+};
+const remember = (user: string, o: PaperOrder) => journal.add({ id: o.id, user, symbol: symbolOf(o), source: o.source, direction: o.signal.direction, entry: o.signal.entryPrice, stop: o.signal.stopLoss, target: o.signal.takeProfits[0], rr: o.signal.riskReward, outcome: o.outcome as 'tp' | 'sl' | 'expired' | 'manual', r: o.rNet ?? null, best: o.best, nearest: o.nearest, ctx: o.ctx, openedAt: o.createdAt, closedAt: o.closedAt ?? Date.now(), ...(o.why ? { why: o.why } : {}) });
+const onClose = (user: string, o: PaperOrder) => {
+  remember(user, o); const sp = specOf(symbolOf(o)), dir = o.signal.direction === 'long' ? 'buy' : 'sell';
+  const head = o.outcome === 'tp' ? `won ${o.rNet}R` : o.outcome === 'sl' ? `FAILED: stopped out ${o.rNet}R` : 'FAILED: never filled';
+  log(`paper ${user}: ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`);
+  void notifyUser(user, `Bwenge · ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`, (o.why ?? '').slice(0, 280), `paper-${o.id}`, o.outcome !== 'tp');
+};
+const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1, onClose, onRefuse: (u, text) => void notifyUser(u, 'Bwenge · order not opened', text, `refused-${Date.now()}`, true) });
+// Finished trades from before the memory existed are learned once.
+{ let n = 0; for (const u of book.users()) for (const o of book.account(u).orders) if (o.status === 'closed' && o.outcome && o.outcome !== 'cancelled' && !journal.has(o.id) && remember(u, o)) n++; if (n) log(`trade memory: ${n} earlier trade${n > 1 ? 's' : ''} learned`); }
 const paper: PaperApi = {
-  snapshot: (u) => book.snapshot(u, lastCandle()?.close ?? null),
-  follow: (u, id) => { const l = store.load().run?.log.find((x) => x.signal.id === id), c = lastCandle(); if (!l || !c) return 'nodata'; if (!isActive(l.signal)) return 'closed'; const r = book.follow(u, 'engine', l.signal, c.time); return typeof r === 'string' ? r : 'ok'; },
-  followPlan: (u) => { const r = book.followLastPlan(u, lastCandle(), entryTf, barMs); return typeof r === 'string' ? r : 'ok'; },
-  cancel: (u, id) => book.cancel(u, id, lastCandle()?.close ?? null),
-  order: (u, req) => {
-    const c = lastCandle(); if (!c) return { result: 'nodata', error: 'No market data yet.' }; const a = atrOf(scanner?.latest(entryTf) ?? [], 14), atr = a.length ? a[a.length - 1]! : c.close * 0.0015;
-    const v = validateOrder(req, { price: c.close, atr, open: marketStatus(Date.now()).open, minRR: req.from === 'ai' ? 1.5 : 0 }); const what = `Your ${req.from === 'ai' ? 'confirmed AI' : 'manual'} ${req.direction === 'short' ? 'sell' : 'buy'} order`; if (!v.ok) { book.noteRefusal(u, `${what} was refused: ${v.error}`); return { result: 'invalid', error: v.error }; }
-    const r = book.openMarket(u, { source: req.from === 'ai' ? 'ai' : 'manual', direction: v.order.direction, lots: v.order.lots, entry: v.order.entry, stop: v.order.stop, target: v.order.target, rr: v.order.rr }, c.time); if (typeof r !== 'string') return { result: 'ok' }; const error = r === 'full' ? 'Too many open trades (6).' : 'That size risks more than 5% of the account.'; book.noteRefusal(u, `${what} was refused: ${error}`); return { result: r, error };
-  }, auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan) => { book.aiPlan(u, plan, lastCandle(), entryTf, barMs); },
+  snapshot: (u) => book.snapshot(u, priceOf),
+  follow: (u, id) => { const l = store.load().run?.log.find((x) => x.signal.id === id), c = lastCandle(); if (!l || !c) return 'nodata'; if (!isActive(l.signal)) return 'closed'; const r = book.follow(u, 'engine', l.signal, c.time, ctxNow('XAUUSD', l.signal.reasons[0])); return typeof r === 'string' ? r : 'ok'; },
+  followPlan: (u) => { const sym = book.lastPlanSymbol(u); const r = book.followLastPlan(u, lastCandleOf(sym), entryTf, barMs); return typeof r === 'string' ? r : 'ok'; },
+  cancel: (u, id) => { const o = book.account(u).orders.find((x) => x.id === id), ok = book.cancel(u, id, priceOf); if (ok && o && o.status === 'closed' && o.outcome === 'manual') remember(u, o); return ok; },
+  order: async (u, req) => {
+    const sym = req.symbol ?? 'XAUUSD'; if (sym !== 'XAUUSD') await desk.warm(sym).catch(() => {});
+    const c = lastCandleOf(sym); if (!c) return { result: 'nodata', error: 'No market data yet.' }; const a = atrOf(candlesOf(sym), 14), atr = a.length ? a[a.length - 1]! : c.close * 0.0015;
+    const v = validateOrder(req, { price: c.close, atr, open: statusFor(sym, Date.now()).open, minRR: req.from === 'ai' ? 1.5 : 0 }); const what = `Your ${req.from === 'ai' ? 'confirmed AI' : 'manual'} ${specOf(sym).name} ${req.direction === 'short' ? 'sell' : 'buy'} order`; if (!v.ok) { book.noteRefusal(u, `${what} was refused: ${v.error}`); return { result: 'invalid', error: v.error }; }
+    const r = book.openMarket(u, { source: req.from === 'ai' ? 'ai' : 'manual', direction: v.order.direction, lots: v.order.lots, entry: v.order.entry, stop: v.order.stop, target: v.order.target, rr: v.order.rr, symbol: sym }, c.time, ctxNow(sym)); if (typeof r !== 'string') return { result: 'ok' }; const error = r === 'full' ? 'Too many open trades (6).' : 'That size risks more than 5% of the account.'; book.noteRefusal(u, `${what} was refused: ${error}`); return { result: r, error };
+  }, auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan, sym = 'XAUUSD') => { book.aiPlan(u, plan, lastCandleOf(sym), entryTf, barMs, sym, ctxNow(sym, plan.reason)); },
 };
 const paperTick = () => {
-  const candles = scanner?.latest(entryTf) ?? []; const c = candles.at(-1); if (!c) return; book.advance(candles); const run = store.load().run; if (!run) return;
-  for (const u of book.users()) { const a = book.account(u); if (!a.autoFollow.engine) continue; for (const l of run.log) if (l.source === 'live' && isActive(l.signal) && l.signal.time >= a.createdAt - barMs && !a.orders.some((o) => o.signal.id === l.signal.id)) book.follow(u, 'engine', l.signal, c.time); }
+  const candles = scanner?.latest(entryTf) ?? []; const c = candles.at(-1); if (c) book.advance(candles, 'XAUUSD'); const run = store.load().run; if (!run || !c) return;
+  for (const u of book.users()) { const a = book.account(u); if (!a.autoFollow.engine) continue; for (const l of run.log) if (l.source === 'live' && isActive(l.signal) && l.signal.time >= a.createdAt - barMs && !a.orders.some((o) => o.signal.id === l.signal.id)) book.follow(u, 'engine', l.signal, c.time, ctxNow('XAUUSD', l.signal.reasons[0])); }
+};
+/**
+ * Plans the agent made that no paper order followed (bitcoin before it was supported, or AI auto-follow off) are settled afterwards against real
+ * candles with the same rules, and go into the trade memory with the conditions at the time. A failure is announced once.
+ */
+let rebuilding = false;
+const rebuildMissed = async () => {
+  if (!history || rebuilding) return; rebuilding = true;
+  try {
+    const since = Date.now() - 10 * 86_400_000, tracked = (u: string, sym: string, at: number, p: { direction: string; entry: number; stop: number }) => book.account(u).orders.some((o) => symbolOf(o) === sym && o.source === 'ai' && o.signal.direction === p.direction && o.signal.entryPrice === p.entry && o.signal.stopLoss === p.stop && Math.abs(o.createdAt - at) < 5 * 60_000);
+    const todo = runlog.all().filter((r) => r.plan && !r.error && r.at >= since && !journal.has(`plan-${r.symbol ?? 'XAUUSD'}-${r.at}`) && !tracked(r.user, r.symbol ?? 'XAUUSD', r.at, r.plan));
+    const bySym = new Map<string, typeof todo>(); for (const r of todo) bySym.set(r.symbol ?? 'XAUUSD', [...(bySym.get(r.symbol ?? 'XAUUSD') ?? []), r]);
+    for (const [sym, runs] of bySym) {
+      const full: CandleSet = {}; for (const tf of [entryTf, 'H1', 'H4', 'D1'] as const) full[tf] = await history(tf, tf === entryTf ? 1000 : 450, sym as SymbolId);
+      let failed = 0;
+      for (const r of runs) {
+        const plan = { ...r.plan!, reason: r.question.slice(0, 120) } as CheckedPlan, res = replayPlan(plan, sym, r.at, full[entryTf] ?? [], entryTf, barMs); if (!res) continue;
+        const read = technicalRead(setsAt(full, r.at), r.at), ctx = contextOf(read, undefined, r.at, undefined, r.question);
+        const e = journal.add({ id: `plan-${sym}-${r.at}`, user: r.user, symbol: sym, source: 'ai', direction: plan.direction, entry: plan.entry, stop: plan.stop, target: plan.targets[0], rr: plan.rr, outcome: res.outcome, r: res.outcome === 'expired' ? null : res.r, best: res.best, nearest: res.nearest, ctx, openedAt: r.at, closedAt: res.closedAt, reconstructed: true });
+        if (e) log(`trade memory: rebuilt ${sym} ${plan.direction} ${plan.entry} (${res.outcome})`);
+        if (e && e.outcome !== 'tp' && failed++ < 3) await notifyUser(r.user, `Bwenge · ${specOf(sym).short} ${plan.direction === 'long' ? 'buy' : 'sell'} ${plan.entry} ${e.outcome === 'sl' ? `FAILED ${e.r}R` : 'never filled'} (recorded)`, e.why.slice(0, 280), `rebuilt-${e.id}`, true);
+      }
+    }
+  } catch (err) { log(`trade memory rebuild failed: ${(err as Error).message}`); } finally { rebuilding = false; }
+};
+/** Bitcoin (and any other market) orders: fetch that market's recent candles only while it has unfinished orders. */
+const otherMarkets = async () => {
+  if (!history) return; const want = new Set<string>(); for (const u of book.users()) for (const o of book.account(u).orders) if ((o.status === 'pending' || o.status === 'open') && symbolOf(o) !== 'XAUUSD') want.add(symbolOf(o));
+  for (const sym of want) { try { const c = await history(entryTf, 100, sym as SymbolId); feed.set(sym, { at: Date.now(), c }); book.advance(c, sym); } catch (e) { log(`paper feed ${sym} failed: ${(e as Error).message}`); } }
 };
 // The agent on its own (within a daily budget) and the evening review. Everything it says is pushed to subscribed devices; plans go to a shared "system" paper account, which becomes a public track record.
 const broadcast = async (title: string, body: string, tag: string, mailToo = false) => {
@@ -135,7 +192,7 @@ const autopilot = new Autopilot({
     try {
       const r = await ai!.agent(trig.question, [], 'autopilot');
       runlog.add({ at: t0, kind: 'agent', user: 'system', question: `${trig.label}: ${trig.question}`.slice(0, 500), market: 'open', price, steps: r.steps ?? [], trace: r.trace ?? [], answer: r.answer.slice(0, 900), plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, ms: Date.now() - t0 });
-      if (r.plan) { book.aiPlan('system', r.plan, lastCandle(), entryTf, barMs); await broadcast(`Bwenge agent · ${trig.label}`, `${r.plan.direction === 'long' ? 'BUY' : 'SELL'} ${r.plan.entry} · stop ${r.plan.stop} · target ${r.plan.targets[0]} (${r.plan.rr}R). ${r.answer.split(/(?<=[.!?])\s/)[0] ?? ''}`.slice(0, 220), 'bwenge-agent'); }
+      if (r.plan) { book.aiPlan('system', r.plan, lastCandle(), entryTf, barMs, 'XAUUSD', ctxNow('XAUUSD', r.plan.reason)); await broadcast(`Bwenge agent · ${trig.label}`, `${r.plan.direction === 'long' ? 'BUY' : 'SELL'} ${r.plan.entry} · stop ${r.plan.stop} · target ${r.plan.targets[0]} (${r.plan.rr}R). ${r.answer.split(/(?<=[.!?])\s/)[0] ?? ''}`.slice(0, 220), 'bwenge-agent'); }
       log(`autopilot: ${trig.label} done${r.plan ? ' (plan made)' : ''}`);
     } catch (e) { runlog.add({ at: t0, kind: 'agent', user: 'system', question: `${trig.label}: ${trig.question}`.slice(0, 500), market: 'open', price, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: Date.now() - t0, error: (e as Error).message.slice(0, 200) }); throw e; }
   },
@@ -196,5 +253,5 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
     { const live = (st.run?.log ?? []).filter((l) => l.source === 'live'); let added = 0; for (const l of live) if (sets && memory.addLive(sets, l.signal)) added++; if (added) log(`signal memory: ${added} finished live signal${added > 1 ? 's' : ''} learned`); }
     if (backtest && !edging && backtest.status().state === 'ready' && backtest.status().days >= 60 && (!st.edge || t - st.edge.builtAt > 7 * 86_400_000)) { edging = true; backtest.run({ days: 365, strategies: 'both', exit: 'managed' }).then((r) => { store.patch({ edge: buildEdge(r, Date.now()) }); log('edge table updated'); }).catch((e) => log(`edge table failed: ${(e as Error).message}`)).finally(() => { edging = false; }); }
   };
-  setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000); setInterval(() => void autopilot.tick(), 60_000);
+  setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000); setTimeout(() => void rebuildMissed(), 60_000); setInterval(() => void rebuildMissed(), 3_600_000); setInterval(() => void otherMarkets(), Math.max(60, Number(env.PAPER_POLL_SECONDS || 180)) * 1000); setInterval(() => void autopilot.tick(), 60_000);
 });

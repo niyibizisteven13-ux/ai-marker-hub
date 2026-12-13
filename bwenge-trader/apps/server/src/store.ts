@@ -8,7 +8,7 @@ import type { Edge } from './edge.js';
 import type { Review } from './review.js';
 import type { AutopilotState } from './autopilot.js';
 
-export interface ServerState { run?: RunState; /** Alerts that failed to send and will be retried. */ outbox: AlertEvent[]; ledger: Record<string, { attempts: number; done: boolean }>; subs: PushSubscription[]; secret: string; /** The weekly brief and the edge table, so they survive a restart. */ brief?: Brief; edge?: Edge; reviews?: Review[]; autopilot?: AutopilotState }
+export interface ServerState { run?: RunState; /** Alerts that failed to send and will be retried. */ outbox: AlertEvent[]; ledger: Record<string, { attempts: number; done: boolean }>; /** Push devices; `user` is who subscribed it, so a person's own trade alerts reach only their devices. */ subs: Array<PushSubscription & { user?: string }>; secret: string; /** The weekly brief and the edge table, so they survive a restart. */ brief?: Brief; edge?: Edge; reviews?: Review[]; autopilot?: AutopilotState }
 
 /** Everything the server must remember across restarts, in one small JSON file, written atomically (write a temp file, then rename). */
 export class JsonStore {

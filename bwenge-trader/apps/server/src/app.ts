@@ -17,7 +17,7 @@ export type HistoryFn = (tf: Timeframe, limit: number, symbol?: SymbolId) => Pro
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
 export interface AlertsApi {
   publicKey?: string; email: boolean; kinds: string[];
-  subscribe(sub: PushSubscription): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
+  subscribe(sub: PushSubscription, user?: string): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
   snapshot(token: string): Uint8Array | null;
 }
 /** Bwenge accounts pay for the AI with their own credits. The trader site never holds anyone's balance; the main site does. */
@@ -28,7 +28,7 @@ export interface Billing {
 }
 export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; review?: import('./review.js').Review; autopilot?: unknown; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
 /** The simulated account. Every call is for one person; nothing here can place a real order. */
-export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual' }): { result: string; error?: string }; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan): void }
+export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
 /** The signal memory: how similar past setups ended, and a CSV of every stored signal. */
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(): MemInfo; evaluate(): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves'): string; /** The book of every possible buy and sell. */ moves?: { info(): MemInfo; evaluate(): import('./memory.js').Evaluation } }
@@ -170,7 +170,7 @@ export function createApp(opts: AppOptions) {
     const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD') await opts.warm?.(symbol).catch(() => {});
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
-    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan && symbol === 'XAUUSD') opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
@@ -208,7 +208,7 @@ export function createApp(opts: AppOptions) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.paper) return json(res, 503, { error: 'Paper trading is not set up.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local', ps = opts.paper;
     if (path === '/api/paper/follow') { const r = body?.source === 'ai' ? ps.followPlan(user) : ps.follow(user, String(body?.signalId ?? '').slice(0, 200)); return json(res, r === 'ok' ? 200 : 409, { result: r }); }
-    if (path === '/api/paper/open') { const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v)); const r = ps.order(user, { direction: body?.direction, lots: num(body?.lots), stop: Number(body?.stop), target: num(body?.target), from: body?.from === 'ai' ? 'ai' : 'manual' }); return json(res, r.result === 'ok' ? 200 : 409, r); }
+    if (path === '/api/paper/open') { const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v)); const r = await ps.order(user, { direction: body?.direction, lots: num(body?.lots), stop: Number(body?.stop), target: num(body?.target), from: body?.from === 'ai' ? 'ai' : 'manual', symbol: isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD' }); return json(res, r.result === 'ok' ? 200 : 409, r); }
     if (path === '/api/paper/cancel') return json(res, 200, { ok: ps.cancel(user, String(body?.id ?? '').slice(0, 200)) });
     if (path === '/api/paper/auto') { ps.auto(user, { engine: typeof body?.engine === 'boolean' ? body.engine : undefined, ai: typeof body?.ai === 'boolean' ? body.ai : undefined }); return json(res, 200, { ok: true }); }
     if (path === '/api/paper/reset') { ps.reset(user); return json(res, 200, { ok: true }); }
@@ -222,7 +222,7 @@ export function createApp(opts: AppOptions) {
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
     if (path === '/api/push/unsubscribe') { if (typeof body?.endpoint === 'string') alerts.unsubscribe(body.endpoint); return json(res, 200, { ok: true }); }
     const sub = cleanSubscription(body?.subscription); if (!sub) return json(res, 400, { error: 'That is not a valid push subscription.' });
-    if (path === '/api/push/subscribe') return alerts.subscribe(sub) === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
+    if (path === '/api/push/subscribe') return alerts.subscribe(sub, whoIs(req)?.u ?? 'local') === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
     if (path === '/api/push/test') {
       const t = now(), recent = (testHits.get(ip) ?? []).filter((x) => t - x < 60_000); if (recent.length >= 3) return json(res, 429, { error: 'Wait a minute before another test.' });
       testHits.set(ip, [...recent, t]); const r = await alerts.test(sub); return json(res, r === 'ok' ? 200 : 502, { result: r });
