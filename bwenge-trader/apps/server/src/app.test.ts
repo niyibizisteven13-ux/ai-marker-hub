@@ -242,3 +242,21 @@ describe('live stream (server-sent events)', () => {
   });
   it('says 404 when the server has no real-time feed, so the page falls back to polling', async () => { const b = await boot({} as never); expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); });
 });
+
+describe('alerts the agent sets', () => {
+  const agentOk = (watches: unknown[]) => ({ agent: async () => ({ answer: 'Alert set.', unverified: [], steps: ['Set an alert'], watches }), chat: async () => ({ answer: '', unverified: [] }), analyse: async () => ({ answer: '', unverified: [] }), explain: async () => ({ answer: '', unverified: [] }) });
+  const post = (b: string, path: string, body: unknown) => fetch(`${b}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify(body) });
+  it('saves what the agent asked to watch for the person, lists it, and lets only them cancel it', async () => {
+    const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); const w = new Watches(join(mkdtempSync(join(tmpdir(), 'wa-')), 'w.json'));
+    const b = await boot({ ai: agentOk([{ kind: 'above', price: 48795.26, tf: 'M15', note: 'break', hours: 24, recheck: false }]), watches: w } as never);
+    const r = (await (await post(b, '/api/ai/agent', { question: 'tell me when it breaks 48795', symbol: 'BTCUSD' })).json()) as { alerts: Array<{ ok: boolean; id: string; text: string }>; watches?: unknown }; expect(r.alerts[0]).toMatchObject({ ok: true }); expect(r.alerts[0]!.text).toBe('BTCUSD trades above 48795.26'); expect(r.watches).toBeUndefined();
+    const l = (await (await fetch(`${b}/api/watches`)).json()) as { active: Array<{ id: string; text: string }> }; expect(l.active).toHaveLength(1); expect(w.active('local')).toHaveLength(1);
+    expect((await post(b, '/api/watches/cancel', { id: 'nope' }).then((x) => x.json())) as { ok: boolean }).toEqual({ ok: false }); expect(((await (await post(b, '/api/watches/cancel', { id: r.alerts[0]!.id })).json()) as { ok: boolean }).ok).toBe(true); expect(((await (await fetch(`${b}/api/watches`)).json()) as { active: unknown[] }).active).toHaveLength(0);
+    expect((await fetch(`${b}/api/watches/cancel`, { method: 'POST', body: '{}' })).status).toBe(403);
+  });
+  it('reports a refusal (too many alerts) instead of pretending it worked', async () => {
+    const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); const w = new Watches(join(mkdtempSync(join(tmpdir(), 'wb-')), 'w.json'));
+    for (let i = 0; i < 10; i++) w.add('local', 'BTCUSD', { kind: 'above', price: 100 + i, tf: 'M15', note: '', hours: 24, recheck: false });
+    const b = await boot({ ai: agentOk([{ kind: 'above', price: 999, tf: 'M15', note: '', hours: 24, recheck: false }]), watches: w } as never); const r = (await (await post(b, '/api/ai/agent', { question: 'alert me', symbol: 'BTCUSD' })).json()) as { alerts: Array<{ ok: boolean; text: string }> }; expect(r.alerts[0]).toMatchObject({ ok: false }); expect(r.alerts[0]!.text).toContain('Cancel one first');
+  });
+});

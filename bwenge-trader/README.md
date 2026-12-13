@@ -218,3 +218,12 @@ Set `FINNHUB_API_KEY` in `bwenge-trader/.env` (never in the repo) and restart. T
 
 - **Push, not poll**: `GET /api/live/stream` (Server-Sent Events). Every tick is pushed to open charts (batched to about 8 a second, one shared subscription, a ping every 15 s, at most 300 viewers). The browser folds each push into every timeframe and tells the rest of the app at most 4 times a second. Polling `/api/live` stays as the fallback and pauses while pushes arrive. If the server has no feed, the stream route answers 404 and the page just polls.
 - **Free fallback when the socket carries no gold**: with `FINNHUB_API_KEY` set, the server also polls Finnhub's price endpoint every 2 s (about 30 of the free 60 calls a minute) while the socket is silent and gold is open. A reading counts only when its own timestamp moved; if the plan refuses gold it backs off to once every 5 minutes. Nothing here needs a paid plan.
+
+### The agent can watch the market and alert you
+
+The agent used to say "I can't watch the market or send alerts". Now it has a `set_watch` tool (gold and BTC): `above` / `below` (price touches the level) or `close_above` / `close_below` (an M5, M15 or H1 candle **closes** beyond it, never the forming one). It only accepts a level on the far side of the current price and within 15%, at most 3 per answer, 10 active per person, up to 7 days (default 24 h).
+
+- The server saves the alert for the person (`data/watches.json`) and checks it **every 15 seconds while the market is open, with no one at the screen**. Only symbols that have an active alert use any data calls (cached 25 s). Gold uses the real-time ticks when they flow.
+- When it fires it sends the push and email alerts that are already set up (`VAPID_*`, `ALERT_EMAIL_TO`). Note: those channels go to every subscribed device on this server, as signal alerts do today.
+- Optional `recheck`: the agent re-reads the market when the alert fires and sends a two-sentence follow-up. Capped by `WATCH_RECHECK_PER_DAY` (default 4), paid by the server key.
+- The chat shows an "Alert set · …" chip with Cancel; `GET /api/watches` lists yours.

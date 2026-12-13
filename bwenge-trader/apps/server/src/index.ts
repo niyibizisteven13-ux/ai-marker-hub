@@ -3,8 +3,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
 import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type RunState } from '@bwenge/core';
-import type { CandleSet } from '@bwenge/engine';
-import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, sessionsAt, technicalRead } from '@bwenge/engine';
+import type { Candle, CandleSet } from '@bwenge/engine';
+import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, sessionsAt, technicalRead } from '@bwenge/engine';
+import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
 import { Memory } from './memory.js';
 import { Predictor } from './predict.js';
 import { createTickFeed } from './ticks.js';
@@ -146,8 +147,37 @@ const autopilot = new Autopilot({
     await broadcast('Bwenge evening review', r.answer.replace(/\s+/g, ' ').slice(0, 200), 'bwenge-review', true);
   },
 });
+// Levels the agent was asked to watch: checked here every 15 seconds while the market is open, with no one at the screen. Only symbols that have an active alert cost any data calls.
+const watches = new Watches(resolve(dataDir, 'watches.json'));
+const watchCache = new Map<string, { at: number; c: Candle[] }>(); let watchBusy = false, recheckDay = '', recheckUsed = 0;
+const watchCandles = async (symbol: SymbolId, tf: 'M5' | 'M15' | 'H1') => { const k = `${symbol}:${tf}`, hit = watchCache.get(k); if (hit && Date.now() - hit.at < 25_000) return hit.c; if (!history) return []; const c = await history(tf, 3, symbol); watchCache.set(k, { at: Date.now(), c }); return c; };
+const fireWatch = async (w: Watch, price: number | null) => {
+  const what = describeWatch(w); log(`alert fired: ${what} (price ${price})`);
+  await broadcast(`Bwenge alert · ${w.symbol}`, `${what}. Price now ${price ?? '?'}.${w.note ? ` ${w.note}` : ''}`, `watch-${w.id}`, true);
+  const day = new Date().toISOString().slice(0, 10); if (day !== recheckDay) { recheckDay = day; recheckUsed = 0; }
+  if (!w.recheck || !ai || recheckUsed >= Math.max(0, Number(env.WATCH_RECHECK_PER_DAY ?? 4))) return; recheckUsed++; const t0 = Date.now();
+  try {
+    const r = await ai.agent(`An alert you set just fired: ${what} (price ${price}). Re-read the market now. In at most two sentences say what changed and whether a setup exists. Do not set another alert unless there is a clear next level.`, [], 'watch', w.symbol);
+    runlog.add({ at: t0, kind: 'agent', symbol: w.symbol, user: 'system', question: `Alert re-check: ${what}`.slice(0, 500), market: 'open', price, steps: r.steps ?? [], trace: r.trace ?? [], answer: r.answer.slice(0, 900), plan: null, marks: 0, ms: Date.now() - t0 });
+    await broadcast(`Bwenge re-check · ${w.symbol}`, r.answer.split(/(?<=[.!?])\s/).slice(0, 2).join(' ').slice(0, 280), `watch-re-${w.id}`);
+  } catch (e) { log(`alert re-check failed: ${(e as Error).message}`); }
+};
+const checkWatches = async () => {
+  if (watchBusy) return; watchBusy = true;
+  try {
+    for (const symbol of watches.symbols() as SymbolId[]) {
+      const now = Date.now(); if (!statusFor(symbol, now).open) continue;
+      try {
+        const closed: WatchInput['closed'] = {}; for (const tf of watches.tfsFor(symbol)) { const c = await watchCandles(symbol, tf), i = lastClosedIndex(c, tf, now); if (i >= 0) closed[tf] = { time: c[i]!.time + TF_MS[tf], close: c[i]!.close }; }
+        let price: number | null = symbol === 'XAUUSD' ? ticks?.latest()?.price ?? null : null; if (price === null) price = (await watchCandles(symbol, 'M5')).at(-1)?.close ?? null;
+        for (const w of watches.check(symbol, { price, closed })) await fireWatch(w, price);
+      } catch (e) { log(`alert check ${symbol} failed: ${(e as Error).message}`); }
+    }
+  } finally { watchBusy = false; }
+};
+setInterval(() => void checkWatches(), 15_000);
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
