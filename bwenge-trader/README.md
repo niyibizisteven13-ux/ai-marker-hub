@@ -205,3 +205,7 @@ Every signal from the year of real gold history, the winners **and** the losers,
 ### Outlook (the learned model)
 
 `apps/server/src/predict.ts` fits a small logistic regression on the move book, separately for buys and sells: the 31 market numbers in, the chance the trade ends in profit (stop 1.5 ATR, target 1.5R) out. It is trained on the oldest 70% and judged on the newest 30% (AUC, Brier score against guessing the base rate, best-third vs worst-third win rate). It only "leans" when that test says it beat guessing **and** the expected R is positive; otherwise the card says "No edge". `GET /api/outlook`; the agent's `recall_similar` includes the same view. Signal tab → Outlook card. The "Chat with Bwenge" chart button now shows only when the side panel is hidden (chart-only view).
+
+### Live chart that moves
+
+Before, the live chart refreshed only when a 5-minute candle closed, so the forming candle sat still. Now the browser asks `GET /api/live` every 5 seconds. The server shares **one** vendor call between everyone watching (default every 30 s; `LIVE_TTL_SECONDS`), stops calling when the market is closed, and caps itself at `LIVE_DAILY_BUDGET` calls a day (default 400) so the free plan (800/day) keeps room for history, BTC and alerts. The forming M5 candle is folded into M15, H1, H4 and D1, the last bar moves (and a new one starts at the bucket change), and the chart follows when you are at the right edge. A paid Twelve Data plan lets you set `LIVE_TTL_SECONDS=5` for near-tick movement.

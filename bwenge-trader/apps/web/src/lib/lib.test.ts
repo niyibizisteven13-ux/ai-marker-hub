@@ -48,3 +48,24 @@ describe('drawing layout', () => {
   });
 });
 
+
+import { applyTick, LiveFeed } from './feed.js';
+describe('live tick', () => {
+  const c = (time: number, o: number, h: number, l: number, cl: number) => ({ time, open: o, high: h, low: l, close: cl });
+  const M5 = 300_000, H = 3_600_000, T0 = Date.UTC(2026, 11, 9, 10, 0);
+  const sets = () => ({ M5: [c(T0 - M5, 1, 2, 0.5, 1.5), c(T0, 1.5, 2, 1, 1.8)], M15: [c(T0, 1.4, 2, 1, 1.8)], H1: [c(T0, 1.4, 2.5, 0.8, 1.8)] });
+  it('moves the last candle of every timeframe: new high, low and close, same open', () => {
+    const out = applyTick(sets(), c(T0, 1.5, 2.4, 0.9, 2.2)); expect(out.M5!.at(-1)).toEqual(c(T0, 1.5, 2.4, 0.9, 2.2)); expect(out.M15!.at(-1)).toEqual(c(T0, 1.4, 2.4, 0.9, 2.2)); expect(out.H1!.at(-1)).toEqual(c(T0, 1.4, 2.5, 0.8, 2.2));
+  });
+  it('starts a new candle where the clock moves into a new bucket, and leaves the others alone', () => {
+    const out = applyTick(sets(), c(T0 + M5, 2.2, 2.3, 2.1, 2.25)); expect(out.M5!).toHaveLength(3); expect(out.M15!.at(-1)).toMatchObject({ time: T0, high: 2.3, close: 2.25 }); expect(out.M15!).toHaveLength(1); expect(out.H1!).toHaveLength(1);
+    const next = applyTick(sets(), c(T0 + H, 3, 3.1, 2.9, 3)); expect(next.H1!.at(-1)).toEqual(c(T0 + H, 3, 3.1, 2.9, 3));
+  });
+  it('returns the same object when nothing changed, and ignores an old candle', () => {
+    const s = sets(); expect(applyTick(s, c(T0, 1.5, 2, 1, 1.8))).toBe(s); expect(applyTick(s, c(T0 - 10 * M5, 9, 9, 9, 9))).toBe(s);
+  });
+  it('a live feed asks for the tick, shows the moving candle to subscribers, and stops with the feed', async () => {
+    let calls = 0; const f = new LiveFeed(async (tf) => (tf === 'M5' ? [c(T0, 1, 2, 1, 1.5)] : [c(T0, 1, 2, 1, 1.5)]), ['M5', 'M15'], 500, () => T0, 'XAUUSD', async () => { calls++; return c(T0, 1, 2.6, 1, 2.4); }, 10);
+    let seen = 0; f.subscribe(() => seen++); f.start(); await new Promise((r) => setTimeout(r, 60)); expect(f.snapshot().sets.M5!.at(-1)!.close).toBe(2.4); expect(f.snapshot().sets.M15!.at(-1)!.high).toBe(2.6); const n = calls; f.stop(); await new Promise((r) => setTimeout(r, 40)); expect(calls).toBe(n);
+  });
+});

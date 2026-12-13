@@ -41,7 +41,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 
 export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5 }: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string } | null>(null);
+  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null } | null>(null);
 
   useEffect(() => {
     const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: mt5 ? '#000000' : '#0b0e13' }, textColor: mt5 ? '#a8a8a8' : '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10, tickMarkFormatter: (t: number, type: number) => axis(Number(t) * 1000, type < 3) }, localization: { timeFormatter: (t: number) => mdHm(Number(t) * 1000) } });
@@ -50,13 +50,18 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const markers = createSeriesMarkers(series, []);
     const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
     const swift = chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    api.current = { chart, series, prim, markers, emas, swift, lastKey: '' };
+    api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null };
     return () => { chart.remove(); api.current = null; };
   }, []);
 
   useEffect(() => {
     const a = api.current; if (!a || candles.length === 0) return;
-    a.series.setData(candles.map((c) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
+    const bar = (c: { time: number; open: number; high: number; low: number; close: number }) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close }), prev = a.seen, n = candles.length;
+    // A live tick or one new candle: move only the last bar(s), so the chart keeps the person's scroll and follows when they are at the right edge. Anything else: replace all.
+    if (prev && a.lastKey === resetKey && n === prev.n && candles[n - 1]!.time === prev.t) a.series.update(bar(candles[n - 1]!));
+    else if (prev && a.lastKey === resetKey && n === prev.n + 1 && n > 1 && candles[n - 2]!.time === prev.t) { a.series.update(bar(candles[n - 2]!)); a.series.update(bar(candles[n - 1]!)); }
+    else a.series.setData(candles.map(bar));
+    a.seen = { n, t: candles[n - 1]!.time };
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
