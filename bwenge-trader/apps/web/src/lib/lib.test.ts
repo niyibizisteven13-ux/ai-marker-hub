@@ -109,3 +109,15 @@ describe('reading a streamed answer', () => {
   });
   it('reads a plain JSON answer as before', async () => { expect(await readReply(stream(['{"answer":"hi"}'], 'application/json'), () => {})).toMatchObject({ answer: 'hi', __ok: true }); });
 });
+
+import { loadLayer, saveLayer, EMPTY_LAYER } from './useAi.js';
+describe('what the AI drew is remembered', () => {
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m }; };
+  const layer = { drawings: [{ type: 'zone', id: 'z', kind: 'demand', side: 'bull', timeframe: 'M15', from: 1, to: null, high: 2, low: 1, label: 'Wait for entry' }] as never, plan: null };
+  it('keeps the drawings for a market, loads them back, and keeps each market apart', async () => {
+    const s = store(); (globalThis as any).localStorage = s; saveLayer('BTCUSD', layer, 1000); expect(loadLayer('BTCUSD', 2000).drawings).toHaveLength(1); expect(loadLayer('XAUUSD', 2000)).toBe(EMPTY_LAYER); expect(s.m.has('bwenge.ailayer.v1.BTCUSD')).toBe(true);
+  });
+  it('forgets them after a week, after they are cleared, and when the saved data is broken', async () => {
+    const s = store(); (globalThis as any).localStorage = s; saveLayer('BTCUSD', layer, 1000); expect(loadLayer('BTCUSD', 1000 + 8 * 86_400_000)).toBe(EMPTY_LAYER); saveLayer('BTCUSD', EMPTY_LAYER); expect(s.m.has('bwenge.ailayer.v1.BTCUSD')).toBe(false); s.setItem('bwenge.ailayer.v1.BTCUSD', '{oops'); expect(loadLayer('BTCUSD')).toBe(EMPTY_LAYER);
+  });
+});

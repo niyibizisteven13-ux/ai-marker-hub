@@ -45,7 +45,7 @@ export interface AppOptions {
   outlook?: () => (import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null;
   memory?: MemoryApi;
   /** Every AI run is written down here. */
-  /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId) => Promise<void>;
+  /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId, get: (tf: Timeframe) => Promise<Candle[]>) => Promise<void>;
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
@@ -172,7 +172,11 @@ export function createApp(opts: AppOptions) {
     const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
     if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
-    const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD') await opts.warm?.(symbol).catch(() => {});
+    const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD' && opts.warm) {
+      // The agent reads the same cached candles the chart just loaded (no second burst of vendor calls). If there are none at all, say so plainly instead of letting the agent answer blind.
+      try { await opts.warm(symbol, async (tf) => (await candles(tf, symbol)).candles); }
+      catch (e) { const rate = (e as { code?: string })?.code === 'RATE_LIMIT'; return json(res, 503, { error: rate ? `${symbol} data is not loaded because the data provider is rate limiting. Try again in a minute.` : `${symbol} data could not be loaded right now. Try again in a minute.` }); }
+    }
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
     const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan && symbol === 'XAUUSD') opts.paper?.onAiPlan(user, r.plan); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };

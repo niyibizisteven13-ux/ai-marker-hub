@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
 import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type RunState } from '@bwenge/core';
-import type { Candle, CandleSet } from '@bwenge/engine';
+import type { Candle, CandleSet, Timeframe } from '@bwenge/engine';
 import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, sessionsAt, technicalRead } from '@bwenge/engine';
 import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
 import { Memory } from './memory.js';
@@ -93,9 +93,9 @@ const backtest = provider ? createBacktestService({ provider, file: resolve(env.
 // Other markets (bitcoin): the AI reads them on demand from a small cache (the scanner, alerts, paper account and backtests are gold only for now).
 const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState }>();
 const desk = {
-  async warm(symbol: SymbolId) {
-    const hit = deskCache.get(symbol); if (hit && Date.now() - hit.at < 60_000) return; if (!history) return; const spec = specOf(symbol), sets: CandleSet = {};
-    for (const tf of ['M15', 'H1', 'H4', 'D1'] as const) sets[tf] = await history(tf, 450, symbol);
+  async warm(symbol: SymbolId, get?: (tf: Timeframe) => Promise<Candle[]>) {
+    const hit = deskCache.get(symbol); if (hit && Date.now() - hit.at < 60_000) return; if (!history && !get) return; const spec = specOf(symbol), sets: CandleSet = {};
+    for (const tf of ['M15', 'H1', 'H4', 'D1'] as const) sets[tf] = get ? (await get(tf)).slice(-450) : await history!(tf, 450, symbol);
     const run = stepRun(undefined, sets, { ...settings, spread: spec.spread }, Date.now(), { symbol, always: spec.hours === 'always' }).state; deskCache.set(symbol, { at: Date.now(), sets, run });
   },
   run: (symbol?: string) => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.run : store.load().run),
@@ -184,7 +184,7 @@ const checkWatches = async () => {
 };
 setInterval(() => void checkWatches(), 15_000);
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
