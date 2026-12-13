@@ -10,7 +10,7 @@ const { chromium, devices } = require('playwright'); const BASE = process.env.BA
   ok('no page scrolling or sideways overflow', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await p.screenshot({ path: `${OUT}/mt5-chart.png` });
   await p.getByRole('button', { name: 'Timeframe' }).click(); await p.getByRole('menu').getByText('H1', { exact: true }).click(); await p.waitForTimeout(500); ok('the timeframe menu changes the chart', (await p.locator('.m5-sym b').innerText()).includes('H1'));
-  await p.getByRole('button', { name: 'Quotes', exact: true }).click(); await p.locator('.m5-qrow').waitFor(); ok('Quotes shows XAUUSD with bid and ask', (await p.locator('.m5-qrow').innerText()).includes('XAUUSD') && /\d{4}\.\d\d/.test(await p.locator('.m5-bid').innerText()));
+  await p.getByRole('button', { name: 'Quotes', exact: true }).click(); await p.locator('.m5-qrow').first().waitFor(); ok('Quotes shows XAUUSD with bid and ask', (await p.locator('.m5-qrow').first().innerText()).includes('XAUUSD') && /\d{4}\.\d\d/.test(await p.locator('.m5-bid').first().innerText()));
   await p.screenshot({ path: `${OUT}/mt5-quotes.png` });
   await p.getByRole('button', { name: 'Trade', exact: true }).click(); await p.locator('.m5-acct').waitFor(); ok('Trade shows the demo account lines', (await p.locator('.m5-acct').innerText()).includes('Balance') && (await p.locator('.m5-acct').innerText()).includes('10 000.00'));
   await p.screenshot({ path: `${OUT}/mt5-trade.png` });

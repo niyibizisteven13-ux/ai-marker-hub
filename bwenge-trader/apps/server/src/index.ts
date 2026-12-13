@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
 import { DEFAULT_SETTINGS, parseSettings, isActive, validateOrder, stepRun, type RunState } from '@bwenge/core';
 import type { CandleSet } from '@bwenge/engine';
-import { TF_MS, atr as atrOf, technicalRead } from '@bwenge/engine';
+import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, sessionsAt, technicalRead } from '@bwenge/engine';
+import { Memory } from './memory.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -66,7 +67,10 @@ const alerts: AlertsApi | undefined = scanner ? {
   snapshot: (token) => scanner.snapshotByToken(token),
 } : undefined;
 
-const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
+const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory.json'));
+/** How the most similar past setups ended, for the setup the market shows right now. */
+const recallNow = (): { text: string; line: string } | undefined => { const sets = scanner?.allSets(); if (!sets || memory.size() < 30) return undefined; const t = technicalRead(sets, Date.now()); if (!t) return undefined; const v = featureVector(t, sessionsAt(Date.now(), DEFAULT_CONFIG.sessions)), l = memory.recall(v, 'long'), s = memory.recall(v, 'short'); return { text: `SIGNAL MEMORY (${memory.size()} past setups, winners and losers)\n${l.text}\n${s.text}`, line: `MEMORY: similar buys ${l.wins}/${l.n} won (avg ${l.avgR}R${l.reliable ? '' : ', weak evidence'}); similar sells ${s.wins}/${s.n} won (avg ${s.avgR}R${s.reliable ? '' : ', weak evidence'}).` }; };
+const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: () => store.load().brief?.text, getEdge: () => store.load().edge?.text, getRecall: () => recallNow()?.text, getRecallLine: () => recallNow()?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p) => (backtest ? backtest.run(p) : Promise.reject(new Error('Backtests need the live data key on this server.'))) }) : undefined;
 const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
 // Other markets (bitcoin): the AI reads them on demand from a small cache (the scanner, alerts, paper account and backtests are gold only for now).
 const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState }>();
@@ -127,7 +131,7 @@ const autopilot = new Autopilot({
   },
 });
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ memory, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
@@ -137,10 +141,11 @@ createServer((req, res) => void app(req, res)).listen(port, host, () => {
   scanner?.start();
   if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
   // The learning loop, every 10 minutes: a new weekly brief when the week turns over (and a refresh now and then), and the edge table once a week from a full-year backtest.
-  let edging = false;
+  let edging = false, remembering = false;
   const learn = () => {
     const t = Date.now(), st = store.load(), sets = scanner?.allSets();
     if (sets?.H1?.length && sets.D1?.length && (!st.brief || st.brief.weekStart !== weekStartOf(t) || t - st.brief.builtAt > 3 * 3_600_000)) { store.patch({ brief: buildBrief(sets, (st.run?.trends ?? {}) as Record<string, string>, news?.events() ?? [], t) }); log('weekly brief updated'); }
+    if (backtest && !remembering && backtest.status().state === 'ready' && backtest.status().days >= 60 && (memory.size() === 0 || t - memory.info().builtAt > 7 * 86_400_000)) { remembering = true; backtest.run({ days: 365, strategies: 'both', exit: 'managed' }).then((r) => memory.rebuild(backtest.all?.() ?? [], r.replay)).then((n) => log(`signal memory built: ${n} setups`)).catch((e) => log(`signal memory failed: ${(e as Error).message}`)).finally(() => { remembering = false; }); }
     if (backtest && !edging && backtest.status().state === 'ready' && backtest.status().days >= 60 && (!st.edge || t - st.edge.builtAt > 7 * 86_400_000)) { edging = true; backtest.run({ days: 365, strategies: 'both', exit: 'managed' }).then((r) => { store.patch({ edge: buildEdge(r, Date.now()) }); log('edge table updated'); }).catch((e) => log(`edge table failed: ${(e as Error).message}`)).finally(() => { edging = false; }); }
   };
   setTimeout(learn, 45_000); setInterval(learn, 10 * 60_000); setInterval(paperTick, 30_000); setInterval(() => void autopilot.tick(), 60_000);
