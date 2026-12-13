@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
 import type { Settings, Detector } from '@bwenge/core';
+import { mdHm } from '../lib/tz.js';
 import { DEFAULT_SETTINGS } from '@bwenge/core';
 
 const DET: Array<[Detector, IconName, string, string]> = [['structure', 'wave', 'Structure', 'HH/HL, BOS, CHoCH'], ['zones', 'layers', 'Zones', 'Supply and demand'], ['orderBlocks', 'layers', 'OB', 'Order blocks'], ['fvg', 'gap', 'FVG', 'Fair value gaps'], ['liquidity', 'drop', 'Liquidity', 'Equal highs/lows and sweeps'], ['levels', 'flag', 'Levels', 'S/R, daily, weekly, session'], ['patterns', 'candle', 'Candles', 'Pin, engulfing, stars']];
@@ -29,7 +30,7 @@ export function SettingsPanel({ s, set, glass, setGlass }: { s: Settings; set: (
         <div className="toggles"><Toggle on={s.newsFilter} icon="news" text="Skip near news" tip="Skip setups near high-impact news" onClick={() => set({ ...s, newsFilter: !s.newsFilter })} /></div>
         {field('± min', 'Window around the event (minutes)', s.newsWindowMin, (v) => set({ ...s, newsWindowMin: v }), { min: 0, max: 240 })}
         <div className="addnews"><input placeholder="NFP · FOMC · CPI" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Event name" /><input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="Event time (UTC)" /><button type="button" onClick={addNews} aria-label="Add event"><Icon name="plus" size={16} /></button></div>
-        <ul className="newslist">{s.news.map((n, i) => <li key={i}><span>{new Date(n.time).toISOString().replace('T', ' ').slice(5, 16)} · {n.title}</span><button type="button" onClick={() => set({ ...s, news: s.news.filter((_, j) => j !== i) })} aria-label={`Remove ${n.title}`}><Icon name="trash" size={14} /></button></li>)}</ul>
+        <ul className="newslist">{s.news.map((n, i) => <li key={i}><span>{mdHm(n.time)} · {n.title}</span><button type="button" onClick={() => set({ ...s, news: s.news.filter((_, j) => j !== i) })} aria-label={`Remove ${n.title}`}><Icon name="trash" size={14} /></button></li>)}</ul>
       </div>
       <button type="button" className="ghost" onClick={() => set(structuredClone(DEFAULT_SETTINGS))}>Reset</button>
     </div>

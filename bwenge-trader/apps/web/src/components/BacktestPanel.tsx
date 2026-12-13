@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Icon } from '@bwenge/ui';
 import { Spark } from './Spark.js';
 import { LiveBacktest } from './LiveBacktest.js';
+import { md } from '../lib/tz.js';
 import { DEFAULT_BT, useBacktest, type BtReport, type BtSettings, type Group } from '../lib/useBacktest.js';
 
 const pct = (v: number, d = 0) => `${(v * 100).toFixed(d)}%`;
 const r2 = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
-const day = (t: number) => new Date(t).toISOString().slice(5, 10);
+const day = md;
 const OUTCOME: Record<string, string> = { tp: 'Target', sl: 'Stopped', be: 'Break-even', timeout: 'Timed out', open_at_end: 'Open' };
 
 function Seg<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {

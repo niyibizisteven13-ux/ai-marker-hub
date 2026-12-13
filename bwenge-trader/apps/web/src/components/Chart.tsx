@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
+import { axis, mdHm } from '../lib/tz.js';
 import type { LoggedSignal } from '@bwenge/core';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
@@ -43,7 +44,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string } | null>(null);
 
   useEffect(() => {
-    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: mt5 ? '#000000' : '#0b0e13' }, textColor: mt5 ? '#a8a8a8' : '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10 } });
+    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: mt5 ? '#000000' : '#0b0e13' }, textColor: mt5 ? '#a8a8a8' : '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10, tickMarkFormatter: (t: number, type: number) => axis(Number(t) * 1000, type < 3) }, localization: { timeFormatter: (t: number) => mdHm(Number(t) * 1000) } });
     const series = chart.addSeries(CandlestickSeries, { upColor: mt5 ? '#2ea66a' : '#22c59a', downColor: mt5 ? '#e8453c' : '#f05252', wickUpColor: mt5 ? '#2ea66a' : '#22c59a', wickDownColor: mt5 ? '#e8453c' : '#f05252', borderVisible: false, priceLineColor: mt5 ? '#3d9bff' : '#e6b84a' });
     const prim = new DrawingsPrimitive(); series.attachPrimitive(prim);
     const markers = createSeriesMarkers(series, []);

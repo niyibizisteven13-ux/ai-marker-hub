@@ -4,6 +4,7 @@ import { CandlestickSeries, ColorType, CrosshairMode, createChart, createSeriesM
 import { Icon } from '@bwenge/ui';
 import { Spark } from './Spark.js';
 import { fullCandle, formingCandle, place, snapshot, type Bar } from '../lib/replay.js';
+import { mdHm } from '../lib/tz.js';
 import type { BtReport } from '../lib/useBacktest.js';
 
 const SPEEDS: Array<[string, number]> = [['1×', 1.2], ['4×', 5], ['16×', 20], ['60×', 80]]; // candles per second
@@ -56,7 +57,7 @@ export function LiveBacktest({ report, onClose }: { report: BtReport; onClose: (
   const s = snap.current, done = s.closed.length, rate = done ? s.wins / done : 0, eq = s.equity ?? 10_000, eqPct = (eq / 10_000 - 1) * 100;
   const pts = [10_000, ...s.closed.map((t) => t.eq)], lo = Math.min(...pts), hi = Math.max(...pts), span = hi - lo || 1;
   const spark = pts.map((v, i) => `${i ? 'L' : 'M'}${(i / Math.max(1, pts.length - 1)) * 100} ${28 - ((v - lo) / span) * 24}`).join(' ');
-  const when = cur.current.time ? new Date(cur.current.time * 1000).toISOString().slice(0, 16).replace('T', ' ') : '';
+  const when = cur.current.time ? mdHm(cur.current.time * 1000) : '';
   return createPortal(
     <div className="btlive" role="dialog" aria-label="Live backtest">
       <header className="live-top"><Spark size={16} /><b>Live backtest</b><span className="chip">{report.params.strategies === 'both' ? 'Zones + Swift' : report.params.strategies === 'smc' ? 'Zones' : 'Swift'}</span><span className="chip">{report.params.exit.toUpperCase()}</span><span className="when">{when && `${when} UTC`}</span><button className="ib" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon name="shrink" size={15} /></button></header>

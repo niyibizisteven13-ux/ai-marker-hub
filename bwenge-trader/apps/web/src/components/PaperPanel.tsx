@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Icon } from '@bwenge/ui';
 import type { usePaper, PaperOrder, PaperStats } from '../lib/usePaper.js';
 import { useRuns } from '../lib/useRuns.js';
+import { mdHm } from '../lib/tz.js';
 import { Spark } from './Spark.js';
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`; const pct = (v: number) => `${Math.round(v * 100)}%`;
-const stamp = (t: number) => new Date(t).toISOString().slice(5, 16).replace('T', ' ');
+const stamp = mdHm;
 export interface Market { price: number | null; atr: number | null }
 export interface Idea { id: string; dir: 'buy' | 'sell'; entry: number; stop: number; target: number; rr: number }
 

@@ -1,8 +1,9 @@
 import { Icon } from '@bwenge/ui';
 import { useBrief, useMemory } from '../lib/useBrief.js';
 import { Spark } from './Spark.js';
+import { dayHm } from '../lib/tz.js';
 
-const when = (t: number) => { const d = new Date(t); return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+const when = dayHm;
 const ago = (t: number) => { const m = Math.max(0, Math.round((Date.now() - t) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
@@ -30,12 +31,13 @@ export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
         {n.headlines.slice(0, 5).map((h, i) => <div key={i} className="hrow"><span>{h.title}</span><em>{h.source || 'news'} · {ago(h.time)}</em></div>)}
       </div>
       <div className="card" data-testid="memory"><h4><Icon name="scale" size={14} />Signal memory</h4>
-        {mem && mem.size > 0 ? <>
-          <div className="strow"><b style={{ minWidth: 0, flex: 1 }}>Past setups stored</b><span className="sub">{mem.wins} won</span><em>{mem.size}</em></div>
-          {mem.check && <p className="tiny"><span className={`dot ${mem.check.verdict === 'helps' ? '' : 'gold'}`} style={mem.check.verdict === 'helps' ? { background: 'var(--green)' } : undefined} /> {mem.check.text}</p>}
-          <p className="tiny">The agent compares each new setup with the most similar past ones, winners and losers alike. Built {ago(mem.builtAt)} ago.</p>
-          <div className="row" style={{ gap: 8, marginTop: 6 }}><a className="btn" href="/api/memory/export.csv" download>All signals</a><a className="btn" href="/api/memory/export.csv?won=1" download>Winners only</a></div>
-        </> : <p className="tiny">{mem?.building ? 'Building from the year of history…' : 'Builds itself once the year of history has downloaded.'}</p>}
+        {mem && (mem.size > 0 || (mem.moves?.size ?? 0) > 0) ? <>
+          {mem.moves && mem.moves.size > 0 && <div className="strow"><b style={{ minWidth: 0, flex: 1 }}>Every possible buy and sell</b><span className="sub">{Math.round((mem.moves.wins / mem.moves.size) * 100)}% won</span><em>{mem.moves.size}</em></div>}
+          {mem.size > 0 && <div className="strow"><b style={{ minWidth: 0, flex: 1 }}>Engine signals{mem.bySource?.live ? ` (${mem.bySource.live} live)` : ''}</b><span className="sub">{mem.wins} won</span><em>{mem.size}</em></div>}
+          {[mem.moves, mem].map((k, i) => k?.check && k.size > 0 && <p key={i} className="tiny"><span className={`dot ${k.check.verdict === 'helps' ? '' : 'gold'}`} style={k.check.verdict === 'helps' ? { background: 'var(--green)' } : undefined} /> {i === 0 ? 'All entries: ' : 'Signals: '}{k.check.text}</p>)}
+          <p className="tiny">The agent compares each new setup with the most similar past ones, winners and losers alike, and every stored move keeps the reason it was taken. Updated {ago(Math.max(mem.builtAt, mem.moves?.builtAt ?? 0))} ago.</p>
+          <div className="row" style={{ gap: 8, marginTop: 6, flexWrap: 'wrap' }}><a className="btn" href="/api/memory/export.csv" download>Signals</a><a className="btn" href="/api/memory/export.csv?won=1" download>Winners only</a>{mem.moves && mem.moves.size > 0 && <a className="btn" href="/api/memory/export.csv?book=moves" download>All entries</a>}</div>
+        </> : <p className="tiny">{mem?.building || mem?.moves?.building ? 'Building from the year of history…' : 'Builds itself once the year of history has downloaded.'}</p>}
       </div>
       <div className="card"><h4><Icon name="scale" size={14} />What worked</h4>
         {e ? <>
