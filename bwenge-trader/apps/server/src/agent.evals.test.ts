@@ -18,6 +18,19 @@ const GOOD = { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reas
 const results = (seen: any[], turn: number) => JSON.stringify(seen[turn].messages.at(-1).content);
 
 describe('agent evaluation scenarios', () => {
+  it('loads a missing market on demand before answering, so "give me signal" gets real data', async () => {
+    let loaded = false; const m = model([[use('market_snapshot', {})], [text('Bias up.')]]);
+    await agent(m.f, WED, { getRun: () => (loaded ? run : undefined), ensureData: async () => { loaded = true; } }).agent('give me signal', [], '8.8.8.1');
+    expect(loaded).toBe(true); const out = results(m.seen, 1); expect(out).not.toMatch(/No data yet|NO MARKET DATA/); expect(out).toContain('2400'); expect(String(m.seen[0].system)).toMatch(/When asked for a signal/);
+  });
+  it('says why there is no data (never a made-up ATR) when the load fails, and flags delayed data', async () => {
+    const m = model([[use('market_snapshot', {})], [text('No market data right now: rate limit.')]]);
+    await agent(m.f, WED, { getRun: () => undefined, ensureData: async () => { throw new Error('rate limit'); }, dataNote: () => 'NO MARKET DATA for Gold: Twelve Data rate limit reached. It retries on its own.' }).agent('give me signal', [], '8.8.8.2');
+    const out = results(m.seen, 1); expect(out).toMatch(/NO MARKET DATA for Gold: Twelve Data rate limit/); expect(out).not.toMatch(/ATR/);
+    const m2 = model([[use('market_snapshot', {})], [text('Delayed.')]]);
+    await agent(m2.f, WED, { dataNote: () => 'DATA IS DELAYED: the live load failed (rate limit).' }).agent('give me signal', [], '8.8.8.3');
+    expect(results(m2.seen, 1)).toMatch(/"content":"DATA IS DELAYED[^]*ATR\(14\)/);
+  });
   it('passes a trade-memory warning to the model when trades like the plan mostly lost, and offers the memory tool', async () => {
     const m = model([[use('trade_memory', {}), use('plan_position', GOOD, 't2')], [text('Similar buys mostly lost; I would wait.')]]);
     const r = await agent(m.f, WED, { getLessons: (s: string) => `TRADE MEMORY (${s})`, memoryWarn: (s: string, d: string) => `TRADE MEMORY WARNING: ${s} ${d} lost` }).agent('plan a buy', [], '7.7.7.7');

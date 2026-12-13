@@ -24,6 +24,8 @@ export class Scanner {
   latest(tf: Timeframe): Candle[] { return this.sets[tf] ?? []; }
   /** All candle sets the scanner holds (read-only). */
   allSets(): CandleSet { return this.sets; }
+  /** The last error a scan hit (cleared by the next good scan), so the agent can say why the data is old. */
+  lastError: string | undefined;
   private sets: CandleSet = {}; private fetchedAt: Partial<Record<Timeframe, number>> = {}; private timer: ReturnType<typeof setInterval> | null = null; private busy = false;
   constructor(private d: ScannerDeps) {}
   private now() { return (this.d.now ?? Date.now)(); }
@@ -31,7 +33,7 @@ export class Scanner {
 
   start(everyMs = 30_000) { void this.safeTick(); this.timer = setInterval(() => void this.safeTick(), everyMs); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
-  private async safeTick() { if (this.busy) return; this.busy = true; try { const r = await this.tick(); if (r.events) this.log(`alerts: ${r.events} events, ${r.sent} sent, ${r.failed} failed`); } catch (e) { this.log(`scan failed: ${e instanceof Error ? e.message : 'error'}`); } finally { this.busy = false; } }
+  private async safeTick() { if (this.busy) return; this.busy = true; try { const r = await this.tick(); this.lastError = undefined; if (r.events) this.log(`alerts: ${r.events} events, ${r.sent} sent, ${r.failed} failed`); } catch (e) { this.lastError = e instanceof Error ? e.message : 'error'; this.log(`scan failed: ${this.lastError}`); } finally { this.busy = false; } }
 
   async tick(): Promise<TickResult> {
     const now = this.now(), extra = this.d.extraNews?.() ?? [], s = extra.length ? { ...this.d.settings, news: [...this.d.settings.news, ...extra] } : this.d.settings;

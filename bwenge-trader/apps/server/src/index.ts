@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TwelveDataProvider, dropClosedMarket, specOf, type SymbolId } from '@bwenge/data';
+import { TwelveDataProvider, buildAllTimeframes, dropClosedMarket, specOf, type MarketDataProvider, type SymbolId } from '@bwenge/data';
+import { createPacer } from './pacer.js';
 import { DEFAULT_SETTINGS, parseSettings, isActive, setsAt, validateOrder, stepRun, type CheckedPlan, type RunState } from '@bwenge/core';
 import type { Candle, CandleSet } from '@bwenge/engine';
 import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, sessionsAt, technicalRead } from '@bwenge/engine';
@@ -32,7 +33,14 @@ const env = process.env, here = dirname(fileURLToPath(import.meta.url));
 const port = Number(env.PORT ?? 5180), host = env.HOST ?? '127.0.0.1';
 const key = env.TWELVEDATA_API_KEY?.trim() || undefined;
 const provider = key ? new TwelveDataProvider(key) : undefined;
-const history = provider ? (timeframe: Parameters<TwelveDataProvider['history']>[0]['timeframe'], limit: number, symbol: SymbolId = 'XAUUSD') => provider.history({ symbol, timeframe, limit }).then((c) => (specOf(symbol).hours === 'weekdays' ? dropClosedMarket(c) : c)) : undefined; // weekend candles are not real trading (gold only; bitcoin trades all week)
+/** Every request to the data vendor goes through one pacer (TWELVEDATA_PER_MINUTE, default 8 for the free plan): people first, background work after. */
+const pacer = createPacer({ perMinute: Number(env.TWELVEDATA_PER_MINUTE || 8), log: (m) => console.log(`[${new Date().toISOString().slice(0, 19)}] ${m}`) });
+const cleanFor = (symbol: SymbolId) => (c: Candle[]) => (specOf(symbol).hours === 'weekdays' ? dropClosedMarket(c) : c); // weekend candles are not real trading (gold only; bitcoin trades all week)
+type Tf = Parameters<TwelveDataProvider['history']>[0]['timeframe'];
+const history = provider ? (timeframe: Tf, limit: number, symbol: SymbolId = 'XAUUSD') => pacer.run(() => provider.history({ symbol, timeframe, limit }), 'now').then(cleanFor(symbol)) : undefined;
+/** Background fetches: they wait behind anything a person is waiting for. */
+const bgHistory = provider ? (timeframe: Tf, limit: number, symbol: SymbolId = 'XAUUSD') => pacer.run(() => provider.history({ symbol, timeframe, limit }), 'later').then(cleanFor(symbol)) : undefined;
+const bgProvider: MarketDataProvider | undefined = provider ? { name: provider.name, history: (q) => pacer.run(() => provider.history(q), 'later') } : undefined;
 const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
 const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
 const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -94,19 +102,39 @@ const recallNow = (sym = 'XAUUSD'): { text: string; line: string } | undefined =
   if (mo) parts.push(`LEARNED MODEL (logistic regression on the move book; chance a trade taken now ends in profit with stop 1.5 ATR and target 1.5R)\nBuy ${Math.round(mo.buy.chance * 100)}% (typical ${Math.round(mo.buy.base * 100)}%), expected ${mo.buy.expectedR}R. Sell ${Math.round(mo.sell.chance * 100)}% (typical ${Math.round(mo.sell.base * 100)}%), expected ${mo.sell.expectedR}R. Lean: ${mo.lean}. Test on newer data: buy ${mo.quality.buy.text} Sell ${mo.quality.sell.text} It is a statistical estimate, not a promise.`);
   return { text: parts.join('\n\n'), line: `MEMORY: similar buys ${l.wins}/${l.n} won (avg ${l.avgR}R${l.reliable ? '' : ', weak'}), sells ${s.wins}/${s.n} (avg ${s.avgR}R${s.reliable ? '' : ', weak'}); all-entries book: buys ${Math.round(ml.winRate * 100)}% won, sells ${Math.round(ms.winRate * 100)}% won.` };
 };
-const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => (!sym || sym === 'XAUUSD' ? store.load().brief?.text : (() => { const sets = desk.sets(sym); return sets?.H1?.length && sets.D1?.length ? buildBrief(sets, (desk.run(sym)?.trends ?? {}) as Record<string, string>, news?.events() ?? [], Date.now()).text : undefined; })()), getEdge: (sym) => (sym && sym !== 'XAUUSD' ? btcEdge?.text : store.load().edge?.text), getRecall: (sym) => recallNow(sym)?.text, getRecallLine: (sym) => recallNow(sym)?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p, sym) => { const bt = sym && sym !== 'XAUUSD' ? btcBacktest : backtest; return bt ? bt.run(p) : Promise.reject(new Error('Backtests for this market need the live data key on this server.')); }, multiMarket: btcOn }) : undefined;
-const backtest = provider ? createBacktestService({ provider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
-const btcBacktest = btcOn && provider ? createBacktestService({ provider, symbol: 'BTCUSD', file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'btcusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
+const ai = env.ANTHROPIC_API_KEY?.trim() ? createAnalyst({ ensureData: (sym) => desk.warm(sym as SymbolId), dataNote: (sym) => desk.note(sym), getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now())?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now()) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => (!sym || sym === 'XAUUSD' ? store.load().brief?.text : (() => { const sets = desk.sets(sym); return sets?.H1?.length && sets.D1?.length ? buildBrief(sets, (desk.run(sym)?.trends ?? {}) as Record<string, string>, news?.events() ?? [], Date.now()).text : undefined; })()), getEdge: (sym) => (sym && sym !== 'XAUUSD' ? btcEdge?.text : store.load().edge?.text), getRecall: (sym) => recallNow(sym)?.text, getRecallLine: (sym) => recallNow(sym)?.line, getNews: () => newsText(Date.now()), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), runBacktest: (p, sym) => { const bt = sym && sym !== 'XAUUSD' ? btcBacktest : backtest; return bt ? bt.run(p) : Promise.reject(new Error('Backtests for this market need the live data key on this server.')); }, multiMarket: btcOn }) : undefined;
+const backtest = bgProvider ? createBacktestService({ provider: bgProvider, file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'xauusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
+const btcBacktest = btcOn && bgProvider ? createBacktestService({ provider: bgProvider, symbol: 'BTCUSD', file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'btcusd-m15.csv'), workerFile: resolve(here, 'btWorker.mjs'), log }) : undefined;
 // Other markets (bitcoin): the AI reads them on demand from a small cache (the scanner, alerts, paper account and backtests are gold only for now).
-const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState }>();
+const deskCache = new Map<string, { at: number; sets: CandleSet; run?: RunState; note?: string }>(), deskLoading = new Map<string, Promise<void>>(), deskError = new Map<string, string>();
 const desk = {
-  async warm(symbol: SymbolId) {
-    const hit = deskCache.get(symbol); if (hit && Date.now() - hit.at < 60_000) return; if (!history) return; const spec = specOf(symbol), sets: CandleSet = {};
-    for (const tf of ['M15', 'H1', 'H4', 'D1'] as const) sets[tf] = await history(tf, 450, symbol);
-    const run = stepRun(undefined, sets, { ...settings, spread: spec.spread }, Date.now(), { symbol, always: spec.hours === 'always' }).state; deskCache.set(symbol, { at: Date.now(), sets, run });
+  /** Loads a market's candles for the agent. Keeps the last good data when the vendor fails, and falls back to the stored history (marked as delayed). */
+  async warm(symbol: SymbolId, budgetMs = 25_000) {
+    const hit = deskCache.get(symbol); if (hit && !hit.note && Date.now() - hit.at < 60_000) return; if (!history) return; const spec = specOf(symbol);
+    let load = deskLoading.get(symbol);
+    if (!load) {
+      load = (async () => { const sets: CandleSet = {}; for (const tf of ['M15', 'H1', 'H4', 'D1'] as const) sets[tf] = await history(tf, 450, symbol); const run = stepRun(undefined, sets, { ...settings, spread: spec.spread }, Date.now(), { symbol, always: spec.hours === 'always' }).state; deskCache.set(symbol, { at: Date.now(), sets, run }); deskError.delete(symbol); })()
+        .catch((e: Error) => { deskError.set(symbol, e.message); log(`market data ${symbol} failed: ${e.message}`); throw e; }).finally(() => deskLoading.delete(symbol));
+      deskLoading.set(symbol, load);
+    }
+    try { await Promise.race([load, new Promise((_, no) => setTimeout(() => no(new Error('The data vendor is busy (requests are queued to respect its rate limit).')), budgetMs))]); }
+    catch (e) {
+      if (!deskError.has(symbol)) deskError.set(symbol, (e as Error).message);
+      const stored = (symbol === 'BTCUSD' ? btcBacktest : symbol === 'XAUUSD' ? backtest : undefined)?.all?.() ?? [];
+      if (!deskCache.get(symbol)?.run && stored.length > 200) { const sets = buildAllTimeframes(stored.slice(-30_000), 'M15'), t = stored[stored.length - 1]!.time + TF_MS.M15; const run = stepRun(undefined, sets, { ...settings, spread: spec.spread }, t, { symbol, always: spec.hours === 'always' }).state; deskCache.set(symbol, { at: 0, sets, run, note: `the stored history, last candle ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC` }); }
+    }
   },
-  run: (symbol?: string) => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.run : store.load().run),
-  sets: (symbol?: string): CandleSet | undefined => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.sets : scanner?.allSets()),
+  run: (symbol?: string) => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.run : store.load().run ?? deskCache.get('XAUUSD')?.run),
+  sets: (symbol?: string): CandleSet | undefined => (symbol && symbol !== 'XAUUSD' ? deskCache.get(symbol)?.sets : scanner?.allSets()?.M15?.length ? scanner.allSets() : deskCache.get('XAUUSD')?.sets),
+  /** What the agent should know about the data's freshness, or why there is none. */
+  note(symbol: string): string | undefined {
+    const err = deskError.get(symbol) ?? (symbol === 'XAUUSD' ? scanner?.lastError : undefined), c = symbol === 'XAUUSD' ? (store.load().run ? undefined : deskCache.get(symbol)) : deskCache.get(symbol);
+    const run = desk.run(symbol), age = run?.updatedAt ? Date.now() - run.updatedAt : null, open = statusFor(symbol, Date.now()).open;
+    if (!run) return `NO MARKET DATA for ${specOf(symbol).name}: ${err ?? (history ? 'the first load has not finished yet' : 'this server has no data key (TWELVEDATA_API_KEY)')}. It retries on its own.`;
+    if (c?.note) return `DATA IS DELAYED: the live load failed (${err ?? 'unknown error'}), so this uses ${c.note}. Say so, and do not plan an entry from it.`;
+    if (open && age !== null && age > 3 * TF_MS[entryTf]) return `DATA IS ${untilText(age)} OLD${err ? ` (last error: ${err})` : ''}. Say so, and do not plan an entry from it.`;
+    return undefined;
+  },
 };
 // Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans, on gold and bitcoin.
 const dataDir = resolve(env.TRADER_DATA || resolve(here, '../../../data'));
@@ -167,7 +195,7 @@ const rebuildMissed = async () => {
     const todo = runlog.all().filter((r) => r.plan && !r.error && r.at >= since && !journal.has(`plan-${r.symbol ?? 'XAUUSD'}-${r.at}`) && !tracked(r.user, r.symbol ?? 'XAUUSD', r.at, r.plan));
     const bySym = new Map<string, typeof todo>(); for (const r of todo) bySym.set(r.symbol ?? 'XAUUSD', [...(bySym.get(r.symbol ?? 'XAUUSD') ?? []), r]);
     for (const [sym, runs] of bySym) {
-      const full: CandleSet = {}; for (const tf of [entryTf, 'H1', 'H4', 'D1'] as const) full[tf] = await history(tf, tf === entryTf ? 1000 : 450, sym as SymbolId);
+      const full: CandleSet = {}; for (const tf of [entryTf, 'H1', 'H4', 'D1'] as const) full[tf] = await bgHistory!(tf, tf === entryTf ? 1000 : 450, sym as SymbolId);
       let failed = 0;
       for (const r of runs) {
         const plan = { ...r.plan!, reason: r.question.slice(0, 120) } as CheckedPlan, res = replayPlan(plan, sym, r.at, full[entryTf] ?? [], entryTf, barMs); if (!res) continue;
@@ -182,7 +210,7 @@ const rebuildMissed = async () => {
 /** Bitcoin (and any other market) orders: fetch that market's recent candles only while it has unfinished orders. */
 const otherMarkets = async () => {
   if (!history) return; const want = new Set<string>(); for (const u of book.users()) for (const o of book.account(u).orders) if ((o.status === 'pending' || o.status === 'open') && symbolOf(o) !== 'XAUUSD') want.add(symbolOf(o));
-  for (const sym of want) { try { const c = await history(entryTf, 100, sym as SymbolId); feed.set(sym, { at: Date.now(), c }); book.advance(c, sym); } catch (e) { log(`paper feed ${sym} failed: ${(e as Error).message}`); } }
+  for (const sym of want) { try { const c = await bgHistory!(entryTf, 100, sym as SymbolId); feed.set(sym, { at: Date.now(), c }); book.advance(c, sym); } catch (e) { log(`paper feed ${sym} failed: ${(e as Error).message}`); } }
 };
 // The agent on its own (within a daily budget) and the evening review. Everything it says is pushed to subscribed devices; plans go to a shared "system" paper account, which becomes a public track record.
 const broadcast = async (title: string, body: string, tag: string, mailToo = false) => {
