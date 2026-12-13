@@ -117,6 +117,9 @@ export function App() {
   );
   // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
   const otherId = SYMBOL_IDS.find((id) => id !== symbol)!, otherQuote = useQuote(otherId, b.mode === 'live');
+  // What the AI chat needs: the price and timeframe (drawing commands work at once) and a way to change the view when the agent asks.
+  ai.drawCtx.current = { price: last ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
+  ai.uiHandler.current = (ui) => { if (ui.timeframe && CHART_TIMEFRAMES.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); if (ui.chartMode) setChartMode(ui.chartMode); };
   const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];
   const quote = { price: lastC ? lastC.close : null, bid: lastC ? lastC.close.toFixed(2) : '–', ask: lastC ? (lastC.close + spec.spread).toFixed(2) : '–', up: change >= 0, pct: prev ? (change / prev.close) * 100 : 0, time: lastC ? new Date(lastC.time + TF_MS[settings.entryTf]).toISOString().slice(11, 19) : '', high: hiLo.length ? Math.max(...hiLo.map((c) => c.high)) : null, low: hiLo.length ? Math.min(...hiLo.map((c) => c.low)) : null, spreadPts: Math.round(spec.spread * 100) };
   const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss, { contractSize: spec.contract }).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
@@ -151,7 +154,7 @@ export function App() {
           <button className="grab" onClick={() => setSheet(false)} aria-label="Close panel"><i /></button>
           <div className="panel">
             {tab === 'more' && <div className="morelist"><button onClick={() => setSkin('mt5')}><Icon name="layers" size={20} /><b>MetaTrader style</b><span>The terminal-style phone layout</span></button>{([['paper', 'dollar', 'Paper account', 'Simulated money, scorecard, agent log'], ['backtest', 'candle', 'Backtest', 'Test strategies on real gold'], ['log', 'list', 'Signal log', 'Every signal and result'], ['stats', 'chart', 'Performance', 'Win rate and R'], ['settings', 'sliders', 'Settings', 'Risk, strategies, news']] as Array<[Tab, IconName, string, string]>).map(([k, ic, t, d]) => <button key={k} onClick={() => setTab(k)}><Icon name={ic} size={20} /><b>{t}</b><span>{d}</span></button>)}</div>}
-            {tab === 'signal' && <><SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />{spec.full && <OutlookCard />}{techCard}</>}
+            {tab === 'signal' && <><SignalPanel signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} /><OutlookCard symbol={symbol} />{techCard}</>}
             {tab === 'ask' && <AskPanel ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} />}
             {tab === 'paper' && (!spec.full ? <GoldOnly what="Paper trading" symbol={symbol} /> : <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /><div className="seclabel">Agent log</div><RunsPanel bump={ai.layer.plan} /></>)}
             {tab === 'brief' && (!spec.full ? <GoldOnly what="The weekly brief" symbol={symbol} /> : <BriefPanel onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed('Analyse this week: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.'); openTab('ask'); } : undefined} />)}

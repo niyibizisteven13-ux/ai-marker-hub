@@ -40,7 +40,15 @@ export type ZoneKind = 'demand' | 'supply' | 'orderBlock' | 'fvg';
 export type Drawing =
   | { type: 'zone'; id: string; kind: ZoneKind; side: 'bull' | 'bear'; timeframe: Timeframe; from: number; to: number | null; high: number; low: number; label: string; strength?: number; fresh?: boolean }
   | { type: 'line'; id: string; kind: 'support' | 'resistance' | 'liquidity' | 'prevDay' | 'prevWeek' | 'session' | 'entry' | 'stop' | 'target' | 'invalidation' | 'bos' | 'choch'; timeframe: Timeframe; price: number; from: number; to: number | null; label: string; swept?: boolean }
-  | { type: 'label'; id: string; kind: 'structure'; timeframe: Timeframe; time: number; price: number; text: string };
+  | { type: 'label'; id: string; kind: 'structure'; timeframe: Timeframe; time: number; price: number; text: string }
+  /** A sloped line between two points on the chart (times in ms). `extend` runs it on to the right edge. */
+  | { type: 'trend'; id: string; timeframe: Timeframe; t1: number; p1: number; t2: number; p2: number; extend: boolean; label: string }
+  /** A Fibonacci retracement of the move from (t1, p1) to (t2, p2). */
+  | { type: 'fib'; id: string; timeframe: Timeframe; t1: number; p1: number; t2: number; p2: number; label: string }
+  /** A vertical marker at one moment. */
+  | { type: 'vline'; id: string; timeframe: Timeframe; time: number; label: string }
+  /** A short text note at a price and moment. */
+  | { type: 'note'; id: string; timeframe: Timeframe; time: number; price: number; text: string };
 
 export interface SwiftCfg { bodyLen: number; bandMult: number; tolMult: number; pivotLen: number; atrLen: number; slAtrMult: number; tp1RR: number; tp2RR: number; stopMode: 'band_atr' | 'atr' }
 export interface EngineConfig {

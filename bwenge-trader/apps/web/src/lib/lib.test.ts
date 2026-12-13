@@ -129,3 +129,24 @@ describe('raw live ticks for the chart', () => {
     off(); push({ time: T, open: 1, high: 3, low: 1, close: 9 }); expect(seen).toHaveLength(20); f.stop();
   });
 });
+
+describe('trend lines, Fibonacci, markers and notes on the chart', () => {
+  const B = 900_000; const conv: Conv = { lastPrice: 2308, width: 800, height: 400, firstTime: 0, lastTime: 99 * B, barMs: B, timeToX: (ms) => (ms >= 0 && ms <= 99 * B ? (ms / B) * 8 : null), priceToY: (p) => (2320 - p) * 10 };
+  const base = { timeframe: 'M15' as const };
+  it('draws a sloped line between its two points and runs it on to the right edge when asked', () => {
+    const d = layoutDrawings([{ type: 'trend', id: 'ai-t0', ...base, t1: 20 * B, p1: 2300, t2: 60 * B, p2: 2310, extend: true, label: 'Floor' }], conv, new Set());
+    const s = d.find((i) => i.kind === 'seg') as any; expect(s).toMatchObject({ x1: 160, y1: 200, x2: 800 }); expect(s.y2).toBeCloseTo(0, 5); expect(d.some((i) => i.kind === 'text' && i.text === 'Floor')).toBe(true);
+    const flat = layoutDrawings([{ type: 'trend', id: 'ai-t1', ...base, t1: 20 * B, p1: 2300, t2: 60 * B, p2: 2310, extend: false, label: '' }], conv, new Set()).find((i) => i.kind === 'seg') as any; expect(flat).toMatchObject({ x2: 480, y2: 100 });
+  });
+  it('places a point that is older than the loaded candles by the chart\'s own candle spacing', () => {
+    const s = layoutDrawings([{ type: 'trend', id: 'ai-t2', ...base, t1: -10 * B, p1: 2300, t2: 40 * B, p2: 2305, extend: false, label: '' }], conv, new Set()).find((i) => i.kind === 'seg') as any; expect(s.x1).toBeCloseTo(-80, 5);
+  });
+  it('draws the Fibonacci levels between the two prices, with the 50% and 61.8% lines stronger', () => {
+    const d = layoutDrawings([{ type: 'fib', id: 'ai-f0', ...base, t1: 10 * B, p1: 2300, t2: 50 * B, p2: 2312, label: '' }], conv, new Set()); const lines = d.filter((i) => i.kind === 'line') as any[]; expect(lines).toHaveLength(7); expect(lines.map((l) => l.y)).toContain((2320 - (2312 + (2300 - 2312) * 0.618)) * 10);
+    expect(d.filter((i) => i.kind === 'text').map((i: any) => i.text)).toContain('61.8%  2304.58'); expect((lines.find((l) => l.width === 1.5) as any)).toBeTruthy();
+  });
+  it('draws a vertical marker (only when on screen) and a note with a background', () => {
+    const v = layoutDrawings([{ type: 'vline', id: 'ai-v0', ...base, time: 30 * B, label: 'Open' }, { type: 'vline', id: 'ai-v1', ...base, time: 500 * B, label: 'Far' }], conv, new Set()); expect(v.filter((i) => i.kind === 'vline')).toHaveLength(1);
+    const n = layoutDrawings([{ type: 'note', id: 'ai-n0', ...base, time: 90 * B, price: 2310, text: 'Wait for a close above' }], conv, new Set()).find((i) => i.kind === 'text') as any; expect(n).toMatchObject({ text: 'Wait for a close above', x: 720, y: 100 }); expect(n.bg).toBeTruthy();
+  });
+});
