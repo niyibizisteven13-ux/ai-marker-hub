@@ -39,7 +39,7 @@ const SESSION_SHORT = { asia: 'ASIA', london: 'LDN', newyork: 'NY' } as const;
 
 export function App() {
   const [symbol, setSymbolState] = useState<SymbolId>(() => loadSymbol()); const spec = specOf(symbol);
-  const b = useBwenge(symbol); const { settings, snap, entry, analysis, log } = b;
+  const b = useBwenge(symbol); const { settings, snap, entry, analysis, log } = b; const onTick = useMemo(() => b.feed.onTick?.bind(b.feed), [b.feed]);
   const [tab, setTab] = useState<Tab>('signal'); const phone = useMedia('(max-width: 900px)'); const [sheet, setSheet] = useState(false);
   const [skin, setSkinState] = useState<'bwenge' | 'mt5'>(() => { try { return localStorage.getItem('bwenge.skin') === 'bwenge' ? 'bwenge' : 'mt5'; } catch { return 'mt5'; } }); const setSkin = (k: 'bwenge' | 'mt5') => { setSkinState(k); try { localStorage.setItem('bwenge.skin', k); } catch { /* ignore */ } };
   const mt5 = phone && skin === 'mt5'; const [m5tab, setM5tab] = useState<M5Tab>('chart'); const [m5sub, setM5sub] = useState<M5Sub>(null);
@@ -107,7 +107,7 @@ export function App() {
           <div className="chartwrap">
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
-            : <Chart mt5={mt5} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : [])], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+            : <Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : [])], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
           {!phone && ai.available && tab !== 'ask' && (focus || !layout.open) && <button className="chatfab" onClick={() => { setTab('ask'); setFocus(false); if (!layout.open) setLayout({ ...layout, open: true }); }} aria-label="Chat with Bwenge"><img src="/bwenge.svg" alt="" />Chat with Bwenge</button>}
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}

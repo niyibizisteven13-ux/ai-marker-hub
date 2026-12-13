@@ -143,12 +143,12 @@ export function createApp(opts: AppOptions) {
   type Sse = { clients: Set<ServerResponse>; off: (() => void) | null; pending: import('./ticks.js').TickInfo | null; timer: ReturnType<typeof setTimeout> | null; beat: ReturnType<typeof setInterval> | null };
   const sseBy = new Map<SymbolId, Sse>(); const sseOf = (s: SymbolId): Sse => { let x = sseBy.get(s); if (!x) { x = { clients: new Set(), off: null, pending: null, timer: null, beat: null }; sseBy.set(s, x); } return x; };
   const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get(sym)?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
-  const sseFlush = (sym: SymbolId) => { const x = sseOf(sym); x.timer = null; const tk = x.pending; x.pending = null; if (!tk || x.clients.size === 0) return; const v = liveCache.get(sym)?.candle; if (!v || v.time !== tk.candle.time) void liveTick(sym).catch(() => {}); const data = `data: ${JSON.stringify({ candle: mergeTick(sym, tk), at: tk.at })}\n\n`; for (const r of x.clients) r.write(data); };
+  const sseFlush = (sym: SymbolId) => { const x = sseOf(sym); x.timer = null; const tk = x.pending; x.pending = null; if (!tk || x.clients.size === 0) return; const data = `data: ${JSON.stringify({ candle: mergeTick(sym, tk), at: tk.at })}\n\n`; for (const r of x.clients) r.write(data); };
   const sseStop = (sym: SymbolId) => { const x = sseOf(sym); if (x.clients.size > 0) return; x.off?.(); x.off = null; if (x.beat) clearInterval(x.beat); x.beat = null; if (x.timer) clearTimeout(x.timer); x.timer = null; };
   function sseOpen(req: IncomingMessage, res: ServerResponse, sym: SymbolId) {
     const feed = opts.ticks?.[sym]; if (!feed) return json(res, 404, { error: 'No real-time feed for this market on this server.' }); const x = sseOf(sym); if ([...sseBy.values()].reduce((n, y) => n + y.clients.size, 0) >= 300) return json(res, 503, { error: 'Too many live viewers.' });
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); x.clients.add(res);
-    if (!x.off) { x.off = feed.subscribe((tk) => { x.pending = tk; if (!x.timer) x.timer = setTimeout(() => sseFlush(sym), 120); }); x.beat = setInterval(() => { for (const r of x.clients) r.write(': ping\n\n'); }, 15_000); x.beat.unref?.(); }
+    if (!x.off) { x.off = feed.subscribe((tk) => { x.pending = tk; if (!x.timer) x.timer = setTimeout(() => sseFlush(sym), 40); }); x.beat = setInterval(() => { for (const r of x.clients) r.write(': ping\n\n'); }, 15_000); x.beat.unref?.(); }
     const cur = feed.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(sym, cur), at: cur.at })}\n\n`);
     req.on('close', () => { x.clients.delete(res); sseStop(sym); });
   }
@@ -305,8 +305,7 @@ export function createApp(opts: AppOptions) {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
           const tk = opts.ticks?.[sym]?.latest() ?? null;
           if (tk) {
-            // The vendor's candle gives the true open of the 5 minutes; the ticks give the newest price. One vendor call per new candle.
-            const v0 = liveCache.get(sym)?.candle; if (!v0 || v0.time !== tk.candle.time) await liveTick(sym); const candle = mergeTick(sym, tk);
+            const candle = mergeTick(sym, tk); // the ticks build the forming candle; no vendor call is needed while they flow
             return json(res, 200, { candle, at: tk.at, capped: false, closed: false, fast: true, source: 'ticks', everyMs: 1000 });
           }
           const r = await liveTick(sym); return json(res, 200, { candle: r.candle, at: r.at, capped: r.capped, closed: r.closed, fast: false, source: 'vendor', everyMs: opts.liveTtlMs ?? 30_000 });

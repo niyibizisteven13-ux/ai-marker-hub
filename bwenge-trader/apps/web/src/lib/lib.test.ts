@@ -121,3 +121,11 @@ describe('what the AI drew is remembered', () => {
     const s = store(); (globalThis as any).localStorage = s; saveLayer('BTCUSD', layer, 1000); expect(loadLayer('BTCUSD', 1000 + 8 * 86_400_000)).toBe(EMPTY_LAYER); saveLayer('BTCUSD', EMPTY_LAYER); expect(s.m.has('bwenge.ailayer.v1.BTCUSD')).toBe(false); s.setItem('bwenge.ailayer.v1.BTCUSD', '{oops'); expect(loadLayer('BTCUSD')).toBe(EMPTY_LAYER);
   });
 });
+
+describe('raw live ticks for the chart', () => {
+  it('hands every tick to chart listeners at once (not throttled), until they unsubscribe', async () => {
+    const T = Date.UTC(2026, 2, 11, 10, 0); let push: (x: any) => void = () => {}; const f = new LiveFeed(async () => [{ time: T, open: 1, high: 2, low: 1, close: 1.5 }], ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; });
+    const seen: number[] = []; const off = f.onTick((c) => seen.push(c.close)); f.start(); await new Promise((r) => setTimeout(r, 30)); for (let i = 0; i < 20; i++) push({ time: T, open: 1, high: 3, low: 1, close: 2 + i / 100 }); expect(seen).toHaveLength(20); expect(seen.at(-1)).toBeCloseTo(2.19, 5);
+    off(); push({ time: T, open: 1, high: 3, low: 1, close: 9 }); expect(seen).toHaveLength(20); f.stop();
+  });
+});

@@ -218,10 +218,10 @@ describe('live tick route', () => {
 describe('real-time ticks on the live route', () => {
   const T = Date.UTC(2026, 11, 9, 10, 0), mk = (close: number, time = T) => ({ time, open: 2400, high: 2401, low: 2399, close });
   const feed = (price: number | null, time = T) => ({ subscribe: () => () => {}, start() {}, stop() {}, status: () => ({ state: price === null ? 'silent' as const : 'live' as const, ticks: 5, lastAt: 1 }), latest: () => (price === null ? null : { price, at: 1, candle: { time, open: price, high: price + 1, low: price - 1, close: price } }) });
-  it('serves the tick price on the vendor candle (true open), marked fast, and asks the vendor only once per candle', async () => {
+  it('serves the candle the ticks built, marked fast, with no vendor call at all while ticks flow', async () => {
     let calls = 0; const b = await boot({ ticks: { XAUUSD: feed(2405.5) }, history: async () => { calls++; return [mk(2402)]; }, now: () => T + 60_000 } as never);
     const get = async () => ((await (await fetch(`${b}/api/live`)).json()) as { candle: { open: number; high: number; low: number; close: number }; fast: boolean; source: string }); const a = await get(); await get(); await get();
-    expect(a).toMatchObject({ fast: true, source: 'ticks' }); expect(a.candle).toEqual({ time: T, open: 2400, high: 2406.5, low: 2399, close: 2405.5 }); expect(calls).toBe(1);
+    expect(a).toMatchObject({ fast: true, source: 'ticks' }); expect(a.candle).toEqual({ time: T, open: 2405.5, high: 2406.5, low: 2404.5, close: 2405.5 }); expect(calls).toBe(0);
     expect(((await (await fetch(`${b}/api/status`)).json()) as { ticks: string }).ticks).toBe('live');
   });
   it('falls back to the vendor (slow) when ticks are not flowing, and for bitcoin', async () => {
@@ -301,7 +301,7 @@ describe('bitcoin ticks use the same live routes', () => {
   const feed = (price: number) => { const subs = new Set<(t: any) => void>(); return { subs, feed: { subscribe: (cb: (t: any) => void) => { subs.add(cb); return () => { subs.delete(cb); }; }, start() {}, stop() {}, status: () => ({ state: 'live' as const, ticks: 3, lastAt: 1 }), latest: () => tk(price) } }; };
   it('serves bitcoin ticks (market open on a Sunday) and keeps gold on its own feed', async () => {
     const gold = feed(2405), btc = feed(48700.5); const b = await boot({ ticks: { XAUUSD: gold.feed, BTCUSD: btc.feed }, history: async (_tf: string, _l: number, sym?: string) => [{ time: T, open: sym === 'BTCUSD' ? 48600 : 2400, high: 49000, low: 2399, close: 1 }], now: () => T + 60_000 } as never);
-    const j = (await (await fetch(`${b}/api/live?symbol=BTCUSD`)).json()) as { source: string; fast: boolean; candle: { open: number; close: number } }; expect(j).toMatchObject({ source: 'ticks', fast: true }); expect(j.candle).toMatchObject({ open: 48600, close: 48700.5 });
+    const j = (await (await fetch(`${b}/api/live?symbol=BTCUSD`)).json()) as { source: string; fast: boolean; candle: { open: number; close: number } }; expect(j).toMatchObject({ source: 'ticks', fast: true }); expect(j.candle).toMatchObject({ open: 48700.5, close: 48700.5 });
     const g = (await (await fetch(`${b}/api/live`)).json()) as { candle: { close: number } }; expect(g.candle.close).toBe(2405);
     const st = (await (await fetch(`${b}/api/status`)).json()) as { feeds: Record<string, string> }; expect(st.feeds).toEqual({ XAUUSD: 'live', BTCUSD: 'live' });
   });

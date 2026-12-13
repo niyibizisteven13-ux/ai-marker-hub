@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTickFeed, createTickHub, type WsLike } from './ticks.js';
+import { coinbaseProtocol, createTickFeed, createTickHub, type WsLike } from './ticks.js';
 
 class Fake implements WsLike { onopen: any = null; onmessage: any = null; onclose: any = null; onerror: any = null; sent: string[] = []; closed = false; constructor(public url: string) {} send(d: string) { this.sent.push(d); } close() { this.closed = true; } say(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); } }
 const T0 = Date.UTC(2026, 2, 11, 10, 0);
@@ -72,5 +72,16 @@ describe('tick feed: journal lines', () => {
     const lines: string[] = []; let t = T0 + 1000; const socks: Fake[] = []; const f = createTickFeed({ apiKey: 'SECRETKEY123', ws: (u) => { const s = new Fake(u); socks.push(s); return s; }, now: () => t, silentMs: 10_000, log: (m) => lines.push(m), setTimer: (() => 0) as never });
     f.start(); const s = socks[0]!; s.say({ type: 'trade', data: [{ p: 2400, t: T0 }] }); s.say({ type: 'trade', data: [{ p: 2401, t: T0 + 5 }] }); expect(lines.filter((l) => l.includes('live'))).toHaveLength(1); expect(lines.join()).toContain('2400');
     t += 60_000; s.say({ type: 'trade', data: [{ p: 2402, t: T0 + 60_000 }] }); expect(lines.filter((l) => l.includes('live'))).toHaveLength(2); expect(lines.join()).not.toContain('SECRETKEY123');
+  });
+});
+
+describe('Coinbase tick feed (no key)', () => {
+  it('connects to the public feed, subscribes to the BTC-USD ticker, and builds the forming candle from each trade', () => {
+    const socks: Fake[] = []; let t = T0 + 1000; const lines: string[] = [];
+    const hub = createTickHub({ protocol: coinbaseProtocol, symbols: { BTCUSD: 'BTC-USD' }, ws: (u) => { const s = new Fake(u); socks.push(s); return s; }, now: () => t, log: (m) => lines.push(m), setTimer: (() => 0) as never }); const f = hub.feed('BTCUSD'); f.start();
+    expect(socks[0]!.url).toBe('wss://ws-feed.exchange.coinbase.com'); socks[0]!.onopen(); expect(JSON.parse(socks[0]!.sent[0]!)).toEqual({ type: 'subscribe', product_ids: ['BTC-USD'], channels: ['ticker'] });
+    const iso = (ms: number) => new Date(ms).toISOString(); socks[0]!.say({ type: 'subscriptions', channels: [] }); socks[0]!.say({ type: 'ticker', product_id: 'BTC-USD', price: '48700.50', time: iso(T0 + 100) }); socks[0]!.say({ type: 'ticker', product_id: 'BTC-USD', price: '48710.00', time: iso(T0 + 900) }); socks[0]!.say({ type: 'ticker', product_id: 'BTC-USD', price: '48695.25', time: iso(T0 + 2000) });
+    expect(f.latest()!.candle).toEqual({ time: T0, open: 48700.5, high: 48710, low: 48695.25, close: 48695.25 }); expect(f.status().ticks).toBe(3); expect(lines.join()).toContain('BTCUSD live'); expect(lines.join()).toContain('coinbase');
+    socks[0]!.say({ type: 'ticker', product_id: 'ETH-USD', price: '3000', time: iso(T0) }); expect(f.status().ticks).toBe(3); socks[0]!.say({ type: 'error', message: 'Failed to subscribe', reason: 'bad' }); expect(f.status()).toMatchObject({ state: 'error', error: 'Failed to subscribe' });
   });
 });

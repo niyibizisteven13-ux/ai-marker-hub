@@ -5,7 +5,15 @@ export interface WsLike { onopen: ((e: unknown) => void) | null; onmessage: ((e:
 export type WsFactory = (url: string) => WsLike;
 export type TickInfo = { price: number; at: number; candle: Candle };
 export interface TickFeed { /** Called on every new tick. Returns the way to stop listening. */ subscribe(cb: (t: TickInfo) => void): () => void; start(): void; stop(): void; /** The newest price and the forming M5 candle built from ticks, or null when ticks are not flowing. */ latest(): TickInfo | null; status(): { state: 'off' | 'connecting' | 'live' | 'silent' | 'error'; ticks: number; lastAt: number; error?: string } }
-interface HubOptions { apiKey: string; ws?: WsFactory; now?: () => number; silentMs?: number; log?: (m: string) => void; setTimer?: typeof setTimeout; /** Free fallback: Finnhub's price endpoint, polled while a symbol's socket is silent and its market is open. */ rest?: { fetcher?: typeof fetch; everyMs?: number; isOpen?: (appSymbol: string) => boolean } }
+/** How to talk to one vendor's socket: where to connect, what to send to subscribe, and how to read a frame. */
+export interface TickProtocol { name: string; url(): string; subscribe(vendorSymbols: string[]): string[]; parse(raw: string): { ticks: Array<{ s?: string; p: number; t: number }>; error?: string } }
+/** Finnhub: trades for forex, metals and crypto; the key goes in the address. */
+export const finnhubProtocol = (apiKey: string): TickProtocol => ({ name: 'finnhub', url: () => `wss://ws.finnhub.io?token=${encodeURIComponent(apiKey)}`, subscribe: (syms) => syms.map((symbol) => JSON.stringify({ type: 'subscribe', symbol })),
+  parse(raw) { const m = JSON.parse(raw) as { type?: string; data?: Array<{ p: number; t: number; s?: string }>; msg?: string }; if (m.type === 'trade' && Array.isArray(m.data)) return { ticks: m.data.map((d) => ({ s: d.s, p: Number(d.p), t: Number(d.t) })) }; if (m.type === 'error') return { ticks: [], error: String(m.msg ?? 'error').slice(0, 120) }; return { ticks: [] }; } });
+/** Coinbase's public market data feed: no account, no key. */
+export const coinbaseProtocol: TickProtocol = { name: 'coinbase', url: () => 'wss://ws-feed.exchange.coinbase.com', subscribe: (syms) => [JSON.stringify({ type: 'subscribe', product_ids: syms, channels: ['ticker'] })],
+  parse(raw) { const m = JSON.parse(raw) as { type?: string; price?: string; time?: string; product_id?: string; message?: string; reason?: string }; if (m.type === 'ticker') return { ticks: [{ s: m.product_id, p: Number(m.price), t: Date.parse(String(m.time)) }] }; if (m.type === 'error') return { ticks: [], error: String(m.message ?? m.reason ?? 'error').slice(0, 120) }; return { ticks: [] }; } };
+interface HubOptions { /** Needed for Finnhub (and its price-endpoint fallback); not for Coinbase. */ apiKey?: string; protocol?: TickProtocol; ws?: WsFactory; now?: () => number; silentMs?: number; log?: (m: string) => void; setTimer?: typeof setTimeout; /** Free fallback: Finnhub's price endpoint, polled while a symbol's socket is silent and its market is open. */ rest?: { fetcher?: typeof fetch; everyMs?: number; isOpen?: (appSymbol: string) => boolean } }
 export interface TickHub { feed(appSymbol: string): TickFeed; start(): void; stop(): void }
 
 /**
@@ -15,7 +23,7 @@ export interface TickHub { feed(appSymbol: string): TickFeed; start(): void; sto
  * so the app quietly uses the slower data vendor for it.
  */
 export function createTickHub(o: HubOptions & { symbols: Record<string, string> }): TickHub {
-  const now = o.now ?? Date.now, silentMs = o.silentMs ?? 20_000, log = o.log ?? (() => {}), timer = o.setTimer ?? setTimeout, M5 = TF_MS.M5;
+  const proto = o.protocol ?? finnhubProtocol(o.apiKey ?? ''), now = o.now ?? Date.now, silentMs = o.silentMs ?? 20_000, log = o.log ?? (() => {}), timer = o.setTimer ?? setTimeout, M5 = TF_MS.M5;
   const make: WsFactory = o.ws ?? ((url) => new (globalThis as unknown as { WebSocket: new (u: string) => WsLike }).WebSocket(url));
   const apps = Object.keys(o.symbols), byVendor = new Map(apps.map((a) => [o.symbols[a]!, a]));
   type S = { state: ReturnType<TickFeed['status']>['state']; ticks: number; lastAt: number; wsAt: number; price: number; candle: Candle | null; listeners: Set<(t: TickInfo) => void>; error?: string; restT: number; restFails: number; skipUntil: number };
@@ -33,13 +41,13 @@ export function createTickHub(o: HubOptions & { symbols: Record<string, string> 
   const connect = () => {
     if (stopped) return; setAll('connecting');
     try {
-      const w = make(`wss://ws.finnhub.io?token=${encodeURIComponent(o.apiKey)}`); sock = w;
-      w.onopen = () => { for (const v of byVendor.keys()) w.send(JSON.stringify({ type: 'subscribe', symbol: v })); log(`ticks: subscribed to ${[...byVendor.keys()].join(', ')}`); };
+      const w = make(proto.url()); sock = w;
+      w.onopen = () => { for (const msg of proto.subscribe([...byVendor.keys()])) w.send(msg); log(`ticks: subscribed to ${[...byVendor.keys()].join(', ')} (${proto.name})`); };
       w.onmessage = (e) => {
         try {
-          const m = JSON.parse(String(e.data)) as { type?: string; data?: Array<{ p: number; t: number; s?: string }>; msg?: string };
-          if (m.type === 'trade' && Array.isArray(m.data)) for (const d of m.data) { const app = d.s ? byVendor.get(d.s) : apps.length === 1 ? apps[0] : undefined; if (app) onTick(app, Number(d.p), Number(d.t)); }
-          else if (m.type === 'error') { const msg = String(m.msg ?? 'error').slice(0, 120); for (const s of st.values()) { s.error = msg; s.state = 'error'; } log(`ticks: ${msg}`); }
+          const r = proto.parse(String(e.data));
+          for (const d of r.ticks) { const app = d.s ? byVendor.get(d.s) : apps.length === 1 ? apps[0] : undefined; if (app) onTick(app, d.p, d.t); }
+          if (r.error) { for (const s of st.values()) { s.error = r.error; s.state = 'error'; } log(`ticks: ${r.error}`); }
         } catch { /* ignore a bad frame */ }
       };
       w.onerror = () => { for (const s of st.values()) s.error = 'connection error'; };
@@ -49,7 +57,7 @@ export function createTickHub(o: HubOptions & { symbols: Record<string, string> 
   // The free fallback: the price endpoint, only for a market whose socket is not delivering. A reading counts only when its own timestamp moved (a closed market repeats the last one).
   const restEvery = o.rest?.everyMs ?? 3000;
   const restPoll = async () => {
-    if (stopped || !o.rest) return; let wait = restEvery;
+    if (stopped || !o.rest || !o.apiKey) return; let wait = restEvery;
     for (const app of apps) {
       const s = st.get(app)!; const live = s.wsAt > 0 && now() - s.wsAt <= silentMs, open = o.rest.isOpen ? o.rest.isOpen(app) : true; if (live || !open || now() < s.skipUntil) continue;
       try {
