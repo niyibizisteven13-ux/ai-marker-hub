@@ -4,7 +4,7 @@ import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
 import type { Drawing } from '@bwenge/engine';
 export interface AiLayer { drawings: Drawing[]; plan: CheckedPlan | null }
 export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
-export interface AiMessage { role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
+export interface AiMessage { role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };

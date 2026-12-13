@@ -48,7 +48,7 @@ const vapid = env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? { publicKey: env.V
 const pushSender = vapid ? createPushSender(vapid) : undefined;
 const emailTo = (env.ALERT_EMAIL_TO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
 let mail: MailSender | undefined;
-if (emailTo.length) {
+if (env.RESEND_API_KEY || env.SMTP_HOST) {
   if (env.RESEND_API_KEY) mail = createResendSender(env.RESEND_API_KEY, env.ALERT_EMAIL_FROM || 'Bwenge Trader <alerts@bwenge.space>');
   else if (env.SMTP_HOST) mail = createSmtpSender({ host: env.SMTP_HOST, port: Number(env.SMTP_PORT || 587), user: env.SMTP_USER, pass: env.SMTP_PASS, from: env.ALERT_EMAIL_FROM || env.SMTP_FROM || 'Bwenge Trader <alerts@bwenge.space>' });
 }
@@ -151,15 +151,21 @@ const autopilot = new Autopilot({
 const watches = new Watches(resolve(dataDir, 'watches.json'));
 const watchCache = new Map<string, { at: number; c: Candle[] }>(); let watchBusy = false, recheckDay = '', recheckUsed = 0;
 const watchCandles = async (symbol: SymbolId, tf: 'M5' | 'M15' | 'H1') => { const k = `${symbol}:${tf}`, hit = watchCache.get(k); if (hit && Date.now() - hit.at < 25_000) return hit.c; if (!history) return []; const c = await history(tf, 3, symbol); watchCache.set(k, { at: Date.now(), c }); return c; };
+/** An alert goes by email to the person who set it, and to nobody else (no push, no other address). The owner's own alerts use ALERT_EMAIL_TO. */
+const emailWatcher = async (w: Watch, title: string, body: string) => {
+  const to = w.email ? [w.email] : emailTo; if (!mail || to.length === 0) { log(`alert for ${w.symbol} could not be emailed (${mail ? 'no address for this person' : 'no mail service set up'})`); return false; }
+  const esc = body.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+  return mail({ to, subject: title, text: `${body}\n\n${baseUrl}`, html: `<p>${esc}</p><p><a href="${baseUrl}">Open Bwenge</a></p>` }).catch(() => false);
+};
 const fireWatch = async (w: Watch, price: number | null) => {
   const what = describeWatch(w); log(`alert fired: ${what} (price ${price})`);
-  await broadcast(`Bwenge alert · ${w.symbol}`, `${what}. Price now ${price ?? '?'}.${w.note ? ` ${w.note}` : ''}`, `watch-${w.id}`, true);
+  await emailWatcher(w, `Bwenge alert · ${w.symbol}`, `${what}. Price now ${price ?? '?'}.${w.note ? ` ${w.note}` : ''}`);
   const day = new Date().toISOString().slice(0, 10); if (day !== recheckDay) { recheckDay = day; recheckUsed = 0; }
   if (!w.recheck || !ai || recheckUsed >= Math.max(0, Number(env.WATCH_RECHECK_PER_DAY ?? 4))) return; recheckUsed++; const t0 = Date.now();
   try {
     const r = await ai.agent(`An alert you set just fired: ${what} (price ${price}). Re-read the market now. In at most two sentences say what changed and whether a setup exists. Do not set another alert unless there is a clear next level.`, [], 'watch', w.symbol);
     runlog.add({ at: t0, kind: 'agent', symbol: w.symbol, user: 'system', question: `Alert re-check: ${what}`.slice(0, 500), market: 'open', price, steps: r.steps ?? [], trace: r.trace ?? [], answer: r.answer.slice(0, 900), plan: null, marks: 0, ms: Date.now() - t0 });
-    await broadcast(`Bwenge re-check · ${w.symbol}`, r.answer.split(/(?<=[.!?])\s/).slice(0, 2).join(' ').slice(0, 280), `watch-re-${w.id}`);
+    await emailWatcher(w, `Bwenge re-check · ${w.symbol}`, r.answer.split(/(?<=[.!?])\s/).slice(0, 2).join(' ').slice(0, 280));
   } catch (e) { log(`alert re-check failed: ${(e as Error).message}`); }
 };
 const checkWatches = async () => {
@@ -177,7 +183,7 @@ const checkWatches = async () => {
 };
 setInterval(() => void checkWatches(), 15_000);
 const brain = { snapshot: () => ({ brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
-const app = createApp({ watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym) => desk.warm(sym), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Bwenge Trader on http://${host}:${port}  live data: ${provider ? 'on' : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);

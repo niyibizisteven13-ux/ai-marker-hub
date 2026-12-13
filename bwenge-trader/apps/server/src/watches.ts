@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 export type WatchKind = 'above' | 'below' | 'close_above' | 'close_below';
 export type WatchTf = 'M5' | 'M15' | 'H1';
 export interface WatchRequest { kind: WatchKind; price: number; tf: WatchTf; note: string; hours: number; recheck: boolean }
-export interface Watch extends WatchRequest { id: string; user: string; symbol: string; createdAt: number; expiresAt: number; status: 'active' | 'fired' | 'expired' | 'cancelled'; firedAt?: number; firedPrice?: number }
+export interface Watch extends WatchRequest { id: string; user: string; /** Where the alert is emailed: the signed-in Bwenge account's own address (never typed by the client). Empty for the owner password login, who uses the server's ALERT_EMAIL_TO. */ email?: string; symbol: string; createdAt: number; expiresAt: number; status: 'active' | 'fired' | 'expired' | 'cancelled'; firedAt?: number; firedPrice?: number }
 export interface WatchInput { price: number | null; /** The last candle that has CLOSED on each timeframe. */ closed: Partial<Record<WatchTf, { time: number; close: number }>> }
 export const KINDS: WatchKind[] = ['above', 'below', 'close_above', 'close_below'];
 export const MAX_ACTIVE = 10, MAX_HOURS = 168;
@@ -26,11 +26,11 @@ export class Watches {
     const tf: WatchTf = r.tf === 'M5' || r.tf === 'H1' ? r.tf : 'M15', hours = Math.max(1, Math.min(MAX_HOURS, Number(r.hours) || 24));
     return { kind: r.kind as WatchKind, price: Math.round(price * 100) / 100, tf, note: String(r.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 160), hours, recheck: r.recheck === true };
   }
-  add(user: string, symbol: string, req: WatchRequest): { ok: true; watch: Watch } | { ok: false; reason: string } {
+  add(user: string, symbol: string, req: WatchRequest, email?: string): { ok: true; watch: Watch } | { ok: false; reason: string } {
     const t = this.now(); this.expire(t); const mine = this.list.filter((w) => w.user === user && w.status === 'active');
     if (mine.length >= MAX_ACTIVE) return { ok: false, reason: `You already have ${MAX_ACTIVE} active alerts. Cancel one first.` };
     if (mine.some((w) => w.symbol === symbol && w.kind === req.kind && w.price === req.price && w.tf === req.tf)) return { ok: false, reason: 'That alert already exists.' };
-    const watch: Watch = { ...req, id: randomBytes(6).toString('hex'), user, symbol, createdAt: t, expiresAt: t + req.hours * 3_600_000, status: 'active' }; this.list.push(watch); this.save(); return { ok: true, watch };
+    const watch: Watch = { ...req, id: randomBytes(6).toString('hex'), user, ...(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? { email: email.toLowerCase() } : {}), symbol, createdAt: t, expiresAt: t + req.hours * 3_600_000, status: 'active' }; this.list.push(watch); this.save(); return { ok: true, watch };
   }
   active(user?: string): Watch[] { this.expire(this.now()); return this.list.filter((w) => w.status === 'active' && (user === undefined || w.user === user)); }
   recent(user: string, n = 20): Watch[] { this.expire(this.now()); return this.list.filter((w) => w.user === user).slice(-n).reverse(); }

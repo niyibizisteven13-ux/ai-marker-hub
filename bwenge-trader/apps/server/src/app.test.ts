@@ -260,3 +260,21 @@ describe('alerts the agent sets', () => {
     const b = await boot({ ai: agentOk([{ kind: 'above', price: 999, tf: 'M15', note: '', hours: 24, recheck: false }]), watches: w } as never); const r = (await (await post(b, '/api/ai/agent', { question: 'alert me', symbol: 'BTCUSD' })).json()) as { alerts: Array<{ ok: boolean; text: string }> }; expect(r.alerts[0]).toMatchObject({ ok: false }); expect(r.alerts[0]!.text).toContain('Cancel one first');
   });
 });
+
+describe('alerts go only to the person who set them, by email', () => {
+  const SECRET = 'x'.repeat(40);
+  const ticket = (email: string, o: { x?: number; j?: string; secret?: string } = {}) => { const body = Buffer.from(JSON.stringify({ u: 'user-1', e: email, n: '', x: o.x ?? Date.now() + 60_000, j: o.j ?? Math.random().toString(36).slice(2) })).toString('base64url'); return `${body}.${createHmac('sha256', o.secret ?? SECRET).update(body).digest('base64url')}`; };
+  const sso = { secret: SECRET, allowed: '*' as const, loginUrl: 'https://www.bwenge.space/api/auth/trader-sso' };
+  const mk = (watches: unknown, extra: object = {}) => ({ ai: { agent: async () => ({ answer: 'ok', unverified: [], steps: [], watches: [{ kind: 'above', price: 100, tf: 'M15', note: '', hours: 24, recheck: false }] }), chat: async () => ({}), analyse: async () => ({}), explain: async () => ({}) }, watches, ...extra });
+  const mkWatches = async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); return new Watches(join(mkdtempSync(join(tmpdir(), 'we-')), 'w.json')); };
+  it('stores the signed-in account\'s own email (from the signed ticket, lowercased), and shows it back', async () => {
+    const w = await mkWatches(); const b = await boot({ sso, ...mk(w, { canEmail: () => true }) } as never); const r = await fetch(`${b}/sso?t=${encodeURIComponent(ticket('Me@X.com'))}`, { redirect: 'manual' }); const cookie = (r.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const a = (await (await fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge', Cookie: cookie }, body: JSON.stringify({ question: 'alert me please', symbol: 'BTCUSD', email: 'victim@evil.com' }) })).json()) as { alerts: Array<{ ok: boolean; email: string; warning?: string }> };
+    expect(a.alerts[0]).toMatchObject({ ok: true, email: 'me@x.com' }); expect(a.alerts[0]!.warning).toBeUndefined(); expect(w.active(w.active()[0]!.user)[0]!.email).toBe('me@x.com'); expect(w.active()).toHaveLength(1);
+    const l = (await (await fetch(`${b}/api/watches`, { headers: { Cookie: cookie } })).json()) as { active: Array<{ email: string }> }; expect(l.active[0]!.email).toBe('me@x.com');
+  });
+  it('warns when there is no way to email this person (no mail service, or the owner has no address)', async () => {
+    const w = await mkWatches(); const b = await boot(mk(w, { canEmail: () => false }) as never); const a = (await (await fetch(`${b}/api/ai/agent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ question: 'alert me please', symbol: 'BTCUSD' }) })).json()) as { alerts: Array<{ email: string | null; warning: string }> };
+    expect(a.alerts[0]!.email).toBeNull(); expect(a.alerts[0]!.warning).toContain('cannot reach you');
+  });
+});
