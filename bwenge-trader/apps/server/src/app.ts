@@ -6,6 +6,8 @@ import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
 import type { BacktestApi } from './btHistory.js';
 import type { RunLog } from './runlog.js';
+import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
+import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
 import { isSymbolId, marketStatus, statusFor, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
@@ -26,8 +28,20 @@ export interface Billing {
   charge(userId: string, usage: { model: string; input: number; output: number }): Promise<number | null>;
   me(userId: string): Promise<{ plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null>;
 }
-export interface BrainApi { snapshot(): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; review?: import('./review.js').Review; autopilot?: unknown; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
+export interface BrainApi { snapshot(symbol?: SymbolId): { brief?: import('./brief.js').Brief; edge?: import('./edge.js').Edge; review?: import('./review.js').Review; autopilot?: unknown; news: { state: string; upcoming: import('./news.js').CalEvent[]; headlines: import('./news.js').Headline[] } } }
 /** The simulated account. Every call is for one person; nothing here can place a real order. */
+/** Each person's chart memory (see personMemory.ts). */
+export interface ChartsApi {
+  list(user: string, f: SnapFilter): { charts: ChartSnap[]; count: { charts: number; failed: number; wins: number; notes: number; talks: number }; notes: PersonNote[] };
+  get(user: string, id: string): ChartSnap | null;
+  /** A chart the person saved: the server adds the candles itself; the page sends what it drew. */
+  save(user: string, x: { symbol: SymbolId; drawings: Drawing[]; note?: string; title?: string; plan?: ChartSnap['plan'] }): ChartSnap | null;
+  remove(user: string, id: string): boolean;
+  remember(user: string, text: string): PersonNote | null;
+  forget(user: string, text: string): number;
+  /** Every AI answer: kept as a conversation, and as a chart when it drew or planned something. */
+  answered(user: string, symbol: SymbolId, kind: string, question: string, r: { answer: string; drawings?: Drawing[]; plan?: ChartSnap['plan']; verdict?: string }): void;
+}
 export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
 /** The AI bot that trades a demo account by itself. */
 export interface BotApi { status(): object; control(p: { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean } }): object; fund(amount: number): { ok: boolean; error?: string }; train(): object }
@@ -46,6 +60,7 @@ export interface AppOptions {
   /** What the learned model expects now for a buy and a sell, with its honest test. Gold only. */
   outlook?: (symbol: SymbolId) => Promise<(import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null> | (import('./predict.js').Outlook & { asOf: number; price: number | null; moves: number }) | null;
   memory?: MemoryApi;
+  /** Each person's saved charts, notes and conversations. */ charts?: ChartsApi;
   /** Every AI run is written down here. */
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId, get: (tf: Timeframe) => Promise<Candle[]>) => Promise<void>;
   /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
@@ -165,7 +180,7 @@ export function createApp(opts: AppOptions) {
     catch (e) { if (hit) return { candles: hit.candles, stale: true }; throw e; }
   }
 
-  const readJson = (req: IncomingMessage): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 8192) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });
+  const readJson = (req: IncomingMessage, max = 8192): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > max) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });
   async function aiRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
     if (!opts.ai) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
@@ -182,7 +197,7 @@ export function createApp(opts: AppOptions) {
     }
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
-    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: asked, ...rest } = r; const alerts = asked && opts.watches ? asked.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
+    const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: wanted, ...rest } = r; const alerts = wanted && opts.watches ? wanted.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); try { opts.charts?.answered(user, symbol, kind, asked, r); } catch { /* memory never breaks an answer */ } if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
@@ -232,6 +247,22 @@ export function createApp(opts: AppOptions) {
     if (path === '/api/bot/control') return json(res, 200, opts.bot.control({ on: typeof body?.on === 'boolean' ? body.on : undefined, riskPercent: body?.riskPercent === undefined ? undefined : Number(body.riskPercent), dailyLossR: body?.dailyLossR === undefined ? undefined : Number(body.dailyLossR), brains: body?.brains && typeof body.brains === 'object' ? { model: typeof body.brains.model === 'boolean' ? body.brains.model : undefined, engine: typeof body.brains.engine === 'boolean' ? body.brains.engine : undefined } : undefined }));
     if (path === '/api/bot/fund') { const r = opts.bot.fund(Number(body?.amount)); return json(res, r.ok ? 200 : 400, r); }
     if (path === '/api/bot/train') return json(res, 200, opts.bot.train());
+    return json(res, 404, { error: 'Not found.' });
+  }
+  /** The chart memory: save the chart on screen, delete a saved chart, keep or forget a note. Only ever your own. */
+  async function chartsRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.charts) return json(res, 503, { error: 'The chart memory is not set up.' });
+    let body: any; try { body = await readJson(req, 65_536); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local', cs = opts.charts;
+    if (path === '/api/charts/save') {
+      if (!isSymbolId(body?.symbol)) return json(res, 400, { error: 'Unknown symbol.' });
+      const drawings = Array.isArray(body?.drawings) ? body.drawings.filter((d: any) => d && typeof d === 'object' && typeof d.kind === 'string').slice(0, 60) : [];
+      const p = body?.plan, plan = p && (p.direction === 'long' || p.direction === 'short') && [p.entry, p.stop, p.rr].every((x) => Number.isFinite(Number(x))) && Array.isArray(p.targets) ? { direction: p.direction, entry: Number(p.entry), stop: Number(p.stop), targets: p.targets.map(Number).filter(Number.isFinite).slice(0, 3), rr: Number(p.rr) } : null;
+      const snap = cs.save(user, { symbol: body.symbol, drawings, plan, ...(typeof body?.note === 'string' ? { note: body.note.slice(0, 400) } : {}), ...(typeof body?.title === 'string' ? { title: body.title.slice(0, 160) } : {}) });
+      return snap ? json(res, 200, { ok: true, chart: snap }) : json(res, 409, { error: 'There is no chart data to save yet.' });
+    }
+    if (path === '/api/charts/delete') return json(res, 200, { ok: cs.remove(user, String(body?.id ?? '').slice(0, 40)) });
+    if (path === '/api/charts/remember') { const n = cs.remember(user, String(body?.text ?? '')); return json(res, n ? 200 : 400, n ? { ok: true, note: n } : { error: 'Write a note of at least 3 letters (or it is already kept).' }); }
+    if (path === '/api/charts/forget') return json(res, 200, { ok: true, removed: cs.forget(user, String(body?.text ?? '').slice(0, 300)) });
     return json(res, 404, { error: 'Not found.' });
   }
   async function paperRoute(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -301,6 +332,7 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
       if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
+      if (req.method === 'POST' && path.startsWith('/api/charts/')) return await chartsRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/bot/')) return await botRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
@@ -309,12 +341,20 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
+        if (path === '/api/charts') {
+          if (!opts.charts) return json(res, 200, { off: true, charts: [], notes: [], count: { charts: 0, failed: 0, wins: 0, notes: 0, talks: 0 } });
+          const q = url.searchParams, sym = q.get('symbol'), show = q.get('show'), kind = q.get('kind'); if (sym && !isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
+          const f: SnapFilter = { ...(sym ? { symbol: sym } : {}), ...(show && ['all', 'failed', 'wins', 'trades', 'analyses'].includes(show) ? { show: show as SnapFilter['show'] } : {}), ...(kind && ['analysis', 'entry', 'exit', 'refused', 'saved'].includes(kind) ? { kind: kind as SnapFilter['kind'] } : {}), ...(q.get('q') ? { q: q.get('q')!.slice(0, 80) } : {}), ...(Number(q.get('before')) > 0 ? { before: Number(q.get('before')) } : {}), limit: Math.min(100, Math.max(1, Number(q.get('limit') ?? 40) || 40)) };
+          // The list is light: candles stay on the server until one chart is opened.
+          const r = opts.charts.list(whoIs(req)?.u ?? 'local', f); return json(res, 200, { ...r, charts: r.charts.map(({ candles, drawings, ...c }) => ({ ...c, bars: candles.length, marks: drawings.length })) });
+        }
+        if (path.startsWith('/api/charts/')) { const c = opts.charts?.get(whoIs(req)?.u ?? 'local', path.slice('/api/charts/'.length).slice(0, 40)); return c ? json(res, 200, c) : json(res, 404, { error: 'Not found.' }); }
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
         if (path === '/api/memory') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.memory ? { ...opts.memory.info(sym), check: opts.memory.evaluate(sym), moves: opts.memory.moves ? { ...opts.memory.moves.info(sym), check: opts.memory.moves.evaluate(sym) } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null }); }
         if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals', isSymbolId(url.searchParams.get('symbol')) ? (url.searchParams.get('symbol') as SymbolId) : 'XAUUSD'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
-        if (path === '/api/brief') return json(res, 200, opts.brain ? opts.brain.snapshot() : { news: { state: 'off', upcoming: [], headlines: [] } });
+        if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.brain ? opts.brain.snapshot(sym) : { news: { state: 'off', upcoming: [], headlines: [] } }); }
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
         if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });

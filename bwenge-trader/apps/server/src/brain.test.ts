@@ -27,6 +27,17 @@ describe('news and calendar', () => {
 });
 describe('weekly brief', () => {
   it('finds the start of the market week (Sunday 23:00 UTC)', () => { expect(new Date(weekStartOf(Date.parse('2026-12-12T13:00:00Z'))).toISOString()).toBe('2026-12-06T23:00:00.000Z'); expect(new Date(weekStartOf(Date.parse('2026-12-13T23:30:00Z'))).toISOString()).toBe('2026-12-13T23:00:00.000Z'); expect(new Date(weekStartOf(Date.parse('2026-12-13T12:00:00Z'))).toISOString()).toBe('2026-12-06T23:00:00.000Z'); });
+  it('starts the bitcoin week on Monday 00:00 UTC, since bitcoin never closes', () => {
+    expect(new Date(weekStartOf(Date.parse('2026-12-13T12:00:00Z'), true)).toISOString()).toBe('2026-12-07T00:00:00.000Z'); // Sunday belongs to the week that began Monday
+    expect(new Date(weekStartOf(Date.parse('2026-12-14T00:00:00Z'), true)).toISOString()).toBe('2026-12-14T00:00:00.000Z'); expect(new Date(weekStartOf(Date.parse('2026-12-16T09:00:00Z'), true)).toISOString()).toBe('2026-12-14T00:00:00.000Z');
+  });
+  it('builds a bitcoin brief from bitcoin candles, with no weekend gap', () => {
+    const NOW = Date.parse('2026-12-16T10:00:00Z'), WS = weekStartOf(NOW, true); const h1: Candle[] = [];
+    for (let t = WS - 7 * 86_400_000; t < NOW; t += 3_600_000) { const base = t < WS ? 48_000 : 48_500; h1.push({ time: t, open: base, high: base + 200, low: base - 200, close: base + 50 }); }
+    const d1: Candle[] = Array.from({ length: 30 }, (_, i) => ({ time: NOW - (30 - i) * 86_400_000, open: 48_000, high: 48_800, low: 47_400, close: 48_300 }));
+    const b = buildBrief({ H1: h1, D1: d1 } as CandleSet, { D1: 'up' }, parseCalendar(CAL), NOW, { symbol: 'BTCUSD', name: 'Bitcoin', always: true });
+    expect(b.symbol).toBe('BTCUSD'); expect(b.weekStart).toBe(WS); expect(b.weekOpen).toBe(48_500); expect(b.gap).toBeNull(); expect(b.priorWeek).toMatchObject({ high: 48_200, low: 47_800 }); expect(b.text).toMatch(/^BITCOIN WEEK from 12-14 00:00 UTC/); expect(b.text).not.toContain('gap');
+  });
   it('reports last week, the gap, key levels and the big events, from real candles only', () => {
     const NOW = Date.parse('2026-12-09T10:00:00Z'), WS = weekStartOf(NOW); const h1: Candle[] = [];
     for (let t = WS - 7 * 86_400_000; t < NOW; t += 3_600_000) { const base = t < WS ? 2400 : 2420; h1.push({ time: t, open: base, high: base + 5, low: base - 5, close: base + 1 }); }
@@ -54,10 +65,12 @@ import { Scanner } from './scanner.js';
 import { JsonStore } from './store.js';
 describe('brief route and the store', () => {
   it('serves the brain snapshot only to signed-in people', async () => {
-    const web = mkdtempSync(join(tmpdir(), 'brw-')); const brain = { snapshot: () => ({ brief: undefined, edge: undefined, news: { state: 'ok', upcoming: parseCalendar(CAL).slice(0, 1), headlines: [] } }) };
+    const web = mkdtempSync(join(tmpdir(), 'brw-')); const asked: string[] = []; const brain = { snapshot: (sym = 'XAUUSD') => ({ ...(asked.push(sym) ? {} : {}), brief: undefined, edge: undefined, news: { state: 'ok', upcoming: parseCalendar(CAL).slice(0, 1), headlines: [] } }) };
     const app = createApp({ webRoot: web, brain, login: { user: 't', password: 'pw-pw-pw' } }); const s: Server = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); const b = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
     expect((await fetch(`${b}/api/brief`)).status).toBe(401); const ok = await fetch(`${b}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=pw-pw-pw' });
-    const j = (await (await fetch(`${b}/api/brief`, { headers: { Cookie: (ok.headers.get('set-cookie') ?? '').split(';')[0]! } })).json()) as { news: { upcoming: Array<{ title: string }> } }; expect(j.news.upcoming[0]!.title).toBe('Federal Funds Rate'); s.close();
+    const c = { Cookie: (ok.headers.get('set-cookie') ?? '').split(';')[0]! };
+    const j = (await (await fetch(`${b}/api/brief`, { headers: c })).json()) as { news: { upcoming: Array<{ title: string }> } }; expect(j.news.upcoming[0]!.title).toBe('Federal Funds Rate'); expect(asked).toEqual(['XAUUSD']);
+    expect((await fetch(`${b}/api/brief?symbol=BTCUSD`, { headers: c })).status).toBe(200); expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect((await fetch(`${b}/api/brief?symbol=DOGE`, { headers: c })).status).toBe(400); s.close();
   });
   it('patch keeps what other jobs saved (the brief survives a scanner save)', () => {
     const st = new JsonStore(join(mkdtempSync(join(tmpdir(), 'bst-')), 's.json')); const old = st.load(); st.patch({ brief: { weekStart: 1, builtAt: 1, text: 'hi' } as never }); st.save({ ...st.load(), outbox: [] }); expect(st.load().brief?.text).toBe('hi'); expect(old).not.toBe(st.load());

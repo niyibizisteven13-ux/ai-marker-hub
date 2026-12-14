@@ -40,7 +40,7 @@ export function statsOf(orders: PaperOrder[]): Stats {
  */
 export class PaperBook {
   private accounts: Record<string, PaperAccount> = {};
-  constructor(private file: string, private opts: { spread?: number; slippage?: number; now?: () => number; start?: number; /** Called once when an order finishes on its own (target, stop or expiry). */ onClose?: (user: string, order: PaperOrder) => void; /** Called when an automatic follow could not be opened. */ onRefuse?: (user: string, text: string) => void } = {}) {
+  constructor(private file: string, private opts: { spread?: number; slippage?: number; now?: () => number; start?: number; /** Called once when an order finishes on its own (target, stop or expiry). */ onClose?: (user: string, order: PaperOrder) => void; /** Called when an automatic follow could not be opened. */ onRefuse?: (user: string, text: string) => void; /** Called once when an order is placed (waiting or open), to remember the chart at that moment. */ onOpen?: (user: string, order: PaperOrder) => void; /** Called whenever an order ends for any reason, closed by the person or cancelled included. */ onExit?: (user: string, order: PaperOrder) => void; /** Called for every refusal, notified or not. */ onRefused?: (user: string, text: string) => void } = {}) {
     try { if (existsSync(file)) { const j = JSON.parse(readFileSync(file, 'utf8')) as { accounts?: Record<string, PaperAccount> }; if (j?.accounts && typeof j.accounts === 'object') this.accounts = j.accounts; } } catch { this.accounts = {}; }
   }
   private now() { return (this.opts.now ?? Date.now)(); }
@@ -57,8 +57,9 @@ export class PaperBook {
     const a = this.account(user); if (a.orders.some((o) => o.signal.id === signal.id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full';
     const contract = specOf(signal.symbol || 'XAUUSD').contract, lot = suggestedLots(this.balance(a), a.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: contract }); if (lot.tooBig) return 'too_big';
     const o: PaperOrder = { id: `${source}-${signal.id}`, source, signal, lots: lot.lots, riskAmount: r2(lot.lots * Math.abs(signal.entryPrice - signal.stopLoss) * contract), createdAt: this.now(), lastTime: lastCandleTime, status: 'pending', ...(ctx ? { ctx } : {}), ...(tag ? { tag } : {}) };
-    a.orders.push(o); if (a.orders.length > MAX_KEEP) a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open').concat(a.orders.filter((x) => x.status !== 'pending' && x.status !== 'open').slice(-MAX_KEEP)); this.save(); return o;
+    a.orders.push(o); if (a.orders.length > MAX_KEEP) a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open').concat(a.orders.filter((x) => x.status !== 'pending' && x.status !== 'open').slice(-MAX_KEEP)); this.save(); this.opened(user, o); return o;
   }
+  private opened(user: string, o: PaperOrder) { try { this.opts.onOpen?.(user, o); } catch { /* remembering never breaks the book */ } }
   /** An AI plan: always remembered as the latest idea, and followed automatically when that switch is on (gold and bitcoin alike). */
   aiPlan(user: string, plan: CheckedPlan, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol = 'XAUUSD', ctx?: TradeContext): PaperOrder | 'duplicate' | 'full' | 'too_big' | 'off' | 'nodata' {
     const a = this.account(user); a.lastPlan = { plan, at: this.now(), symbol, ...(ctx ? { ctx } : {}) }; this.save(); if (!a.autoFollow.ai) return 'off';
@@ -77,7 +78,7 @@ export class PaperBook {
       const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), gross = risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : 0, cost = risk > 0 ? this.cost(symbolOf(o)) / risk : 0, r = r2(gross - cost);
       Object.assign(o, { status: 'closed', outcome: 'manual', closedAt: this.now(), rNet: r, pnl: r2(r * o.riskAmount), note: `Closed by you at ${r2(price)}` });
     } else Object.assign(o, { status: o.status === 'pending' ? 'cancelled' : 'closed', outcome: 'cancelled', closedAt: this.now(), rNet: 0, pnl: 0, note: 'Cancelled by you' });
-    this.save(); return true;
+    this.save(); try { this.opts.onExit?.(user, o); } catch { /* remembering never breaks the book */ } return true;
   }
   /**
    * A market order for the person's own account: opens at once at `price`. Sized by `lots`, or from the risk setting when none is given.
@@ -88,10 +89,10 @@ export class PaperBook {
     const symbol = o.symbol ?? 'XAUUSD', contract = specOf(symbol).contract, lots = o.lots ?? suggestedLots(bal, a.riskPercent, o.entry, o.stop, { contractSize: contract }).lots, riskAmount = r2(lots * Math.abs(o.entry - o.stop) * contract); if (riskAmount > bal * 0.05 + 1e-6) return 'too_big';
     const id = `${o.source}-m${this.now()}-${Math.round(o.entry * 100)}-${a.orders.length}`;
     const signal: Signal = Object.freeze({ id, symbol, timeframe: 'M15', time: lastCandleTime, direction: o.direction, entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: o.rr, confidence: 0, reasons: Object.freeze([o.source === 'bot' ? (o.why ?? 'Opened by the AI bot') : o.source === 'ai' ? 'Proposed by the AI, confirmed by you' : 'Opened by you']), tags: Object.freeze([o.source === 'bot' ? 'bot' : o.source === 'ai' ? 'ai' : 'manual']), invalidationLevel: o.stop, expiresAt: Number.MAX_SAFE_INTEGER, status: 'triggered' }) as Signal;
-    const order: PaperOrder = { id, source: o.source, signal, lots, riskAmount, createdAt: this.now(), lastTime: lastCandleTime, status: 'open', ...(ctx ? { ctx } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.maxBars ? { maxBars: o.maxBars, barsOpen: 0 } : {}) }; a.orders.push(order); this.save(); return order;
+    const order: PaperOrder = { id, source: o.source, signal, lots, riskAmount, createdAt: this.now(), lastTime: lastCandleTime, status: 'open', ...(ctx ? { ctx } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.maxBars ? { maxBars: o.maxBars, barsOpen: 0 } : {}) }; a.orders.push(order); this.save(); this.opened(user, order); return order;
   }
   /** Remembers why an order could not be opened, so the person and the agent can see it later. */
-  noteRefusal(user: string, text: string, notify = false) { const a = this.account(user); a.refusals = [...(a.refusals ?? []), { at: this.now(), text: text.slice(0, 200) }].slice(-5); this.save(); if (notify) try { this.opts.onRefuse?.(user, text); } catch { /* ignore */ } }
+  noteRefusal(user: string, text: string, notify = false) { const a = this.account(user); a.refusals = [...(a.refusals ?? []), { at: this.now(), text: text.slice(0, 200) }].slice(-5); this.save(); try { this.opts.onRefused?.(user, text); } catch { /* ignore */ } if (notify) try { this.opts.onRefuse?.(user, text); } catch { /* ignore */ } }
   /** The account as plain text for the agent: what is open or waiting, what finished and how, and what was refused. */
   describe(user: string, prices: Prices): string {
     const a = this.account(user), s = this.snapshot(user, prices), ago = (t: number) => { const m = Math.max(0, Math.round((this.now() - t) / 60_000)); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
@@ -132,7 +133,7 @@ export class PaperBook {
         }
       }
     }
-    if (changed) this.save(); for (const [u, o] of finished) { try { this.opts.onClose?.(u, o); } catch { /* a failed alert never breaks the book */ } } return changed;
+    if (changed) this.save(); for (const [u, o] of finished) { try { this.opts.onClose?.(u, o); } catch { /* a failed alert never breaks the book */ } try { this.opts.onExit?.(u, o); } catch { /* ignore */ } } return changed;
   }
   /** Writes down why a finished order ended the way it did. */
   private settle(o: PaperOrder) { o.why = explainOutcome({ symbol: symbolOf(o), direction: o.signal.direction, entry: o.signal.entryPrice, stop: o.signal.stopLoss, target: o.signal.takeProfits[0], outcome: o.outcome as 'tp' | 'sl' | 'expired' | 'timeout', r: o.rNet, bars: o.barsOpen, best: o.best === undefined ? undefined : r2(o.best), nearest: o.nearest, ctx: o.ctx }); }

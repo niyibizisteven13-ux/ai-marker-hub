@@ -68,7 +68,26 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['bot_status', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'plan_position', 'position_size', 'recall_similar', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'recall_similar', 'remember', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+  });
+  it('switches auto-trading on for the person who asked, and only paper', async () => {
+    const calls: Array<[string, { engine?: boolean; ai?: boolean }]> = [];
+    const m = model([[use('auto_trade', { engine: true, ai: true })], [text('Auto-trading is on.')]]);
+    await agent(m.f, WED, { setAutoTrade: (u: string, p: { engine?: boolean; ai?: boolean }) => { calls.push([u, p]); return 'DONE. Auto-trading: engine signals ON; AI plans ON.'; } }).agent('trade automatically, enter on every signal without asking', [], '6.6.6.9', 'BTCUSD', undefined, 'alice');
+    expect(calls).toEqual([['alice', { engine: true, ai: true }]]); expect(results(m.seen, 1)).toContain('DONE');
+    const sys = JSON.stringify(m.seen[0].system); expect(sys).toContain('call auto_trade'); expect(sys).toMatch(/Do NOT invent an entry/); expect(sys).toMatch(/Real-money orders are not possible/);
+    const bad = model([[use('auto_trade', {})], [text('ok')]]); await agent(bad.f, WED, { setAutoTrade: () => 'x' }).agent('auto', [], '6.6.6.10'); expect(results(bad.seen, 1)).toContain('REJECTED');
+  });
+  it('remembers the person: their notes and failures come with the question, and the memory tools answer for that person only', async () => {
+    const kept: Array<[string, string]> = [], asked: Array<[string, unknown]> = [];
+    const person = { profile: (u: string) => (u === 'alice' ? 'NOTES they asked you to keep:\n- max risk 0.5%\nRECENT FAILURES:\n- BTC [exit] BUY 97000 → sl -1R' : undefined), remember: (u: string, t: string) => { kept.push([u, t]); return `KEPT: "${t}"`; }, charts: (u: string, f: unknown) => { asked.push([u, f]); return '1 chart: BUY 97000 → sl -1R'; }, talks: (u: string, q: string) => `- Q: ${q} A: wait for 2400` };
+    const m = model([[use('remember', { text: 'I only trade London' }), use('chart_memory', { show: 'failed' }), use('past_conversations', { query: '2400' })], [text('Noted.')]]);
+    await agent(m.f, WED, { person }).agent('remember I only trade London, and what failed before?', [], '6.6.6.11', 'BTCUSD', undefined, 'alice');
+    expect(JSON.stringify(m.seen[0].messages.at(-1).content)).toContain('max risk 0.5%');
+    expect(kept).toEqual([['alice', 'I only trade London']]); expect(asked).toEqual([['alice', { symbol: 'BTCUSD', show: 'failed' }]]);
+    const r = results(m.seen, 1); expect(r).toContain('KEPT'); expect(r).toContain('sl -1R'); expect(r).toContain('wait for 2400');
+    expect(JSON.stringify(m.seen[0].system)).toContain('You REMEMBER this person');
+    const other = model([[text('hi')]]); await agent(other.f, WED, { person }).agent('hello', [], '6.6.6.12', 'XAUUSD', undefined, 'bob'); expect(JSON.stringify(other.seen[0].messages.at(-1).content)).not.toContain('ABOUT THIS PERSON');
   });
   it('recall_similar hands the agent the memory text for the market asked about (or says it is not ready)', async () => {
     const on = model([[use('recall_similar', {})], [text('Weak evidence, no plan.')]]); await agent(on.f, WED, { getRecall: () => 'Buy: the 15 most similar past setups: 6 won (40%), average -0.1R.' }).agent('should I buy', [], '11.1.1.1'); expect(results(on.seen, 1)).toContain('most similar past setups');
@@ -143,10 +162,10 @@ describe('agent evaluation scenarios', () => {
       const m = model([[use('plan_position', plan)], [text('Buy the dip.')]]); const r = await btc(m.f, SAT).agent('plan a buy', [], '13.1.1.1', 'BTCUSD'); expect(r.plan).toMatchObject({ entry: 99_900, stop: 99_650 });
       const g = model([[use('plan_position', { ...plan, entry: 2399, stop: 2393, targets: [2410] })], [text('Closed.')]]); expect((await agent(g.f, SAT).agent('plan a buy', [], '13.2.2.2')).plan).toBeNull();
     });
-    it('is told it is analysing bitcoin, reads its own brief, can propose bitcoin paper orders, and the gold-history tools say they are not available yet', async () => {
+    it('is told it is analysing bitcoin, reads its own brief, can propose bitcoin paper orders, and has every tool gold has (edge table, backtests)', async () => {
       const m = model([[use('weekly_brief', {}), use('news_brief', {}, 't2'), use('edge_stats', {}, 't3'), use('run_backtest', { days: 90, strategies: 'both', exit: 'tp1' }, 't4'), use('paper_order', { direction: 'long', stop: 99_700, target: 100_500, reason: 'x' }, 't5')], [text('Bias neutral.')]]);
-      const r = await btc(m.f, WED, { getBrief: (sym?: string) => (sym === 'BTCUSD' ? 'BTC BRIEF' : 'GOLD BRIEF'), runBacktest: async () => ({}) as never }).agent('analyse bitcoin', [], '13.3.3.3', 'BTCUSD');
-      expect(String(m.seen[0].system)).toMatch(/bitcoin \(BTCUSD\)/); expect(String(m.seen[0].system)).not.toMatch(/gold \(XAUUSD\)/); const out = results(m.seen, 1); expect(out.match(/Not available for Bitcoin yet/g)?.length).toBe(2); expect(out).toContain('BTC BRIEF'); expect(out).not.toContain('GOLD BRIEF'); expect(out).toMatch(/PROPOSED|REJECTED/); void r;
+      const asked: Array<string | undefined> = []; const r = await btc(m.f, WED, { getBrief: (sym?: string) => (sym === 'BTCUSD' ? 'BTC BRIEF' : 'GOLD BRIEF'), getEdge: (sym?: string) => (sym === 'BTCUSD' ? 'BTC EDGE' : 'GOLD EDGE'), runBacktest: async (_p: unknown, sym?: string) => { asked.push(sym); return {} as never; } }).agent('analyse bitcoin', [], '13.3.3.3', 'BTCUSD');
+      expect(String(m.seen[0].system)).toMatch(/bitcoin \(BTCUSD\)/); expect(String(m.seen[0].system)).not.toMatch(/gold \(XAUUSD\)/); const out = results(m.seen, 1); expect(out).not.toMatch(/Not available/); expect(out).toContain('BTC EDGE'); expect(asked).toEqual(['BTCUSD']); expect(out).toContain('BTC BRIEF'); expect(out).not.toContain('GOLD BRIEF'); expect(out).toMatch(/PROPOSED|REJECTED/); void r;
     });
     it('chat context and the Analyse call name the right market and never say bitcoin is closed', async () => {
       const m = model([[text('ok')]]); await btc(m.f, SAT).chat('what now?', [], '13.4.4.4', 'BTCUSD'); const ctx = JSON.stringify(m.seen[0].messages); expect(ctx).toContain('Bitcoin price'); expect(ctx).toContain('MARKET: OPEN'); expect(ctx).not.toContain('Gold price');

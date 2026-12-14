@@ -187,7 +187,7 @@ On the paper account you can open your own market order (Paper tab, **New order*
 
 ## More than one market (BTCUSD)
 
-A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history from the same data key (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). The weekly brief, news calendar, edge table, backtests, paper trading, alerts and autopilot are built for gold and say so on bitcoin. Add a market by adding one entry to `SYMBOLS`.
+A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history from the same data key (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). Bitcoin has everything gold has: its own weekly brief (its week starts Monday 00:00 UTC, so there is no weekend gap; the tile shows the week's change instead), the US news calendar, edge table, signal memory, backtests, paper trading, alerts, the AI bot and every agent tool. Its candles and year of history come from Coinbase's public data (no key). Add a market by adding one entry to `SYMBOLS`.
 
 ## AI bot (demo money, trades by itself)
 
@@ -200,13 +200,29 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 - **Honest verdict.** Under 30 finished trades it says "too early to judge"; after that it gives the result with its uncertainty. A simulated profit is not proof of a real one.
 - **Control.** `GET /api/bot`; `POST /api/bot/control | fund | train` (header `X-Requested-With: bwenge`). With a login on, only the owner (password login) or emails in `BOT_ADMINS` (default: `TRADER_ALLOWED_EMAILS`) can change it; everyone signed in can watch. `BOT=off` stops it. State lives in `data/bot.json`, the account in the paper book under the user `bot`. The agent's `bot_status` tool answers "how is the bot doing?".
 
+## Chart memory (the AI remembers you)
+
+Every person gets their own memory on the server (`data/person-memory.json`), so it follows them across devices:
+
+- **Every order**: the chart when it was placed (candles and levels), and the chart when it ended, with the result (target, stop, never filled, closed by you), R and dollars. Failed buys and sells are marked as failed.
+- **Every refusal**: orders that could not open, and why.
+- **Every AI analysis** that drew levels or planned a trade, with the question you asked. Every question and answer is also kept as a conversation.
+- **Charts you save**: the Save button under the chart keeps the candles, what is drawn and the AI plan, with an optional note.
+- **Notes**: say "remember I only trade London" (or add one on the Memory page) and the AI applies it in every answer.
+
+The **Memory** tab lists all of it, with filters (Failed, Wins, Trades, AI analyses, Saved), search and a market filter. Opening an entry redraws that chart as it was, with the trade box. You can ask the AI about it or delete it.
+
+The agent receives your notes, record and latest failures with every question. It has three extra tools: `remember`, `chart_memory` (past charts: failed, wins, trades, analyses) and `past_conversations`. Nobody can see another person's memory. Each person keeps up to 800 charts; the oldest analyses go first, and trades are kept longest.
+
+API: `GET /api/charts?show=&symbol=&q=` (list, no candles), `GET /api/charts/:id` (one chart with candles), `POST /api/charts/save|delete|remember|forget` (with the `X-Requested-With: bwenge` header).
+
 ## Signal memory
 
 Every signal from the year of real gold history, the winners **and** the losers, is stored with numbers that describe the market when it appeared: trend, average stack, RSI, trend strength, MACD and volatility on D1/H4/H1/M15, where price sat in the range, distance to support and resistance, and the session (31 numbers, `packages/engine/src/features.ts`). The agent's `recall_similar` tool compares the market now with that memory (cosine similarity, same direction) and reports how the most similar past setups ended next to the base rate. It is evidence about the past, not a forecast.
 
 - Winners only would make the agent overconfident, so the memory keeps everything. `GET /api/memory/export.csv` downloads all signals, `?won=1` only the winners (also buttons in the Brief tab).
 - `GET /api/memory` includes an honest check: the oldest 70% rate the newest 30%, and it says whether better-rated setups really did better. Expect "no clear edge" to be a common answer.
-- Rebuilt weekly after the edge table, stored in `data/memory.json`. No outside embedding service is used. Gold only.
+- Rebuilt weekly after the edge table, stored in `data/memory.json`. No outside embedding service is used. Bitcoin has its own (`data/memory-btc.json`).
 
 ### The move book and live learning
 
