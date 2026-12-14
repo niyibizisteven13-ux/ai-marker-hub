@@ -364,3 +364,4 @@ html { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 .empty h3 { margin: 12px 0 4px; font-size: 15px; } .emptybtn { margin-top: 14px; padding: 8px 18px; border-radius: 999px; border: 1px solid rgba(230,184,74,.5); background: rgba(230,184,74,.12); color: var(--gold); font-weight: 700; font-size: 13px; } .emptybtn:hover { background: rgba(230,184,74,.2); }
 .tabs button[role=tab]:focus-visible { outline-offset: -3px; border-radius: 8px; }
+.autotag{display:inline-flex;align-items:center;gap:5px;margin-bottom:6px;padding:2px 8px;border-radius:999px;background:rgba(230,184,74,.13);color:var(--gold);font-size:11px;font-weight:700;letter-spacing:.02em}

@@ -13,7 +13,7 @@ export function AgentCard({ agent, busy, error, signal, auto, onAuto, onRun, onC
     <div className="agent mini aibar" role="toolbar" aria-label="AI tools">
       <button className="agentbtn primary" onClick={onRun} disabled={!canRun} title="Instant AI call on the current chart"><Icon name="sparkle" size={14} /><span>Analyse</span></button>
       <span className="sep" aria-hidden="true" />
-      <button className={`agentauto ${auto ? 'on' : ''}`} onClick={onAuto} aria-pressed={auto} title="Analyse automatically when a new signal appears"><Icon name="bolt" size={13} /><span>Auto</span></button>
+      <button className={`agentauto ${auto ? 'on' : ''}`} onClick={onAuto} aria-pressed={auto} title="When a new signal appears: give a verdict, draw the zones and levels, and show the entry, stop and targets (uses credits)"><Icon name="bolt" size={13} /><span>Auto</span></button>
       {error && <><span className="sep" aria-hidden="true" /><span className="agenterr" role="alert" title={error}><i aria-hidden="true" />{error}</span></>}
     </div>
   );
@@ -23,7 +23,7 @@ export function AgentCard({ agent, busy, error, signal, auto, onAuto, onRun, onC
         <div className="agenthead"><span className="verdict-chip">{agent.marketClosed ? 'CLOSED' : WORD[agent.verdict]}</span><b>{agent.headline}</b><button className="ib" onClick={onClose} aria-label="Close" title="Close"><Icon name="chevron" size={13} /></button></div>
         <p>{agent.answer}</p>
         {lv && <div className="agentlv"><span><em>Entry</em>{px(lv.entryPrice)}</span><span className="sl"><em>Stop</em>{px(lv.stopLoss)}</span><span className="tp"><em>Target</em>{px(lv.takeProfits[0]!)}</span><span><em>RR</em>1:{lv.riskReward.toFixed(1)}</span></div>}
-        <div className="agentfoot"><button className="agentbtn sm" onClick={onRun} disabled={busy || !canRun}>{busy ? <Spark size={12} /> : <Icon name="sparkle" size={12} />} {busy ? 'Analysing' : 'Again'}</button><button className={`agentauto ${auto ? 'on' : ''}`} onClick={onAuto} aria-pressed={auto} title="Analyse automatically when a new signal appears"><Icon name="bolt" size={12} />Auto</button>{agent.credits !== undefined && <span className="spent"><Icon name="bolt" size={10} />−{agent.credits}</span>}</div>
+        <div className="agentfoot"><button className="agentbtn sm" onClick={onRun} disabled={busy || !canRun}>{busy ? <Spark size={12} /> : <Icon name="sparkle" size={12} />} {busy ? 'Analysing' : 'Again'}</button><button className={`agentauto ${auto ? 'on' : ''}`} onClick={onAuto} aria-pressed={auto} title="When a new signal appears: give a verdict, draw the zones and levels, and show the entry, stop and targets (uses credits)"><Icon name="bolt" size={12} />Auto</button>{agent.credits !== undefined && <span className="spent"><Icon name="bolt" size={10} />−{agent.credits}</span>}</div>
       </>}
     </div>
   );

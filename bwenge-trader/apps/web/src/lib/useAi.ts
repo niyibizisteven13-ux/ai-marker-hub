@@ -6,7 +6,7 @@ import { marksToDrawings } from '@bwenge/core';
 import { mergeDrawings, parseDrawCommand } from './drawcmd.js';
 export interface AiLayer { drawings: Drawing[]; plan: CheckedPlan | null }
 export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
-export interface AiMessage { /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
+export interface AiMessage { /** Set on an answer that Auto mode asked for (a new signal appeared). */ auto?: boolean; /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
 /** What the AI drew stays on the chart (per market, on this device) until it is cleared or replaced, and for at most a week. */
@@ -28,21 +28,22 @@ export function useAi(symbol: string = 'XAUUSD') {
   /** The page tells the hook the price and timeframe (so drawing commands work at once) and how to change the view (when the agent asks). */
   const drawCtx = useRef<{ price: number | null; tf: Timeframe; barMs: number } | null>(null); const uiHandler = useRef<((ui: { timeframe?: Timeframe; chartMode?: 'clean' | 'full' | 'bare' }) => void) | null>(null);
   useEffect(() => { fetch('/api/alerts/status').then((r) => r.json()).then((j) => setAvailable(!!j.ai)).catch(() => setAvailable(false)); refresh(); }, [refresh]);
-  const ask = useCallback(async (question: string) => {
-    const q = question.trim(); if (q.length < 2 || busy) return;
+  /** `auto` is Auto mode asking on the person's behalf: it uses the agent whatever the chat mode, adds no question to the chat, and marks the answer as Auto's. */
+  const ask = useCallback(async (question: string, opts?: { auto?: boolean }) => {
+    const q = question.trim(); if (q.length < 2 || busy) return; const auto = !!opts?.auto, viaAgent = agentMode || auto;
     const history = log.current.filter((m) => !m.error).slice(-6).map((m) => ({ role: m.role, text: m.text }));
     // A plain drawing command ("draw a line at 48,000", "clear all drawings") is done here, at once, with no model and no credits.
-    const ctx = drawCtx.current, cmd = ctx ? parseDrawCommand(q, ctx.price) : null;
+    const ctx = drawCtx.current, cmd = ctx && !auto ? parseDrawCommand(q, ctx.price) : null;
     if (cmd && ctx) {
       if (cmd.kind === 'clear') setLayer(EMPTY_LAYER); else if (cmd.kind === 'add') setLayer({ drawings: mergeDrawings(layerRef.current.drawings, marksToDrawings(cmd.marks, ctx.price!, Date.now(), ctx.tf, ctx.barMs, Date.now().toString(36))), plan: layerRef.current.plan });
       setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), { role: 'user', text: q }, { role: 'assistant', fresh: true, text: cmd.reply, steps: cmd.kind === 'refuse' ? undefined : ['Drew instantly'], unverified: [] }]); return;
     }
-    setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), { role: 'user', text: q }]); setBusy(true); setLiveSteps([]);
+    setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), ...(auto ? [] : [{ role: 'user' as const, text: q }])]); setBusy(true); setLiveSteps([]);
     try {
       // The agent streams each step as it happens ("Read the market", "Read the technicals"...) so there is never a blank wait; the last line carries the answer.
-      const r = await fetch(agentMode ? '/api/ai/agent' : '/api/ai/chat', { method: 'POST', headers: agentMode ? { ...H, Accept: 'application/x-ndjson' } : H, body: JSON.stringify({ question: q, history, symbol }) });
+      const r = await fetch(viaAgent ? '/api/ai/agent' : '/api/ai/chat', { method: 'POST', headers: viaAgent ? { ...H, Accept: 'application/x-ndjson' } : H, body: JSON.stringify({ question: q, history, symbol }) });
       const j: any = await readReply(r, (s) => setLiveSteps((x) => [...x, s])); const ok = j.__ok;
-      setMessages((m) => [...m, ok ? { role: 'assistant', fresh: true, text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null, alerts: Array.isArray(j.alerts) ? j.alerts : undefined } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (ok && agentMode && (j.plan || j.clearDrawings || (Array.isArray(j.drawings) && j.drawings.length))) { const cur = layerRef.current, fresh: Drawing[] = Array.isArray(j.drawings) ? j.drawings : []; setLayer({ drawings: mergeDrawings(j.clearDrawings ? [] : cur.drawings, fresh), plan: j.plan ?? (j.clearDrawings ? null : cur.plan) }); }
+      setMessages((m) => [...m, ok ? { role: 'assistant', fresh: true, ...(auto ? { auto: true } : {}), text: j.answer, unverified: j.unverified ?? [], credits: typeof j.credits === 'number' ? j.credits : undefined, steps: Array.isArray(j.steps) ? j.steps : undefined, plan: j.plan ?? null, proposal: j.proposal ?? null, alerts: Array.isArray(j.alerts) ? j.alerts : undefined } : { role: 'assistant', text: j.error || 'The AI could not answer right now.', error: true, link: typeof j.upgradeUrl === 'string' ? j.upgradeUrl : undefined }]); if (ok && viaAgent && (j.plan || j.clearDrawings || (Array.isArray(j.drawings) && j.drawings.length))) { const cur = layerRef.current, fresh: Drawing[] = Array.isArray(j.drawings) ? j.drawings : []; setLayer({ drawings: mergeDrawings(j.clearDrawings ? [] : cur.drawings, fresh), plan: j.plan ?? (j.clearDrawings ? null : cur.plan) }); }
       if (ok && j.ui && uiHandler.current) uiHandler.current(j.ui);
       if (ok && Array.isArray(j.alerts) && j.alerts.some((a: { ok?: boolean }) => a.ok) && typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission().catch(() => {}); if (ok || j.__status === 402) refresh();
     } catch { setMessages((m) => [...m, { role: 'assistant', text: 'Could not reach the server.', error: true }]); } finally { setBusy(false); }
