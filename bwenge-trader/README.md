@@ -200,6 +200,18 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 - **Honest verdict.** Under 30 finished trades it says "too early to judge"; after that it gives the result with its uncertainty. A simulated profit is not proof of a real one.
 - **Control.** `GET /api/bot`; `POST /api/bot/control | fund | train` (header `X-Requested-With: bwenge`). With a login on, only the owner (password login) or emails in `BOT_ADMINS` (default: `TRADER_ALLOWED_EMAILS`) can change it; everyone signed in can watch. `BOT=off` stops it. State lives in `data/bot.json`, the account in the paper book under the user `bot`. The agent's `bot_status` tool answers "how is the bot doing?".
 
+## Drawing tools (TradingView and MetaTrader 5 style)
+
+The chart has its own drawing tools. Drawings are stored as time and price, not pixels, so they stay in place across timeframes, zoom and new candles. They are kept per market in your browser, and **Save** puts them in your chart memory.
+
+- **Tools:** trend line, ray, extended line, horizontal line and ray, vertical line, parallel channel, Fibonacci retracement and extension (levels with prices), rectangle, arrow, long and short position (target, stop, percent, R:R; drag the handles), measure (price change, percent, candles, time) and text.
+- **Desktop:** a tool rail on the left of the chart, with a flyout per group, magnet (snaps to open/high/low/close), keep drawing, show/hide, undo, redo and remove all. At the bottom is **full width**, which hides the side panel.
+- **Circle of tools (MT5):** right-click or long-press the chart (a tap on a phone) and the tools open in a circle; the one you pick starts at that point.
+- **Editing:** click a drawing to select it, drag it or its handles. The bar above the chart changes colour, thickness, line style and text, and can lock, copy and delete.
+- **Keys:** Alt+T trend, Alt+H horizontal, Alt+J horizontal ray, Alt+V vertical, Alt+F Fibonacci, Alt+R rectangle, Alt+L long, Alt+S short, Alt+M measure, Alt+X text; Esc cancels, Delete removes, Ctrl+Z / Ctrl+Y undo and redo.
+
+Code: the pure model is `apps/web/src/lib/tools.ts` (geometry, hit-testing, editing, undo; tested). State lives in `lib/useUserDrawings.ts`, and the chart pieces are in `components/chart/` (layer, interaction, rail, circle, object bar).
+
 ## Chart memory (the AI remembers you)
 
 Every person gets their own memory on the server (`data/person-memory.json`), so it follows them across devices:
