@@ -13,6 +13,19 @@ export const finnhubProtocol = (apiKey: string): TickProtocol => ({ name: 'finnh
 /** Coinbase's public market data feed: no account, no key. */
 export const coinbaseProtocol: TickProtocol = { name: 'coinbase', url: () => 'wss://ws-feed.exchange.coinbase.com', subscribe: (syms) => [JSON.stringify({ type: 'subscribe', product_ids: syms, channels: ['ticker'] })],
   parse(raw) { const m = JSON.parse(raw) as { type?: string; price?: string; time?: string; product_id?: string; message?: string; reason?: string }; if (m.type === 'ticker') return { ticks: [{ s: m.product_id, p: Number(m.price), t: Date.parse(String(m.time)) }] }; if (m.type === 'error') return { ticks: [], error: String(m.message ?? m.reason ?? 'error').slice(0, 120) }; return { ticks: [] }; } };
+/**
+ * Binance's public market-data stream (no account, no key): the best bid and ask of a pair on every change. Used for PAX Gold (PAXGUSDT), the gold token
+ * that moves with spot gold; `map` turns each mid price into what the chart should show (or null to skip it).
+ */
+export const binanceBookProtocol = (map: (symbol: string, mid: number, at: number) => number | null = (_s, m) => m, now: () => number = Date.now): TickProtocol => ({
+  name: 'binance', url: () => 'wss://data-stream.binance.vision/stream?streams=paxgusdt@bookTicker', subscribe: () => [],
+  parse(raw) {
+    const m = JSON.parse(raw) as { data?: { s?: string; b?: string; a?: string }; s?: string; b?: string; a?: string; error?: { msg?: string } }, d = m.data ?? m;
+    if (m.error) return { ticks: [], error: String(m.error.msg ?? 'error').slice(0, 120) };
+    const bid = Number(d.b), ask = Number(d.a); if (!d.s || !(bid > 0) || !(ask > 0) || ask < bid) return { ticks: [] };
+    const t = now(), p = map(d.s, (bid + ask) / 2, t); return p === null || !Number.isFinite(p) ? { ticks: [] } : { ticks: [{ s: d.s, p, t }] };
+  },
+});
 interface HubOptions { /** Needed for Finnhub (and its price-endpoint fallback); not for Coinbase. */ apiKey?: string; protocol?: TickProtocol; ws?: WsFactory; now?: () => number; silentMs?: number; log?: (m: string) => void; setTimer?: typeof setTimeout; /** Free fallback: Finnhub's price endpoint, polled while a symbol's socket is silent and its market is open. */ rest?: { fetcher?: typeof fetch; everyMs?: number; isOpen?: (appSymbol: string) => boolean } }
 export interface TickHub { feed(appSymbol: string): TickFeed; start(): void; stop(): void }
 

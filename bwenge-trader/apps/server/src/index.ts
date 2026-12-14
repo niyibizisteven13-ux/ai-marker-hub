@@ -14,7 +14,8 @@ import { Memory } from './memory.js';
 import { Predictor } from './predict.js';
 import { mailFromEnv, mailConfig } from './mail.js';
 import { renderAlertEmail } from './emailTemplate.js';
-import { coinbaseProtocol, createTickHub } from './ticks.js';
+import { binanceBookProtocol, coinbaseProtocol, createTickHub } from './ticks.js';
+import { createGoldAnchor } from './goldAnchor.js';
 import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type BotApi, type ChartsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
@@ -110,7 +111,12 @@ const alerts: AlertsApi | undefined = scanner ? {
 const goldHub = env.FINNHUB_API_KEY?.trim() ? createTickHub({ apiKey: env.FINNHUB_API_KEY.trim(), symbols: { XAUUSD: env.FINNHUB_SYMBOL?.trim() || 'OANDA:XAU_USD' }, log, rest: { isOpen: (s) => statusFor(s, Date.now()).open } }) : undefined;
 // Bitcoin ticks straight from Coinbase's public feed (no account, no key): the live candle forms on every trade.
 const btcHub = env.BTC_SOURCE === 'twelvedata' ? undefined : createTickHub({ protocol: coinbaseProtocol, symbols: { BTCUSD: 'BTC-USD' }, log });
-const ticks = goldHub || btcHub ? { ...(goldHub ? { XAUUSD: goldHub.feed('XAUUSD') } : {}), ...(btcHub ? { BTCUSD: btcHub.feed('BTCUSD') } : {}) } : undefined;
+// Without a Finnhub key, gold still moves live: PAX Gold's best bid and ask from Binance's public stream (no key), with its small gap to spot measured
+// against real XAU/USD closes and taken off, so the chart keeps spot levels. Nothing is sent while spot gold is closed. GOLD_TICKS=off turns it off.
+const goldAnchor = createGoldAnchor({ isOpen: () => statusFor('XAUUSD', Date.now()).open });
+const tokenHub = !goldHub && env.GOLD_TICKS !== 'off' && (provider || gecko) ? createTickHub({ protocol: binanceBookProtocol((_s, mid, at) => { goldAnchor.record(mid, at); return goldAnchor.adjust(mid); }), symbols: { XAUUSD: 'PAXGUSDT' }, log }) : undefined;
+const goldFeedHub = goldHub ?? tokenHub;
+const ticks = goldFeedHub || btcHub ? { ...(goldFeedHub ? { XAUUSD: goldFeedHub.feed('XAUUSD') } : {}), ...(btcHub ? { BTCUSD: btcHub.feed('BTCUSD') } : {}) } : undefined;
 const memory = new Memory(resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'memory.json'));
 /** Every possible buy and sell on past candles, with the reason and what happened next. */
 const dataBase = env.TRADER_DATA || resolve(here, '../../../data');
@@ -457,14 +463,27 @@ const charts: ChartsApi = {
     people.add({ user: u, kind: 'analysis', symbol: sym, tf: entryTf, price: priceOf(sym), title: `${specOf(sym).short} AI ${kind === 'analyse' ? 'analysis' : 'answer'}${r.verdict ? ` · ${r.verdict}` : ''}: ${first}`, question, why: (r.answer ?? '').slice(0, 400), candles: candlesOf(sym), drawings: r.drawings ?? [], plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: [...r.plan.targets], rr: r.plan.rr } : null });
   },
 };
+/**
+ * Measures PAX Gold's gap to spot: on every closed 15-minute gold candle the scanner already has (no extra vendor call), and, when there is no recent
+ * measurement (at start, or the scanner is behind), on the 5-minute candle that just closed (a call or two after each close, only until it has one).
+ */
+let gapSeenClose = 0, gapFetchAt = 0;
+const measureGoldGap = () => {
+  if (!statusFor('XAUUSD', Date.now()).open) return;
+  const use = (c: Candle | undefined, tfMs: number) => { if (!c) return false; const at = c.time + tfMs; if (at <= gapSeenClose || Date.now() - at > 10 * 60_000) return false; const ok = goldAnchor.spot(c.close, at); if (ok) { const first = goldAnchor.status().samples === 1; gapSeenClose = at; if (first) log(`gold ticks: live from PAX Gold (Binance), ${goldAnchor.status().gap! >= 0 ? '+' : ''}${goldAnchor.status().gap} from spot`); } return ok; };
+  if (use(scanner?.latest('M15').at(-1), TF_MS.M15)) return;
+  // Without a recent measurement: read the 5-minute candle that just closed (8 to 60 seconds after each close, so the stream was already running then).
+  const sinceClose = Date.now() % TF_MS.M5; if (!goldAnchor.stale() || !bgHistory || sinceClose < 8000 || sinceClose > 60_000 || Date.now() - gapFetchAt < 19_000) return; gapFetchAt = Date.now();
+  void bgHistory('M5', 3, 'XAUUSD').then((c) => { use(c.at(-1), TF_MS.M5); }).catch(() => {});
+};
 const app = createApp({ goldTokens: goldTokensInfo, charts, canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, backtests: btcBacktest ? { BTCUSD: btcBacktest } : undefined, bot: botApi, botAdmins: (env.BOT_ADMINS ?? (allowedList.includes('*') ? '' : allowedList.join(','))).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean), ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
-  log(`Bwenge Trader on http://${host}:${port}  live data: ${provider || goldFromGecko ? 'on' : 'off (demo only)'}  gold: ${goldFromGecko ? 'CoinGecko (PAX Gold)' : provider ? `Twelve Data${gecko ? ', CoinGecko if it fails' : ''}` : 'none'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
+  log(`Bwenge Trader on http://${host}:${port}  live data: ${provider || goldFromGecko ? 'on' : 'off (demo only)'}  gold ticks: ${goldHub ? 'Finnhub' : tokenHub ? 'PAX Gold (Binance), anchored to spot' : 'off'}  gold: ${goldFromGecko ? 'CoinGecko (PAX Gold)' : provider ? `Twelve Data${gecko ? ', CoinGecko if it fails' : ''}` : 'none'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
   log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (needs TWELVEDATA_API_KEY)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on, sent from ${mailConfig(env).from} (${emailTo.length} owner address${emailTo.length === 1 ? '' : 'es'}, plus each person's own for alerts)` : 'off (needs RESEND_API_KEY or SMTP_HOST)'}  events: ${kinds.join(',')}`);
-  scanner?.start(); goldHub?.start(); btcHub?.start();
+  scanner?.start(); goldHub?.start(); btcHub?.start(); if (tokenHub) { tokenHub.start(); measureGoldGap(); setInterval(measureGoldGap, 20_000).unref?.(); }
   if (backtest) setTimeout(() => void backtest.refresh(), 20_000);
   if (btcBacktest) setTimeout(() => void btcBacktest.refresh(), 150_000); // after gold, so the data vendor's per-minute limit is respected
   // The learning loop, every 10 minutes: a new weekly brief when the week turns over (and a refresh now and then), and the edge table once a week from a full-year backtest.
