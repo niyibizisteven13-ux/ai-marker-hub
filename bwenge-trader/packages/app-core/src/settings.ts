@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /** Each chart timeframe's bias timeframe: the next one up (the highest bias is the daily itself). */
 export const BIAS_FOR: Record<Timeframe, Timeframe> = { M1: 'M15', M5: 'H1', M15: 'H1', H1: 'H4', H4: 'D1', D1: 'D1' };
-export const CHART_TIMEFRAMES: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
+export const CHART_TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 
 /** Turns the person's settings into the engine's configuration and news list. */
 export interface Market { symbol: string; /** True for a market that never closes (bitcoin): the gold trading-session and news filters do not apply. */ always: boolean; /** The market's own spread limit for the engine (dollars). */ maxSpread?: number }

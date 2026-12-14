@@ -123,8 +123,11 @@ export function App() {
   // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
   const otherId = SYMBOL_IDS.find((id) => id !== symbol)!, otherQuote = useQuote(otherId, b.mode === 'live');
   // What the AI chat needs: the price and timeframe (drawing commands work at once) and a way to change the view when the agent asks.
+  // The 1-minute chart needs live ticks and history, so it is offered on live data only; demo and file replays are built from 5-minute candles.
+  const tfList = b.mode === 'live' ? CHART_TIMEFRAMES : CHART_TIMEFRAMES.filter((x) => x !== 'M1');
+  useEffect(() => { if (b.mode !== 'live' && settings.entryTf === 'M1') b.setSettings({ ...settings, entryTf: 'M5' }); }, [b.mode, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
   ai.drawCtx.current = { price: last ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
-  ai.uiHandler.current = (ui) => { if (ui.timeframe && CHART_TIMEFRAMES.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); if (ui.chartMode) setChartMode(ui.chartMode); };
+  ai.uiHandler.current = (ui) => { if (ui.timeframe && tfList.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); if (ui.chartMode) setChartMode(ui.chartMode); };
   const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];
   const quote = { price: lastC ? lastC.close : null, bid: lastC ? lastC.close.toFixed(2) : '–', ask: lastC ? (lastC.close + spec.spread).toFixed(2) : '–', up: change >= 0, pct: prev ? (change / prev.close) * 100 : 0, time: lastC ? new Date(lastC.time + TF_MS[settings.entryTf]).toISOString().slice(11, 19) : '', high: hiLo.length ? Math.max(...hiLo.map((c) => c.high)) : null, low: hiLo.length ? Math.min(...hiLo.map((c) => c.low)) : null, spreadPts: Math.round(spec.spread * 100) };
   const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss, { contractSize: spec.contract }).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
@@ -134,7 +137,7 @@ export function App() {
   if (mt5) return (
     <>
       {toasts}
-      <Mt5Shell symbol={symbol} tradeEnabled onSymbol={setSymbol} other={{ id: otherId, price: otherQuote?.price ?? null, pct: otherQuote?.pct ?? null }} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} tf={settings.entryTf} tfs={CHART_TIMEFRAMES} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
+      <Mt5Shell symbol={symbol} tradeEnabled onSymbol={setSymbol} other={{ id: otherId, price: otherQuote?.price ?? null, pct: otherQuote?.pct ?? null }} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} tf={settings.entryTf} tfs={tfList} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
         marketText={b.mode === 'live' ? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${lastC.open.toFixed(2)}  H ${lastC.high.toFixed(2)}  L ${lastC.low.toFixed(2)}  C ${lastC.close.toFixed(2)}` : ''}
         ideas={ideas} deals={deals} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
         onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}
@@ -145,7 +148,7 @@ export function App() {
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
       {toasts}
-      <Header symbol={symbol} onSymbol={setSymbol} price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={CHART_TIMEFRAMES} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
+      <Header symbol={symbol} onSymbol={setSymbol} price={last ? last.close : null} change={change} prevClose={prev ? prev.close : null} aiAvailable={ai.available === true} tfs={tfList} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
         trends={{ D1: analysis?.trends.D1, H4: analysis?.trends.H4, H1: analysis?.trends.H1, M15: analysis?.trends.M15 }} live={b.mode === 'live'} mk={mk} sessions={spec.hours === 'always' ? '24/7' : sessions.length ? sessions.map((x) => SESSION_SHORT[x]).join('·') : 'off'} sessionTip={spec.hours === 'always' ? 'Bitcoin trades all day, every day' : sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
         push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
 

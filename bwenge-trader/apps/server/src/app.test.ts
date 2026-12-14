@@ -240,6 +240,10 @@ describe('live stream (server-sent events)', () => {
     setTimeout(() => s.push(2406), 50); const ev = await readEvents(res, 2); ac.abort(); expect(ev[0].candle).toMatchObject({ time: T, open: 2400, close: 2403 }); expect(ev[1].candle).toMatchObject({ open: 2400, high: 2406, close: 2406 });
     await new Promise((r) => setTimeout(r, 100)); expect(s.subs.size).toBe(0);
   });
+  it('sends the forming 1-minute candle too, so the M1 chart is exact', async () => {
+    const s = stream(); const b = await boot({ ticks: { XAUUSD: { ...s.feed, latest: () => ({ price: 2403, at: 1, candle: { time: T, open: 2400, high: 2405, low: 2399, close: 2403 }, candle1: { time: T + 120_000, open: 2402, high: 2403, low: 2402, close: 2403 } }) } }, history: async () => [], now: () => T + 60_000 } as never);
+    const j = (await (await fetch(`${b}/api/live`)).json()) as { m1: { open: number; time: number }; candle: { time: number } }; expect(j.m1).toMatchObject({ open: 2402, time: T + 120_000 }); expect(j.candle.time).toBe(T);
+  });
   it('says 404 when the server has no real-time feed, so the page falls back to polling', async () => { const b = await boot({} as never); expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); });
 });
 
