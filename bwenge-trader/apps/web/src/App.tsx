@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type PointerEvent as RPtr } from 'react';
-import { atr as atrOf, sessionsAt, technicalRead, TF_MS, type Signal, type Trend } from '@bwenge/engine';
+import { atr as atrOf, sessionsAt, technicalRead, TF_MS, type Drawing, type Signal, type Trend } from '@bwenge/engine';
 import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
 import { SignalPanel } from './components/SignalPanel.js';
@@ -15,6 +15,9 @@ import { BriefPanel } from './components/BriefPanel.js';
 import { BotPanel } from './components/BotPanel.js';
 import { MemoryPanel } from './components/MemoryPanel.js';
 import { saveChart } from './lib/useCharts.js';
+import { useUserDrawings } from './lib/useUserDrawings.js';
+import { toEngine } from './lib/tools.js';
+import { ToolRail } from './components/chart/ToolRail.js';
 import { useBot } from './lib/useBot.js';
 import { PaperPanel, RunsPanel, OrderTicket, type Idea as PaperIdea, type Market } from './components/PaperPanel.js';
 import { usePaper } from './lib/usePaper.js';
@@ -101,7 +104,8 @@ export function App() {
 
   const view = (() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })();
   /** Keeps the chart on screen in the person's chart memory, with what is drawn on it and the AI plan. */
-  const saveNow = async () => { if (b.mode !== 'live') { setToast('Only the live chart can be saved.'); setTimeout(() => setToast(null), 2500); return; } const note = window.prompt('Save this chart. Add a note (optional):', ''); if (note === null) return; const err = await saveChart({ symbol, drawings: [...ai.layer.drawings, ...(analysis?.drawings ?? [])].slice(0, 60), plan: ai.layer.plan ?? null, ...(note.trim() ? { note: note.trim() } : {}) }); setToast(err ?? 'Chart saved to your memory'); setTimeout(() => setToast(null), 2500); };
+  const draw = useUserDrawings(symbol), rail = !phone && !mt5;
+  const saveNow = async () => { if (b.mode !== 'live') { setToast('Only the live chart can be saved.'); setTimeout(() => setToast(null), 2500); return; } const note = window.prompt('Save this chart. Add a note (optional):', ''); if (note === null) return; const err = await saveChart({ symbol, drawings: [...draw.items.flatMap((d) => { const e = toEngine(d, settings.entryTf); return e ? [e as unknown as Drawing] : []; }), ...ai.layer.drawings, ...(analysis?.drawings ?? [])].slice(0, 60), plan: ai.layer.plan ?? null, ...(note.trim() ? { note: note.trim() } : {}) }); setToast(err ?? 'Chart saved to your memory'); setTimeout(() => setToast(null), 2500); };
   const memAsk = ai.available ? (q: string) => { ai.setAgentMode(true); setSeed(q); if (phone && !mt5) openTab('ask'); else setTab('ask'); if (mt5) setM5sub('ai'); } : undefined;
   const chartCol = (
       <section className="chartcol">
@@ -114,10 +118,10 @@ export function App() {
               <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
-          <div className="chartwrap">
+          <div className={`chartwrap${rail ? ' withrail' : ''}`}>
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
-            : <Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...view} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
+            : <div className="chartrow">{rail && <ToolRail draw={draw} full={!layout.open} onFull={() => setLayout({ ...layout, open: !layout.open })} />}<Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...view} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} draw={draw} /></div>}
           {!phone && ai.available && tab !== 'ask' && (focus || !layout.open) && <button className="chatfab" onClick={() => { setTab('ask'); setFocus(false); if (!layout.open) setLayout({ ...layout, open: true }); }} aria-label="Chat with Bwenge"><img src="/bwenge.svg" alt="" />Chat with Bwenge</button>}
           <div className="aidock">
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />

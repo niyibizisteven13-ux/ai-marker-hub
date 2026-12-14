@@ -1,13 +1,18 @@
 import { useEffect, useRef } from 'react';
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
+import { toolOf, type ToolId } from '../lib/tools.js';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import { axis, mdHm } from '../lib/tz.js';
 import { countdownText, msToClose } from '../lib/countdown.js';
 import type { LoggedSignal } from '@bwenge/core';
+import type { DrawCtl } from '../lib/useUserDrawings.js';
+import { useDrawInteraction } from './chart/useDrawInteraction.js';
+import { RadialMenu } from './chart/RadialMenu.js';
+import { ObjectBar } from './chart/ObjectBar.js';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void }
+export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -42,7 +47,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick }: ChartProps) {
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick, draw }: ChartProps) {
   const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf };
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null; liveBar: Candle | null } | null>(null);
 
@@ -96,5 +101,13 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
   }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift]);
 
-  return <div ref={host} className="chart" data-testid="chart" />;
+  const ui = useDrawInteraction(host, api, latest, draw);
+  const box = host.current ? { w: host.current.clientWidth, h: host.current.clientHeight } : { w: 600, h: 400 };
+  return <div ref={host} className={`chart${draw && draw.tool !== 'cursor' ? ' drawing' : ''}`} data-testid="chart">
+    {draw?.selected && !draw.hidden && <ObjectBar d={draw.selected} draw={draw} barMs={TF_MS[tf]} />}
+    {draw && draw.tool !== 'cursor' && <div className="drawhint" role="status">{toolHint(draw.tool)}<button onClick={() => draw.setTool('cursor')}>Esc</button></div>}
+    {ui.radial && <RadialMenu x={ui.radial.x} y={ui.radial.y} price={ui.radial.pt.p.toFixed(2)} bounds={box} onPick={ui.pickFromRadial} onClose={ui.closeRadial} />}
+  </div>;
 }
+
+const toolHint = (t: ToolId) => { const d = toolOf(t); return `${d.name}: ${d.hint}`; };
