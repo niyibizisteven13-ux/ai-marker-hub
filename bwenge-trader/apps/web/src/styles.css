@@ -450,6 +450,16 @@ html { color-scheme: dark; }
 @media (max-width: 640px) { .stbtn .stlbl { display: none; } .status > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .status { align-items: center; } }
 /* Gold on CoinGecko */
 .goldtok h4{display:flex;align-items:center;gap:6px}
-.gtrow{display:grid;grid-template-columns:44px 1fr auto 58px 52px;align-items:center;gap:8px;margin:7px 0;font-size:13px;font-variant-numeric:tabular-nums}
-.gtrow b{font-size:12px;color:#e6b84a}.gtname{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gtrow em{font-style:normal;font-weight:600}
+.gtlive{margin-left:auto;text-transform:none;letter-spacing:0;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+.gtlive i{width:7px;height:7px;border-radius:50%;background:#22c59a;box-shadow:0 0 0 0 rgba(34,197,154,.6);animation:gtpulse 2s infinite}
+@keyframes gtpulse{0%{box-shadow:0 0 0 0 rgba(34,197,154,.55)}70%{box-shadow:0 0 0 7px rgba(34,197,154,0)}100%{box-shadow:0 0 0 0 rgba(34,197,154,0)}}
+.gtrow{display:grid;grid-template-columns:44px 1fr 70px 58px 52px;align-items:center;gap:8px;margin:7px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.gtrow b{font-size:12px;color:#e6b84a}
+.gtprice{font-style:normal;font-weight:700;font-size:15px;padding:1px 6px;margin-left:-6px;border-radius:6px;justify-self:start}.gtprice.up{color:#22c59a}.gtprice.down{color:#f05252}
+.gtprice.flash.up{animation:gtup 1.6s ease-out}.gtprice.flash.down{animation:gtdown 1.6s ease-out}
+@keyframes gtup{0%{background:rgba(34,197,154,.35)}100%{background:transparent}}@keyframes gtdown{0%{background:rgba(240,82,82,.35)}100%{background:transparent}}
+.gtmove{font-size:12px;color:var(--muted)}.gtmove.up{color:#22c59a}.gtmove.down{color:#f05252}
 .gtchg{text-align:right;font-size:12px}.gtchg.up{color:#22c59a}.gtchg.down{color:#f05252}.gtgap{text-align:right;font-size:12px;color:var(--muted)}
+.gtspark{display:block;width:100%;height:auto;margin:6px 0 2px}.gtspark .ln{fill:none;stroke-width:1.6;vector-effect:non-scaling-stroke}.gtspark .ln.up{stroke:#22c59a}.gtspark .ln.down{stroke:#f05252}
+.gtspark .fill.up{fill:rgba(34,197,154,.10)}.gtspark .fill.down{fill:rgba(240,82,82,.10)}.gtspark .dot.up{fill:#22c59a}.gtspark .dot.down{fill:#f05252}
+@media (prefers-reduced-motion:reduce){.gtlive i,.gtprice.flash.up,.gtprice.flash.down{animation:none}}

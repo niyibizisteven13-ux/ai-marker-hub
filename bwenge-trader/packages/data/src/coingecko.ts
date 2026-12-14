@@ -63,7 +63,7 @@ export class CoinGeckoProvider implements MarketDataProvider {
 
   /** The gold tokens' prices and last 24 hours. */
   async goldTokens(): Promise<GoldTokens> {
-    const body = await this.get(`/coins/markets?vs_currency=usd&ids=${GOLD_TOKENS.map((t) => t.id).join(',')}&price_change_percentage=24h`);
+    const body = await this.get(`/coins/markets?vs_currency=usd&ids=${GOLD_TOKENS.map((t) => t.id).join(',')}&price_change_percentage=24h`, 20_000);
     if (!Array.isArray(body)) throw new DataProviderError('BAD_RESPONSE', 'CoinGecko returned something unreadable.');
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     const tokens = GOLD_TOKENS.flatMap((t) => { const r = body.find((x: any) => x?.id === t.id), price = num(r?.current_price); if (!r || !price || price <= 0) return [];
@@ -72,9 +72,15 @@ export class CoinGeckoProvider implements MarketDataProvider {
     return { tokens, asOf: this.now(), source: 'coingecko' };
   }
 
-  /** One request at a time, spaced out, and the same answer reused for a minute (the scanner asks for several timeframes built from the same samples). */
-  private get(path: string): Promise<any> {
-    const hit = this.cache.get(path), now = this.now(); if (hit && now - hit.at < this.cacheMs) return hit.body;
+  /** PAX Gold over the last 24 hours, 5 minutes apart (for a small chart), oldest first. */
+  async goldSpark(): Promise<Array<[number, number]>> {
+    const body = await this.get('/coins/pax-gold/market_chart?vs_currency=usd&days=1', 5 * 60_000);
+    return Array.isArray(body?.prices) ? (body.prices as Array<[number, number]>).filter(([t, p]) => Number.isFinite(t) && Number.isFinite(p) && p > 0) : [];
+  }
+
+  /** One request at a time, spaced out, and the same answer reused for a while (a minute by default) (the scanner asks for several timeframes built from the same samples). */
+  private get(path: string, ttl = this.cacheMs): Promise<any> {
+    const hit = this.cache.get(path), now = this.now(); if (hit && now - hit.at < ttl) return hit.body;
     const body = (this.queue = this.queue.catch(() => undefined).then(async () => {
       const wait = this.lastAt + this.spacing - Date.now(); if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
       this.lastAt = Date.now(); return this.fetchOnce(path);

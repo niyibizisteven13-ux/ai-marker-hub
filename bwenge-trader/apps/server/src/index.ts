@@ -153,9 +153,16 @@ const personApi: PersonApi = {
   talks: (u, q) => { const t = people.searchTalks(u, q, 5); return t.length ? t.map((x) => `- ${new Date(x.at).toISOString().slice(0, 16).replace('T', ' ')} UTC (${specOf(x.symbol).short}) Q: ${x.question.slice(0, 160)}\n  A: ${x.answer.slice(0, 360)}`).join('\n') : 'No earlier conversation matches.'; },
 };
 /** Gold on CoinGecko next to the chart's spot price: the gap per token, and while spot is closed, how far the tokens moved since its last close. */
+/** Each token's last price and its last move (the change from the price before it), so the card can show which way it just went. */
+const tokenMoves = new Map<string, { price: number; move: number; movedAt: number }>();
 const goldTokensInfo = gecko ? async () => {
-  const g = await gecko.goldTokens(), run = desk.run('XAUUSD'), spot = run?.price ?? null, open = statusFor('XAUUSD', Date.now()).open;
-  return { ...g, spot, spotOpen: open, tokens: g.tokens.map((t) => ({ ...t, gap: spot ? Math.round((t.price - spot) * 100) / 100 : null })) };
+  const [g, spark] = await Promise.all([gecko.goldTokens(), gecko.goldSpark().catch(() => [] as Array<[number, number]>)]), run = desk.run('XAUUSD'), spot = run?.price ?? null, open = statusFor('XAUUSD', Date.now()).open;
+  const tokens = g.tokens.map((t) => {
+    const was = tokenMoves.get(t.id); if (!was || was.price !== t.price) tokenMoves.set(t.id, { price: t.price, move: was ? Math.round((t.price - was.price) * 100) / 100 : 0, movedAt: was ? Date.now() : 0 });
+    const m = tokenMoves.get(t.id)!; return { ...t, gap: spot ? Math.round((t.price - spot) * 100) / 100 : null, move: m.move, movedAt: m.movedAt || null };
+  });
+  const step = Math.max(1, Math.floor(spark.length / 96)); // about 96 points are plenty for a small chart
+  return { ...g, spot, spotOpen: open, tokens, spark: spark.filter((_, i) => i % step === 0 || i === spark.length - 1).map(([t, p]) => [t, Math.round(p * 100) / 100]) };
 } : undefined;
 const goldTokensText = goldTokensInfo ? async () => {
   const g = await goldTokensInfo(), f = (v: number | null, d = 2) => (v === null ? '?' : v.toFixed(d));
