@@ -127,7 +127,7 @@ describe('agent (tools)', () => {
     const { f, seen } = script([[use('market_snapshot', {})], [use('draw_marks', { marks: [{ kind: 'level', price: 2395, label: 'Floor' }, { kind: 'level', price: 9999, label: 'Far' }] }, 't2'), use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'Floor holds' }, 't3')], [text('Buy near the floor, stop under it. Risk: news.')]]);
     const r = await mkAgent(f, WED).agent('draw me a plan', [], '9.9.9.1');
     expect(r.plan).toMatchObject({ direction: 'long', entry: 2399, stop: 2393 }); expect(r.drawings).toHaveLength(1); expect(r.steps).toEqual(['Read the market', 'Drew 1 mark', 'Planned a buy']); expect(r.answer).toContain('Buy near'); expect(r.usage).toEqual({ model: 'claude-sonnet-5-5', input: 1200, output: 180 });
-    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'technical_read', 'weekly_brief', 'news_brief', 'edge_stats', 'recall_similar', 'draw_marks', 'clear_drawings', 'position_size', 'set_view', 'plan_position', 'paper_order', 'my_orders', 'auto_trade', 'trade_memory', 'remember', 'chart_memory', 'past_conversations', 'bot_status', 'set_watch', 'run_backtest']);
+    const results = JSON.stringify(seen[2].messages); expect(results).toContain('Dropped'); expect(results).toContain('ACCEPTED'); expect(seen[0].tools.map((t: any) => t.name)).toEqual(['market_snapshot', 'technical_read', 'weekly_brief', 'gold_tokens', 'news_brief', 'edge_stats', 'recall_similar', 'draw_marks', 'clear_drawings', 'position_size', 'set_view', 'plan_position', 'paper_order', 'my_orders', 'auto_trade', 'trade_memory', 'remember', 'chart_memory', 'past_conversations', 'bot_status', 'set_watch', 'run_backtest']);
   });
   it('sends a bad plan back with the reason, so the agent can fix it', async () => {
     const { f, seen } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2398.5, targets: [2410], reason: 'x' })], [use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' }, 't2')], [text('Done.')]]);
@@ -148,6 +148,14 @@ describe('agent (tools)', () => {
     const r = await mkAgent(f, WED, { getBrief: () => 'WEEK from 12-06. Last week high 2405.', getNews: () => 'UPCOMING: CPI 13:30.', getEdge: () => 'EDGE TABLE: Swift London buy +0.2R (41 trades).' }).agent('analyse the week', [], '9.9.9.6');
     const out = JSON.stringify(seen[1].messages); expect(out).toContain('Last week high 2405'); expect(out).toContain('CPI 13:30'); expect(out).toContain('Swift London buy'); expect(r.steps).toEqual(['Read the weekly brief', 'Checked the news', 'Checked what worked']);
     const empty = script([[use('edge_stats', {}), use('news_brief', {}, 't2')], [text('ok')]]); await mkAgent(empty.f, WED).agent('what worked', [], '9.9.9.7'); expect(JSON.stringify(empty.seen[1].messages)).toContain('not ready'); expect(JSON.stringify(empty.seen[1].messages)).toContain('not available');
+  });
+  it('reads gold on CoinGecko for gold only, and says so when it is off or failing', async () => {
+    const { f, seen } = script([[use('gold_tokens', {})], [text('Tokens at 2412.')]]);
+    const r = await mkAgent(f, WED, { getGoldTokens: async () => 'GOLD TOKENS ON COINGECKO: PAX Gold (PAXG) 2412.10 USD' }).agent('where is gold on coingecko', [], '9.9.9.20');
+    expect(JSON.stringify(seen[1].messages)).toContain('PAX Gold (PAXG) 2412.10'); expect(r.steps).toContain('Checked gold on CoinGecko');
+    const off = script([[use('gold_tokens', {})], [text('ok')]]); await mkAgent(off.f, WED).agent('coingecko gold', [], '9.9.9.21'); expect(JSON.stringify(off.seen[1].messages)).toContain('turned off');
+    const bad = script([[use('gold_tokens', {})], [text('ok')]]); await mkAgent(bad.f, WED, { getGoldTokens: async () => { throw new Error('CoinGecko rate limit reached.'); } }).agent('coingecko gold', [], '9.9.9.22'); expect(JSON.stringify(bad.seen[1].messages)).toContain('not available right now: CoinGecko rate limit');
+    const btc = script([[use('gold_tokens', {})], [text('ok')]]); await mkAgent(btc.f, WED, { getGoldTokens: async () => 'x' }).agent('gold tokens?', [], '9.9.9.23', 'BTCUSD'); expect(JSON.stringify(btc.seen[1].messages)).toContain('for gold only');
   });
   it('will not plan a position right before or after big news', async () => {
     const { f, seen } = script([[use('plan_position', { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' })], [text('Waiting for CPI.')]]);
