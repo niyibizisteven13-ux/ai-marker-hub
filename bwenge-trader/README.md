@@ -212,6 +212,17 @@ The chart has its own drawing tools. Drawings are stored as time and price, not 
 
 Code: the pure model is `apps/web/src/lib/tools.ts` (geometry, hit-testing, editing, undo; tested). State lives in `lib/useUserDrawings.ts`, and the chart pieces are in `components/chart/` (layer, interaction, rail, circle, object bar).
 
+## Gold from CoinGecko
+
+CoinGecko has no spot XAU/USD. It does price the gold-backed tokens PAX Gold (PAXG) and Tether Gold (XAUT): each one is a troy ounce held in a vault. They follow spot gold to within a few dollars and trade every day, weekends included. No key is needed.
+
+- **Backup source for gold:** if a Twelve Data request for gold fails (a rate limit, an outage or a bad key), the chart, the scanner and the agent get PAX Gold candles instead. The server logs it, and the agent is told the levels can differ from spot by a few dollars. A person waiting never sits out a Twelve Data rate limit when CoinGecko can answer. Without `TWELVEDATA_API_KEY`, gold comes from CoinGecko on its own; `GOLD_SOURCE=coingecko` forces it.
+- **Limits:** CoinGecko gives price samples, not candles, so candles are built from them (each one opens where the last closed). Samples are 5 minutes apart for the last day, hourly up to 90 days and daily for a year. So there are no 1- or 3-minute gold candles from it, and 5- to 30-minute history covers only about a day. Requests are spaced out and cached for a minute so the keyless plan holds; `COINGECKO_API_KEY` raises the limit.
+- **Gold on CoinGecko card** (Signal tab, gold only): both tokens' price, last move (▲/▼ with a green or red flash when the price changes), 24-hour change, a 24-hour PAX Gold line, and the gap to the chart. The card asks every 10 seconds and the server asks CoinGecko at most every 20 (CoinGecko itself updates about once a minute; it has no live stream on the free plan), with "updated Xs ago" shown. The gap follows the chart's live ticks, so it moves instantly. While spot gold is closed, it says where the tokens trade against the last spot price: a hint of the gap at the open.
+- **The agent** has a `gold_tokens` tool: price, 24-hour change, range, volume and the gap to spot. When gold is closed it can say where the tokens point.
+
+Code: `packages/data/src/coingecko.ts` (tested), wired up in `apps/server/src/index.ts`; `GET /api/gold-tokens`; `apps/web/src/components/GoldTokensCard.tsx`.
+
 ## Indicators
 
 **Indicators** in the bar under the chart (or the `/` key) opens a searchable list. Indicators that follow price sit on the candles. Oscillators each get their own pane under the chart, and you can drag a pane's top edge to resize it. At most 12 indicators can be on a chart. They are the same on gold and bitcoin and are kept in your browser.

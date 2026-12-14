@@ -68,7 +68,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'recall_similar', 'remember', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'gold_tokens', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'recall_similar', 'remember', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
   });
   it('switches auto-trading on for the person who asked, and only paper', async () => {
     const calls: Array<[string, { engine?: boolean; ai?: boolean }]> = [];

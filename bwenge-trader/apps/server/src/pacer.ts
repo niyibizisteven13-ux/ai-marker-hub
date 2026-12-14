@@ -27,12 +27,12 @@ export function createPacer(o: { perMinute: number; now?: () => number; sleep?: 
     } finally { pumping = false; }
   }
   return {
-    /** Runs `fn` when a slot is free. `now` for a person waiting, `later` for background work. */
-    run<T>(fn: () => Promise<T>, prio: Priority = 'now'): Promise<T> {
+    /** Runs `fn` when a slot is free. `now` for a person waiting, `later` for background work. With retry off, a rate limit fails at once (the caller has another source). */
+    run<T>(fn: () => Promise<T>, prio: Priority = 'now', retry = true): Promise<T> {
       return new Promise<T>((ok, no) => {
         const job: Job = { prio, attempts: 0, go: () => { fn().then(ok, (e: unknown) => {
-          if ((e as { code?: string })?.code === 'RATE_LIMIT' && job.attempts++ < 1) { limited++; blockedUntil = Math.max(blockedUntil, now() + 61_000); o.log?.('data vendor rate limit: waiting a minute, then retrying'); enqueue(job, true); }
-          else no(e);
+          if ((e as { code?: string })?.code === 'RATE_LIMIT' && retry && job.attempts++ < 1) { limited++; blockedUntil = Math.max(blockedUntil, now() + 61_000); o.log?.('data vendor rate limit: waiting a minute, then retrying'); enqueue(job, true); }
+          else { if ((e as { code?: string })?.code === 'RATE_LIMIT' && !retry) { limited++; blockedUntil = Math.max(blockedUntil, now() + 61_000); } no(e); }
         }); } };
         enqueue(job);
       });
