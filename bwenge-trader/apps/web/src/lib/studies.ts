@@ -1,0 +1,103 @@
+/**
+ * Chart indicators ("studies", TradingView's word): their definitions, settings and maths. Pure: no React and no chart library.
+ * Overlays are drawn on the price chart; the others get their own pane under it.
+ */
+import { adx, atr, ema, macd, rsi, sma, type Candle } from '@bwenge/engine';
+
+export type StudyId = 'sma' | 'ema' | 'bb' | 'donchian' | 'vwap' | 'volume' | 'rsi' | 'macd' | 'stoch' | 'atr' | 'adx' | 'cci';
+export type StudyGroup = 'Moving averages' | 'Bands and channels' | 'Volume' | 'Oscillators' | 'Volatility and trend';
+export interface ParamDef { key: string; label: string; def: number; min: number; max: number; step: number }
+export interface StudyDef { id: StudyId; name: string; short: string; group: StudyGroup; pane: boolean; about: string; params: ParamDef[]; plots: Array<{ key: string; label: string; color: string; kind?: 'line' | 'hist' }>; levels?: number[] }
+export interface Study { uid: string; id: StudyId; params: Record<string, number>; colors: Record<string, string>; hidden?: boolean }
+export interface Plot { key: string; label: string; color: string; kind: 'line' | 'hist'; values: Array<number | null>; /** Per-bar colours (histograms). */ barColors?: string[] }
+export interface Output { plots: Plot[]; levels: number[]; note?: string; digits: number }
+
+const P = (key: string, label: string, def: number, min = 1, max = 500, step = 1): ParamDef => ({ key, label, def, min, max, step });
+export const STUDIES: StudyDef[] = [
+  { id: 'ema', name: 'Exponential moving average', short: 'EMA', group: 'Moving averages', pane: false, about: 'Average price that reacts faster to new candles.', params: [P('length', 'Length', 20)], plots: [{ key: 'v', label: 'EMA', color: '#e6b84a' }] },
+  { id: 'sma', name: 'Simple moving average', short: 'SMA', group: 'Moving averages', pane: false, about: 'Plain average of the last closes.', params: [P('length', 'Length', 50)], plots: [{ key: 'v', label: 'SMA', color: '#60a5fa' }] },
+  { id: 'vwap', name: 'VWAP (daily)', short: 'VWAP', group: 'Moving averages', pane: false, about: 'Volume-weighted average price since 00:00 UTC.', params: [], plots: [{ key: 'v', label: 'VWAP', color: '#f472b6' }] },
+  { id: 'bb', name: 'Bollinger Bands', short: 'BB', group: 'Bands and channels', pane: false, about: 'An average with bands a number of standard deviations away.', params: [P('length', 'Length', 20), P('mult', 'Deviations', 2, 0.5, 5, 0.1)], plots: [{ key: 'mid', label: 'Basis', color: '#e6b84a' }, { key: 'up', label: 'Upper', color: '#60a5fa' }, { key: 'lo', label: 'Lower', color: '#60a5fa' }] },
+  { id: 'donchian', name: 'Donchian channel', short: 'DC', group: 'Bands and channels', pane: false, about: 'Highest high and lowest low of the last candles.', params: [P('length', 'Length', 20)], plots: [{ key: 'up', label: 'Upper', color: '#22c59a' }, { key: 'mid', label: 'Middle', color: '#94a3b8' }, { key: 'lo', label: 'Lower', color: '#f05252' }] },
+  { id: 'volume', name: 'Volume', short: 'Vol', group: 'Volume', pane: true, about: 'Traded volume per candle, with its average.', params: [P('length', 'Average length', 20)], plots: [{ key: 'v', label: 'Volume', color: '#64748b', kind: 'hist' }, { key: 'ma', label: 'Average', color: '#e6b84a' }] },
+  { id: 'rsi', name: 'Relative strength index', short: 'RSI', group: 'Oscillators', pane: true, about: 'Momentum from 0 to 100; above 70 is stretched up, below 30 stretched down.', params: [P('length', 'Length', 14)], plots: [{ key: 'v', label: 'RSI', color: '#a78bfa' }], levels: [70, 50, 30] },
+  { id: 'macd', name: 'MACD', short: 'MACD', group: 'Oscillators', pane: true, about: 'The gap between a fast and a slow average, its signal line and the histogram.', params: [P('fast', 'Fast', 12), P('slow', 'Slow', 26), P('signal', 'Signal', 9)], plots: [{ key: 'hist', label: 'Histogram', color: '#94a3b8', kind: 'hist' }, { key: 'macd', label: 'MACD', color: '#3b82f6' }, { key: 'signal', label: 'Signal', color: '#f59e0b' }], levels: [0] },
+  { id: 'stoch', name: 'Stochastic', short: 'Stoch', group: 'Oscillators', pane: true, about: 'Where the close sits in the recent range, 0 to 100.', params: [P('k', '%K length', 14), P('smooth', '%K smoothing', 3, 1, 50), P('d', '%D length', 3, 1, 50)], plots: [{ key: 'k', label: '%K', color: '#3b82f6' }, { key: 'd', label: '%D', color: '#f59e0b' }], levels: [80, 20] },
+  { id: 'cci', name: 'Commodity channel index', short: 'CCI', group: 'Oscillators', pane: true, about: 'Distance from the average in units of normal deviation; ±100 are the usual extremes.', params: [P('length', 'Length', 20)], plots: [{ key: 'v', label: 'CCI', color: '#22d3ee' }], levels: [100, 0, -100] },
+  { id: 'atr', name: 'Average true range', short: 'ATR', group: 'Volatility and trend', pane: true, about: 'How far price moves in a typical candle (useful for stop size).', params: [P('length', 'Length', 14)], plots: [{ key: 'v', label: 'ATR', color: '#f472b6' }] },
+  { id: 'adx', name: 'Average directional index', short: 'ADX', group: 'Volatility and trend', pane: true, about: 'Trend strength, not direction: above 25 trending, below 20 ranging.', params: [P('length', 'Length', 14)], plots: [{ key: 'v', label: 'ADX', color: '#e6b84a' }], levels: [25, 20] },
+];
+export const studyDef = (id: StudyId) => STUDIES.find((s) => s.id === id)!;
+export const STUDY_GROUPS: StudyGroup[] = ['Moving averages', 'Bands and channels', 'Volume', 'Oscillators', 'Volatility and trend'];
+
+let n = 0;
+/** A new study with its default settings and colours. */
+export function makeStudy(id: StudyId, params: Record<string, number> = {}): Study {
+  const d = studyDef(id); return { uid: `s${Date.now().toString(36)}${(n++).toString(36)}`, id, params: Object.fromEntries(d.params.map((p) => [p.key, clampParam(p, params[p.key] ?? p.def)])), colors: Object.fromEntries(d.plots.map((p) => [p.key, p.color])) };
+}
+export const clampParam = (p: ParamDef, v: number) => { const x = Number.isFinite(v) ? v : p.def; return Math.min(p.max, Math.max(p.min, p.step < 1 ? Math.round(x / p.step) * p.step : Math.round(x))); };
+/** "RSI 14", "BB 20 2", "VWAP". */
+export const studyLabel = (s: Study) => { const d = studyDef(s.id); return [d.short, ...d.params.map((p) => s.params[p.key] ?? p.def)].join(' '); };
+
+const nz = (a: number[]): Array<number | null> => a.map((v) => (Number.isFinite(v) ? v : null));
+const rolling = (n: number, len: number, f: (i0: number, i1: number) => number) => Array.from({ length: n }, (_, i) => (i >= len - 1 ? f(i - len + 1, i) : NaN));
+
+/** Bollinger: average ± mult × standard deviation of the closes. */
+export function bollinger(closes: number[], len: number, mult: number) {
+  const mid = sma(closes, len), sd = rolling(closes.length, len, (a, b) => { const m = mid[b]!; let s = 0; for (let i = a; i <= b; i++) s += (closes[i]! - m) ** 2; return Math.sqrt(s / len); });
+  return { mid, up: mid.map((m, i) => m + mult * sd[i]!), lo: mid.map((m, i) => m - mult * sd[i]!) };
+}
+/** Daily VWAP from 00:00 UTC. Without volume every candle weighs the same (then it is the day's average typical price). */
+export function vwap(c: Candle[]) {
+  const out: number[] = []; let day = -1, pv = 0, vv = 0;
+  for (const x of c) { const d = Math.floor(x.time / 86_400_000); if (d !== day) { day = d; pv = 0; vv = 0; } const w = x.volume && x.volume > 0 ? x.volume : 1, tp = (x.high + x.low + x.close) / 3; pv += tp * w; vv += w; out.push(pv / vv); }
+  return out;
+}
+export function stochastic(c: Candle[], kLen: number, smooth: number, dLen: number) {
+  const raw = rolling(c.length, kLen, (a, b) => { let hh = -Infinity, ll = Infinity; for (let i = a; i <= b; i++) { hh = Math.max(hh, c[i]!.high); ll = Math.min(ll, c[i]!.low); } return hh === ll ? 50 : (100 * (c[b]!.close - ll)) / (hh - ll); });
+  const k = smaNaN(raw, smooth); return { k, d: smaNaN(k, dLen) };
+}
+/** Simple average that skips the NaN warm-up at the start. */
+function smaNaN(v: number[], len: number) { const s = v.findIndex((x) => Number.isFinite(x)); const out = new Array<number>(v.length).fill(NaN); if (s < 0) return out; sma(v.slice(s), len).forEach((x, i) => { out[s + i] = x; }); return out; }
+export function cci(c: Candle[], len: number) {
+  const tp = c.map((x) => (x.high + x.low + x.close) / 3), m = sma(tp, len);
+  return tp.map((v, i) => { if (!Number.isFinite(m[i]!)) return NaN; let dev = 0; for (let j = i - len + 1; j <= i; j++) dev += Math.abs(tp[j]! - m[i]!); dev /= len; return dev ? (v - m[i]!) / (0.015 * dev) : 0; });
+}
+export function donchian(c: Candle[], len: number) {
+  const up = rolling(c.length, len, (a, b) => { let h = -Infinity; for (let i = a; i <= b; i++) h = Math.max(h, c[i]!.high); return h; }), lo = rolling(c.length, len, (a, b) => { let l = Infinity; for (let i = a; i <= b; i++) l = Math.min(l, c[i]!.low); return l; });
+  return { up, lo, mid: up.map((u, i) => (u + lo[i]!) / 2) };
+}
+
+/** The lines and bars of one study over these candles. */
+export function compute(s: Study, c: Candle[]): Output {
+  const d = studyDef(s.id), p = (k: string) => s.params[k] ?? d.params.find((q) => q.key === k)!.def, col = (k: string) => s.colors[k] ?? d.plots.find((q) => q.key === k)!.color;
+  const closes = c.map((x) => x.close), plot = (key: string, values: number[], extra: Partial<Plot> = {}): Plot => ({ key, label: d.plots.find((q) => q.key === key)!.label, color: col(key), kind: d.plots.find((q) => q.key === key)!.kind ?? 'line', values: nz(values), ...extra });
+  const out = (plots: Plot[], digits = 2, note?: string): Output => ({ plots, levels: d.levels ?? [], digits, ...(note ? { note } : {}) });
+  switch (s.id) {
+    case 'ema': return out([plot('v', ema(closes, p('length')))]);
+    case 'sma': return out([plot('v', sma(closes, p('length')))]);
+    case 'vwap': { const has = c.some((x) => (x.volume ?? 0) > 0); return out([plot('v', vwap(c))], 2, has ? undefined : 'No volume in this feed: equal weights'); }
+    case 'bb': { const b = bollinger(closes, p('length'), p('mult')); return out([plot('mid', b.mid), plot('up', b.up), plot('lo', b.lo)]); }
+    case 'donchian': { const b = donchian(c, p('length')); return out([plot('up', b.up), plot('mid', b.mid), plot('lo', b.lo)]); }
+    case 'volume': {
+      const has = c.some((x) => (x.volume ?? 0) > 0); if (!has) return out([], 0, 'This market\'s feed has no volume');
+      const v = c.map((x) => x.volume ?? 0); return out([plot('v', v, { barColors: c.map((x) => (x.close >= x.open ? 'rgba(34,197,154,0.55)' : 'rgba(240,82,82,0.55)')) }), plot('ma', sma(v, p('length')))], 0);
+    }
+    case 'rsi': return out([plot('v', rsi(closes, p('length')))]);
+    case 'macd': { const m = macd(closes, p('fast'), p('slow'), p('signal')); return out([plot('hist', m.hist, { barColors: m.hist.map((h, i) => (h >= 0 ? (h >= (m.hist[i - 1] ?? 0) ? 'rgba(34,197,154,0.8)' : 'rgba(34,197,154,0.4)') : (h <= (m.hist[i - 1] ?? 0) ? 'rgba(240,82,82,0.8)' : 'rgba(240,82,82,0.4)'))) }), plot('macd', m.macd), plot('signal', m.signal)], 3); }
+    case 'stoch': { const k = stochastic(c, p('k'), p('smooth'), p('d')); return out([plot('k', k.k), plot('d', k.d)]); }
+    case 'cci': return out([plot('v', cci(c, p('length')))]);
+    case 'atr': return out([plot('v', atr(c, p('length')))]);
+    case 'adx': return out([plot('v', adx(c, p('length')))]);
+  }
+}
+
+/** Saved studies, read safely (unknown ones and bad settings dropped). */
+export function parseStudies(raw: unknown): Study[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((x): Study[] => {
+    if (!x || typeof x !== 'object') return []; const s = x as Study, d = STUDIES.find((q) => q.id === s.id); if (!d) return [];
+    const colors = Object.fromEntries(d.plots.map((q) => [q.key, typeof s.colors?.[q.key] === 'string' && /^#[0-9a-f]{3,8}$/i.test(s.colors[q.key]!) ? s.colors[q.key]! : q.color]));
+    return [{ uid: typeof s.uid === 'string' ? s.uid.slice(0, 40) : makeStudy(d.id).uid, id: d.id, params: Object.fromEntries(d.params.map((q) => [q.key, clampParam(q, Number(s.params?.[q.key] ?? q.def))])), colors, ...(s.hidden ? { hidden: true } : {}) }];
+  }).slice(0, 12);
+}

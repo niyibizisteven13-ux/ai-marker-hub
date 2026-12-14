@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import type { ToolId } from '../../lib/tools.js';
 
 /** Small line icons for the drawing tools (24×24, drawn with the current colour). */
-const P: Record<ToolId | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo' | 'lock' | 'unlock' | 'clone' | 'full' | 'exitfull' | 'keep' | 'close' | 'edit', ReactElement> = {
+const P: Record<ToolId | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo' | 'lock' | 'unlock' | 'clone' | 'full' | 'exitfull' | 'keep' | 'close' | 'edit' | 'gear' | 'fx' | 'search', ReactElement> = {
   cursor: <path d="M6 3l12 9-5.5 1.2L15 19l-2.4 1-2.4-5.6L6 18z" />,
   trend: <><path d="M5 19L19 5" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="5" r="2" /></>,
   ray: <><path d="M5 19L21 3" /><circle cx="5" cy="19" r="2" /><circle cx="12" cy="12" r="2" /></>,
@@ -33,6 +33,9 @@ const P: Record<ToolId | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo'
   keep: <><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7z" /></>,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
+  gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>,
+  fx: <><path d="M3 17c3 0 4-10 7-10M5 11h5" /><path d="M13 9l7 8M20 9l-7 8" /></>,
+  search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>,
 };
 export type ToolIconName = keyof typeof P;
 export function ToolIcon({ name, size = 18 }: { name: ToolIconName; size?: number }) {

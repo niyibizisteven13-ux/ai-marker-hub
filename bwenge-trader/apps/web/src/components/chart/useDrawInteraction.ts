@@ -30,7 +30,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
   const view = (): View | null => {
     const a = api.current, h = host.current, l = latest.current; if (!a || !h || !l || l.candles.length < 2) return null;
     const ts = a.chart.timeScale(), times = l.candles.map((c) => c.time), barMs = TF_MS[l.tf];
-    return { toX: (t) => ts.logicalToCoordinate(timeToLogical(times, barMs, t) as never), toY: (p) => a.series.priceToCoordinate(p), width: ts.width(), height: h.clientHeight - ts.height(), barMs, digits: 2 };
+    return { toX: (t) => ts.logicalToCoordinate(timeToLogical(times, barMs, t) as never), toY: (p) => a.series.priceToCoordinate(p), width: ts.width(), height: a.chart.paneSize(0).height || h.clientHeight - ts.height(), barMs, digits: 2 };
   };
   const toPt = (x: number, y: number, magnet = drawRef.current?.magnet ?? false): Pt | null => {
     const a = api.current, l = latest.current; if (!a || !l || !l.candles.length) return null;
@@ -59,7 +59,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
     const local = (e: { clientX: number; clientY: number }) => { const r = h.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     const inPane = (x: number, y: number) => { const v = view(); return !!v && x >= 0 && y >= 0 && x <= v.width && y <= v.height; };
     /** Presses on the chart's own menus and bars are theirs, not the chart's. */
-    const onOverlay = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.radial-scrim, .objbar, .drawhint');
+    const onOverlay = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.radial-scrim, .objbar, .drawhint, .studylg');
     let timer: ReturnType<typeof setTimeout> | null = null; const stopTimer = () => { if (timer) clearTimeout(timer); timer = null; };
     const openRadial = (x: number, y: number) => { const pt = toPt(x, y, false); if (pt) { mode.current = { k: 'idle' }; setRadial({ x, y, pt }); } };
     const finish = (d: UserDrawing) => { mode.current = { k: 'idle' }; const v = view(); if (v && degenerate(d, v)) { refresh(); return; } drawRef.current?.add(d); };

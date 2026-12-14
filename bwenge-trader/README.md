@@ -212,6 +212,18 @@ The chart has its own drawing tools. Drawings are stored as time and price, not 
 
 Code: the pure model is `apps/web/src/lib/tools.ts` (geometry, hit-testing, editing, undo; tested). State lives in `lib/useUserDrawings.ts`, and the chart pieces are in `components/chart/` (layer, interaction, rail, circle, object bar).
 
+## Indicators
+
+**Indicators** in the bar under the chart (or the `/` key) opens a searchable list. Indicators that follow price sit on the candles. Oscillators each get their own pane under the chart, and you can drag a pane's top edge to resize it. At most 12 indicators can be on a chart. They are the same on gold and bitcoin and are kept in your browser.
+
+- **On price:** EMA, SMA, VWAP (resets daily at 00:00 UTC), Bollinger Bands, Donchian channel.
+- **In a pane:** Volume with its average, RSI (70/50/30), MACD (line, signal and coloured histogram), Stochastic (80/20), CCI (±100), ATR, ADX (25/20).
+- **Legend:** each pane lists its indicators with their values. The values follow the crosshair, or show the last candle. Hover a line (or look on a phone) for hide, settings and remove. A hidden indicator stays in the price pane's legend, dimmed, so you can bring it back.
+- **Settings:** lengths and colours, with Defaults, Remove, Cancel and Apply. The chart changes only on Apply.
+- **No volume:** the gold feed has no volume. VWAP then weights every candle equally and says so, and Volume shrinks to a thin strip with a note.
+
+Drawing tools work only in the price pane. Code: the maths is in `apps/web/src/lib/studies.ts` (tested), the list is in `lib/useStudyList.ts`, and the chart side is in `components/chart/useStudySeries.ts`, `StudyLegend.tsx` and `StudyDialogs.tsx`.
+
 ## Chart memory (the AI remembers you)
 
 Every person gets their own memory on the server (`data/person-memory.json`), so it follows them across devices:
