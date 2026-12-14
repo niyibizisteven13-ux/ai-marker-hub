@@ -70,7 +70,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
       cd.hidden = false; cd.textContent = countdownText(left); cd.style.top = `${Math.round(y) + 11}px`; cd.style.width = `${chart.priceScale('right').width()}px`; cd.className = `cdown ${last!.close >= last!.open ? 'up' : 'down'}`;
     };
     tick(); const cdTimer = setInterval(tick, 500);
-    return () => { clearInterval(cdTimer); cd.remove(); chart.remove(); api.current = null; };
+    return () => { clearInterval(cdTimer); cd.remove(); api.current = null; try { chart.applyOptions({ autoSize: false }); } catch { /* already gone */ } try { chart.remove(); } catch { /* already gone */ } };
   }, []);
 
   // Every live tick goes straight onto the forming candle (what makes TradingView feel instant); the page's own re-render catches up a moment later.
