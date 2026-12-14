@@ -7,7 +7,7 @@ import { countdownText, msToClose } from '../lib/countdown.js';
 import type { LoggedSignal } from '@bwenge/core';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle) => void) => () => void }
+export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -68,7 +68,8 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
   // Every live tick goes straight onto the forming candle (what makes TradingView feel instant); the page's own re-render catches up a moment later.
   useEffect(() => {
     if (!onTick) return;
-    return onTick((c) => {
+    return onTick((tick, m1) => {
+      const c = latest.current.tf === 'M1' || latest.current.tf === 'M3' ? m1 : tick; if (!c) return; // the 1- and 3-minute charts follow the 1-minute candle
       const a = api.current, cs = latest.current.candles, last = cs[cs.length - 1]; if (!a || !last) return; const ms = TF_MS[latest.current.tf], bucket = Math.floor(c.time / ms) * ms;
       const base = a.liveBar && a.liveBar.time === bucket ? a.liveBar : bucket === last.time ? last : bucket > last.time ? null : undefined; if (base === undefined) return;
       const next: Candle = base ? { ...base, high: Math.max(base.high, c.high), low: Math.min(base.low, c.low), close: c.close } : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close };
@@ -88,7 +89,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
-    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', text: l.signal.direction === 'long' ? 'BUY' : 'SELL' } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
+    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', size: 1 } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
     a.markers.setMarkers(markers ? ms : []);
     // The Swift trend line: green in an uptrend, red in a downtrend, amber while a reversal is waiting to be confirmed.
     a.swift.setData((swift ?? []).filter((p) => Number.isFinite(p.value)).map((p) => ({ time: toTime(p.time), value: p.value, color: p.pending ? '#ffa726' : p.dir === 1 ? '#26a65b' : '#ef5350' })));

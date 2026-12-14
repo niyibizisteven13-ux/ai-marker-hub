@@ -41,7 +41,7 @@ describe('parseCsv', () => {
     expect(parseCsv(rows.join('\n')).report.unexpectedGaps).toBe(1);
   });
   it('empty input is empty, not an error', () => { expect(parseCsv('').candles).toEqual([]); expect(parseCsv('time,open,high,low,close\n').candles).toEqual([]); });
-  it('nearestTimeframe maps spacing to a timeframe', () => { expect(nearestTimeframe(300_000)).toBe('M5'); expect(nearestTimeframe(3_600_000)).toBe('H1'); expect(nearestTimeframe(500_000)).toBeNull(); });
+  it('nearestTimeframe maps spacing to a timeframe', () => { expect(nearestTimeframe(300_000)).toBe('M5'); expect(nearestTimeframe(3_600_000)).toBe('H1'); expect(nearestTimeframe(600_000)).toBe('M10'); expect(nearestTimeframe(1_800_000)).toBe('M30'); expect(nearestTimeframe(420_000)).toBeNull(); });
 });
 
 import { toCsv } from '../src/csv.js';

@@ -158,3 +158,47 @@ describe('alerts that fired', () => {
     expect(newlyFired([row('a', 'fired', 100), row('b', 'fired', 300), row('c', 'expired', 400), row('d', 'cancelled'), row('e', 'fired', 200), row('f', 'fired', 50)], 99).map((x) => x.id)).toEqual(['b', 'e', 'a']); expect(newlyFired([row('a', 'fired', 100)], 100)).toEqual([]); expect(newlyFired([], 0)).toEqual([]);
   });
 });
+
+describe('the 1-minute chart', () => {
+  const c = (time: number, o: number, h: number, l: number, cl: number) => ({ time, open: o, high: h, low: l, close: cl });
+  const T0 = Date.UTC(2026, 11, 14, 10, 0), M1 = 60_000, M5 = 300_000;
+  it('folds the 1-minute candle into the M1 list (not the 5-minute range), and starts a new minute at the bucket change', () => {
+    const sets = { M1: [c(T0 + 2 * M1, 5, 6, 4, 5.5)], M5: [c(T0, 1, 9, 0.5, 5.5)] };
+    const out = applyTick(sets, c(T0, 5.5, 9.5, 0.5, 7), c(T0 + 2 * M1, 5.5, 6.5, 4, 6.5)); expect(out.M1!.at(-1)).toEqual(c(T0 + 2 * M1, 5, 6.5, 4, 6.5)); expect(out.M5!.at(-1)).toMatchObject({ high: 9.5, close: 7 });
+    const next = applyTick(sets, c(T0, 5.5, 9, 0.5, 6), c(T0 + 3 * M1, 6, 6.2, 5.9, 6.1)); expect(next.M1!).toHaveLength(2); expect(next.M1!.at(-1)).toEqual(c(T0 + 3 * M1, 6, 6.2, 5.9, 6.1));
+    expect(applyTick(sets, c(T0, 5.5, 9, 0.5, 6)).M1).toBe(sets.M1); expect(applyTick({ M5: sets.M5 }, c(T0, 5.5, 9, 0.5, 6), c(T0, 1, 1, 1, 1)).M1).toBeUndefined();
+  });
+  it('loads M1 only when asked for, once, keeps it in the schedule, and moves it from pushed 1-minute candles', async () => {
+    let push: (a: any, b?: any) => void = () => {}; const asked: string[] = []; const hist = async (tf: string) => { asked.push(tf); return [c(T0, 1, 2, 1, 1.5)]; };
+    const f = new LiveFeed(hist as never, ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; }); f.start(); await new Promise((r) => setTimeout(r, 30)); expect(asked).toEqual(['M5']);
+    f.want('M1'); f.want('M1'); await new Promise((r) => setTimeout(r, 30)); expect(asked).toEqual(['M5', 'M1']); expect(f.snapshot().sets.M1).toHaveLength(1);
+    const seen: any[] = []; f.onTick((a, b) => seen.push([a.close, b?.close])); push(c(T0, 1, 3, 1, 2.5), c(T0, 1.5, 2.2, 1.4, 2.1)); expect(seen).toEqual([[2.5, 2.1]]); expect(f.snapshot().sets.M1!.at(-1)).toMatchObject({ high: 2.2, close: 2.1 }); expect(f.snapshot().sets.M5!.at(-1)).toMatchObject({ high: 3, close: 2.5 }); f.stop();
+  });
+});
+
+describe('3, 10 and 30 minute charts', () => {
+  const T0 = Date.UTC(2026, 11, 14, 10, 0);
+  const cd = (t: number, o: number, h: number, l: number, cl: number) => ({ time: t, open: o, high: h, low: l, close: cl });
+  it('builds M3 from the 1-minute candles (including the forming one) and moves it with each tick, without any request for an M3 series', async () => {
+    const asked: string[] = []; let push: (a: any, b?: any) => void = () => {}; const hist = async (tf: string) => { asked.push(tf); return tf === 'M1' ? [0, 1, 2, 3, 4].map((i) => cd(T0 + i * 60_000, 10 + i, 11 + i, 9 + i, 10.5 + i)) : [cd(T0, 10, 15, 9, 14)]; };
+    const f = new LiveFeed(hist as never, ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; }); f.start(); await new Promise((r) => setTimeout(r, 30));
+    f.want('M3'); await new Promise((r) => setTimeout(r, 30)); expect(asked).toEqual(['M5', 'M1']); const m3 = f.snapshot().sets.M3!; expect(m3.map((x) => x.time)).toEqual([T0, T0 + 180_000]); expect(m3[0]).toMatchObject({ open: 10, high: 13, low: 9, close: 12.5 }); expect(m3[1]).toMatchObject({ open: 13, high: 15, low: 12, close: 14.5 });
+    push(cd(T0, 10, 16, 9, 15), cd(T0 + 240_000, 14, 17, 13, 16.5)); expect(f.snapshot().sets.M3!.at(-1)).toMatchObject({ high: 17, close: 16.5 }); expect(f.snapshot().sets.M1!.at(-1)).toMatchObject({ close: 16.5 }); f.stop();
+  });
+  it('M10 and M30 come from the 5- and 15-minute candles the feed already has', async () => {
+    const hist = async (tf: string) => (tf === 'M5' ? [0, 1, 2, 3].map((i) => cd(T0 + i * 300_000, 1 + i, 2 + i, i, 1.5 + i)) : [0, 1, 2].map((i) => cd(T0 + i * 900_000, 1 + i, 2 + i, i, 1.5 + i)));
+    const f = new LiveFeed(hist as never, ['M5', 'M15'], 500, Date.now, 'XAUUSD'); f.start(); await new Promise((r) => setTimeout(r, 30)); f.want('M10'); f.want('M30'); const s = f.snapshot().sets; expect(s.M10).toHaveLength(2); expect(s.M10![1]).toMatchObject({ open: 3, close: 4.5 }); expect(s.M30).toHaveLength(2); expect(s.M30![1]).toMatchObject({ time: T0 + 1_800_000, open: 3 }); f.stop();
+  });
+});
+
+describe('signal labels on the chart', () => {
+  const B = 900_000, mk = (status: 'pending' | 'hit_tp', tps: number[]) => ({ id: 's1', symbol: 'XAUUSD', timeframe: 'M15', time: 50 * B, direction: 'long', entryPrice: 2400, stopLoss: 2394, takeProfits: tps, riskPercent: 1, riskReward: 1.5, confidence: 70, reasons: [], tags: [], invalidationLevel: 2392, expiresAt: 80 * B, status } as never);
+  const conv = (width: number): Conv => ({ lastPrice: 2400, width, height: 400, firstTime: 0, lastTime: 99 * B, barMs: B, timeToX: (ms) => (ms / B) * (width / 100), priceToY: (p) => (2420 - p) * 10 });
+  it('puts the labels at the right end of the box as pills, so they never print over the candles', () => {
+    const t = layoutSignal(mk('pending', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'text') as any[]; expect(t.length).toBe(4); for (const x of t) { expect(x.align).toBe('right'); expect(x.bg).toBeTruthy(); expect(x.x).toBeGreaterThan(400); }
+  });
+  it('shows no text on a finished signal, and only the entry, stop and first target on a narrow screen', () => {
+    expect(layoutSignal(mk('hit_tp', [2409]), conv(800), 60 * B).filter((i) => i.kind === 'text')).toHaveLength(0); expect(layoutSignal(mk('hit_tp', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'line' && i.dashed)).toHaveLength(1);
+    expect(layoutSignal(mk('pending', [2409, 2415]), conv(400), 60 * B).filter((i) => i.kind === 'text')).toHaveLength(3);
+  });
+});

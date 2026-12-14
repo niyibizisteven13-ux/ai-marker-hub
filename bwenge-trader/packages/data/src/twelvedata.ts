@@ -3,7 +3,8 @@ import { TF_MS } from '@bwenge/engine';
 import type { HistoryRequest, MarketDataProvider } from './provider.js';
 import { vendorSymbol } from './provider.js';
 
-const INTERVAL: Record<Timeframe, string> = { M1: '1min', M5: '5min', M15: '15min', H1: '1h', H4: '4h', D1: '1day' };
+/** What the vendor serves itself. 3 and 10 minutes are not on offer: they are built from 1 and 5 minutes (see DERIVED_FROM). */
+const INTERVAL: Partial<Record<Timeframe, string>> = { M1: '1min', M5: '5min', M15: '15min', M30: '30min', H1: '1h', H4: '4h', D1: '1day' };
 export type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
 export class DataProviderError extends Error { constructor(public code: 'AUTH' | 'RATE_LIMIT' | 'BAD_RESPONSE' | 'NETWORK' | 'NO_KEY', message: string) { super(message); } }
@@ -19,7 +20,8 @@ export class TwelveDataProvider implements MarketDataProvider {
 
   async history(req: HistoryRequest): Promise<Candle[]> {
     if (!this.apiKey) throw new DataProviderError('NO_KEY', 'No Twelve Data key. Put TWELVEDATA_API_KEY in your .env file.');
-    const p = new URLSearchParams({ symbol: vendorSymbol('twelvedata', req.symbol), interval: INTERVAL[req.timeframe], outputsize: String(Math.min(Math.max(req.limit ?? 500, 1), 5000)), order: 'asc', timezone: 'UTC', apikey: this.apiKey });
+    if (!INTERVAL[req.timeframe]) throw new DataProviderError('BAD_RESPONSE', `Twelve Data has no ${req.timeframe} candles; they are built from a smaller timeframe.`);
+    const p = new URLSearchParams({ symbol: vendorSymbol('twelvedata', req.symbol), interval: INTERVAL[req.timeframe]!, outputsize: String(Math.min(Math.max(req.limit ?? 500, 1), 5000)), order: 'asc', timezone: 'UTC', apikey: this.apiKey });
     if (req.from !== undefined) p.set('start_date', new Date(req.from).toISOString().slice(0, 19).replace('T', ' '));
     if (req.to !== undefined) p.set('end_date', new Date(req.to).toISOString().slice(0, 19).replace('T', ' '));
     let res; try { res = await this.fetcher(`${this.base}/time_series?${p}`); } catch (e) { throw new DataProviderError('NETWORK', `Could not reach Twelve Data: ${(e as Error).message}`); }

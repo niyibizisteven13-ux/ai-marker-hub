@@ -15,14 +15,14 @@ async function fetchHistory(tf: Timeframe, limit: number, symbol: SymbolId = 'XA
 }
 
 /** The forming M5 candle, shared by the server between everyone watching. Null when the market is closed or the day's live budget is spent. */
-async function fetchTick(symbol: SymbolId): Promise<{ candle: Candle; fast?: boolean } | null> {
-  const r = await fetch(`/api/live${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`); if (!r.ok) return null; const j = await r.json().catch(() => null); return j?.candle && typeof j.candle.close === 'number' ? { candle: j.candle as Candle, fast: !!j.fast } : null;
+async function fetchTick(symbol: SymbolId): Promise<{ candle: Candle; m1?: Candle; fast?: boolean } | null> {
+  const r = await fetch(`/api/live${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`); if (!r.ok) return null; const j = await r.json().catch(() => null); return j?.candle && typeof j.candle.close === 'number' ? { candle: j.candle as Candle, m1: j.m1 && typeof j.m1.close === 'number' ? (j.m1 as Candle) : undefined, fast: !!j.fast } : null;
 }
 
 /** The server's live stream (gold or bitcoin): every tick is pushed as it happens. If it cannot open, the feed's polling carries on. */
 const openStream = (symbol: SymbolId): StreamOpener => (onCandle, onState) => {
   if (typeof EventSource === 'undefined') return () => {}; const es = new EventSource(`/api/live/stream${symbol === 'XAUUSD' ? '' : `?symbol=${symbol}`}`);
-  es.onmessage = (e) => { try { const j = JSON.parse(e.data); if (j?.candle && typeof j.candle.close === 'number') onCandle(j.candle as Candle); } catch { /* skip a bad frame */ } };
+  es.onmessage = (e) => { try { const j = JSON.parse(e.data); if (j?.candle && typeof j.candle.close === 'number') onCandle(j.candle as Candle, j.m1 && typeof j.m1.close === 'number' ? (j.m1 as Candle) : undefined); } catch { /* skip a bad frame */ } };
   es.onopen = () => onState(true); es.onerror = () => onState(false); return () => es.close();
 };
 
@@ -43,6 +43,7 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
 
   const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id), undefined, openStream(spec.id)) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());
+  useEffect(() => { feed.want?.(settings.entryTf); }, [feed, settings.entryTf]);
   useEffect(() => { setSnap(feed.snapshot()); const off = feed.subscribe(() => setSnap(feed.snapshot())); feed.start(); return () => { off(); feed.stop(); }; }, [feed]);
 
   const { config, news } = useMemo(() => toEngine(eff, market), [eff, market]);
