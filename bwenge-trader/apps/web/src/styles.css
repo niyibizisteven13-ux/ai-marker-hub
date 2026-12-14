@@ -408,3 +408,4 @@ html { color-scheme: dark; }
 .mt5 .toolrail, .app.phone .toolrail { display: none; }
 .objbar { max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center; left: 0; right: 0; margin: 0 auto; width: max-content; transform: none; }
 @media (max-width: 640px) { .ob-name { display: none; } .objbar { top: 6px; gap: 2px; } .ob-seg button { min-width: 24px; } }
+.autotag{display:inline-flex;align-items:center;gap:5px;margin-bottom:6px;padding:2px 8px;border-radius:999px;background:rgba(230,184,74,.13);color:var(--gold);font-size:11px;font-weight:700;letter-spacing:.02em}

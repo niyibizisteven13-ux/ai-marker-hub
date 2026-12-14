@@ -26,6 +26,7 @@ import { Header } from './components/Header.js';
 import { TechCard } from './components/TechCard.js';
 import { OutlookCard } from './components/OutlookCard.js';
 import { useFired } from './lib/useFired.js';
+import { autoDrawQuestion } from './lib/auto.js';
 import { AlertToasts } from './components/AlertToasts.js';
 import { useMedia } from './lib/useMedia.js';
 import { Mt5Shell, type Deal, type Idea, type M5Sub, type M5Tab } from './components/Mt5Shell.js';
@@ -94,7 +95,7 @@ export function App() {
   const askTech = ai.available ? (q: string) => { setSeed(q); if (phone && !mt5) openTab('ask'); else setTab('ask'); if (mt5) setM5sub('ai'); } : undefined;
   const techCard = <TechCard tech={tech} overlay={taOn} onOverlay={toggleTa} onAsk={askTech} />;
   const activeSig = [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
-  useEffect(() => { if (auto && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; void ai.analyse(); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (auto && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; const sg = activeSig; void ai.analyse().then(() => ai.ask(autoDrawQuestion(sg.direction, sg.entryPrice), { auto: true })); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = last && prev ? last.close - prev.close : 0;
   const r = snap.replay;
 
