@@ -223,6 +223,21 @@ CoinGecko has no spot XAU/USD. It does price the gold-backed tokens PAX Gold (PA
 
 Code: `packages/data/src/coingecko.ts` (tested), wired up in `apps/server/src/index.ts`; `GET /api/gold-tokens`; `apps/web/src/components/GoldTokensCard.tsx`.
 
+## Gold that moves live (XAUUSD)
+
+Bitcoin moves on every trade because Coinbase streams it for free. Spot gold has no free live stream, so gold moves live in one of two ways:
+
+- **`FINNHUB_API_KEY` set:** real spot ticks from Finnhub (`OANDA:XAU_USD`).
+- **No key (the default):** PAX Gold, a token worth one troy ounce of vaulted gold, streamed from Binance's public market-data feed (`paxgusdt@bookTicker`: the best bid and ask on every change, usually several times a second). The token sits a few dollars from spot, so the server measures that gap against real XAU/USD closes and takes it off every price:
+  - It measures on each closed 15-minute candle the scanner already has, so this costs no extra calls.
+  - When it has no recent measurement, it uses the 5-minute candle that just closed.
+  - The gap is smoothed, so a new measurement never makes the price jump.
+  - The chart's candle, the price, the countdown and level watches then move on every tick, at spot levels.
+- **When there are no ticks:** nothing is sent while spot gold is closed, before the first measurement (up to about 5 minutes after a restart), or when the last measurement is over 45 minutes old. Gold then updates from the data vendor as before, about every 30 seconds.
+- **Turn it off:** `GOLD_TICKS=off`.
+
+Code: `apps/server/src/goldAnchor.ts` (tested) and `binanceBookProtocol` in `apps/server/src/ticks.ts`.
+
 ## Indicators
 
 **Indicators** in the bar under the chart (or the `/` key) opens a searchable list. Indicators that follow price sit on the candles. Oscillators each get their own pane under the chart, and you can drag a pane's top edge to resize it. At most 12 indicators can be on a chart. They are the same on gold and bitcoin and are kept in your browser.
