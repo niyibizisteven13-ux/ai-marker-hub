@@ -190,3 +190,15 @@ describe('3, 10 and 30 minute charts', () => {
     const f = new LiveFeed(hist as never, ['M5', 'M15'], 500, Date.now, 'XAUUSD'); f.start(); await new Promise((r) => setTimeout(r, 30)); f.want('M10'); f.want('M30'); const s = f.snapshot().sets; expect(s.M10).toHaveLength(2); expect(s.M10![1]).toMatchObject({ open: 3, close: 4.5 }); expect(s.M30).toHaveLength(2); expect(s.M30![1]).toMatchObject({ time: T0 + 1_800_000, open: 3 }); f.stop();
   });
 });
+
+describe('signal labels on the chart', () => {
+  const B = 900_000, mk = (status: 'pending' | 'hit_tp', tps: number[]) => ({ id: 's1', symbol: 'XAUUSD', timeframe: 'M15', time: 50 * B, direction: 'long', entryPrice: 2400, stopLoss: 2394, takeProfits: tps, riskPercent: 1, riskReward: 1.5, confidence: 70, reasons: [], tags: [], invalidationLevel: 2392, expiresAt: 80 * B, status } as never);
+  const conv = (width: number): Conv => ({ lastPrice: 2400, width, height: 400, firstTime: 0, lastTime: 99 * B, barMs: B, timeToX: (ms) => (ms / B) * (width / 100), priceToY: (p) => (2420 - p) * 10 });
+  it('puts the labels at the right end of the box as pills, so they never print over the candles', () => {
+    const t = layoutSignal(mk('pending', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'text') as any[]; expect(t.length).toBe(4); for (const x of t) { expect(x.align).toBe('right'); expect(x.bg).toBeTruthy(); expect(x.x).toBeGreaterThan(400); }
+  });
+  it('shows no text on a finished signal, and only the entry, stop and first target on a narrow screen', () => {
+    expect(layoutSignal(mk('hit_tp', [2409]), conv(800), 60 * B).filter((i) => i.kind === 'text')).toHaveLength(0); expect(layoutSignal(mk('hit_tp', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'line' && i.dashed)).toHaveLength(1);
+    expect(layoutSignal(mk('pending', [2409, 2415]), conv(400), 60 * B).filter((i) => i.kind === 'text')).toHaveLength(3);
+  });
+});

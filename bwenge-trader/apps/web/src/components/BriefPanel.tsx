@@ -1,6 +1,8 @@
 import { Icon } from '@bwenge/ui';
+import { EmptyState } from './EmptyState.js';
 import { useBrief, useMemory } from '../lib/useBrief.js';
 import { Spark } from './Spark.js';
+import { Skeleton } from './Skeleton.js';
 import { dayHm } from '../lib/tz.js';
 
 const when = dayHm;
@@ -8,8 +10,8 @@ const ago = (t: number) => { const m = Math.max(0, Math.round((Date.now() - t) /
 const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
 export function BriefPanel({ onAnalyse }: { onAnalyse?: () => void }) {
-  const { data, error } = useBrief(); const mem = useMemory();
-  if (!data) return <div className="stack" data-testid="brief"><div className="btdata">{error ? 'Brief unavailable' : <><Spark size={12} /> Loading</>}</div></div>;
+  const { data, error, retry } = useBrief(); const mem = useMemory();
+  if (!data) return <div className="stack" data-testid="brief">{error ? <EmptyState icon="news" title="The brief did not load" hint="The server may be busy or starting. Nothing is lost." action="Try again" onAction={retry} /> : <Skeleton cards={4} label="Loading the brief" />}</div>;
   const b = data.brief, e = data.edge, rv = data.review, ap = data.autopilot, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
   return (
     <div className="stack" data-testid="brief">

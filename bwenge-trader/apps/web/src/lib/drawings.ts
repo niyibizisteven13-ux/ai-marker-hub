@@ -97,9 +97,13 @@ export function layoutSignal(s: Signal, c: Conv, now: number): Item[] {
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yT), y2: Math.max(yE, yT), fill: rgba(COLORS.bull, 0.16 * a), stroke: rgba(COLORS.bull, 0.5 * a) });
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yS), y2: Math.max(yE, yS), fill: rgba(COLORS.bear, 0.16 * a), stroke: rgba(COLORS.bear, 0.5 * a) });
   out.push({ kind: 'line', x1, x2, y: yE, color: rgba(COLORS.gold, a), width: 2 });
-  const risk = Math.abs(s.entryPrice - s.stopLoss);
-  out.push({ kind: 'text', x: x1 + 4, y: yE - 4, text: s.tags.includes('bot') ? `BOT ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : s.tags.includes('ai') ? `AI ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : `${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)} · ${s.confidence}%`, color: rgba(COLORS.gold, a), size: 11, bg: 'rgba(8,10,14,0.7)' });
-  out.push({ kind: 'text', x: x1 + 4, y: yS + (yS > yE ? 12 : -4), text: `SL ${s.stopLoss.toFixed(2)}`, color: rgba(COLORS.bear, a), size: 10 });
-  s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (y === null) return; if (i > 0) out.push({ kind: 'line', x1, x2, y, color: rgba(COLORS.bull, 0.6 * a), dashed: true, width: 1 }); out.push({ kind: 'text', x: x1 + 4, y: y + (tp > s.entryPrice ? -4 : 12), text: `TP${i + 1} ${tp.toFixed(2)} (${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R)`, color: rgba(COLORS.bull, a), size: 10 }); });
+  const risk = Math.abs(s.entryPrice - s.stopLoss), PILL = 'rgba(8,10,15,.78)', right = Math.min(x2, c.width) - 6;
+  // Labels sit at the right end of the box (in the empty space after the newest candle) as small pills, so stacked signals and candles never print over each other.
+  s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (i > 0 && y !== null) out.push({ kind: 'line', x1, x2, y, color: rgba(COLORS.bull, 0.6 * a), dashed: true, width: 1 }); });
+  if (!live) return out; // finished signals stay on the chart as quiet boxes, without text
+  const compact = c.width < 520; // on a phone: the entry, the stop and the first target only
+  out.push({ kind: 'text', x: right, y: yE - 5, text: s.tags.includes('bot') ? `BOT ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : s.tags.includes('ai') ? `AI ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : `${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)} · ${s.confidence}%`, color: rgba(COLORS.gold, a), size: 11, align: 'right', bg: PILL });
+  out.push({ kind: 'text', x: right, y: yS + (yS > yE ? 14 : -5), text: `SL ${s.stopLoss.toFixed(2)}`, color: rgba(COLORS.bear, Math.max(a, 0.7)), size: 10, align: 'right', bg: PILL });
+  s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (y === null) return; if (compact && i > 0) return; out.push({ kind: 'text', x: right, y: y + (tp > s.entryPrice ? -5 : 14), text: `TP${i + 1} ${tp.toFixed(2)} (${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R)`, color: rgba(COLORS.bull, Math.max(a, 0.7)), size: 10, align: 'right', bg: PILL }); });
   return out;
 }

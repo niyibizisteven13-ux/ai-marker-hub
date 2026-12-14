@@ -9,9 +9,9 @@ export interface BriefData {
 }
 /** The week, the news and what has worked, from the server. Refreshed every few minutes. */
 export function useBrief() {
-  const [data, setData] = useState<BriefData | null>(null); const [error, setError] = useState(false);
-  useEffect(() => { let alive = true; const load = () => fetch('/api/brief').then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { if (alive) { setData(j); setError(false); } }).catch(() => { if (alive) setError(true); }); load(); const t = setInterval(load, 5 * 60_000); return () => { alive = false; clearInterval(t); }; }, []);
-  return { data, error };
+  const [data, setData] = useState<BriefData | null>(null); const [error, setError] = useState(false); const [again, setAgain] = useState(0);
+  useEffect(() => { let alive = true; const load = () => fetch('/api/brief').then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { if (alive) { setData(j); setError(false); } }).catch(() => { if (alive) setError(true); }); load(); const t = setInterval(load, 5 * 60_000); return () => { alive = false; clearInterval(t); }; }, [again]);
+  return { data, error, retry: () => { setError(false); setAgain((n) => n + 1); } };
 }
 
 export interface MemoryBook { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number>; check: { verdict: 'helps' | 'no_edge' | 'too_few'; text: string; testSize: number } | null }
