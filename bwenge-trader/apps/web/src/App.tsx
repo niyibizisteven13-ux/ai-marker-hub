@@ -16,6 +16,9 @@ import { BotPanel } from './components/BotPanel.js';
 import { MemoryPanel } from './components/MemoryPanel.js';
 import { saveChart } from './lib/useCharts.js';
 import { useUserDrawings } from './lib/useUserDrawings.js';
+import { useStudyList } from './lib/useStudyList.js';
+import { StudyDialogs } from './components/chart/StudyDialogs.js';
+import { ToolIcon } from './components/chart/ToolIcon.js';
 import { toEngine } from './lib/tools.js';
 import { ToolRail } from './components/chart/ToolRail.js';
 import { useBot } from './lib/useBot.js';
@@ -105,7 +108,9 @@ export function App() {
 
   const view = (() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })();
   /** Keeps the chart on screen in the person's chart memory, with what is drawn on it and the AI plan. */
-  const draw = useUserDrawings(symbol), rail = !phone && !mt5;
+  const draw = useUserDrawings(symbol), rail = !phone && !mt5, studies = useStudyList();
+  // "/" opens the indicators (as on TradingView), unless the person is typing.
+  useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return; e.preventDefault(); studies.setPicker(true); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [studies.setPicker]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveNow = async () => { if (b.mode !== 'live') { setToast('Only the live chart can be saved.'); setTimeout(() => setToast(null), 2500); return; } const note = window.prompt('Save this chart. Add a note (optional):', ''); if (note === null) return; const err = await saveChart({ symbol, drawings: [...draw.items.flatMap((d) => { const e = toEngine(d, settings.entryTf); return e ? [e as unknown as Drawing] : []; }), ...ai.layer.drawings, ...(analysis?.drawings ?? [])].slice(0, 60), plan: ai.layer.plan ?? null, ...(note.trim() ? { note: note.trim() } : {}) }); setToast(err ?? 'Chart saved to your memory'); setTimeout(() => setToast(null), 2500); };
   const memAsk = ai.available ? (q: string) => { ai.setAgentMode(true); setSeed(q); if (phone && !mt5) openTab('ask'); else setTab('ask'); if (mt5) setM5sub('ai'); } : undefined;
   const chartCol = (
@@ -122,14 +127,15 @@ export function App() {
           <div className={`chartwrap${rail ? ' withrail' : ''}`}>
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
-            : <div className="chartrow">{rail && <ToolRail draw={draw} full={!layout.open} onFull={() => setLayout({ ...layout, open: !layout.open })} />}<Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...view} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} draw={draw} /></div>}
+            : <div className="chartrow">{rail && <ToolRail draw={draw} full={!layout.open} onFull={() => setLayout({ ...layout, open: !layout.open })} />}<Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...view} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} draw={draw} studies={studies} /></div>}
+          <StudyDialogs studies={studies} />
           {!phone && ai.available && tab !== 'ask' && (focus || !layout.open) && <button className="chatfab" onClick={() => { setTab('ask'); setFocus(false); if (!layout.open) setLayout({ ...layout, open: true }); }} aria-label="Chat with Bwenge"><img src="/bwenge.svg" alt="" />Chat with Bwenge</button>}
           <div className="aidock">
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
           </div>
           </div>
-          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}{b.mode === 'live' && <button className="pinebtn" onClick={() => void saveNow()} title="Keep this chart (candles, drawings and the AI plan) in your chart memory" aria-label="Save chart"><Icon name="folder" size={13} /> Save</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · {offsetLabel()}</span></div>
+          <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <button className="pinebtn stbtn" onClick={() => studies.setPicker(true)} title="Indicators: RSI, MACD, Bollinger, VWAP, volume… ( / )" aria-label="Indicators"><ToolIcon name="fx" size={14} /><span className="stlbl">Indicators</span>{studies.list.length > 0 && <b>{studies.list.length}</b>}</button>}{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}{b.mode === 'live' && <button className="pinebtn" onClick={() => void saveNow()} title="Keep this chart (candles, drawings and the AI plan) in your chart memory" aria-label="Save chart"><Icon name="folder" size={13} /> Save</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · {offsetLabel()}</span></div>
         </section>
   );
   // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
