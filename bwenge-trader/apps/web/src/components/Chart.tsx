@@ -69,7 +69,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
   useEffect(() => {
     if (!onTick) return;
     return onTick((tick, m1) => {
-      const c = latest.current.tf === 'M1' ? m1 : tick; if (!c) return; // the 1-minute chart follows the 1-minute candle
+      const c = latest.current.tf === 'M1' || latest.current.tf === 'M3' ? m1 : tick; if (!c) return; // the 1- and 3-minute charts follow the 1-minute candle
       const a = api.current, cs = latest.current.candles, last = cs[cs.length - 1]; if (!a || !last) return; const ms = TF_MS[latest.current.tf], bucket = Math.floor(c.time / ms) * ms;
       const base = a.liveBar && a.liveBar.time === bucket ? a.liveBar : bucket === last.time ? last : bucket > last.time ? null : undefined; if (base === undefined) return;
       const next: Candle = base ? { ...base, high: Math.max(base.high, c.high), low: Math.min(base.low, c.low), close: c.close } : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close };

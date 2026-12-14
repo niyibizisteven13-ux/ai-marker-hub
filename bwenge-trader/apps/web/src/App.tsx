@@ -114,8 +114,10 @@ export function App() {
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
             : <Chart mt5={mt5} onTick={onTick} candles={shown} tf={settings.entryTf} {...(() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })()} clean={chartMode !== 'full'} resetKey={`${b.feed.label}|${settings.entryTf}`} />}
           {!phone && ai.available && tab !== 'ask' && (focus || !layout.open) && <button className="chatfab" onClick={() => { setTab('ask'); setFocus(false); if (!layout.open) setLayout({ ...layout, open: true }); }} aria-label="Chat with Bwenge"><img src="/bwenge.svg" alt="" />Chat with Bwenge</button>}
+          <div className="aidock">
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="sparkle" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
+          </div>
           </div>
           <div className="status"><span>{snap.status}</span>{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={13} /> Pine</button>}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · {offsetLabel()}</span></div>
         </section>
@@ -123,9 +125,9 @@ export function App() {
   // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
   const otherId = SYMBOL_IDS.find((id) => id !== symbol)!, otherQuote = useQuote(otherId, b.mode === 'live');
   // What the AI chat needs: the price and timeframe (drawing commands work at once) and a way to change the view when the agent asks.
-  // The 1-minute chart needs live ticks and history, so it is offered on live data only; demo and file replays are built from 5-minute candles.
-  const tfList = b.mode === 'live' ? CHART_TIMEFRAMES : CHART_TIMEFRAMES.filter((x) => x !== 'M1');
-  useEffect(() => { if (b.mode !== 'live' && settings.entryTf === 'M1') b.setSettings({ ...settings, entryTf: 'M5' }); }, [b.mode, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The 1- and 3-minute charts need live ticks and history, so they are offered on live data only; demo and file replays are built from 5-minute candles.
+  const tfList = b.mode === 'live' ? CHART_TIMEFRAMES : CHART_TIMEFRAMES.filter((x) => x !== 'M1' && x !== 'M3');
+  useEffect(() => { if (b.mode !== 'live' && (settings.entryTf === 'M1' || settings.entryTf === 'M3')) b.setSettings({ ...settings, entryTf: 'M5' }); }, [b.mode, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
   ai.drawCtx.current = { price: last ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
   ai.uiHandler.current = (ui) => { if (ui.timeframe && tfList.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); if (ui.chartMode) setChartMode(ui.chartMode); };
   const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];

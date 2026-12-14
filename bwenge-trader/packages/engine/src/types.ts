@@ -1,5 +1,7 @@
-export type Timeframe = 'M1' | 'M5' | 'M15' | 'H1' | 'H4' | 'D1';
-export const TF_MS: Record<Timeframe, number> = { M1: 60_000, M5: 300_000, M15: 900_000, H1: 3_600_000, H4: 14_400_000, D1: 86_400_000 };
+export type Timeframe = 'M1' | 'M3' | 'M5' | 'M10' | 'M15' | 'M30' | 'H1' | 'H4' | 'D1';
+export const TF_MS: Record<Timeframe, number> = { M1: 60_000, M3: 180_000, M5: 300_000, M10: 600_000, M15: 900_000, M30: 1_800_000, H1: 3_600_000, H4: 14_400_000, D1: 86_400_000 };
+/** Timeframes no data vendor serves: built here by combining the candles of a smaller one (3 minutes from 1, 10 from 5, 30 from 15). */
+export const DERIVED_FROM: Partial<Record<Timeframe, Timeframe>> = { M3: 'M1', M10: 'M5', M30: 'M15' };
 
 /** One candle. `time` is the OPEN time in milliseconds since the Unix epoch (UTC). */
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }

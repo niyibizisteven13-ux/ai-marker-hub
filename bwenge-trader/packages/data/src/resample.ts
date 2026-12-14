@@ -6,7 +6,8 @@ import { TF_MS } from '@bwenge/engine';
  * D1 at 00:00 UTC). The first bucket is dropped if the data starts inside it and the last is dropped if the data ends inside it, so
  * every candle returned covers its whole period. Interior buckets with missing bars (market closed) are kept.
  */
-export function resample(c: Candle[], from: Timeframe, to: Timeframe): Candle[] {
+/** Combines candles into a larger timeframe. A leading bucket that starts before the data, and (unless `keepForming`) a trailing one that is not finished, are left out. */
+export function resample(c: Candle[], from: Timeframe, to: Timeframe, keepForming = false): Candle[] {
   const a = TF_MS[from], b = TF_MS[to];
   if (b < a) throw new Error(`Cannot build ${to} candles from ${from}: the target is shorter than the source`);
   if (b === a) return c.map((x) => ({ ...x }));
@@ -16,7 +17,7 @@ export function resample(c: Candle[], from: Timeframe, to: Timeframe): Candle[] 
   for (const x of c) { const s = Math.floor(x.time / b) * b; const g = groups.get(s); if (g) g.push(x); else groups.set(s, [x]); }
   const starts = [...groups.keys()].sort((p, q) => p - q);
   starts.forEach((s, k) => {
-    const g = groups.get(s)!; if (k === 0 && g[0]!.time > s) return; if (k === starts.length - 1 && g[g.length - 1]!.time + a < s + b) return;
+    const g = groups.get(s)!; if (k === 0 && g[0]!.time > s) return; if (!keepForming && k === starts.length - 1 && g[g.length - 1]!.time + a < s + b) return;
     const vols = g.every((x) => x.volume !== undefined);
     const bar: Candle = { time: s, open: g[0]!.open, high: Math.max(...g.map((x) => x.high)), low: Math.min(...g.map((x) => x.low)), close: g[g.length - 1]!.close };
     if (vols) bar.volume = g.reduce((t, x) => t + (x.volume ?? 0), 0); out.push(bar);

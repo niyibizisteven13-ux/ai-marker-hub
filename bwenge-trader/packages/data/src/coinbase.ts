@@ -5,7 +5,7 @@ import { vendorSymbol } from './provider.js';
 import { resample } from './resample.js';
 import { DataProviderError, type FetchLike } from './twelvedata.js';
 
-const GRANULARITY: Partial<Record<Timeframe, number>> = { M1: 60, M5: 300, M15: 900, H1: 3600, D1: 86_400 };
+const GRANULARITY: Partial<Record<Timeframe, number>> = { M1: 60, M5: 300, M15: 900, H1: 3600, D1: 86_400 }; // 30 minutes and the rest are built from these
 const PER_REQUEST = 300;
 
 /**
