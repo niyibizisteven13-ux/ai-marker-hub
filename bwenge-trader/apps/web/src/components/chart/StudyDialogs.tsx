@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { clampParam, makeStudy, STUDIES, STUDY_GROUPS, studyDef, type Study } from '../../lib/studies.js';
+import { clampParam, makeStudy, STUDIES, STUDY_GROUPS, studyDef, studyLabel, type Study } from '../../lib/studies.js';
 import { PALETTE } from '../../lib/tools.js';
 import type { StudyCtl } from '../../lib/useStudyList.js';
 import { ToolIcon } from './ToolIcon.js';
@@ -16,6 +16,15 @@ export function StudyPicker({ studies }: { studies: StudyCtl }) {
     <div className="stdlg picker" role="dialog" aria-modal="true" aria-label="Indicators">
       <header><b>Indicators</b><span className="muted">{studies.list.length}/12 on chart</span><button className="stx" onClick={close} aria-label="Close"><ToolIcon name="close" size={16} /></button></header>
       <label className="stsearch"><ToolIcon name="search" size={15} /><input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search: RSI, MACD, bands…" aria-label="Search indicators" /></label>
+      {!q.trim() && studies.list.length > 0 && <div className="ston" data-testid="on-chart"><h4>On your chart</h4>
+        {studies.list.map((s) => { const d = studyDef(s.id); return <div key={s.uid} className={`stonrow${s.hidden ? ' off' : ''}`}>
+          <span className="stdot" style={{ background: s.colors[d.plots[d.plots.length > 1 && d.plots[0]!.kind === 'hist' ? 1 : 0]!.key] ?? d.plots[0]!.color }} /><span className="stonname">{studyLabel(s)} <span className="muted">· {d.name}</span></span>
+          <button onClick={() => studies.toggle(s.uid)} aria-label={s.hidden ? `Show ${d.name}` : `Hide ${d.name}`} title={s.hidden ? 'Show' : 'Hide'}><ToolIcon name={s.hidden ? 'eyeoff' : 'eye'} size={15} /></button>
+          <button onClick={() => { studies.setPicker(false); studies.edit(s.uid); }} aria-label={`${d.name} settings`} title="Settings"><ToolIcon name="gear" size={15} /></button>
+          <button className="danger" onClick={() => studies.remove(s.uid)} aria-label={`Remove ${d.name}`} title="Remove" data-testid={`remove-${s.uid}`}><ToolIcon name="trash" size={15} /></button>
+        </div>; })}
+        {studies.list.length > 1 && <button className="stclear" onClick={() => { if (window.confirm('Remove all indicators from the chart?')) studies.list.forEach((s) => studies.remove(s.uid)); }}>Remove all</button>}
+      </div>}
       <div className="stlist">
         {STUDY_GROUPS.map((g) => { const items = found.filter((s) => s.group === g); if (!items.length) return null; return <section key={g}><h4>{g}</h4>
           {items.map((s) => <button key={s.id} className="stitem" disabled={studies.full} onClick={() => studies.add(s.id)} data-testid={`add-${s.id}`}>

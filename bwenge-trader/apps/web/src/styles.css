@@ -463,3 +463,12 @@ html { color-scheme: dark; }
 .gtspark{display:block;width:100%;height:auto;margin:6px 0 2px}.gtspark .ln{fill:none;stroke-width:1.6;vector-effect:non-scaling-stroke}.gtspark .ln.up{stroke:#22c59a}.gtspark .ln.down{stroke:#f05252}
 .gtspark .fill.up{fill:rgba(34,197,154,.10)}.gtspark .fill.down{fill:rgba(240,82,82,.10)}.gtspark .dot.up{fill:#22c59a}.gtspark .dot.down{fill:#f05252}
 @media (prefers-reduced-motion:reduce){.gtlive i,.gtprice.flash.up,.gtprice.flash.down{animation:none}}
+/* Phones and touch screens have no hover: the legend's hide / settings / remove buttons are always shown, big enough to tap. */
+@media (hover: none), (pointer: coarse) { .lgbtns { display: inline-flex; gap: 4px; } .lgbtns button { width: 28px; height: 28px; } .lgrow { padding: 2px 4px; background: rgba(13,17,23,.6); } }
+.mt5 .lgbtns { display: inline-flex; }
+/* "On your chart" in the Indicators window */
+.ston { padding: 4px 8px 0; max-height: 38vh; overflow: auto; flex: none; border-bottom: 1px solid rgba(255,255,255,.07); } .ston h4 { margin: 10px 8px 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.stonrow { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; } .stonrow:hover { background: rgba(255,255,255,.04); }
+.stonrow .stdot { width: 10px; height: 10px; border-radius: 3px; flex: none; } .stonrow .stonname { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .stonrow.off .stonname { opacity: .5; }
+.stonrow button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: rgba(255,255,255,.05); color: #aab4c3; cursor: pointer; } .stonrow button:hover { background: rgba(255,255,255,.12); color: #fff; } .stonrow button.danger:hover { color: #f05252; }
+.ston .stclear { margin: 4px 8px 0; border: 0; background: none; color: #f05252; font-size: 12px; cursor: pointer; padding: 4px 0; }

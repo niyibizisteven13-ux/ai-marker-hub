@@ -32,4 +32,9 @@ describe('indicators', () => {
     const back = parseStudies([makeStudy('ema', { length: 9 }), { id: 'nope' }, { id: 'rsi', params: { length: 'x' }, colors: { v: 'red;' } }, 5]);
     expect(back.map((s) => s.id)).toEqual(['ema', 'rsi']); expect(back[0]!.params.length).toBe(9); expect(back[1]!.params.length).toBe(14); expect(back[1]!.colors.v).toBe('#a78bfa');
   });
+  it('leaves the volume of the candle still forming blank instead of drawing a zero', () => {
+    const c = Array.from({ length: 30 }, (_, i) => ({ time: i * 300_000, open: 100, high: 101, low: 99, close: 100.5, ...(i < 29 ? { volume: 10 + i } : {}) }));
+    const v = compute(makeStudy('volume', { length: 5 }), c).plots; expect(v[0]!.values[28]).toBe(38); expect(v[0]!.values[29]).toBeNull(); expect(v[1]!.values[29]).toBeNull();
+    const zero = compute(makeStudy('volume'), c.map((x, i) => (i === 29 ? { ...x, volume: 0 } : x))).plots; expect(zero[0]!.values[29]).toBeNull();
+  });
 });

@@ -7,11 +7,14 @@ import { ToolIcon } from './ToolIcon.js';
  * The indicator names and values at the top of each pane (like TradingView): the values follow the crosshair, or show the
  * latest bar. Each line has hide, settings and remove. Hidden indicators stay listed on the price pane, dimmed, so they can come back.
  */
+/** Without the crosshair, the newest bar that has a value (the forming candle may not have one yet). */
+const lastSet = (v: Array<number | null>, from: number) => { for (let i = from; i >= Math.max(0, from - 3); i--) if (v[i] !== null && v[i] !== undefined) return i; return from; };
+
 export function StudyLegend({ boxes, hover, studies, n }: { boxes: PaneBox[]; hover: number | null; studies: StudyCtl; n: number }) {
   const at = hover === null || hover < 0 || hover >= n ? n - 1 : hover, hidden = studies.list.filter((s) => s.hidden);
   return <>{boxes.map((b) => {
     const rows = b.rows.map(({ s, out }) => <Row key={s.uid} s={s} studies={studies} note={out.note}
-      values={out.plots.map((p) => ({ color: p.barColors?.[at] ?? p.color, v: p.values[at], label: p.label }))} digits={out.digits} />);
+      values={out.plots.map((p) => { const i = hover === null ? lastSet(p.values, at) : at; return { color: p.barColors?.[i] ?? p.color, v: p.values[i], label: p.label }; })} digits={out.digits} />);
     const extra = b.pane === 0 ? hidden.map((s) => <Row key={s.uid} s={s} studies={studies} values={[]} digits={2} />) : [];
     if (!rows.length && !extra.length) return null;
     return <div key={b.pane} className={`studylg ${b.pane === 0 ? 'p0' : 'pn'}`} style={b.pane === 0 ? { ['--p0h' as string]: `${b.height}px` } : { top: b.top + 4 }} data-testid={`legend-${b.pane}`}>{rows}{extra}</div>;
