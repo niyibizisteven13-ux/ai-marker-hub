@@ -42,6 +42,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
           <div key={i} className={`row ${m.role}`}>
             {m.role === 'assistant' && <img className="logo tiny" src="/bwenge.svg" alt="" width={24} height={24} />}
             <div className={`msg ${m.role}${m.error ? ' err' : ''}`}>
+              {m.auto && <span className="autotag"><Icon name="bolt" size={11} />Auto · new signal</span>}
               {m.role === 'assistant' && !m.error ? (m.fresh ? <Typed text={m.text} /> : <RichText text={m.text} />) : <p>{m.text}</p>}
               {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
               {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'BUY' : 'SELL'}</b><span><em>Entry</em>{m.plan.entry.toFixed(2)}</span><span><em>Stop</em>{m.plan.stop.toFixed(2)}</span><span><em>Target</em>{m.plan.targets[0]!.toFixed(2)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}

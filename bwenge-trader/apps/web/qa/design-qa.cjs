@@ -3,7 +3,7 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
 (async () => {
   const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 1440, height: 860 } })).newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.route('**/api/alerts/status', (r) => r.fulfill({ json: { ai: true } })); let mode = 'slow-then-fail';
-  await p.route('**/api/brief', async (r) => { if (mode === 'slow-then-fail') { await new Promise((x) => setTimeout(x, 1200)); return r.fulfill({ status: 500, json: { error: 'x' } }); } r.fulfill({ json: { news: { state: 'ok', upcoming: [], headlines: [] }, brief: null } }); });
+  await p.route('**/api/brief**', async (r) => { if (mode === 'slow-then-fail') { await new Promise((x) => setTimeout(x, 1200)); return r.fulfill({ status: 500, json: { error: 'x' } }); } r.fulfill({ json: { news: { state: 'ok', upcoming: [], headlines: [] }, brief: null } }); });
   await p.goto(BASE); await p.waitForTimeout(1200);
   const visibleLabels = await p.locator('.tabs button .tlabel').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.textContent));
   ok('only the active tab shows its name (the others stay icons)', visibleLabels.length === 1 && visibleLabels[0] === 'Signal');

@@ -1,0 +1,15 @@
+// Auto mode: when a new signal appears it gives the verdict AND asks the agent to draw zones and the entry, once per signal, and says so in the chat. Mocked API; the demo replay produces the signals. Needs the dev server (vite --port 5174).
+const { chromium } = require('playwright'); const BASE = process.env.BASE || 'http://127.0.0.1:5174/'; let bad = 0; const ok = (n, c) => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}`); if (!c) bad = 1; };
+(async () => {
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1440, height: 860 } }); await ctx.addInitScript(() => { localStorage.setItem('bwenge.agent.auto', '1'); localStorage.setItem('bwenge.agentmode', '0'); }); const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  let analyse = 0; const asked = []; await p.route('**/api/alerts/status', (r) => r.fulfill({ json: { ai: true } })); await p.route('**/api/agent/runs*', (r) => r.fulfill({ json: { runs: [] } }));
+  await p.route('**/api/ai/analyse', (r) => { analyse++; r.fulfill({ json: { verdict: 'buy', headline: 'Take it', answer: 'Trend and zone agree.', signalId: 'x' } }); });
+  await p.route('**/api/ai/agent', (r) => { asked.push(JSON.parse(r.request().postData() || '{}').question); const now = Date.now(); r.fulfill({ json: { answer: 'Drew the demand zone and the entry.', unverified: [], steps: ['Read the market', 'Drew 2 marks'], drawings: [{ type: 'zone', id: 'ai-a1', kind: 'orderBlock', side: 'bull', timeframe: 'M15', from: now - 40 * 900000, to: null, high: 2398, low: 2395, label: 'AI Wait for entry' }] } }); });
+  await p.goto(BASE); await p.waitForTimeout(1000); await p.getByLabel(/speed|Speed/).selectOption({ index: 5 }).catch(() => {}); await p.getByRole('button', { name: /^Play|Pause/ }).first().click().catch(async () => { await p.locator('.replay button').first().click(); });
+  await p.waitForFunction(() => document.body.innerText.length > 0); const t0 = Date.now(); while (asked.length === 0 && Date.now() - t0 < 60_000) await p.waitForTimeout(500);
+  ok('a new signal makes Auto give the verdict', analyse >= 1); ok('and ask the agent to draw the zones and show the entry, stop and targets', asked.length >= 1 && /Draw the key zones/.test(asked[0]) && /plan_position/.test(asked[0]));
+  await p.getByRole('tab', { name: 'Ask AI' }).click(); await p.waitForFunction(() => document.body.innerText.includes('Drew the demand zone'), null, { timeout: 8000 }); ok('the chat records it as Auto, with no made-up question from you', (await p.locator('.autotag').count()) >= 1 && (await p.locator('.msg.user').count()) === 0);
+  ok('and the zone stays on the chart as the AI layer', (await p.locator('.layerbar').count()) === 1);
+  const n = asked.length; await p.waitForTimeout(3000); ok('it asks once per signal, not on every candle', asked.length - n <= 1 && analyse <= asked.length + 1);
+  ok('no page errors', errs.length === 0); if (errs.length) console.log(errs); await b.close(); process.exit(bad);
+})();
