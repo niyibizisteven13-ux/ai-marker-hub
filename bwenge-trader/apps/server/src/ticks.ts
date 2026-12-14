@@ -3,7 +3,7 @@ import { TF_MS, type Candle } from '@bwenge/engine';
 /** The slice of the browser/Node WebSocket we use, so tests can stand in a fake. */
 export interface WsLike { onopen: ((e: unknown) => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: ((e: unknown) => void) | null; onerror: ((e: unknown) => void) | null; send(data: string): void; close(): void }
 export type WsFactory = (url: string) => WsLike;
-export type TickInfo = { price: number; at: number; candle: Candle };
+export type TickInfo = { price: number; at: number; candle: Candle; /** The forming 1-minute candle, for the M1 chart. */ candle1?: Candle };
 export interface TickFeed { /** Called on every new tick. Returns the way to stop listening. */ subscribe(cb: (t: TickInfo) => void): () => void; start(): void; stop(): void; /** The newest price and the forming M5 candle built from ticks, or null when ticks are not flowing. */ latest(): TickInfo | null; status(): { state: 'off' | 'connecting' | 'live' | 'silent' | 'error'; ticks: number; lastAt: number; error?: string } }
 /** How to talk to one vendor's socket: where to connect, what to send to subscribe, and how to read a frame. */
 export interface TickProtocol { name: string; url(): string; subscribe(vendorSymbols: string[]): string[]; parse(raw: string): { ticks: Array<{ s?: string; p: number; t: number }>; error?: string } }
@@ -26,8 +26,8 @@ export function createTickHub(o: HubOptions & { symbols: Record<string, string> 
   const proto = o.protocol ?? finnhubProtocol(o.apiKey ?? ''), now = o.now ?? Date.now, silentMs = o.silentMs ?? 20_000, log = o.log ?? (() => {}), timer = o.setTimer ?? setTimeout, M5 = TF_MS.M5;
   const make: WsFactory = o.ws ?? ((url) => new (globalThis as unknown as { WebSocket: new (u: string) => WsLike }).WebSocket(url));
   const apps = Object.keys(o.symbols), byVendor = new Map(apps.map((a) => [o.symbols[a]!, a]));
-  type S = { state: ReturnType<TickFeed['status']>['state']; ticks: number; lastAt: number; wsAt: number; price: number; candle: Candle | null; listeners: Set<(t: TickInfo) => void>; error?: string; restT: number; restFails: number; skipUntil: number };
-  const st = new Map<string, S>(apps.map((a) => [a, { state: 'off', ticks: 0, lastAt: 0, wsAt: 0, price: 0, candle: null, listeners: new Set(), restT: 0, restFails: 0, skipUntil: 0 }]));
+  type S = { state: ReturnType<TickFeed['status']>['state']; ticks: number; lastAt: number; wsAt: number; price: number; candle: Candle | null; candle1: Candle | null; listeners: Set<(t: TickInfo) => void>; error?: string; restT: number; restFails: number; skipUntil: number };
+  const st = new Map<string, S>(apps.map((a) => [a, { state: 'off', ticks: 0, lastAt: 0, wsAt: 0, price: 0, candle: null, candle1: null, listeners: new Set(), restT: 0, restFails: 0, skipUntil: 0 }]));
   let sock: WsLike | null = null, stopped = true, retry = 0, reconnect: ReturnType<typeof setTimeout> | null = null, restTimer: ReturnType<typeof setTimeout> | null = null;
   const setAll = (state: S['state']) => { for (const s of st.values()) s.state = state; };
 
@@ -36,7 +36,8 @@ export function createTickHub(o: HubOptions & { symbols: Record<string, string> 
     const wasLive = s.state === 'live' && s.lastAt > 0 && now() - s.lastAt <= silentMs; s.price = p; s.lastAt = now(); if (!rest) s.wsAt = s.lastAt; s.ticks++; s.state = 'live'; if (!rest) retry = 0;
     if (!wasLive) log(`ticks: ${app} live, ${rest ? 'price endpoint' : 'socket'} gave ${p} (${s.ticks} so far)`);
     const c = s.candle; if (c && c.time === bucket) s.candle = { ...c, high: Math.max(c.high, p), low: Math.min(c.low, p), close: p }; else if (!c || bucket > c.time) s.candle = { time: bucket, open: p, high: p, low: p, close: p };
-    for (const l of s.listeners) l({ price: s.price, at: s.lastAt, candle: s.candle! });
+    const b1 = Math.floor(when / TF_MS.M1) * TF_MS.M1, c1 = s.candle1; if (c1 && c1.time === b1) s.candle1 = { ...c1, high: Math.max(c1.high, p), low: Math.min(c1.low, p), close: p }; else if (!c1 || b1 > c1.time) s.candle1 = { time: b1, open: p, high: p, low: p, close: p };
+    for (const l of s.listeners) l({ price: s.price, at: s.lastAt, candle: s.candle!, candle1: s.candle1! });
   };
   const connect = () => {
     if (stopped) return; setAll('connecting');
@@ -70,7 +71,7 @@ export function createTickHub(o: HubOptions & { symbols: Record<string, string> 
   const facade = (app: string): TickFeed => ({
     subscribe(cb) { const s = st.get(app)!; s.listeners.add(cb); return () => { s.listeners.delete(cb); }; },
     start: () => hub.start(), stop: () => hub.stop(),
-    latest() { const s = st.get(app); if (!s || !s.candle || !s.lastAt || now() - s.lastAt > silentMs) return null; return { price: s.price, at: s.lastAt, candle: s.candle }; },
+    latest() { const s = st.get(app); if (!s || !s.candle || !s.lastAt || now() - s.lastAt > silentMs) return null; return { price: s.price, at: s.lastAt, candle: s.candle, ...(s.candle1 ? { candle1: s.candle1 } : {}) }; },
     status() { const s = st.get(app)!, silent = s.state === 'live' && now() - s.lastAt > silentMs; return { state: silent ? 'silent' : s.state, ticks: s.ticks, lastAt: s.lastAt, ...(s.error ? { error: s.error } : {}) }; },
   });
   const hub: TickHub = {

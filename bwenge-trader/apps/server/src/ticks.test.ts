@@ -85,3 +85,11 @@ describe('Coinbase tick feed (no key)', () => {
     socks[0]!.say({ type: 'ticker', product_id: 'ETH-USD', price: '3000', time: iso(T0) }); expect(f.status().ticks).toBe(3); socks[0]!.say({ type: 'error', message: 'Failed to subscribe', reason: 'bad' }); expect(f.status()).toMatchObject({ state: 'error', error: 'Failed to subscribe' });
   });
 });
+
+describe('the 1-minute candle from ticks', () => {
+  it('builds the forming M1 candle alongside the M5 one and starts a new minute at the boundary', () => {
+    const { f, socks } = rig(); f.start(); const s = socks[0]!; s.say({ type: 'trade', data: [{ p: 2400, t: T0 + 1_000 }, { p: 2403, t: T0 + 30_000 }, { p: 2399, t: T0 + 59_000 }] });
+    expect(f.latest()!.candle1).toEqual({ time: T0, open: 2400, high: 2403, low: 2399, close: 2399 }); expect(f.latest()!.candle).toEqual({ time: T0, open: 2400, high: 2403, low: 2399, close: 2399 });
+    s.say({ type: 'trade', data: [{ p: 2401, t: T0 + 61_000 }] }); expect(f.latest()!.candle1).toEqual({ time: T0 + 60_000, open: 2401, high: 2401, low: 2401, close: 2401 }); expect(f.latest()!.candle).toMatchObject({ time: T0, high: 2403, close: 2401 });
+  });
+});

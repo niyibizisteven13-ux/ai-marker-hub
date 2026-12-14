@@ -158,3 +158,20 @@ describe('alerts that fired', () => {
     expect(newlyFired([row('a', 'fired', 100), row('b', 'fired', 300), row('c', 'expired', 400), row('d', 'cancelled'), row('e', 'fired', 200), row('f', 'fired', 50)], 99).map((x) => x.id)).toEqual(['b', 'e', 'a']); expect(newlyFired([row('a', 'fired', 100)], 100)).toEqual([]); expect(newlyFired([], 0)).toEqual([]);
   });
 });
+
+describe('the 1-minute chart', () => {
+  const c = (time: number, o: number, h: number, l: number, cl: number) => ({ time, open: o, high: h, low: l, close: cl });
+  const T0 = Date.UTC(2026, 11, 14, 10, 0), M1 = 60_000, M5 = 300_000;
+  it('folds the 1-minute candle into the M1 list (not the 5-minute range), and starts a new minute at the bucket change', () => {
+    const sets = { M1: [c(T0 + 2 * M1, 5, 6, 4, 5.5)], M5: [c(T0, 1, 9, 0.5, 5.5)] };
+    const out = applyTick(sets, c(T0, 5.5, 9.5, 0.5, 7), c(T0 + 2 * M1, 5.5, 6.5, 4, 6.5)); expect(out.M1!.at(-1)).toEqual(c(T0 + 2 * M1, 5, 6.5, 4, 6.5)); expect(out.M5!.at(-1)).toMatchObject({ high: 9.5, close: 7 });
+    const next = applyTick(sets, c(T0, 5.5, 9, 0.5, 6), c(T0 + 3 * M1, 6, 6.2, 5.9, 6.1)); expect(next.M1!).toHaveLength(2); expect(next.M1!.at(-1)).toEqual(c(T0 + 3 * M1, 6, 6.2, 5.9, 6.1));
+    expect(applyTick(sets, c(T0, 5.5, 9, 0.5, 6)).M1).toBe(sets.M1); expect(applyTick({ M5: sets.M5 }, c(T0, 5.5, 9, 0.5, 6), c(T0, 1, 1, 1, 1)).M1).toBeUndefined();
+  });
+  it('loads M1 only when asked for, once, keeps it in the schedule, and moves it from pushed 1-minute candles', async () => {
+    let push: (a: any, b?: any) => void = () => {}; const asked: string[] = []; const hist = async (tf: string) => { asked.push(tf); return [c(T0, 1, 2, 1, 1.5)]; };
+    const f = new LiveFeed(hist as never, ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; }); f.start(); await new Promise((r) => setTimeout(r, 30)); expect(asked).toEqual(['M5']);
+    f.want('M1'); f.want('M1'); await new Promise((r) => setTimeout(r, 30)); expect(asked).toEqual(['M5', 'M1']); expect(f.snapshot().sets.M1).toHaveLength(1);
+    const seen: any[] = []; f.onTick((a, b) => seen.push([a.close, b?.close])); push(c(T0, 1, 3, 1, 2.5), c(T0, 1.5, 2.2, 1.4, 2.1)); expect(seen).toEqual([[2.5, 2.1]]); expect(f.snapshot().sets.M1!.at(-1)).toMatchObject({ high: 2.2, close: 2.1 }); expect(f.snapshot().sets.M5!.at(-1)).toMatchObject({ high: 3, close: 2.5 }); f.stop();
+  });
+});
