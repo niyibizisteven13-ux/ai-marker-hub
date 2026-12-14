@@ -14,6 +14,7 @@ const ARROW: Record<Trend, string> = { up: '▲', down: '▼', range: '◆' };
 const DOCK_ICON: Record<Dock, string> = { right: 'M3 4h18v16H3zM15 4v16', left: 'M3 4h18v16H3zM9 4v16', bottom: 'M3 4h18v16H3zM3 14h18' };
 const Svg = ({ d, size = 16 }: { d: string; size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={d} /></svg>;
 
+const PRIMARY_TFS = ['M5', 'M15', 'H1', 'H4', 'D1'];
 /** A small popover: closes on outside click or Esc. */
 function Menu({ label, trigger, children, align = 'right' }: { label: string; trigger: ReactNode; children: ReactNode; align?: 'left' | 'right' }) {
   const [open, setOpen] = useState(false); const box = useRef<HTMLDivElement>(null);
@@ -42,7 +43,7 @@ export function Header(h: HeaderProps) {
         <div className="hd-price" data-testid="price"><b>{h.price !== null ? h.price.toFixed(2) : '—'}</b><small className={up ? 'up' : 'down'}>{up ? '▲' : '▼'} {Math.abs(h.change).toFixed(2)}<i>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</i></small></div>
       </div>
       <div className="hd-mid">
-        <nav className="seg" aria-label="Timeframe">{h.tfs.map((t) => <button key={t} className={h.tf === t ? 'on' : ''} onClick={() => h.onTf(t)}>{t}</button>)}</nav>
+        <nav className="seg" aria-label="Timeframe">{[...h.tfs.filter((t) => PRIMARY_TFS.includes(t)), ...(!PRIMARY_TFS.includes(h.tf) ? [h.tf] : [])].map((t) => <button key={t} className={h.tf === t ? 'on' : ''} onClick={() => h.onTf(t)}>{t}</button>)}{h.tfs.some((t) => !PRIMARY_TFS.includes(t)) && <Menu label="More timeframes" trigger={<span className="morefs">···</span>} align="left">{h.tfs.filter((t) => !PRIMARY_TFS.includes(t)).map((t) => <button key={t} data-close className={`mrow ${h.tf === t ? 'on' : ''}`} onClick={() => h.onTf(t)}><span>{t === 'M1' ? '1 minute' : t === 'M3' ? '3 minutes' : t === 'M10' ? '10 minutes' : t === 'M30' ? '30 minutes' : t}</span></button>)}</Menu>}</nav>
         <div className="seg" role="group" aria-label="Chart">
           <button className={h.chartSrc === 'bwenge' ? 'on' : ''} onClick={() => h.onChartSrc('bwenge')} aria-label="Bwenge chart with zones" title="Bwenge chart: zones, levels and signals drawn on it"><Icon name="layers" size={16} /></button>
           <button className={h.chartSrc === 'tv' ? 'on' : ''} onClick={() => h.onChartSrc('tv')} aria-label="TradingView chart" title="TradingView's own real-time chart">TV</button>

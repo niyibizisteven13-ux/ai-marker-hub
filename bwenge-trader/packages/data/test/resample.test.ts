@@ -26,7 +26,7 @@ describe('resample', () => {
   it('refuses to go from a longer to a shorter timeframe', () => { expect(() => resample(m5(3), 'H1', 'M5')).toThrow(); });
   it('same timeframe returns a copy', () => { const c = m5(3); const r = resample(c, 'M5', 'M5'); expect(r).toEqual(c); expect(r[0]).not.toBe(c[0]); });
   it('buildAllTimeframes makes everything at or above the base', () => {
-    const all = buildAllTimeframes(m5(600), 'M5'); expect(Object.keys(all).sort()).toEqual(['D1', 'H1', 'H4', 'M15', 'M5'].sort()); expect(all.M1).toBeUndefined();
+    const all = buildAllTimeframes(m5(600), 'M5'); expect(Object.keys(all).sort()).toEqual(['D1', 'H1', 'H4', 'M10', 'M15', 'M30', 'M5'].sort()); expect(all.M1).toBeUndefined();
   });
 });
 describe('symbols', () => {

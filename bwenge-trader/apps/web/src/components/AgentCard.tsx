@@ -9,7 +9,14 @@ const px = (n: number) => n.toFixed(2);
 /** The AI agent's call, on the chart. It can only take or skip the ONE signal the engine made, so the levels shown come from that signal, never from the AI's words. */
 export function AgentCard({ agent, busy, error, signal, auto, onAuto, onRun, onClose, canRun }: { agent: Agent | null; busy: boolean; error: string | null; signal: Signal | null; auto: boolean; onAuto: () => void; onRun: () => void; onClose: () => void; canRun: boolean }) {
   const lv = agent && agent.verdict !== 'wait' && signal && signal.id === agent.signalId ? signal : null;
-  if (!agent && !busy) return <div className="agent mini"><button className="agentbtn" onClick={onRun} disabled={!canRun} title="Instant AI call on the current chart"><Icon name="sparkle" size={14} /> Analyse</button><button className={`agentauto ${auto ? 'on' : ''}`} onClick={onAuto} aria-pressed={auto} title="Analyse automatically when a new signal appears"><Icon name="bolt" size={13} />Auto</button>{error && <span className="agenterr">{error}</span>}</div>;
+  if (!agent && !busy) return (
+    <div className="agent mini aibar" role="toolbar" aria-label="AI tools">
+      <button className="agentbtn primary" onClick={onRun} disabled={!canRun} title="Instant AI call on the current chart"><Icon name="sparkle" size={14} /><span>Analyse</span></button>
+      <span className="sep" aria-hidden="true" />
+      <button className={`agentauto ${auto ? 'on' : ''}`} onClick={onAuto} aria-pressed={auto} title="Analyse automatically when a new signal appears"><Icon name="bolt" size={13} /><span>Auto</span></button>
+      {error && <><span className="sep" aria-hidden="true" /><span className="agenterr" role="alert" title={error}><i aria-hidden="true" />{error}</span></>}
+    </div>
+  );
   return (
     <div className={`agent card ${agent?.marketClosed ? 'closed' : agent?.verdict ?? ''}`} role="status" aria-live="polite">
       {busy && !agent ? <div className="agentbusy"><Spark size={16} /> Analysing</div> : agent && <>

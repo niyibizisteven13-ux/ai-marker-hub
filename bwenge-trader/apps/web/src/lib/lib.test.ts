@@ -175,3 +175,18 @@ describe('the 1-minute chart', () => {
     const seen: any[] = []; f.onTick((a, b) => seen.push([a.close, b?.close])); push(c(T0, 1, 3, 1, 2.5), c(T0, 1.5, 2.2, 1.4, 2.1)); expect(seen).toEqual([[2.5, 2.1]]); expect(f.snapshot().sets.M1!.at(-1)).toMatchObject({ high: 2.2, close: 2.1 }); expect(f.snapshot().sets.M5!.at(-1)).toMatchObject({ high: 3, close: 2.5 }); f.stop();
   });
 });
+
+describe('3, 10 and 30 minute charts', () => {
+  const T0 = Date.UTC(2026, 11, 14, 10, 0);
+  const cd = (t: number, o: number, h: number, l: number, cl: number) => ({ time: t, open: o, high: h, low: l, close: cl });
+  it('builds M3 from the 1-minute candles (including the forming one) and moves it with each tick, without any request for an M3 series', async () => {
+    const asked: string[] = []; let push: (a: any, b?: any) => void = () => {}; const hist = async (tf: string) => { asked.push(tf); return tf === 'M1' ? [0, 1, 2, 3, 4].map((i) => cd(T0 + i * 60_000, 10 + i, 11 + i, 9 + i, 10.5 + i)) : [cd(T0, 10, 15, 9, 14)]; };
+    const f = new LiveFeed(hist as never, ['M5'], 500, Date.now, 'XAUUSD', undefined, 5000, (on) => { push = on; return () => {}; }); f.start(); await new Promise((r) => setTimeout(r, 30));
+    f.want('M3'); await new Promise((r) => setTimeout(r, 30)); expect(asked).toEqual(['M5', 'M1']); const m3 = f.snapshot().sets.M3!; expect(m3.map((x) => x.time)).toEqual([T0, T0 + 180_000]); expect(m3[0]).toMatchObject({ open: 10, high: 13, low: 9, close: 12.5 }); expect(m3[1]).toMatchObject({ open: 13, high: 15, low: 12, close: 14.5 });
+    push(cd(T0, 10, 16, 9, 15), cd(T0 + 240_000, 14, 17, 13, 16.5)); expect(f.snapshot().sets.M3!.at(-1)).toMatchObject({ high: 17, close: 16.5 }); expect(f.snapshot().sets.M1!.at(-1)).toMatchObject({ close: 16.5 }); f.stop();
+  });
+  it('M10 and M30 come from the 5- and 15-minute candles the feed already has', async () => {
+    const hist = async (tf: string) => (tf === 'M5' ? [0, 1, 2, 3].map((i) => cd(T0 + i * 300_000, 1 + i, 2 + i, i, 1.5 + i)) : [0, 1, 2].map((i) => cd(T0 + i * 900_000, 1 + i, 2 + i, i, 1.5 + i)));
+    const f = new LiveFeed(hist as never, ['M5', 'M15'], 500, Date.now, 'XAUUSD'); f.start(); await new Promise((r) => setTimeout(r, 30)); f.want('M10'); f.want('M30'); const s = f.snapshot().sets; expect(s.M10).toHaveLength(2); expect(s.M10![1]).toMatchObject({ open: 3, close: 4.5 }); expect(s.M30).toHaveLength(2); expect(s.M30![1]).toMatchObject({ time: T0 + 1_800_000, open: 3 }); f.stop();
+  });
+});

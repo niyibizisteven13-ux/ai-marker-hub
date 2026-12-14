@@ -33,4 +33,4 @@ export const loadFocus = (s: Pick<Storage, 'getItem'> | undefined = typeof local
 export const saveFocus = (on: boolean, s: Pick<Storage, 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined) => { try { s?.setItem(FOCUS_KEY, on ? '1' : '0'); } catch { /* ignore */ } };
 
 /** TradingView's interval codes for our timeframes. */
-export const TV_INTERVAL = { M1: '1', M5: '5', M15: '15', H1: '60', H4: '240', D1: 'D' } as const;
+export const TV_INTERVAL = { M1: '1', M3: '3', M5: '5', M10: '10', M15: '15', M30: '30', H1: '60', H4: '240', D1: 'D' } as const;

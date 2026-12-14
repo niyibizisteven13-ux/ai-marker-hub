@@ -1,5 +1,5 @@
-import { buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
-import { TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
+import { buildAllTimeframes, generateSyntheticGold, resample } from '@bwenge/data';
+import { DERIVED_FROM, TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
 
 export type FeedMode = 'demo' | 'file' | 'live';
 export interface ReplayState { index: number; total: number; playing: boolean; speed: number }
@@ -9,7 +9,7 @@ export interface Feed {
   snapshot(): Snapshot; subscribe(cb: () => void): () => void; start(): void; stop(): void;
   /** The raw forming candle on every live tick, with no waiting: the chart draws it straight away. Live feeds only. */
   onTick?(cb: (c: Candle, m1?: Candle) => void): () => void;
-  /** Asks for a timeframe the feed does not load by default (1 minute); it is fetched once, then kept moving by the live ticks. */
+  /** Asks for a timeframe the feed does not load by default (1, 3, 10 or 30 minutes); it is fetched once (or built from a smaller one), then kept moving by the live ticks. */
   want?(tf: Timeframe): void;
   /** Replay controls (demo and file feeds only). */
   play?(): void; pause?(): void; step?(n?: number): void; setSpeed?(candlesPerSecond: number): void; seek?(fraction: number): void;
@@ -71,11 +71,17 @@ export class LiveFeed extends Base implements Feed {
   readonly mode = 'live' as const; readonly label: string;
   private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
   constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol} (Twelve Data)`; }
-  snapshot(): Snapshot { return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null }; }
+  snapshot(): Snapshot {
+    if (this.derived.size === 0) return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null };
+    if (this.dcache?.v !== this.version) { const out: CandleSet = { ...this.sets }; for (const tf of this.derived) { const base = DERIVED_FROM[tf]!, c = this.sets[base]; if (c?.length) out[tf] = resample(c, base, tf, true); } this.dcache = { v: this.version, sets: out }; }
+    return { sets: this.dcache.sets, version: this.version, status: this.status, error: this.error, replay: null };
+  }
   private ticker: ReturnType<typeof setTimeout> | null = null; private ticking = false; private fast = false; tickedAt = 0;
+  /** Timeframes built by combining a smaller one's candles (3, 10 and 30 minutes), recomputed whenever the candles change. */
+  private derived = new Set<Timeframe>(); private dcache: { v: number; sets: CandleSet } | null = null;
   private raw = new Set<(c: Candle, m1?: Candle) => void>(); onTick(cb: (c: Candle, m1?: Candle) => void) { this.raw.add(cb); return () => { this.raw.delete(cb); }; }
   /** Loads a timeframe on request (1 minute) and keeps it in the refresh schedule from then on. */
-  want(tf: Timeframe) { if (this.tfs.includes(tf) || this.stopped) return; this.tfs = [...this.tfs, tf]; void this.fetchHistory(tf, this.limit).then((c) => { if (c.length && !this.stopped) { this.sets = { ...this.sets, [tf]: c }; this.emit(); } }).catch(() => { this.tfs = this.tfs.filter((x) => x !== tf); }); }
+  want(tf: Timeframe) { const base = DERIVED_FROM[tf]; if (base) { this.derived.add(tf); this.want(base); this.emit(); return; } if (this.tfs.includes(tf) || this.stopped) return; this.tfs = [...this.tfs, tf]; void this.fetchHistory(tf, this.limit).then((c) => { if (c.length && !this.stopped) { this.sets = { ...this.sets, [tf]: c }; this.emit(); } }).catch(() => { this.tfs = this.tfs.filter((x) => x !== tf); }); }
   private unstream: (() => void) | null = null; private streamAt = 0; private waiting: Candle | null = null; private lastEmit = 0; private emitTimer: ReturnType<typeof setTimeout> | null = null;
   start() {
     this.stopped = false; void this.refresh(this.tfs); if (this.fetchTick && !this.ticker) this.loop();
