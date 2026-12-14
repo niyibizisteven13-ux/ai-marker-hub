@@ -202,3 +202,21 @@ describe('signal labels on the chart', () => {
     expect(layoutSignal(mk('pending', [2409, 2415]), conv(400), 60 * B).filter((i) => i.kind === 'text')).toHaveLength(3);
   });
 });
+
+describe('the live chart appears with the first answer', () => {
+  const cd = (t: number) => ({ time: t, open: 1, high: 2, low: 0.5, close: 1.5 });
+  it('loads every timeframe at once and shows each one the moment it arrives (not after the slowest)', async () => {
+    const T = Date.UTC(2026, 11, 14, 10, 0); const delay: Record<string, number> = { M5: 120, M15: 10, H1: 60, H4: 90, D1: 30 }; const started: string[] = [];
+    const f = new LiveFeed((async (tf: string) => { started.push(tf); await new Promise((r) => setTimeout(r, delay[tf])); return [cd(T)]; }) as never); const versions: string[][] = []; f.subscribe(() => versions.push(Object.keys(f.snapshot().sets).sort())); f.start();
+    await new Promise((r) => setTimeout(r, 25)); expect(started.sort()).toEqual(['D1', 'H1', 'H4', 'M15', 'M5']); expect(Object.keys(f.snapshot().sets)).toEqual(['M15']); await new Promise((r) => setTimeout(r, 15)); expect(Object.keys(f.snapshot().sets).sort()).toEqual(['D1', 'M15']);
+    await new Promise((r) => setTimeout(r, 160)); expect(Object.keys(f.snapshot().sets).sort()).toEqual(['D1', 'H1', 'H4', 'M15', 'M5']); expect(versions[0]).toEqual(['M15']); f.stop();
+  });
+  it('keeps what did arrive when one timeframe fails, and says what went wrong', async () => {
+    const f = new LiveFeed((async (tf: string) => { if (tf === 'H4') throw new Error('The data provider is rate limiting. Try again in a minute.'); return [cd(1)]; }) as never); f.start(); await new Promise((r) => setTimeout(r, 40));
+    const s = f.snapshot(); expect(Object.keys(s.sets).sort()).toEqual(['D1', 'H1', 'M15', 'M5']); expect(s.error).toContain('rate limiting'); expect(s.status).toBe('Live feed problem'); f.stop();
+  });
+  it('looks once more a few seconds later, to pick up what the server was still fetching, and not again', async () => {
+    const calls: string[] = []; const f = new LiveFeed((async (tf: string) => { calls.push(tf); return [cd(1)]; }) as never, ['M15']); f.start(); await new Promise((r) => setTimeout(r, 20)); expect(calls).toEqual(['M15']);
+    await new Promise((r) => setTimeout(r, 4100)); expect(calls).toEqual(['M15', 'M15']); f.stop(); const n = calls.length; await new Promise((r) => setTimeout(r, 200)); expect(calls.length).toBe(n);
+  }, 15_000);
+});

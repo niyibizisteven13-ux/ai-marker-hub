@@ -22,7 +22,7 @@ const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 export function useAi(symbol: string = 'XAUUSD') {
   const [available, setAvailable] = useState<boolean | null>(null); const [messages, setMessages] = useState<AiMessage[]>([]); const [busy, setBusy] = useState(false); const [liveSteps, setLiveSteps] = useState<string[]>([]); const [account, setAccount] = useState<Account | null>(null);
   const [layerStore, setLayerStore] = useState<{ sym: string; layer: AiLayer }>(() => ({ sym: symbol, layer: loadLayer(symbol) })); const layer = useMemo(() => (layerStore.sym === symbol ? layerStore.layer : loadLayer(symbol)), [layerStore, symbol]); const setLayer = useCallback((l: AiLayer) => { saveLayer(symbol, l); setLayerStore({ sym: symbol, layer: l }); }, [symbol]); const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agentmode') !== '0'; } catch { return true; } }); const setAgentMode = (on: boolean) => { setAgentModeState(on); try { localStorage.setItem('bwenge.agentmode', on ? '1' : '0'); } catch { /* ignore */ } };
-  const [agent, setAgent] = useState<Agent | null>(null); const [agentBusy, setAgentBusy] = useState(false); const [agentError, setAgentError] = useState<string | null>(null);
+  const [agent, setAgent] = useState<Agent | null>(null); const [agentBusy, setAgentBusy] = useState(false); const [agentError, setAgentError] = useState<string | null>(null); const [agentLink, setAgentLink] = useState<string | null>(null);
   const refresh = useCallback(() => { fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((j) => setAccount(j)).catch(() => {}); }, []);
   const log = useRef<AiMessage[]>([]); log.current = messages; const layerRef = useRef(layer); layerRef.current = layer;
   /** The page tells the hook the price and timeframe (so drawing commands work at once) and how to change the view (when the agent asks). */
@@ -51,10 +51,10 @@ export function useAi(symbol: string = 'XAUUSD') {
   /** The instant call on the chart: take or skip the engine's signal, or say the market is closed. */
   const analyse = useCallback(async () => {
     if (agentBusy) return; setAgentBusy(true); setAgentError(null);
-    try { const r = await fetch('/api/ai/analyse', { method: 'POST', headers: H, body: JSON.stringify({ symbol }) }); const j = await r.json().catch(() => ({})); if (r.ok) { setAgent({ verdict: j.verdict, headline: j.headline, answer: j.answer, signalId: j.signalId, marketClosed: j.marketClosed, credits: typeof j.credits === 'number' ? j.credits : undefined }); refresh(); } else setAgentError(r.status === 402 ? 'Out of credits' : j.error || 'Could not analyse'); }
+    try { const r = await fetch('/api/ai/analyse', { method: 'POST', headers: H, body: JSON.stringify({ symbol }) }); const j = await r.json().catch(() => ({})); if (r.ok) { setAgent({ verdict: j.verdict, headline: j.headline, answer: j.answer, signalId: j.signalId, marketClosed: j.marketClosed, credits: typeof j.credits === 'number' ? j.credits : undefined }); refresh(); } else { setAgentError(r.status === 402 ? 'Out of credits' : j.error || 'Could not analyse'); setAgentLink(r.status === 402 && typeof j.upgradeUrl === 'string' ? j.upgradeUrl : null); } }
     catch { setAgentError('Could not reach the server'); } finally { setAgentBusy(false); }
   }, [agentBusy, refresh, symbol]);
-  return { drawCtx, uiHandler, liveSteps, layer, clearLayer: () => setLayer(EMPTY_LAYER), agentMode, setAgentMode, agent, agentBusy, agentError, analyse, dismissAgent: () => setAgent(null), account, available, messages, busy, ask, clear: () => setMessages([]) };
+  return { agentLink, drawCtx, uiHandler, liveSteps, layer, clearLayer: () => setLayer(EMPTY_LAYER), agentMode, setAgentMode, agent, agentBusy, agentError, analyse, dismissAgent: () => setAgent(null), account, available, messages, busy, ask, clear: () => setMessages([]) };
 }
 
 /** Reads a normal JSON answer, or a stream of lines (`{step}` as they happen, then `{final, status}`), and reports each step. */

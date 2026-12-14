@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadChartMode, loadChartSource, loadFocus, loadStoredMode, pickInitialMode, saveChartMode, saveChartSource, saveFocus, saveMode, TV_INTERVAL, visibleFor } from './mode.js';
+import { loadChartMode, loadChartSource, loadFocus, loadStoredMode, pickInitialMode, saveChartMode, saveChartSource, saveFocus, saveMode, startingMode, TV_INTERVAL, visibleFor } from './mode.js';
 
 const mem = () => { const m: Record<string, string> = {}; return { getItem: (k: string) => m[k] ?? null, setItem: (k: string, v: string) => { m[k] = v; } }; };
 describe('which data to open with', () => {
@@ -22,5 +22,11 @@ describe('which data to open with', () => {
   it('remembers the detail level and chart-only mode', () => {
     const s = mem(); expect(loadChartMode(s)).toBe('clean'); saveChartMode('bare', s); expect(loadChartMode(s)).toBe('bare'); saveChartMode('full', s); expect(loadChartMode(s)).toBe('full');
     expect(loadFocus(s)).toBe(false); saveFocus(true, s); expect(loadFocus(s)).toBe(true); saveFocus(false, s); expect(loadFocus(s)).toBe(false);
+  });
+});
+
+describe('the first thing on screen', () => {
+  it('starts on live data (the real candles load while the server is asked), unless the person chose the demo', () => {
+    expect(startingMode(null)).toBe('live'); expect(startingMode('live')).toBe('live'); expect(startingMode('demo')).toBe('demo'); expect(startingMode('file')).toBe('live');
   });
 });

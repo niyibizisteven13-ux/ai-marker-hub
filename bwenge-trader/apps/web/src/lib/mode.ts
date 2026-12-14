@@ -8,6 +8,8 @@ const SRC_KEY = 'bwenge.chart.v1';
  * Which data to open with: the person's last choice if there is one, otherwise LIVE whenever the server has a data key, otherwise the demo.
  * File mode is never restored (the file is gone after a reload).
  */
+/** Before the server has answered (`liveAvailable` unknown) the page starts on live data, so the real candles are already loading while the question is asked; it falls back to the demo only if the server says there is no data key. */
+export const startingMode = (stored: string | null): FeedMode => (stored === 'demo' ? 'demo' : 'live');
 export function pickInitialMode(stored: string | null, liveAvailable: boolean | null): FeedMode {
   if (stored === 'live' && liveAvailable) return 'live';
   if (stored === 'demo') return 'demo';

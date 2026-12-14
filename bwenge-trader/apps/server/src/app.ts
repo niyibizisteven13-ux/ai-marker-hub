@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
 import type { BacktestApi } from './btHistory.js';
@@ -49,6 +49,10 @@ export interface BotApi { status(): object; control(p: { on?: boolean; riskPerce
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves', symbol?: SymbolId): string; /** The book of every possible buy and sell. */ moves?: { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** Where the candle cache is kept between restarts, so the chart is instant even right after one (the first answer is the saved candles; fresh ones follow). */
+  cacheFile?: string;
+  /** Keep the candles of the charts people have looked at lately fresh in the background, one request every few seconds, so opening the chart never waits for the data vendor. */
+  keepFresh?: boolean; /** How often the background top-up looks (ms, default 8 000: one request each time) and how long a change waits before it is saved (ms, default 15 000). */ keepFreshMs?: number; cacheSaveMs?: number;
   /** Gold-backed tokens on CoinGecko (PAX Gold, Tether Gold) next to the chart's spot price. */
   goldTokens?: () => Promise<unknown>;
   /** Whether an alert can be emailed to this address (undefined = the owner's ALERT_EMAIL_TO list). False when no mail service is set up. */
@@ -173,13 +177,28 @@ export function createApp(opts: AppOptions) {
     req.on('close', () => { x.clients.delete(res); sseStop(sym); });
   }
 
+  // The chart must open instantly. So: the candle cache survives a restart (saved to a file); a request is answered from the cache at once, even when it has just expired,
+  // and the vendor is asked in the background; and the charts people look at stay fresh on their own, one vendor request every few seconds (the free plan allows eight a minute).
+  const asked = new Map<string, number>(); let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  const saveSoon = () => { if (!opts.cacheFile || saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; try { mkdirSync(dirname(opts.cacheFile!), { recursive: true }); const tmp = `${opts.cacheFile}.tmp`; writeFileSync(tmp, JSON.stringify({ v: 1, items: Object.fromEntries([...cache.entries()].map(([k, v]) => [k, { at: v.at, candles: v.candles.slice(-FETCH_LIMIT) }])) })); renameSync(tmp, opts.cacheFile!); } catch { /* the cache is only a speed-up */ } }, opts.cacheSaveMs ?? 15_000); saveTimer.unref?.(); };
+  if (opts.cacheFile) { try { if (existsSync(opts.cacheFile)) { const j = JSON.parse(readFileSync(opts.cacheFile, 'utf8')) as { items?: Record<string, { at: number; candles: Candle[] }> }; for (const [k, v] of Object.entries(j.items ?? {})) if (/^[A-Z]+:(M1|M5|M15|H1|H4|D1)$/.test(k) && Array.isArray(v?.candles) && v.candles.length && Number.isFinite(v.at)) cache.set(k, { at: v.at, candles: v.candles }); } } catch { /* start with an empty cache */ } }
+  function refetch(tf: Timeframe, symbol: SymbolId): Promise<Candle[]> {
+    const key = `${symbol}:${tf}`; let p = inflight.get(key);
+    if (!p) { p = opts.history!(tf, FETCH_LIMIT, symbol).then((c) => { cache.set(key, { at: now(), candles: c }); saveSoon(); return c; }).finally(() => inflight.delete(key)); inflight.set(key, p); }
+    return p;
+  }
   async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
-    const key = `${symbol}:${tf}`, hit = cache.get(key);
+    const key = `${symbol}:${tf}`, hit = cache.get(key); asked.set(key, now());
     if (hit && now() < validUntil(tf, hit.at)) return { candles: hit.candles, stale: false };
-    let p = inflight.get(key);
-    if (!p) { p = opts.history!(tf, FETCH_LIMIT, symbol).finally(() => inflight.delete(key)); inflight.set(key, p); }
-    try { const c = await p; cache.set(key, { at: now(), candles: c }); return { candles: c, stale: false }; }
-    catch (e) { if (hit) return { candles: hit.candles, stale: true }; throw e; }
+    if (hit) { refetch(tf, symbol).catch(() => {}); return { candles: hit.candles, stale: true }; } // answer now; the new candles follow in the background
+    return { candles: await refetch(tf, symbol), stale: false };
+  }
+  if (opts.keepFresh && opts.history) {
+    let busy = false; for (const s of ['XAUUSD', 'BTCUSD'] as SymbolId[]) for (const tf of ['M15', 'H1', 'H4', 'D1', 'M5'] as Timeframe[]) asked.set(`${s}:${tf}`, now());
+    const t = setInterval(() => {
+      if (busy) return; const k = [...asked.entries()].filter(([key, at]) => now() - at < 30 * 60_000 && (() => { const h = cache.get(key), [, tf] = key.split(':'); return !h || now() >= validUntil(tf as Timeframe, h.at); })()).sort((x, y) => (cache.get(x[0])?.at ?? 0) - (cache.get(y[0])?.at ?? 0))[0];
+      if (!k) return; busy = true; const [sym, tf] = k[0].split(':'); refetch(tf as Timeframe, sym as SymbolId).catch(() => {}).finally(() => { busy = false; });
+    }, opts.keepFreshMs ?? 8_000); t.unref?.();
   }
 
   const readJson = (req: IncomingMessage, max = 8192): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > max) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });

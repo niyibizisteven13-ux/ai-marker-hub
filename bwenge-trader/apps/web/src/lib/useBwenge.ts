@@ -5,7 +5,7 @@ import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
 import { loadSettings, saveSettings, toEngine, type Settings } from '@bwenge/core';
-import { loadStoredMode, pickInitialMode, saveMode } from './mode.js';
+import { loadStoredMode, pickInitialMode, saveMode, startingMode } from './mode.js';
 
 export interface LoadedFile { name: string; candles: Candle[]; tf: Timeframe }
 
@@ -33,7 +33,7 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   // The engine's costs follow the market: a bitcoin spread is not a gold spread.
   const eff = useMemo<Settings>(() => (spec.id === 'XAUUSD' ? settings : { ...settings, spread: spec.spread }), [settings, spec.id, spec.spread]);
   useEffect(() => saveSettings(settings), [settings]);
-  const [mode, setModeState] = useState<FeedMode>('demo');
+  const [mode, setModeState] = useState<FeedMode>(() => startingMode(loadStoredMode()));
   const chosen = useRef(loadStoredMode() !== null);
   const setMode = (m: FeedMode) => { chosen.current = true; saveMode(m); setModeState(m); };
   const [file, setFile] = useState<LoadedFile | null>(null);

@@ -53,7 +53,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
                 {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
               </div>}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
-              {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Get credits</a>}
+              {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Renew credits</a>}
               {(m.credits !== undefined || (m.unverified && m.unverified.length > 0)) && (
                 <div className="meta">
                   {m.credits !== undefined && <span className="spent" title="Charged to your Bwenge credits"><Icon name="bolt" size={11} />−{m.credits}</span>}

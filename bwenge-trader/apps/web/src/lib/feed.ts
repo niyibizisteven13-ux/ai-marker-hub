@@ -82,15 +82,15 @@ export class LiveFeed extends Base implements Feed {
   private raw = new Set<(c: Candle, m1?: Candle) => void>(); onTick(cb: (c: Candle, m1?: Candle) => void) { this.raw.add(cb); return () => { this.raw.delete(cb); }; }
   /** Loads a timeframe on request (1 minute) and keeps it in the refresh schedule from then on. */
   want(tf: Timeframe) { const base = DERIVED_FROM[tf]; if (base) { this.derived.add(tf); this.want(base); this.emit(); return; } if (this.tfs.includes(tf) || this.stopped) return; this.tfs = [...this.tfs, tf]; void this.fetchHistory(tf, this.limit).then((c) => { if (c.length && !this.stopped) { this.sets = { ...this.sets, [tf]: c }; this.emit(); } }).catch(() => { this.tfs = this.tfs.filter((x) => x !== tf); }); }
-  private unstream: (() => void) | null = null; private streamAt = 0; private waiting: Candle | null = null; private lastEmit = 0; private emitTimer: ReturnType<typeof setTimeout> | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null; private unstream: (() => void) | null = null; private streamAt = 0; private lastTick: Candle | null = null; private lastM1: Candle | undefined = undefined; private lastEmit = 0; private emitTimer: ReturnType<typeof setTimeout> | null = null;
   start() {
-    this.stopped = false; void this.refresh(this.tfs); if (this.fetchTick && !this.ticker) this.loop();
+    this.stopped = false; void this.refresh(this.tfs).then(() => { if (!this.stopped) this.settleTimer = setTimeout(() => void this.refresh(this.tfs, false), 4000); }); if (this.fetchTick && !this.ticker) this.loop(); // the second look picks up what the server was still fetching when the first answer came from its saved copy
     if (this.openStream && !this.unstream) this.unstream = this.openStream((c, m1) => { this.streamAt = this.now(); this.fold(c, true, m1); }, () => {});
   }
-  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; if (this.ticker) clearTimeout(this.ticker); this.ticker = null; this.unstream?.(); this.unstream = null; if (this.emitTimer) clearTimeout(this.emitTimer); this.emitTimer = null; }
+  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; if (this.settleTimer) clearTimeout(this.settleTimer); this.settleTimer = null; if (this.ticker) clearTimeout(this.ticker); this.ticker = null; this.unstream?.(); this.unstream = null; if (this.emitTimer) clearTimeout(this.emitTimer); this.emitTimer = null; }
   /** Folds one forming candle into every timeframe. Pushed ticks tell subscribers at most four times a second, so the analysis is not redone for every tick. */
   private fold(c: Candle, throttle: boolean, m1?: Candle) {
-    const m5 = this.sets.M5; if (!m5?.length) { this.waiting = c; return; } if (c.time < (m5.at(-1)?.time ?? 0)) return; for (const l of this.raw) l(c, m1); const next = applyTick(this.sets, c, m1); if (next === this.sets) return; this.sets = next; this.tickedAt = this.now();
+    const m5 = this.sets.M5; this.lastTick = c; this.lastM1 = m1; if (!m5?.length) return; if (c.time < (m5.at(-1)?.time ?? 0)) return; for (const l of this.raw) l(c, m1); const next = applyTick(this.sets, c, m1); if (next === this.sets) return; this.sets = next; this.tickedAt = this.now();
     if (!throttle) { this.emit(); return; } const wait = 250 - (Date.now() - this.lastEmit); if (wait <= 0) { this.lastEmit = Date.now(); this.emit(); } else if (!this.emitTimer) this.emitTimer = setTimeout(() => { this.emitTimer = null; this.lastEmit = Date.now(); if (!this.stopped) this.emit(); }, wait);
   }
   /** Every few seconds, or every second while the server has real-time ticks. */
@@ -100,14 +100,17 @@ export class LiveFeed extends Base implements Feed {
     if (this.ticking || !this.fetchTick || this.stopped || !this.sets.M5?.length) return; if (this.streamAt && this.now() - this.streamAt < 8000) return; this.ticking = true;
     try { const r = await this.fetchTick(); this.fast = !!r?.fast; if (r?.candle) this.fold(r.candle, false, r.m1); } catch { /* the next tick will try again */ } finally { this.ticking = false; }
   }
-  private async refresh(tfs: Timeframe[]) {
-    if (tfs.length === 0) { if (!this.stopped) this.schedule(); return; }
-    try {
-      for (const tf of tfs) { const c = await this.fetchHistory(tf, this.limit); if (c.length) this.sets = { ...this.sets, [tf]: c }; }
-      this.error = null; const last = this.sets.M15?.at(-1); this.status = last ? `Live · last M15 candle ${new Date(last.time).toISOString().slice(11, 16)} UTC` : 'Live';
-    } catch (e) { this.error = e instanceof Error ? e.message : 'Could not load live data.'; this.status = 'Live feed problem'; }
-    if (this.waiting && this.sets.M5?.length) { const w = this.waiting; this.waiting = null; this.sets = applyTick(this.sets, w); }
-    this.emit(); if (!this.stopped) this.schedule();
+  /** Loads the timeframes all at once and shows each the moment it arrives, so the chart appears with the first answer instead of after the slowest one. */
+  private async refresh(tfs: Timeframe[], reschedule = true) {
+    if (tfs.length === 0) { if (!this.stopped && reschedule) this.schedule(); return; }
+    const results = await Promise.allSettled(tfs.map(async (tf) => {
+      const c = await this.fetchHistory(tf, this.limit); if (this.stopped || !c.length) return;
+      this.sets = { ...this.sets, [tf]: c }; if (this.lastTick && this.sets.M5?.length) this.sets = applyTick(this.sets, this.lastTick, this.lastM1); // the newest tick goes back on each timeframe as it arrives (a tick that came before the candles, or a vendor list that has no forming candle)
+      const last = this.sets.M15?.at(-1); this.status = last ? `Live · last M15 candle ${new Date(last.time).toISOString().slice(11, 16)} UTC` : 'Live'; this.emit();
+    }));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) { this.error = failed.reason instanceof Error ? failed.reason.message : 'Could not load live data.'; this.status = 'Live feed problem'; } else this.error = null;
+    this.emit(); if (!this.stopped && reschedule) this.schedule();
   }
   /** The next wake-up is just after the next candle close, so the free plan's daily limit is not wasted on polling. */
   private schedule() {

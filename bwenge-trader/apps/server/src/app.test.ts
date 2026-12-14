@@ -159,11 +159,11 @@ describe('Bwenge credits pay for the AI', () => {
     const body = Buffer.from(JSON.stringify({ e: 'a@b.co', x: Date.now() + 60_000, j: 'abc' })).toString('base64url'); const t = `${body}.${createHmac('sha256', SECRET).update(body).digest('base64url')}`;
     expect((await fetch(`${await boot({ sso })}/sso?t=${t}`, { redirect: 'manual' })).status).toBe(403);
   });
-  it('the billing client sends the derived key, never the secret, and turns relative upgrade links into full ones', async () => {
+  it('the billing client sends the derived key, never the secret, and always points a person out of credits to the public renew link (never the internal address)', async () => {
     const seen: Array<{ url: string; key: string; body: string }> = [];
-    const f = (async (url: string, init: RequestInit) => { seen.push({ url, key: String((init.headers as Record<string, string>)['x-trader-key']), body: String(init.body) }); return new Response(JSON.stringify({ allowed: false, status: 402, error: 'Out', upgradeUrl: '/upgrade?reason=limit' }), { status: 200 }); }) as unknown as typeof fetch;
+    const f = (async (url: string, init: RequestInit) => { seen.push({ url, key: String((init.headers as Record<string, string>)['x-trader-key']), body: String(init.body) }); return new Response(JSON.stringify({ allowed: false, status: 402, error: 'Out', upgradeUrl: 'http://127.0.0.1:5000/upgrade?reason=limit' }), { status: 200 }); }) as unknown as typeof fetch;
     const r = await createBilling({ secret: SECRET, baseUrl: 'https://www.bwenge.space/', fetcher: f }).check('u9');
-    expect(r).toEqual({ ok: false, status: 402, error: 'Out', upgradeUrl: 'https://www.bwenge.space/upgrade?reason=limit' }); expect(seen[0]!.url).toBe('https://www.bwenge.space/api/internal/trader/check'); expect(seen[0]!.key).toHaveLength(64); expect(seen[0]!.key).not.toContain(SECRET);
+    expect(r).toEqual({ ok: false, status: 402, error: 'Out', upgradeUrl: 'https://bwenge.space/upgrade?renew=1' }); const own = await createBilling({ secret: SECRET, baseUrl: 'http://127.0.0.1:5000', fetcher: f, renewUrl: 'https://example.org/renew' }).check('u9'); expect((own as { upgradeUrl: string }).upgradeUrl).toBe('https://example.org/renew'); expect(seen[0]!.url).toBe('https://www.bwenge.space/api/internal/trader/check'); expect(seen[0]!.key).toHaveLength(64); expect(seen[0]!.key).not.toContain(SECRET);
   });
   it('refuses to follow a redirect, so a POST is never silently turned into a GET', async () => {
     const f = (async (_u: string, init: RequestInit) => { expect(init.redirect).toBe('manual'); return new Response(null, { status: 301, headers: { location: 'https://bwenge.space/api/internal/trader/check' } }); }) as unknown as typeof fetch;
@@ -342,5 +342,26 @@ describe('memory and outlook per market', () => {
     const seen: string[] = []; const info = (s?: string) => { seen.push(`info:${s}`); return { size: s === 'BTCUSD' ? 700 : 9000, wins: 1, builtAt: 1, building: false }; }; const ev = (s?: string) => ({ verdict: 'weak' as const, trainSize: 1, testSize: 1, topHalfAvgR: 0, bottomHalfAvgR: 0, correlation: 0, text: s ?? '' });
     const b = await boot({ memory: { info, evaluate: ev, csv: (_w: boolean, book?: string, s?: string) => `csv:${book}:${s}`, moves: { info, evaluate: ev } } } as never);
     const j = (await (await fetch(`${b}/api/memory?symbol=BTCUSD`)).json()) as { moves: { size: number; check: { text: string } } }; expect(j.moves).toMatchObject({ size: 700, check: { text: 'BTCUSD' } }); expect(await (await fetch(`${b}/api/memory/export.csv?book=moves&symbol=BTCUSD`)).text()).toBe('csv:moves:BTCUSD'); expect(await (await fetch(`${b}/api/memory/export.csv?book=moves`)).text()).toBe('csv:moves:XAUUSD'); expect((await fetch(`${b}/api/memory?symbol=NOPE`)).status).toBe(400);
+  });
+});
+
+describe('the chart opens instantly', () => {
+  const rows = (n: number, close: number): Candle[] => Array.from({ length: n }, (_, i) => ({ time: i * 900_000, open: 1, high: 2, low: 0.5, close }));
+  it('answers from the cache at once when it has just expired, asks the vendor in the background, and the next request has the fresh candles', async () => {
+    let t = Date.UTC(2026, 11, 14, 10, 1), calls = 0, release: () => void = () => {}; const gate = new Promise<void>((ok) => { release = ok; });
+    const b = await boot({ history: async () => { calls++; if (calls > 1) await gate; return rows(3, calls) as never; }, now: () => t } as never); expect(((await (await fetch(`${b}/api/history?tf=M15`)).json()) as { candles: Array<{ close: number }> }).candles[0]!.close).toBe(1);
+    t += 20 * 60_000; const r = await fetch(`${b}/api/history?tf=M15`); expect(r.headers.get('x-bwenge-stale')).toBe('1'); expect(((await r.json()) as { candles: Array<{ close: number }> }).candles[0]!.close).toBe(1); expect(calls).toBe(2);
+    release(); await new Promise((x) => setTimeout(x, 50)); const r2 = await fetch(`${b}/api/history?tf=M15`); expect(r2.headers.get('x-bwenge-stale')).toBeNull(); expect(((await r2.json()) as { candles: Array<{ close: number }> }).candles[0]!.close).toBe(2); expect(calls).toBe(2);
+  });
+  it('keeps the cache in a file, so the first chart after a restart is instant even if the vendor is down', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const d = mkdtempSync(join(tmpdir(), 'hc-')), file = join(d, 'cache.json'); let t = Date.UTC(2026, 11, 14, 10, 1);
+    const one = await boot({ history: async () => rows(4, 7) as never, now: () => t, cacheFile: file, cacheSaveMs: 10 } as never); await fetch(`${one}/api/history?tf=H1`); await new Promise((x) => setTimeout(x, 120));
+    t += 3 * 3_600_000; const two = await boot({ history: async () => { throw Object.assign(new Error('rate'), { code: 'RATE_LIMIT' }); }, now: () => t, cacheFile: file } as never); const r = await fetch(`${two}/api/history?tf=H1`);
+    expect(r.status).toBe(200); expect(r.headers.get('x-bwenge-stale')).toBe('1'); expect(((await r.json()) as { candles: unknown[] }).candles).toHaveLength(4); rmSync(d, { recursive: true, force: true });
+  });
+  it('keeps the charts people have looked at fresh on its own, one request at a time, so the next visit does not wait', async () => {
+    let t = Date.UTC(2026, 11, 14, 10, 1), calls = 0; const b = await boot({ history: async () => { calls++; return rows(3, calls) as never; }, now: () => t, keepFresh: true, keepFreshMs: 20 } as never);
+    await new Promise((x) => setTimeout(x, 600)); const startup = calls; expect(startup).toBe(10); await fetch(`${b}/api/history?tf=M15`); t += 20 * 60_000; await new Promise((x) => setTimeout(x, 400));
+    expect(calls).toBeGreaterThan(startup); const r = await fetch(`${b}/api/history?tf=M15`); expect(r.headers.get('x-bwenge-stale')).toBeNull(); expect(calls - startup).toBeLessThanOrEqual(10);
   });
 });
