@@ -216,6 +216,7 @@ a.upgrade { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px
   .live-main { grid-template-columns: 1fr; }
 }
 .tabs .tlabel { display: none; }
+@media (min-width: 901px) { .tabs button { transition: flex .18s ease, color .15s, background .15s; } .tabs button.on { flex: 2.6; display: flex; align-items: center; justify-content: center; gap: 7px; } .tabs button.on .tlabel { display: inline; font-size: 12.5px; font-weight: 700; letter-spacing: .01em; white-space: nowrap; } }
 
 /* Agent mode in Ask AI */
 .modechip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted); font-size: 11.5px; font-weight: 800; transition: all .15s; } .modechip.on { color: #1d1500; background: linear-gradient(180deg, #f3cd66, #d9a82f); border-color: transparent; box-shadow: 0 4px 14px rgba(230,184,74,.3); }
@@ -329,3 +330,21 @@ a.upgrade { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px
 @media (max-width:900px){.aidock{top:8px;left:8px}}
 .app.phone .aidock{top:auto;bottom:34px;left:8px;max-width:calc(100% - 100px)}.app.phone .aibar .agenterr{max-width:96px}.mt5 .aidock{bottom:34px;top:auto}
 .menu .mrow.on{color:var(--gold,#e6b84a)}.morefs{font-weight:800;letter-spacing:1px;font-size:14px;line-height:1}
+
+/* ---- Design polish: calm motion, tactile controls, quiet scrollbars, loading that holds the page's shape ---- */
+html { color-scheme: dark; }
+::selection { background: rgba(230,184,74,.28); color: #fff; }
+* { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; } *::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; } *::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.26); background-clip: padding-box; border: 2px solid transparent; }
+.seg button, .iconbtn, .tabs button, .mrow, .suggpill, .modechip, .agentbtn, .agentauto { transition: background .15s, color .15s, border-color .15s, transform .09s; }
+.seg button:active:not(:disabled), .iconbtn:active, .tabs button:active, .mrow:active, .suggpill:active:not(:disabled), .agentbtn:active:not(:disabled), .agentauto:active { transform: scale(.96); }
+@keyframes panelIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.side .panel > .stack, .side .panel > .ask { animation: panelIn .2s ease both; }
+.hd-price b { transition: color .35s ease; } .hd-price b.flash-up { animation: pxUp .42s ease-out; } .hd-price b.flash-down { animation: pxDown .42s ease-out; }
+@keyframes pxUp { 0% { color: #22c59a; text-shadow: 0 0 14px rgba(34,197,154,.55); } 100% { text-shadow: none; } } @keyframes pxDown { 0% { color: #f05252; text-shadow: 0 0 14px rgba(240,82,82,.55); } 100% { text-shadow: none; } }
+.skel { display: flex; flex-direction: column; gap: 10px; padding: 2px 0; } .skelcard { display: flex; flex-direction: column; gap: 9px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,.025); }
+.skelcard i { display: block; height: 10px; width: 100%; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,.05) 25%, rgba(255,255,255,.12) 50%, rgba(255,255,255,.05) 75%); background-size: 220% 100%; animation: shimmer 1.4s linear infinite; } .skelcard i:first-child { height: 12px; }
+@keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+.empty h3 { margin: 12px 0 4px; font-size: 15px; } .emptybtn { margin-top: 14px; padding: 8px 18px; border-radius: 999px; border: 1px solid rgba(230,184,74,.5); background: rgba(230,184,74,.12); color: var(--gold); font-weight: 700; font-size: 13px; } .emptybtn:hover { background: rgba(230,184,74,.2); }
+.tabs button[role=tab]:focus-visible { outline-offset: -3px; border-radius: 8px; }

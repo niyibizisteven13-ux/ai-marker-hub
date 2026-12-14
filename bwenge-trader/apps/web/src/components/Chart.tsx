@@ -89,7 +89,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
-    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', text: l.signal.direction === 'long' ? 'BUY' : 'SELL' } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
+    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', size: 1 } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
     a.markers.setMarkers(markers ? ms : []);
     // The Swift trend line: green in an uptrend, red in a downtrend, amber while a reversal is waiting to be confirmed.
     a.swift.setData((swift ?? []).filter((p) => Number.isFinite(p.value)).map((p) => ({ time: toTime(p.time), value: p.value, color: p.pending ? '#ffa726' : p.dir === 1 ? '#26a65b' : '#ef5350' })));

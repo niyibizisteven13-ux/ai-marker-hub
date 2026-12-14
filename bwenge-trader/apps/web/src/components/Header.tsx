@@ -33,6 +33,9 @@ export interface HeaderProps {
 
 export function Header(h: HeaderProps) {
   const pct = h.prevClose ? (h.change / h.prevClose) * 100 : 0, up = h.change >= 0;
+  // The price blinks green or red for a moment when it ticks, like a trading terminal, so you can see the market breathe without watching the digits.
+  const [flash, setFlash] = useState<'up' | 'down' | null>(null), lastPrice = useRef<number | null>(h.price);
+  useEffect(() => { const p = lastPrice.current; lastPrice.current = h.price; if (p === null || h.price === null || h.price === p) return; setFlash(h.price > p ? 'up' : 'down'); const t = setTimeout(() => setFlash(null), 420); return () => clearTimeout(t); }, [h.price]);
   const initial = (h.account?.owner ? 'O' : h.account?.email?.[0] ?? 'B').toUpperCase();
   return (
     <header className="top">
@@ -40,7 +43,7 @@ export function Header(h: HeaderProps) {
         <img className="hd-logo" src="/bwenge.svg" alt="Bwenge" width={30} height={30} />
         <div className="symseg" role="group" aria-label="Market">{SYMBOL_IDS.map((id) => <button key={id} className={h.symbol === id ? 'on' : ''} aria-pressed={h.symbol === id} aria-label={SYMBOLS[id].name} title={SYMBOLS[id].name} onClick={() => h.onSymbol(id)}>{SYMBOLS[id].short}</button>)}</div>
         <div className="hd-sym"><b>{SYMBOLS[h.symbol].short}/USD</b><span>{SYMBOLS[h.symbol].name}{h.aiAvailable ? ' · AI' : ''}</span></div>
-        <div className="hd-price" data-testid="price"><b>{h.price !== null ? h.price.toFixed(2) : '—'}</b><small className={up ? 'up' : 'down'}>{up ? '▲' : '▼'} {Math.abs(h.change).toFixed(2)}<i>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</i></small></div>
+        <div className="hd-price" data-testid="price"><b className={flash ? `flash-${flash}` : ''}>{h.price !== null ? h.price.toFixed(2) : '—'}</b><small className={up ? 'up' : 'down'}>{up ? '▲' : '▼'} {Math.abs(h.change).toFixed(2)}<i>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</i></small></div>
       </div>
       <div className="hd-mid">
         <nav className="seg" aria-label="Timeframe">{[...h.tfs.filter((t) => PRIMARY_TFS.includes(t)), ...(!PRIMARY_TFS.includes(h.tf) ? [h.tf] : [])].map((t) => <button key={t} className={h.tf === t ? 'on' : ''} onClick={() => h.onTf(t)}>{t}</button>)}{h.tfs.some((t) => !PRIMARY_TFS.includes(t)) && <Menu label="More timeframes" trigger={<span className="morefs">···</span>} align="left">{h.tfs.filter((t) => !PRIMARY_TFS.includes(t)).map((t) => <button key={t} data-close className={`mrow ${h.tf === t ? 'on' : ''}`} onClick={() => h.onTf(t)}><span>{t === 'M1' ? '1 minute' : t === 'M3' ? '3 minutes' : t === 'M10' ? '10 minutes' : t === 'M30' ? '30 minutes' : t}</span></button>)}</Menu>}</nav>

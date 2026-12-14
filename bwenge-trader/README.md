@@ -287,3 +287,10 @@ The alert email is a professional layout (`apps/server/src/emailTemplate.ts`): a
 
 - **Timeframes:** M1, M3, M5, M10, M15, M30, H1, H4, D1. M5, M15, H1, H4 and D1 stay on the bar; the **···** button next to them opens the rest (1, 3, 10 and 30 minutes), and a chosen one is shown on the bar. No data vendor serves 3 or 10 minutes, so the app builds them: **3 minutes from 1-minute candles, 10 from 5, 30 from 15** (the forming candle included), recomputed as ticks arrive and counted down like the others. The 1- and 3-minute charts need live ticks and history, so they are offered on live data only; demo and file replays offer 10 and 30. Each timeframe has its higher-timeframe bias (M1/M3→M15, M10→H1, M30→H4). The agent's `set_view` knows them all.
 - **AI toolbar:** the loose "Analyse", "Auto", "Out of credits" and "AI layer" pills are now one toolbar (Analyse | Auto, with any problem shown inside it in red) and a small layer chip under it, kept clear of the chat button on phones.
+
+### Design pass (UI and UX)
+
+- **The panel names where you are.** The active tab shows its icon and its name ("Signal", "Brief", "Settings"); the others stay quiet icons. Tabs work with the arrow, Home and End keys.
+- **A calmer chart.** Position labels (entry, stop, targets) are small pills at the right end of the box, in the empty space after the newest candle, so they no longer print over candles or each other. Finished signals stay as faint boxes with no text; on a phone only the entry, stop and first target are labelled. The duplicate "BUY/SELL" text on the arrows is gone (arrows only).
+- **Loading and failure that help.** Panels show the shape of the cards that are coming (a soft shimmer) instead of a floating "Loading" chip, and a failed load says what happened with one **Try again** button.
+- **Feel.** The header price blinks green or red when it ticks, controls press in slightly, panels fade in, scrollbars are thin and dark, and everything respects "reduce motion".

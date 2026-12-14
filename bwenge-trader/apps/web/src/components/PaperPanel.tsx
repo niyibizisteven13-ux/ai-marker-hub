@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Skeleton } from './Skeleton.js';
 import { Icon } from '@bwenge/ui';
 import type { usePaper, PaperOrder, PaperStats } from '../lib/usePaper.js';
 import { useRuns } from '../lib/useRuns.js';
@@ -44,7 +45,7 @@ export function Row({ o, onCancel }: { o: PaperOrder; onCancel?: () => void }) {
 
 export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnType<typeof usePaper>; ideas: Idea[]; followed: Set<string>; market?: Market }) {
   const { snap, busy, msg, act } = paper; const [confirm, setConfirm] = useState(false);
-  if (!snap) return <div className="stack" data-testid="paper"><div className="btdata"><Spark size={12} /> Loading</div></div>;
+  if (!snap) return <div className="stack" data-testid="paper"><Skeleton cards={3} label="Loading your paper account" /></div>;
   const plan = snap.ideas.plan, all = snap.score.all;
   return (
     <div className="stack" data-testid="paper">
@@ -78,7 +79,7 @@ const KIND: Record<string, string> = { agent: 'Agent', analyse: 'Analyse', chat:
 /** Every AI run, written down: what was asked, which tools it used, what it answered and what it cost. */
 export function RunsPanel({ bump }: { bump?: unknown }) {
   const runs = useRuns(bump); const [open, setOpen] = useState<string | null>(null);
-  if (!runs) return <div className="stack" data-testid="runs"><div className="btdata"><Spark size={12} /> Loading</div></div>;
+  if (!runs) return <div className="stack" data-testid="runs"><Skeleton cards={2} label="Loading the agent log" /></div>;
   return (
     <div className="stack" data-testid="runs">
       {runs.length === 0 && <p className="tiny">No AI runs yet. Each one is written down here.</p>}
