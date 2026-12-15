@@ -211,6 +211,10 @@ Losing is expected; repeating the same loss is not. The bot keeps a **lesson** f
 
 Switch it off with `BOT_LEARNING=off` (the champion and rules then stay fixed). State is in `data/learning.json`. It cannot change the safety limits, the daily loss stop or the no-orders rule.
 
+## World radar
+
+The Brief page has a **World radar** card. The server reads world headlines from free feeds (gold and the Fed, war and sanctions, bitcoin and crypto, the dollar and yields), sorts them into themes (war, rate cuts or hikes, dollar, tariffs, recession, central-bank gold buying, crypto ETF flows, hacks and bans), and weighs each by importance and age (half-life 6 hours). It reports **news heat** (calm, active, hot) and which way the news **leans** for gold and for bitcoin separately. The agent reads the same text. It is keyword reading of untrusted headlines: a hint, never a signal, and it places no orders. `TRADER_RADAR=off` disables it.
+
 ## Drawing tools (TradingView and MetaTrader 5 style)
 
 The chart has its own drawing tools. Drawings are stored as time and price, not pixels, so they stay in place across timeframes, zoom and new candles. They are kept per market in your browser, and **Save** puts them in your chart memory.

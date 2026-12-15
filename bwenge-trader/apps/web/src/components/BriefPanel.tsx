@@ -27,6 +27,12 @@ export function BriefPanel({ onAnalyse, symbol = 'XAUUSD' }: { onAnalyse?: () =>
           <div className="lvls">{b.levels.map((l) => <span key={l.label} className="tag">{l.label} <b>{r2(l.price)}</b></span>)}</div>
         </> : <p className="tiny">The brief is built when the data is ready.</p>}
       </div>
+      {data.radar && <div className="card" data-testid="radar"><h4><Icon name="eye" size={14} />World radar</h4>
+        <div className="kv"><span>News heat<b className={data.radar.heat === 'hot' ? 'down' : data.radar.heat === 'active' ? '' : 'muted'}>{data.radar.heat[0]!.toUpperCase() + data.radar.heat.slice(1)}</b></span><span>Leans<b className={data.radar.tilt === 'up' ? 'up' : data.radar.tilt === 'down' ? 'down' : 'muted'}>{{ up: 'Up', down: 'Down', mixed: 'Mixed', none: 'No clear lean' }[data.radar.tilt]}</b></span></div>
+        <div className="lvls">{data.radar.themes.length ? data.radar.themes.map((t) => <span key={t.id} className="tag">{t.label} <b>{t.count}</b></span>) : <span className="tiny">Nothing market-moving in the headlines.</span>}</div>
+        {data.radar.top.slice(0, 3).map((h, i) => <div key={i} className="hrow"><span>{h.title}</span><em>{h.label} · {ago(h.time)}</em></div>)}
+        <p className="tiny">Read from {data.radar.headlines} headlines by keyword. A hint, not a signal: it never trades.</p>
+      </div>}
       <div className="card"><h4><Icon name="news" size={14} />News</h4>
         {n.upcoming.length > 0 ? n.upcoming.slice(0, 6).map((x, i) => <div key={i} className="nrow"><span className="dot gold" /><b>{x.title}</b><em>{when(x.time)}</em>{(x.forecast || x.previous) && <small>forecast {x.forecast ?? '–'} · previous {x.previous ?? '–'}</small>}</div>) : <p className="tiny">{n.state === 'ok' ? 'No big US events coming.' : 'News feed unavailable.'}</p>}
         {n.headlines.slice(0, 5).map((h, i) => <div key={i} className="hrow"><span>{h.title}</span><em>{h.source || 'news'} · {ago(h.time)}</em></div>)}
