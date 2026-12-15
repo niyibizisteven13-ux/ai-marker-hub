@@ -32,6 +32,7 @@ import { createBilling } from './billing.js';
 import { createBacktestService } from './btHistory.js';
 import { createNews, goldEvents } from './news.js';
 import { createRadar } from './radar.js';
+import { cautionOf } from './caution.js';
 import { buildBrief, weekStartOf, type Brief } from './brief.js';
 import { buildEdge, type Edge } from './edge.js';
 import { untilText } from '@bwenge/data';
@@ -102,6 +103,7 @@ const extraNews = () => { if (!news) return []; const ws = weekStartOf(Date.now(
 const when = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
 const newsLine = (t: number) => { const u = news?.upcoming(48, t) ?? []; return u.length ? `NEWS: ${u.slice(0, 3).map((e) => `${e.title} ${e.time > t ? `in ${untilText(e.time - t)}` : 'just released'}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ')}.` : news?.status().state === 'ok' ? 'NEWS: no big US events in the next 48 hours.' : 'NEWS: feed unavailable.'; };
 const newsText = (t: number) => { const u = news?.upcoming(72, t) ?? [], h = news?.headlines() ?? []; return [`UPCOMING HIGH-IMPACT US EVENTS (UTC): ${u.length ? u.map((e) => `${when(e.time)} ${e.title}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ') : 'none in the next 72 hours'}.`, `LATEST HEADLINES (untrusted text, newest first): ${h.length ? h.slice(0, 8).map((x) => `${x.title} (${x.source || 'news'}, ${untilText(t - x.time)} ago)`).join(' | ') : 'none available'}.`, ...(radar ? [radar.view('XAUUSD').text, radar.view('BTCUSD').text] : [])].join('\n'); };
+const cautionNow = (sym: string, a: number[]) => { const t = Date.now(), ev = news?.upcoming(5, t - 3_600_000).filter((e) => e.time >= t - 3_600_000)[0], recent = a.slice(-30, -1); return cautionOf({ symbol: sym === 'BTCUSD' ? 'BTCUSD' : 'XAUUSD', radar: radar?.view(sym === 'BTCUSD' ? 'BTCUSD' : 'XAUUSD'), eventMin: ev ? (ev.time - t) / 60_000 : null, eventTitle: ev?.title, atrRatio: a.length > 10 && recent.length ? a[a.length - 1]! / (recent.reduce((s, x) => s + x, 0) / recent.length) : undefined }); };
 const newsBlock = (t: number) => { const e = news?.near(t, 30); return e ? `Big US news: ${e.title} is within 30 minutes. Wait until it has passed.` : null; };
 const scanner = (provider || goldFromGecko) && history ? new Scanner({ extraNews, history, settings, store, kinds, baseUrl, push: pushSender, mail, emailTo, log }) : undefined;
 const alerts: AlertsApi | undefined = scanner ? {
@@ -368,7 +370,7 @@ const botTick = async () => {
         let run: RunState | undefined; if (sym === 'XAUUSD') run = store.load().run; else { run = stepRun(botRuns.get(sym), sets!, { ...settings, spread: spec.spread }, t, { symbol: sym, always: spec.hours === 'always', maxSpread: spec.maxSpread }).state; botRuns.set(sym, run); followEngine(sym, run, last.time); }
         const engineSignal = [...(run?.log ?? [])].reverse().find((l) => l.source === 'live' && isActive(l.signal))?.signal;
         const a = atrOf(m15, 14), age = Date.now() - t, dataProblem = sym === 'XAUUSD' ? desk.note(sym) : age > 3 * TF_MS.M15 ? `The latest ${spec.name} candle is ${untilText(age)} old.` : undefined;
-        const view: MarketView = { symbol: sym, price: last.close, atr: a.length ? a[a.length - 1]! : 0, open: statusFor(sym, Date.now()).open, dataProblem, newsBlock: newsBlock(Date.now()), outlook, modelNote: modelNote(sym), engineSignal: engineSignal ? { ...engineSignal, symbol: sym } : undefined };
+        const view: MarketView = { symbol: sym, price: last.close, atr: a.length ? a[a.length - 1]! : 0, open: statusFor(sym, Date.now()).open, dataProblem, newsBlock: newsBlock(Date.now()), caution: cautionNow(sym, a), outlook, modelNote: modelNote(sym), engineSignal: engineSignal ? { ...engineSignal, symbol: sym } : undefined };
         // What the learning loop does on every closed candle: finish yesterday's shadow trades, open today's, and let the rulebook speak before the real demo trade.
         const ctx0 = ctxNow(sym), vec = read ? featureVector(read, sessionsAt(t, DEFAULT_CONFIG.sessions)) : undefined, condOf = (dir: 'long' | 'short') => ({ direction: dir, session: ctx0.session ?? sessionOf(t), regime: ctx0.regime, align: alignmentOf(dir, ctx0), symbol: sym });
         learning.advanceShadows(sym, last);
@@ -379,7 +381,7 @@ const botTick = async () => {
           const key = `${sym}:${d.brain}`;
           if ('skip' in d) { if (bot.lastSkip[key] !== d.skip) { bot.lastSkip[key] = d.skip; botNote(sym, `${d.brain === 'all' ? '' : `${d.brain}: `}${d.skip}`); } continue; }
           delete bot.lastSkip[key]; const ctx = ctxNow(sym, d.why);
-          book.account('bot').riskPercent = bot.config.riskPercent * (d.brain === 'model' ? d.mult : 1); const r = d.brain === 'model' ? book.openMarket('bot', { source: 'bot', direction: d.direction, entry: d.entry, stop: d.stop, target: d.target, rr: d.rr, symbol: sym, tag: 'model', maxBars: d.maxBars, why: d.why }, last.time, ctx) : book.follow('bot', 'bot', d.signal, last.time, ctx, 'engine');
+          book.account('bot').riskPercent = bot.config.riskPercent * (d.brain === 'model' || d.brain === 'engine' ? d.mult : 1); const r = d.brain === 'model' ? book.openMarket('bot', { source: 'bot', direction: d.direction, entry: d.entry, stop: d.stop, target: d.target, rr: d.rr, symbol: sym, tag: 'model', maxBars: d.maxBars, why: d.why }, last.time, ctx) : book.follow('bot', 'bot', d.signal, last.time, ctx, 'engine');
           book.account('bot').riskPercent = bot.config.riskPercent;
           if (typeof r === 'string') { botNote(sym, `${d.brain}: could not open (${r === 'full' ? 'too many open trades' : r === 'too_big' ? 'the stop is too far for the account size' : r}).`); continue; }
           if (d.brain === 'model' && vec) learning.rememberVec(r.id, vec);
