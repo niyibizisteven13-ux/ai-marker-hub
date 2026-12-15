@@ -77,3 +77,18 @@ describe('the bot API', () => {
     for (const s of servers) s.close();
   });
 });
+
+import { CHAMPION, SEED_CHALLENGERS } from './shadow.js';
+describe('the bot with what it has learned', () => {
+  const loose = SEED_CHALLENGERS.find((v) => v.id === 'loose')!;
+  it('trades the champion\'s own exits and carries the rulebook\'s size multiplier', () => {
+    const wide = { ...CHAMPION, stopAtr: 2, rr: 2, maxBars: 72 }; const d = decide(view(), DEFAULT_BOT, [], 0, none, { champion: wide, sizeMult: (dir) => (dir === 'long' ? 1.25 : 1) })[0] as { entry: number; stop: number; target: number; rr: number; maxBars: number; mult: number; why: string };
+    expect(d).toMatchObject({ entry: 2400, stop: 2392, target: 2416, rr: 2, maxBars: 72, mult: 1.25 }); expect(d.why).toContain('learned champion rules: 2 ATR stop, 2R target');
+    expect(decide(view(), DEFAULT_BOT, [], 0, none)[0]).toMatchObject({ rr: 1.5, maxBars: 48, mult: 1 });
+  });
+  it('a champion that does not wait for the model\'s own test trades the better side of a weak model, and says so when nothing clears its bar', () => {
+    const weak = { ...outlook('none', 'weak'), buy: { chance: 0.44, expectedR: 0.05, base: 0.4 }, sell: { chance: 0.38, expectedR: -0.1, base: 0.4 } };
+    expect(decide(view({ outlook: weak }), DEFAULT_BOT, [], 0, none, { champion: { ...loose, id: 'champion' }, sizeMult: () => 1 })[0]).toMatchObject({ brain: 'model', direction: 'long' });
+    const flat = { ...weak, buy: { chance: 0.4, expectedR: 0, base: 0.4 } }; expect(decide(view({ outlook: flat }), DEFAULT_BOT, [], 0, none, { champion: { ...loose, id: 'champion', minEdge: 0.03 }, sizeMult: () => 1 })[0]).toMatchObject({ skip: expect.stringMatching(/no side is 3% or more above its usual rate/) });
+  });
+});

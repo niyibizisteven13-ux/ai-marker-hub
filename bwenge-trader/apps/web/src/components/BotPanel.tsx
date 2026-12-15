@@ -4,6 +4,7 @@ import type { useBot, ModelInfo } from '../lib/useBot.js';
 import { mdHm } from '../lib/tz.js';
 import { Col, Curve, Row } from './PaperPanel.js';
 import { Spark } from './Spark.js';
+import { LearningCard } from './LearningCard.js';
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -40,6 +41,7 @@ export function BotPanel({ bot }: { bot: ReturnType<typeof useBot> }) {
     {a.open.length ? a.open.map((o) => <Row key={o.id} o={o} />) : <p className="tiny">No open trades. It waits for its rules to agree.</p>}
     <h4>Models</h4>
     <div className="botmodels">{s.markets.map((m) => <ModelCard key={m} sym={m} m={s.models[m]!} />)}</div>
+    {s.learning && <LearningCard l={s.learning} />}
     {s.canControl && <div className="botctl">
       <button className="ghost" disabled={!ctl} onClick={() => void bot.act('train')}><Icon name="flask" size={13} /> Train models now</button>
       <label>Risk per trade <select value={c.riskPercent} disabled={!ctl} onChange={(e) => void bot.act('control', { riskPercent: Number(e.target.value) })}>{[0.25, 0.5, 1, 1.5, 2].map((v) => <option key={v} value={v}>{v}%</option>)}</select></label>

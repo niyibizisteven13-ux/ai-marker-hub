@@ -9,14 +9,14 @@ const r2 = (n: number) => Math.round(n * 100) / 100, sigmoid = (z: number) => 1 
 const COST = 0.04;
 
 function fit(rows: MemRecord[], lambda = 2, iters = 250, lr = 0.3): Model | null {
-  if (rows.length < 60) return null; const d = rows[0]!.vec.length, n = rows.length;
+  if (rows.length < 60) return null; const d = rows[0]!.vec.length, n = rows.length, wt = rows.map((r) => (Number.isFinite(r.weight) && r.weight! > 0 ? r.weight! : 1)), W = wt.reduce((a, x) => a + x, 0); // a row's weight counts it more (or less) than one ordinary row
   const mean = Array.from({ length: d }, (_, k) => rows.reduce((a, r) => a + r.vec[k]!, 0) / n), sd = Array.from({ length: d }, (_, k) => Math.sqrt(rows.reduce((a, r) => a + (r.vec[k]! - mean[k]!) ** 2, 0) / n) || 1);
-  const X = rows.map((r) => r.vec.map((v, k) => (v - mean[k]!) / sd[k]!)), y = rows.map((r) => (r.r > 0 ? 1 : 0)), base = y.reduce((a: number, v) => a + v, 0) / n;
+  const X = rows.map((r) => r.vec.map((v, k) => (v - mean[k]!) / sd[k]!)), y = rows.map((r) => (r.r > 0 ? 1 : 0)), base = y.reduce((a: number, v, i) => a + v * wt[i]!, 0) / W;
   const w = new Array<number>(d).fill(0); let b = Math.log(base / (1 - base || 1e-6) || 1e-6);
   for (let it = 0; it < iters; it++) {
     const gw = new Array<number>(d).fill(0); let gb = 0;
-    for (let i = 0; i < n; i++) { let z = b; const xi = X[i]!; for (let k = 0; k < d; k++) z += w[k]! * xi[k]!; const e = sigmoid(z) - y[i]!; gb += e; for (let k = 0; k < d; k++) gw[k]! += e * xi[k]!; }
-    b -= (lr * gb) / n; for (let k = 0; k < d; k++) w[k] = w[k]! - lr * (gw[k]! / n + (lambda * w[k]!) / n);
+    for (let i = 0; i < n; i++) { let z = b; const xi = X[i]!; for (let k = 0; k < d; k++) z += w[k]! * xi[k]!; const e = (sigmoid(z) - y[i]!) * wt[i]!; gb += e; for (let k = 0; k < d; k++) gw[k]! += e * xi[k]!; }
+    b -= (lr * gb) / W; for (let k = 0; k < d; k++) w[k] = w[k]! - lr * (gw[k]! / W + (lambda * w[k]!) / W);
   }
   return { w, b, mean, sd, base };
 }
