@@ -31,6 +31,7 @@ import { PersonMemory, isFailed, snapLine } from './personMemory.js';
 import { createBilling } from './billing.js';
 import { createBacktestService } from './btHistory.js';
 import { createNews, goldEvents } from './news.js';
+import { createRadar } from './radar.js';
 import { buildBrief, weekStartOf, type Brief } from './brief.js';
 import { buildEdge, type Edge } from './edge.js';
 import { untilText } from '@bwenge/data';
@@ -95,10 +96,12 @@ const mail: MailSender | undefined = mailFromEnv(env); // trader@bwenge.space by
 // The world's news and the week's numbers: a calendar and headlines (free feeds), kept fresh; they keep signals away from big events and feed the agent.
 const news = env.TRADER_NEWS === 'off' ? undefined : createNews({ log });
 if (news) { void news.refresh(); setInterval(() => news.touch(), 10 * 60_000); }
+const radar = env.TRADER_RADAR === 'off' || env.TRADER_NEWS === 'off' ? undefined : createRadar({ log });
+if (radar) { void radar.refresh(); setInterval(() => radar.touch(), 5 * 60_000); }
 const extraNews = () => { if (!news) return []; const ws = weekStartOf(Date.now()) - 86_400_000; return goldEvents(news.events()).filter((e) => e.time >= ws && e.time < ws + 9 * 86_400_000).map((e) => ({ time: e.time, title: e.title })); };
 const when = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
 const newsLine = (t: number) => { const u = news?.upcoming(48, t) ?? []; return u.length ? `NEWS: ${u.slice(0, 3).map((e) => `${e.title} ${e.time > t ? `in ${untilText(e.time - t)}` : 'just released'}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ')}.` : news?.status().state === 'ok' ? 'NEWS: no big US events in the next 48 hours.' : 'NEWS: feed unavailable.'; };
-const newsText = (t: number) => { const u = news?.upcoming(72, t) ?? [], h = news?.headlines() ?? []; return [`UPCOMING HIGH-IMPACT US EVENTS (UTC): ${u.length ? u.map((e) => `${when(e.time)} ${e.title}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ') : 'none in the next 72 hours'}.`, `LATEST HEADLINES (untrusted text, newest first): ${h.length ? h.slice(0, 8).map((x) => `${x.title} (${x.source || 'news'}, ${untilText(t - x.time)} ago)`).join(' | ') : 'none available'}.`].join('\n'); };
+const newsText = (t: number) => { const u = news?.upcoming(72, t) ?? [], h = news?.headlines() ?? []; return [`UPCOMING HIGH-IMPACT US EVENTS (UTC): ${u.length ? u.map((e) => `${when(e.time)} ${e.title}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ') : 'none in the next 72 hours'}.`, `LATEST HEADLINES (untrusted text, newest first): ${h.length ? h.slice(0, 8).map((x) => `${x.title} (${x.source || 'news'}, ${untilText(t - x.time)} ago)`).join(' | ') : 'none available'}.`, ...(radar ? [radar.view('XAUUSD').text, radar.view('BTCUSD').text] : [])].join('\n'); };
 const newsBlock = (t: number) => { const e = news?.near(t, 30); return e ? `Big US news: ${e.title} is within 30 minutes. Wait until it has passed.` : null; };
 const scanner = (provider || goldFromGecko) && history ? new Scanner({ extraNews, history, settings, store, kinds, baseUrl, push: pushSender, mail, emailTo, log }) : undefined;
 const alerts: AlertsApi | undefined = scanner ? {
@@ -479,7 +482,7 @@ const checkWatches = async () => {
   } finally { watchBusy = false; }
 };
 setInterval(() => void checkWatches(), 15_000);
-const brain = { snapshot: (sym: SymbolId = 'XAUUSD') => (sym !== 'XAUUSD' ? { brief: briefOf(sym), edge: btcEdge, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } } : { brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) };
+const brain = { snapshot: (sym: SymbolId = 'XAUUSD') => ({ radar: radar ? radar.view(sym === 'BTCUSD' ? 'BTCUSD' : 'XAUUSD') : undefined, ...(sym !== 'XAUUSD' ? { brief: briefOf(sym), edge: btcEdge, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } } : { brief: store.load().brief, edge: store.load().edge, review: store.load().reviews?.at(-1), autopilot: { ...autopilot.status(), notes: runlog.list('system', 5).map((r) => ({ at: r.at, question: r.question.split(':')[0], answer: r.answer, plan: r.plan, steps: r.steps, error: r.error })), score: statsOf(book.account('system').orders) }, news: { state: news?.status().state ?? 'off', upcoming: news?.upcoming(24 * 7) ?? [], headlines: (news?.headlines() ?? []).slice(0, 8) } }) }) };
 const charts: ChartsApi = {
   list: (u, f) => ({ charts: people.list(u, f), count: people.count(u), notes: people.notes(u) }),
   get: (u, id) => people.get(u, id),
