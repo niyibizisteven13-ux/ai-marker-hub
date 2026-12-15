@@ -20,7 +20,9 @@ import { ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createS
 import { createApp, type AlertsApi, type BotApi, type ChartsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
 import { PaperBook, replayPlan, statsOf, symbolOf, type PaperOrder } from './paper.js';
-import { TradeJournal, contextOf } from './lessons.js';
+import { TradeJournal, alignmentOf, contextOf, sessionOf } from './lessons.js';
+import { Learning, lessonOf } from './learning.js';
+import { BASE_EXITS, CHAMPION } from './shadow.js';
 import { Autopilot } from './autopilot.js';
 import { collectFacts, dayOf } from './review.js';
 import { marketStatus, statusFor } from '@bwenge/data';
@@ -233,8 +235,15 @@ const notifyUser = async (user: string, title: string, body: string, tag: string
   store.save();
 };
 const remember = (user: string, o: PaperOrder) => journal.add({ id: o.id, user, symbol: symbolOf(o), source: o.source, direction: o.signal.direction, entry: o.signal.entryPrice, stop: o.signal.stopLoss, target: o.signal.takeProfits[0], rr: o.signal.riskReward, outcome: o.outcome as 'tp' | 'sl' | 'expired' | 'manual' | 'timeout', r: o.rNet ?? null, bars: o.barsOpen, best: o.best, nearest: o.nearest, ctx: o.ctx, openedAt: o.createdAt, closedAt: o.closedAt ?? Date.now(), ...(o.why ? { why: o.why } : {}) });
+/** Every finished trade of the bot's demo account becomes a lesson: how it ended and, for a loss, why (measured). Only trades that used the model's own exits may teach the model. */
+const followedBase = (o: PaperOrder) => { const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), atr = o.ctx?.atr; return o.tag === 'model' && !!atr && atr > 0 && Math.abs(risk / atr - BASE_EXITS.stopAtr) < 0.02 && Math.abs(o.signal.riskReward - BASE_EXITS.rr) < 0.02 && (o.maxBars ?? BASE_EXITS.maxBars) === BASE_EXITS.maxBars; };
+const recordLesson = (o: PaperOrder) => {
+  if (o.status !== 'closed' || (o.tag !== 'model' && o.tag !== 'engine') || o.rNet === undefined || o.outcome === 'cancelled' || o.outcome === 'expired') return; const dir = o.signal.direction, at = o.closedAt ?? Date.now(), outcome = o.outcome === 'tp' ? 'tp' : o.outcome === 'sl' ? 'sl' : o.outcome === 'timeout' ? 'timeout' : 'other';
+  learning.add(lessonOf({ direction: dir, entry: o.signal.entryPrice, stop: o.signal.stopLoss, best: o.best, outcome, r: o.rNet, bars: o.barsOpen ?? 0, atr: o.ctx?.atr, regime: o.ctx?.regime, align: alignmentOf(dir, o.ctx) }, { id: `real-${o.id}`, at, symbol: symbolOf(o), variant: o.tag === 'model' ? 'champion' : 'engine', real: true, base: followedBase(o), session: o.ctx?.session ?? sessionOf(o.createdAt), bias: o.ctx?.bias, vec: learning.takeVec(o.id) }));
+  learning.refreshRules();
+};
 const onClose = (user: string, o: PaperOrder) => {
-  remember(user, o); if (user === 'bot') botNote(symbolOf(o), `${o.tag ?? 'bot'}: ${o.signal.direction === 'long' ? 'buy' : 'sell'} ${o.signal.entryPrice} closed ${o.outcome === 'tp' ? 'at the target' : o.outcome === 'sl' ? 'at the stop' : o.outcome === 'timeout' ? 'on time' : o.outcome}, ${o.rNet}R ($${o.pnl}). ${o.why ?? ''}`); const sp = specOf(symbolOf(o)), dir = o.signal.direction === 'long' ? 'buy' : 'sell';
+  remember(user, o); if (user === 'bot') recordLesson(o); if (user === 'bot') botNote(symbolOf(o), `${o.tag ?? 'bot'}: ${o.signal.direction === 'long' ? 'buy' : 'sell'} ${o.signal.entryPrice} closed ${o.outcome === 'tp' ? 'at the target' : o.outcome === 'sl' ? 'at the stop' : o.outcome === 'timeout' ? 'on time' : o.outcome}, ${o.rNet}R ($${o.pnl}). ${o.why ?? ''}`); const sp = specOf(symbolOf(o)), dir = o.signal.direction === 'long' ? 'buy' : 'sell';
   const head = o.outcome === 'tp' ? `won ${o.rNet}R` : o.outcome === 'sl' ? `FAILED: stopped out ${o.rNet}R` : o.outcome === 'timeout' ? `closed on time ${o.rNet}R` : 'FAILED: never filled';
   log(`paper ${user}: ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`);
   void notifyUser(user, `Bwenge · ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`, (o.why ?? '').slice(0, 280), `paper-${o.id}`, o.outcome !== 'tp' && o.outcome !== 'timeout' && user !== 'bot');
@@ -312,6 +321,10 @@ const otherMarkets = async () => {
 // ── The AI bot: trains a model per market and trades a demo account by itself (paper money only). ──
 interface BotState { config: BotConfig; lastBar: Record<string, number>; activity: Array<{ at: number; symbol: string; text: string }>; lastSkip: Record<string, string> }
 const botFile = resolve(dataDir, 'bot.json');
+/** The learning loop: lessons from every finished trade (real and shadow), the rulebook, the tournament of variants and the diary. BOT_LEARNING=off keeps the champion and the rules fixed (lessons are still written). */
+const learning = new Learning(resolve(dataDir, 'learning.json'));
+const learnOn = env.BOT_LEARNING !== 'off';
+const champion = () => (learnOn ? learning.champion() : CHAMPION);
 let bot: BotState = { config: { ...DEFAULT_BOT }, lastBar: {}, activity: [], lastSkip: {} };
 try { const j = JSON.parse(readFileSync(botFile, 'utf8')) as Partial<BotState>; bot = { config: { ...DEFAULT_BOT, ...j.config, brains: { ...DEFAULT_BOT.brains, ...j.config?.brains } }, lastBar: j.lastBar ?? {}, activity: Array.isArray(j.activity) ? j.activity : [], lastSkip: j.lastSkip ?? {} }; } catch { /* first start */ }
 if (env.BOT === 'off') bot.config.on = false;
@@ -321,7 +334,7 @@ const botNote = (symbol: string, text: string) => { bot.activity = [...bot.activ
 const BOT_MARKETS: SymbolId[] = btcOn ? ['XAUUSD', 'BTCUSD'] : ['XAUUSD'];
 const lastOutlook: Record<string, { at: number; outlook: Outlook | null }> = {};
 /** Trains (or retrains) a market's model on its move book. Cheap when nothing changed; `force` refits now. Returns false when there is too little data. */
-const train = (sym: string, force = false) => { const { moves } = booksOf(sym); if (moves.size() < 400) return false; const t0 = Date.now(), before = predictors[sym]!.info()?.trainedAt; predictors[sym]!.fit(moves.all(), force ? `force:${t0}` : `${moves.size()}:${moves.info().builtAt}`); const after = predictors[sym]!.info(); if (after && after.trainedAt !== before) log(`model ${sym} trained on ${after.samples} entries in ${Date.now() - t0} ms (buy ${after.quality.buy.verdict}, sell ${after.quality.sell.verdict})`); return true; };
+const train = (sym: string, force = false) => { const { moves } = booksOf(sym); if (moves.size() < 400) return false; const t0 = Date.now(), before = predictors[sym]!.info()?.trainedAt; const live = learnOn ? learning.liveRecords(3, sym) : []; predictors[sym]!.fit(live.length ? [...moves.all(), ...live] : moves.all(), force ? `force:${t0}` : `${moves.size()}:${moves.info().builtAt}:${live.length}`); const after = predictors[sym]!.info(); if (after && after.trainedAt !== before) log(`model ${sym} trained on ${after.samples} entries in ${Date.now() - t0} ms (buy ${after.quality.buy.verdict}, sell ${after.quality.sell.verdict})`); return true; };
 const modelNote = (sym: string) => { const { moves } = booksOf(sym), bt = sym === 'XAUUSD' ? backtest : btcBacktest, st = bt?.status(); return moves.size() >= 400 ? undefined : `Training data: ${moves.size()} of 400 entries needed. ${!st ? 'No history service.' : st.state === 'downloading' ? `Downloading ${specOf(sym).name} history (${st.candles} candles so far).` : st.state === 'ready' ? `History ready (${st.days} days); the entries are being built.` : `History: ${st.state}${st.error ? ` (${st.error})` : ''}.`}`; };
 const botRuns = new Map<string, RunState>();
 /** The bot's candles: gold from the scanner; other markets from the stored year of history joined with the latest candles. */
@@ -353,13 +366,20 @@ const botTick = async () => {
         const engineSignal = [...(run?.log ?? [])].reverse().find((l) => l.source === 'live' && isActive(l.signal))?.signal;
         const a = atrOf(m15, 14), age = Date.now() - t, dataProblem = sym === 'XAUUSD' ? desk.note(sym) : age > 3 * TF_MS.M15 ? `The latest ${spec.name} candle is ${untilText(age)} old.` : undefined;
         const view: MarketView = { symbol: sym, price: last.close, atr: a.length ? a[a.length - 1]! : 0, open: statusFor(sym, Date.now()).open, dataProblem, newsBlock: newsBlock(Date.now()), outlook, modelNote: modelNote(sym), engineSignal: engineSignal ? { ...engineSignal, symbol: sym } : undefined };
-        book.account('bot').riskPercent = bot.config.riskPercent;
-        for (const d of decide(view, bot.config, book.account('bot').orders.filter((o) => symbolOf(o) === sym), todayR(), (dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)))) {
+        // What the learning loop does on every closed candle: finish yesterday's shadow trades, open today's, and let the rulebook speak before the real demo trade.
+        const ctx0 = ctxNow(sym), vec = read ? featureVector(read, sessionsAt(t, DEFAULT_CONFIG.sessions)) : undefined, condOf = (dir: 'long' | 'short') => ({ direction: dir, session: ctx0.session ?? sessionOf(t), regime: ctx0.regime, align: alignmentOf(dir, ctx0), symbol: sym });
+        learning.advanceShadows(sym, last);
+        if (view.atr > 0 && !view.dataProblem && view.open) learning.openShadows({ symbol: sym, price: last.close, atr: view.atr, time: last.time, outlook, ctx: { session: ctx0.session ?? sessionOf(t), regime: ctx0.regime, bias: ctx0.bias }, align: (dir) => alignmentOf(dir, ctx0), vec, rules: (dir) => learning.check(condOf(dir)) });
+        const learned = { champion: champion(), sizeMult: (dir: 'long' | 'short') => (learnOn && champion().useRules ? learning.check(condOf(dir)).mult : 1) };
+        const ruleSkip = (dir: 'long' | 'short') => { if (!learnOn || !champion().useRules) return null; const b = learning.check(condOf(dir)).block; return b ? `Learned rule: ${b.text}` : null; };
+        for (const d of decide(view, bot.config, book.account('bot').orders.filter((o) => symbolOf(o) === sym), todayR(), (dir, why) => ruleSkip(dir) ?? journal.warnFor(sym, dir, ctxNow(sym, why)), learned)) {
           const key = `${sym}:${d.brain}`;
           if ('skip' in d) { if (bot.lastSkip[key] !== d.skip) { bot.lastSkip[key] = d.skip; botNote(sym, `${d.brain === 'all' ? '' : `${d.brain}: `}${d.skip}`); } continue; }
           delete bot.lastSkip[key]; const ctx = ctxNow(sym, d.why);
-          const r = d.brain === 'model' ? book.openMarket('bot', { source: 'bot', direction: d.direction, entry: d.entry, stop: d.stop, target: d.target, rr: d.rr, symbol: sym, tag: 'model', maxBars: MODEL_RULES.maxBars, why: d.why }, last.time, ctx) : book.follow('bot', 'bot', d.signal, last.time, ctx, 'engine');
+          book.account('bot').riskPercent = bot.config.riskPercent * (d.brain === 'model' ? d.mult : 1); const r = d.brain === 'model' ? book.openMarket('bot', { source: 'bot', direction: d.direction, entry: d.entry, stop: d.stop, target: d.target, rr: d.rr, symbol: sym, tag: 'model', maxBars: d.maxBars, why: d.why }, last.time, ctx) : book.follow('bot', 'bot', d.signal, last.time, ctx, 'engine');
+          book.account('bot').riskPercent = bot.config.riskPercent;
           if (typeof r === 'string') { botNote(sym, `${d.brain}: could not open (${r === 'full' ? 'too many open trades' : r === 'too_big' ? 'the stop is too far for the account size' : r}).`); continue; }
+          if (d.brain === 'model' && vec) learning.rememberVec(r.id, vec);
           const dir = r.signal.direction === 'long' ? 'BUY' : 'SELL', text = `${dir} ${r.signal.entryPrice} · stop ${r.signal.stopLoss} · target ${r.signal.takeProfits[0]} (${r.signal.riskReward}R)${r.status === 'pending' ? ', waiting for the entry' : ''}`;
           botNote(sym, `${d.brain}: opened ${text}. ${d.why}`); log(`bot ${sym} ${d.brain}: ${text}`);
           void notifyUser('bot', `Bwenge bot · ${spec.short} ${text}`, d.why.slice(0, 200), `bot-${r.id}`, false);
@@ -367,6 +387,11 @@ const botTick = async () => {
         saveBot();
       } catch (e) { log(`bot ${sym} failed: ${(e as Error).message}`); }
     }
+    // Once per tick: keep the rulebook current, compare the variants (every six hours), and write yesterday's diary when the day has changed.
+    try {
+      learning.refreshRulesIfStale(); const events = learning.runTournament(); for (const e of events) { botNote('XAUUSD', e.text); log(`learning: ${e.text}`); if (e.kind === 'promoted') void notifyUser('bot', 'Bwenge bot · new champion', e.text.slice(0, 240), `bot-champion-${e.at}`, false); }
+      const diary = learning.maybeDiary(); if (diary) { botNote('XAUUSD', `What I learned (${diary.day}): ${diary.headline}`); void notifyUser('bot', `Bwenge bot · what I learned (${diary.day})`, diary.lines.slice(0, 3).join(' ').slice(0, 240), `bot-diary-${diary.day}`, false); }
+    } catch (e) { log(`learning failed: ${(e as Error).message}`); }
   } finally { botBusy = false; }
 };
 const botStatus = () => {
@@ -374,9 +399,15 @@ const botStatus = () => {
   return { config: bot.config, markets: BOT_MARKETS, account: snap, verdict: verdictOf(snap.score.all, snap.balance, snap.start), todayR: Math.round(todayR() * 100) / 100,
     byBrain: { model: byTag('model'), engine: byTag('engine') }, byMarket: Object.fromEntries(BOT_MARKETS.map((m) => [m, bySym(m)])),
     models: Object.fromEntries(BOT_MARKETS.map((m) => [m, { info: predictors[m]!.info(), note: modelNote(m), outlook: lastOutlook[m] ?? null, rules: MODEL_RULES }])),
-    activity: bot.activity.slice(-40).reverse(), pacer: pacer.status() };
+    activity: bot.activity.slice(-40).reverse(), pacer: pacer.status(), learning: { on: learnOn, ...learning.summary() } };
 };
-const botText = () => { const s = botStatus(), a = s.account; return [`AI BOT (demo money, trades by itself; ${s.config.on ? 'ON' : 'OFF'}): balance ${a.balance}, equity ${a.equity}, started with ${a.start}. ${s.verdict}`, `Model brain: ${s.byBrain.model.trades} trades, avg ${s.byBrain.model.avgR}R. Engine brain: ${s.byBrain.engine.trades} trades, avg ${s.byBrain.engine.avgR}R. Today ${s.todayR}R.`, `Open: ${a.open.map((o) => `${specOf(symbolOf(o)).short} ${o.tag} ${o.signal.direction} ${o.signal.entryPrice} (stop ${o.signal.stopLoss}, target ${o.signal.takeProfits[0]}${o.floatingR !== null ? `, now ${o.floatingR}R` : ''})`).join('; ') || 'none'}.`, `Models: ${BOT_MARKETS.map((m) => { const i = s.models[m]!.info; return i ? `${specOf(m).name} trained on ${i.samples} entries, buy ${i.quality.buy.verdict}, sell ${i.quality.sell.verdict}` : `${specOf(m).name}: ${s.models[m]!.note ?? 'not trained'}`; }).join('; ')}.`, `Latest: ${s.activity.slice(0, 5).map((x) => `${specOf(x.symbol).short} ${x.text}`).join(' | ')}`].join('\n'); };
+/** What the bot has learned, in a few lines for the agent. */
+const learningText = () => {
+  const l = learning.summary(), top = [...l.variants].filter((v) => v.stat.n >= 10).sort((a, b) => b.stat.avgR - a.stat.avgR)[0], lastDiary = l.diary[0];
+  return [`LEARNING (${learnOn ? 'on' : 'off'}): ${l.lessons} lessons so far (${l.taught} teach the model). Champion: ${l.champion.stopAtr} ATR stop, ${l.champion.rr}R target, up to ${l.champion.maxBars} candles${l.championStat.n ? `; its real trades ${l.championStat.n}, ${l.championStat.avgR}R each on average` : ''}.`,
+    l.rules.length ? `Rulebook: ${l.rules.slice(0, 5).map((r) => r.text).join(' ')}` : 'Rulebook: no rule has enough evidence yet.', top ? `Best challenger so far: ${top.label} (${top.stat.n} trades, ${top.stat.avgR}R each).` : '', lastDiary ? `Latest diary (${lastDiary.day}): ${lastDiary.headline} ${lastDiary.lines.slice(0, 2).join(' ')}` : ''].filter(Boolean).join(' ');
+};
+const botText = () => { const s = botStatus(), a = s.account; return [`AI BOT (demo money, trades by itself; ${s.config.on ? 'ON' : 'OFF'}): balance ${a.balance}, equity ${a.equity}, started with ${a.start}. ${s.verdict}`, `Model brain: ${s.byBrain.model.trades} trades, avg ${s.byBrain.model.avgR}R. Engine brain: ${s.byBrain.engine.trades} trades, avg ${s.byBrain.engine.avgR}R. Today ${s.todayR}R.`, `Open: ${a.open.map((o) => `${specOf(symbolOf(o)).short} ${o.tag} ${o.signal.direction} ${o.signal.entryPrice} (stop ${o.signal.stopLoss}, target ${o.signal.takeProfits[0]}${o.floatingR !== null ? `, now ${o.floatingR}R` : ''})`).join('; ') || 'none'}.`, `Models: ${BOT_MARKETS.map((m) => { const i = s.models[m]!.info; return i ? `${specOf(m).name} trained on ${i.samples} entries, buy ${i.quality.buy.verdict}, sell ${i.quality.sell.verdict}` : `${specOf(m).name}: ${s.models[m]!.note ?? 'not trained'}`; }).join('; ')}.`, `Latest: ${s.activity.slice(0, 5).map((x) => `${specOf(x.symbol).short} ${x.text}`).join(' | ')}`, learningText()].join('\n'); };
 const botApi: BotApi = {
   status: botStatus,
   control: (p) => { if (typeof p.on === 'boolean') bot.config.on = p.on; if (Number.isFinite(p.riskPercent)) bot.config.riskPercent = Math.min(2, Math.max(0.25, Number(p.riskPercent))); if (Number.isFinite(p.dailyLossR)) bot.config.dailyLossR = Math.min(10, Math.max(1, Number(p.dailyLossR))); if (p.brains) for (const k of ['model', 'engine'] as const) if (typeof p.brains[k] === 'boolean') bot.config.brains[k] = p.brains[k]!; botNote('XAUUSD', `Settings changed: ${bot.config.on ? 'on' : 'off'}, risk ${bot.config.riskPercent}% per trade, daily stop -${bot.config.dailyLossR}R, brains ${Object.entries(bot.config.brains).filter(([, v]) => v).map(([k]) => k).join(' + ') || 'none'}.`); return botStatus(); },

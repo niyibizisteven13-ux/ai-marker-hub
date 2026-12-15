@@ -200,6 +200,17 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 - **Honest verdict.** Under 30 finished trades it says "too early to judge"; after that it gives the result with its uncertainty. A simulated profit is not proof of a real one.
 - **Control.** `GET /api/bot`; `POST /api/bot/control | fund | train` (header `X-Requested-With: bwenge`). With a login on, only the owner (password login) or emails in `BOT_ADMINS` (default: `TRADER_ALLOWED_EMAILS`) can change it; everyone signed in can watch. `BOT=off` stops it. State lives in `data/bot.json`, the account in the paper book under the user `bot`. The agent's `bot_status` tool answers "how is the bot doing?".
 
+## Learning loop (the bot learns from its losses)
+
+Losing is expected; repeating the same loss is not. The bot keeps a **lesson** for every finished trade and learns three ways. **No real order is ever sent**: it is all demo money and paper.
+
+- **Lessons.** Each real demo trade and each *shadow* trade is recorded with its session, market state, higher-timeframe agreement and the reason it lost (reversed after working, stopped within two candles, against the trend, no follow-through, tight stop, volatile market). Live lessons count 3x when the model retrains, so recent results steer it.
+- **Rulebook.** A rule "skip this setup" or "favour this setup" is written only when at least 25 trades agree, the older and newer halves point the same way, and the 90% interval clears zero. Skip rules block the trade; favour rules raise its size by up to 50%. At most 12 rules.
+- **Tournament.** Besides the real champion, the bot runs paper-only *challengers* (wider or tighter stops, longer or shorter targets, a looser entry, and a **random-side control**). Every 6 hours they are compared on their latest 120 trades, with a margin and a 90% interval. A challenger must beat the champion's twin to take over; losers are retired and mutated copies are tried. If the model cannot beat the random control it says so.
+- **Diary.** Each UTC day it writes what it learned, shown on the AI bot page under "What it has learned".
+
+Switch it off with `BOT_LEARNING=off` (the champion and rules then stay fixed). State is in `data/learning.json`. It cannot change the safety limits, the daily loss stop or the no-orders rule.
+
 ## Drawing tools (TradingView and MetaTrader 5 style)
 
 The chart has its own drawing tools. Drawings are stored as time and price, not pixels, so they stay in place across timeframes, zoom and new candles. They are kept per market in your browser, and **Save** puts them in your chart memory.

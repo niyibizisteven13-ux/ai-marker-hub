@@ -3,10 +3,17 @@ import type { PaperOrder, PaperSnap, PaperStats } from './usePaper.js';
 
 export interface Quality { verdict: 'useful' | 'weak' | 'too_few'; auc: number; testSize: number; text: string }
 export interface ModelInfo { info: { samples: number; trainedAt: number; quality: { buy: Quality; sell: Quality } } | null; note?: string; outlook: { at: number; outlook: { buy: { chance: number; base: number; expectedR: number }; sell: { chance: number; base: number; expectedR: number }; lean: 'buy' | 'sell' | 'none' } | null } | null; rules: { stopAtr: number; rr: number; maxBars: number } }
+export interface LearnStat { n: number; avgR: number; sd: number; winRate: number; lo90: number; hi90: number }
+export interface LearnRule extends LearnStat { key: string; kind: 'avoid' | 'favour'; text: string; since: number }
+export interface LearnVariant { id: string; label: string; stopAtr: number; rr: number; maxBars: number; control: boolean; stat: LearnStat; open: number }
+export interface LearningStatus {
+  on: boolean; champion: { stopAtr: number; rr: number; maxBars: number; minEdge: number; requireUseful: boolean }; championStat: LearnStat; variants: LearnVariant[]; rules: LearnRule[]; diary: Array<{ day: string; headline: string; lines: string[] }>; events: Array<{ at: number; kind: string; text: string }>;
+  causes: Record<string, number>; lessons: number; taught: number; recent: Array<{ at: number; symbol: string; variant: string; real: boolean; direction: string; r: number; outcome: string; causes: string[] }>;
+}
 export interface BotStatus {
   off?: boolean; canControl: boolean; config: { on: boolean; riskPercent: number; dailyLossR: number; brains: { model: boolean; engine: boolean } }; markets: string[];
   account: Omit<PaperSnap, 'open' | 'closed'> & { open: PaperOrder[]; closed: PaperOrder[] }; verdict: string; todayR: number;
-  byBrain: { model: PaperStats; engine: PaperStats }; byMarket: Record<string, PaperStats>; models: Record<string, ModelInfo>; activity: Array<{ at: number; symbol: string; text: string }>;
+  byBrain: { model: PaperStats; engine: PaperStats }; byMarket: Record<string, PaperStats>; learning?: LearningStatus; models: Record<string, ModelInfo>; activity: Array<{ at: number; symbol: string; text: string }>;
 }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 

@@ -2,6 +2,7 @@ import { specOf } from '@bwenge/data';
 import type { Signal } from '@bwenge/engine';
 import type { Outlook } from './predict.js';
 import type { PaperOrder } from './paper.js';
+import { CHAMPION, pickSide, type Variant } from './shadow.js';
 
 /**
  * The AI bot: trades a demo account on its own, with two "brains" kept apart so their results can be compared honestly.
@@ -23,7 +24,7 @@ export interface MarketView {
   newsBlock?: string | null; outlook: Outlook | null; /** Why the model cannot be used yet, when there is no outlook. */ modelNote?: string; engineSignal?: Signal;
 }
 export type Decision =
-  | { brain: 'model'; direction: 'long' | 'short'; entry: number; stop: number; target: number; rr: number; why: string }
+  | { brain: 'model'; direction: 'long' | 'short'; entry: number; stop: number; target: number; rr: number; maxBars: number; /** Size multiplier from the learned rulebook (1 = normal). */ mult: number; why: string }
   | { brain: 'engine'; signal: Signal; why: string }
   | { brain: Brain | 'all'; skip: string };
 
@@ -31,7 +32,9 @@ const r2 = (n: number, d = 2) => { const f = 10 ** d; return Math.round(n * f) /
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 /** What the bot would do on this market right now. Pure: the caller executes the trades and logs the skips. */
-export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR: number, warn: (direction: 'long' | 'short', why: string) => string | null): Decision[] {
+/** What the learning loop adds: the champion variant whose rules the real demo account trades, and the rulebook's size multiplier for a trade. */
+export interface Learned { champion: Variant; sizeMult: (direction: 'long' | 'short') => number }
+export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR: number, warn: (direction: 'long' | 'short', why: string) => string | null, learned: Learned = { champion: CHAMPION, sizeMult: () => 1 }): Decision[] {
   const name = specOf(v.symbol).name;
   if (!cfg.on) return [{ brain: 'all', skip: 'The bot is switched off.' }];
   if (!v.open) return [{ brain: 'all', skip: `${name} is closed.` }];
@@ -45,15 +48,17 @@ export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR
     const o = v.outlook;
     if (live('model')) out.push({ brain: 'model', skip: 'Already in a model trade on this market.' });
     else if (!o) out.push({ brain: 'model', skip: v.modelNote ?? 'The model is not trained yet.' });
-    else if (o.lean === 'none') {
-      const q = o.quality.buy.verdict === 'useful' || o.quality.sell.verdict === 'useful' ? 'no edge right now' : 'the model is not better than guessing on newer data, so it does not trade';
-      out.push({ brain: 'model', skip: `Model: ${q} (buy ${pct(o.buy.chance)} vs typical ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs typical ${pct(o.sell.base)}).` });
-    } else if (!(v.atr > 0) || !(v.price > 0)) out.push({ brain: 'model', skip: 'No ATR or price to size the stop.' });
     else {
-      const dir = o.lean === 'buy' ? 'long' as const : 'short' as const, side = o.lean === 'buy' ? o.buy : o.sell, d = dir === 'long' ? 1 : -1;
-      const risk = v.atr * MODEL_RULES.stopAtr, entry = r2(v.price), stop = r2(v.price - d * risk), target = r2(v.price + d * risk * MODEL_RULES.rr);
-      const why = `Model: ${o.lean} chance ${pct(side.chance)} vs typical ${pct(side.base)}, expected ${side.expectedR}R; tested on newer data: ${(o.lean === 'buy' ? o.quality.buy : o.quality.sell).text}`;
-      const w = warn(dir, why); if (w) out.push({ brain: 'model', skip: w }); else out.push({ brain: 'model', direction: dir, entry, stop, target, rr: MODEL_RULES.rr, why });
+      const ch = learned.champion, dir = pickSide(o, ch);
+      if (!dir) {
+        const q = o.quality.buy.verdict === 'useful' || o.quality.sell.verdict === 'useful' ? 'no edge right now' : 'the model is not better than guessing on newer data, so it does not trade';
+        out.push({ brain: 'model', skip: ch.requireUseful ? `Model: ${q} (buy ${pct(o.buy.chance)} vs typical ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs typical ${pct(o.sell.base)}).` : `Model: no side is ${pct(ch.minEdge)} or more above its usual rate (buy ${pct(o.buy.chance)} vs ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs ${pct(o.sell.base)}).` });
+      } else if (!(v.atr > 0) || !(v.price > 0)) out.push({ brain: 'model', skip: 'No ATR or price to size the stop.' });
+      else {
+        const side = dir === 'long' ? o.buy : o.sell, d = dir === 'long' ? 1 : -1, risk = v.atr * ch.stopAtr, entry = r2(v.price), stop = r2(v.price - d * risk), target = r2(v.price + d * risk * ch.rr);
+        const q = dir === 'long' ? o.quality.buy : o.quality.sell, why = `Model: ${dir === 'long' ? 'buy' : 'sell'} chance ${pct(side.chance)} vs typical ${pct(side.base)}, expected ${side.expectedR}R; tested on newer data: ${q.text}${ch.id === 'champion' && (ch.stopAtr !== MODEL_RULES.stopAtr || ch.rr !== MODEL_RULES.rr || ch.maxBars !== MODEL_RULES.maxBars) ? ` Trading the learned champion rules: ${ch.stopAtr} ATR stop, ${ch.rr}R target.` : ''}`;
+        const w = warn(dir, why); if (w) out.push({ brain: 'model', skip: w }); else out.push({ brain: 'model', direction: dir, entry, stop, target, rr: ch.rr, maxBars: ch.maxBars, mult: learned.sizeMult(dir), why });
+      }
     }
   }
   if (cfg.brains.engine) {

@@ -5,7 +5,7 @@ import { DEFAULT_CONFIG, FEATURE_NAMES, TF_MS, atr as atrOf, featureVector, last
 import type { BtReplayTrade } from './backtester.js';
 
 /** One past signal: what the market looked like when it appeared (as numbers) and how it ended. */
-export interface MemRecord { /** Where it came from: a rules-engine signal in the backtest, a hypothetical entry on a past candle, or a live signal that has finished. */ source?: 'backtest' | 'bar' | 'live'; /** Why: what the market looked like and what the rules saw. */ reason?: string; id: string; time: number; direction: 'long' | 'short'; strategy: 'zones' | 'swift'; session: string; outcome: string; /** Result in R after costs. */ r: number; won: boolean; entry: number; stop: number; target: number; vec: number[] }
+export interface MemRecord { /** How much the model should count this row (default 1). The bot's own live results count more than old history. */ weight?: number; /** Where it came from: a rules-engine signal in the backtest, a hypothetical entry on a past candle, or a live signal that has finished. */ source?: 'backtest' | 'bar' | 'live'; /** Why: what the market looked like and what the rules saw. */ reason?: string; id: string; time: number; direction: 'long' | 'short'; strategy: 'zones' | 'swift'; session: string; outcome: string; /** Result in R after costs. */ r: number; won: boolean; entry: number; stop: number; target: number; vec: number[] }
 export interface Recall {
   direction: 'long' | 'short'; n: number; wins: number; winRate: number; avgR: number; meanSim: number; baseWinRate: number; baseAvgR: number; pool: number; reliable: boolean;
   examples: Array<{ time: number; strategy: string; session: string; outcome: string; r: number; sim: number }>; text: string;
