@@ -21,11 +21,12 @@ export const MODEL_RULES = { stopAtr: 1.5, rr: 1.5, maxBars: 48 } as const;
 
 export interface MarketView {
   symbol: string; price: number; /** ATR(14) of the M15 candles, as in training. */ atr: number; open: boolean; /** A reason not to trade on this data (stale, delayed, missing). */ dataProblem?: string;
-  newsBlock?: string | null; outlook: Outlook | null; /** Why the model cannot be used yet, when there is no outlook. */ modelNote?: string; engineSignal?: Signal;
+  newsBlock?: string | null; /** How careful to be because of news and volatility. */ caution?: Caution; outlook: Outlook | null; /** Why the model cannot be used yet, when there is no outlook. */ modelNote?: string; engineSignal?: Signal;
 }
+import { cautionText, NORMAL, type Caution } from './caution.js';
 export type Decision =
   | { brain: 'model'; direction: 'long' | 'short'; entry: number; stop: number; target: number; rr: number; maxBars: number; /** Size multiplier from the learned rulebook (1 = normal). */ mult: number; why: string }
-  | { brain: 'engine'; signal: Signal; why: string }
+  | { brain: 'engine'; signal: Signal; mult: number; why: string }
   | { brain: Brain | 'all'; skip: string };
 
 const r2 = (n: number, d = 2) => { const f = 10 ** d; return Math.round(n * f) / f; };
@@ -41,6 +42,8 @@ export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR
   if (v.dataProblem) return [{ brain: 'all', skip: v.dataProblem }];
   if (todayR <= -cfg.dailyLossR) return [{ brain: 'all', skip: `Daily loss stop: ${r2(todayR)}R today (limit -${cfg.dailyLossR}R). Trading again tomorrow (UTC).` }];
   if (v.newsBlock) return [{ brain: 'all', skip: v.newsBlock }];
+  const cau = v.caution ?? NORMAL; if (cau.level === 'severe') return [{ brain: 'all', skip: cautionText(cau) }];
+  const against = (dir: 'long' | 'short') => (cau.lean && ((cau.lean === 'up') !== (dir === 'long')) ? `News caution: the news leans ${cau.lean}, so the bot will not trade ${dir === 'long' ? 'long' : 'short'} against it (${cau.reasons.join(', ')}).` : null);
   const live = (b: Brain) => mine.some((o) => (o.status === 'pending' || o.status === 'open') && o.tag === b);
   const out: Decision[] = [];
 
@@ -49,7 +52,7 @@ export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR
     if (live('model')) out.push({ brain: 'model', skip: 'Already in a model trade on this market.' });
     else if (!o) out.push({ brain: 'model', skip: v.modelNote ?? 'The model is not trained yet.' });
     else {
-      const ch = learned.champion, dir = pickSide(o, ch);
+      const ch0 = learned.champion, ch = cau.level === 'normal' ? ch0 : { ...ch0, minEdge: ch0.minEdge + cau.extraEdge, stopAtr: +(ch0.stopAtr * cau.stopMult).toFixed(2), maxBars: Math.max(8, Math.round(ch0.maxBars * cau.barsMult)) }, dir = pickSide(o, ch);
       if (!dir) {
         const q = o.quality.buy.verdict === 'useful' || o.quality.sell.verdict === 'useful' ? 'no edge right now' : 'the model is not better than guessing on newer data, so it does not trade';
         out.push({ brain: 'model', skip: ch.requireUseful ? `Model: ${q} (buy ${pct(o.buy.chance)} vs typical ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs typical ${pct(o.sell.base)}).` : `Model: no side is ${pct(ch.minEdge)} or more above its usual rate (buy ${pct(o.buy.chance)} vs ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs ${pct(o.sell.base)}).` });
@@ -57,7 +60,7 @@ export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR
       else {
         const side = dir === 'long' ? o.buy : o.sell, d = dir === 'long' ? 1 : -1, risk = v.atr * ch.stopAtr, entry = r2(v.price), stop = r2(v.price - d * risk), target = r2(v.price + d * risk * ch.rr);
         const q = dir === 'long' ? o.quality.buy : o.quality.sell, why = `Model: ${dir === 'long' ? 'buy' : 'sell'} chance ${pct(side.chance)} vs typical ${pct(side.base)}, expected ${side.expectedR}R; tested on newer data: ${q.text}${ch.id === 'champion' && (ch.stopAtr !== MODEL_RULES.stopAtr || ch.rr !== MODEL_RULES.rr || ch.maxBars !== MODEL_RULES.maxBars) ? ` Trading the learned champion rules: ${ch.stopAtr} ATR stop, ${ch.rr}R target.` : ''}`;
-        const w = warn(dir, why); if (w) out.push({ brain: 'model', skip: w }); else out.push({ brain: 'model', direction: dir, entry, stop, target, rr: ch.rr, maxBars: ch.maxBars, mult: learned.sizeMult(dir), why });
+        const w = against(dir) ?? warn(dir, why); if (w) out.push({ brain: 'model', skip: w }); else out.push({ brain: 'model', direction: dir, entry, stop, target, rr: ch.rr, maxBars: ch.maxBars, mult: +(learned.sizeMult(dir) * cau.sizeMult).toFixed(3), why: cau.level === 'normal' ? why : `${why} ${cautionText(cau)}` });
       }
     }
   }
@@ -66,7 +69,7 @@ export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR
     if (live('engine')) out.push({ brain: 'engine', skip: 'Already in an engine trade on this market.' });
     else if (!s) out.push({ brain: 'engine', skip: 'The engine has no active signal.' });
     else if (mine.some((o) => o.signal.id === botSignalId(s))) out.push({ brain: 'engine', skip: 'Already took this engine signal.' });
-    else { const why = `Engine signal: ${s.reasons.slice(0, 2).join('; ') || 'rules met'}`, w = warn(s.direction, why); out.push(w ? { brain: 'engine', skip: w } : { brain: 'engine', signal: { ...s, id: botSignalId(s), tags: [...s.tags.filter((t) => t !== 'ai'), 'bot'] }, why }); }
+    else { const why = `Engine signal: ${s.reasons.slice(0, 2).join('; ') || 'rules met'}`, w = against(s.direction) ?? warn(s.direction, why); out.push(w ? { brain: 'engine', skip: w } : { brain: 'engine', signal: { ...s, id: botSignalId(s), tags: [...s.tags.filter((t) => t !== 'ai'), 'bot'] }, mult: cau.sizeMult, why: cau.level === 'normal' ? why : `${why} ${cautionText(cau)}` }); }
   }
   return out;
 }

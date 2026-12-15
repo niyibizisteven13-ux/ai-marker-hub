@@ -215,6 +215,10 @@ Switch it off with `BOT_LEARNING=off` (the champion and rules then stay fixed). 
 
 The Brief page has a **World radar** card. The server reads world headlines from free feeds (gold and the Fed, war and sanctions, bitcoin and crypto, the dollar and yields), sorts them into themes (war, rate cuts or hikes, dollar, tariffs, recession, central-bank gold buying, crypto ETF flows, hacks and bans), and weighs each by importance and age (half-life 6 hours). It reports **news heat** (calm, active, hot) and which way the news **leans** for gold and for bitcoin separately. The agent reads the same text. It is keyword reading of untrusted headlines: a hint, never a signal, and it places no orders. `TRADER_RADAR=off` disables it.
 
+### News caution (the bot gets careful)
+
+The bot scores how risky the moment is from the next big US event (closer is worse), the World radar heat, a volatility spike (ATR against its recent average) and which way the news leans. *Careful*: 40-60% size, stops 1.25x wider (lots shrink so the money at risk stays small), shorter holds, 3-6 points more model edge, and no trade against a clear news lean. *Severe* (several at once): both brains stand aside. Every skip says why in the bot's log.
+
 ## Drawing tools (TradingView and MetaTrader 5 style)
 
 The chart has its own drawing tools. Drawings are stored as time and price, not pixels, so they stay in place across timeframes, zoom and new candles. They are kept per market in your browser, and **Save** puts them in your chart memory.
