@@ -53,6 +53,10 @@ describe('data API', () => {
     const b2 = await boot({ history: async () => { throw new Error('down'); } }); expect((await fetch(`${b2}/api/history?tf=M5`)).status).toBe(502);
   });
   it('never leaks an upstream error message or key', async () => { const b = await boot({ history: async () => { throw new Error('apikey=SECRET123 failed'); } }); expect(await (await fetch(`${b}/api/history?tf=M5`)).text()).not.toContain('SECRET123'); });
+  it('gives charts already in memory a wider limit of their own, and downloads none of it', async () => {
+    const b = await boot({ ratePerMinute: 3, history: async () => [candle(0)], held: (s) => (s === 'EURUSD' ? [candle(0)] : null) }), ask = async (s: string) => (await fetch(`${b}/api/history?tf=M15&symbol=${s}`)).status, many = async (s: string, n: number) => { let last = 0; for (let i = 0; i < n; i++) last = await ask(s); return last; };
+    expect(await many('EURUSD', 30)).toBe(200); expect(await ask('EURUSD')).toBe(429); expect(await many('GBPUSD', 3)).toBe(200); expect(await ask('GBPUSD')).toBe(429);
+  });
   it('rate limits a single visitor', async () => { const b = await boot({ ratePerMinute: 5 }); let last = 200; for (let i = 0; i < 8; i++) last = (await fetch(`${b}/api/status`)).status; expect(last).toBe(429); });
   it('candle-aligned cache expiry', () => { const t = Date.UTC(2026, 2, 10, 14, 7, 0); expect(validUntil('M15', t)).toBe(Date.UTC(2026, 2, 10, 14, 15, 5)); expect(validUntil('H1', t)).toBe(Date.UTC(2026, 2, 10, 15, 0, 5)); expect(validUntil('M5', t) - t).toBeLessThanOrEqual(TF_MS.M5 + 5000); });
 });

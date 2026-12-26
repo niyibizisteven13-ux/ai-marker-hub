@@ -153,7 +153,7 @@ export function createApp(opts: AppOptions) {
   };
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
   const who = (req: IncomingMessage) => { const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''); const xf = loop ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() : ''; return xf || req.socket.remoteAddress || 'unknown'; };
-  const limited = (ip: string) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > rate; };
+  const limited = (ip: string, max = rate) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > max; };
 
   // The forming candle, shared by everyone watching: one vendor call per interval no matter how many people have the chart open.
   const liveCache = new Map<SymbolId, { at: number; candle: Candle | null }>(), liveInflight = new Map<SymbolId, Promise<void>>(); let liveDay = '', liveUsed = 0;
@@ -378,7 +378,9 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
-        if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        // A chart that is already in memory costs nothing, and many phones on one mobile network share an address: it has its own, wider limit.
+        const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
+        if (ready ? limited(`chart ${who(req)}`, rate * 10) : limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
