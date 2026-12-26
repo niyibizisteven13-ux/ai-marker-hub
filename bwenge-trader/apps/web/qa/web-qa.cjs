@@ -15,14 +15,13 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   ok('screen is mostly icons: few words in the top bar', (await page.locator('header.top').innerText()).split(/\s+/).filter(Boolean).length < 25);
 
   ok('the TradingView logo is not drawn on the chart', (await page.locator('#tv-attr-logo').count()) === 0);
-  ok('the required TradingView credit is a small link in the footer', (await page.getByRole('link', { name: /TradingView Lightweight Charts/ }).count()) === 1);
+  ok('no other charting site is offered in the app', (await page.getByRole('button', { name: /TradingView/ }).count()) === 0 && !/TradingView/.test(await page.locator('body').innerText()));
   // Chart only: one button hides the panels, F and Esc work, the chart stays.
   await page.getByRole('button', { name: 'View', exact: true }).click(); await page.getByRole('button', { name: 'Chart only' }).click(); await page.waitForTimeout(500);
   ok('chart-only hides the side panel and keeps the chart', !(await page.locator('.side').isVisible()) && (await page.getByTestId('chart').isVisible()));
   await page.keyboard.press('Escape'); await page.waitForTimeout(400); ok('Esc brings the panels back', await page.locator('.side').isVisible());
   await page.keyboard.press('f'); await page.waitForTimeout(300); ok('F toggles chart-only', !(await page.locator('.side').isVisible())); await page.keyboard.press('f'); await page.waitForTimeout(300);
-  const zones = page.getByRole('button', { name: 'Zones on the chart' });
-  for (const n of ['All zones', 'No zones', 'Key zones']) { await zones.click(); await page.locator('.menupanel .mrow', { hasText: n }).click(); await page.waitForTimeout(150); ok(`the chart can show ${n.toLowerCase()}`, (await zones.innerText()).includes(n)); }
+  ok('the chart is candles only, with no zone or detail switch', (await page.getByRole('button', { name: 'Zones on the chart' }).count()) === 0 && (await page.locator('[aria-label="Chart detail"]').count()) === 0);
   // Replay moves the chart forward.
   const status0 = await page.locator('.status').getByText(/replay/).innerText();
   await page.getByLabel('Forward one hour').click(); await page.getByLabel('Forward one hour').click(); await page.waitForTimeout(600);
@@ -35,7 +34,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   await page.getByRole('button', { name: 'M15', exact: true }).first().click(); await page.waitForTimeout(1500);
 
   // Signal log and panel.
-  await page.getByRole('tab', { name: /Log/ }).click(); const rows = await page.getByTestId('signal-log').locator('button.logrow').count();
+  await page.getByRole('button', { name: 'More panels' }).click(); await page.locator('.railmore .mrow', { hasText: 'Log' }).click(); const rows = await page.getByTestId('signal-log').locator('button.logrow').count();
   ok('signal log lists signals found in history', rows >= 1, `${rows} rows`);
   if (rows) {
     await page.getByTestId('signal-log').locator('button.logrow').first().click();
@@ -47,7 +46,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   }
 
   // Performance flags a small sample.
-  await page.getByRole('tab', { name: 'Performance' }).click(); ok('performance page flags fewer than 30 signals as unreliable', (await page.getByTestId('performance').innerText()).toLowerCase().includes('unreliable'));
+  await page.getByRole('button', { name: 'More panels' }).click(); await page.locator('.railmore .mrow', { hasText: 'Performance' }).click(); ok('performance page flags fewer than 30 signals as unreliable', (await page.getByTestId('performance').innerText()).toLowerCase().includes('unreliable'));
 
   // Settings persist and drive lot size.
   await page.getByRole('tab', { name: 'Settings' }).click(); const risk = page.getByLabel('Risk per trade (%)'); await risk.fill('2'); await page.waitForTimeout(200);
@@ -55,7 +54,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   await page.getByLabel('Risk per trade (%)').fill('1');
   ok('every detector, session and the news filter are toggles', (await page.getByTestId('settings').locator('[role=switch]').count()) >= 12);
 
-  await page.getByRole('button', { name: 'View', exact: true }).click(); ok('the chart switch offers Fidxtrade and TradingView', (await page.getByRole('button', { name: 'TradingView chart' }).count()) === 1 && (await page.getByRole('button', { name: 'Fidxtrade chart' }).count()) === 1); await page.keyboard.press('Escape');
+  ok('the chart library is credited in Settings, as its licence asks', (await page.getByTestId('settings').getByRole('link', { name: /Lightweight Charts/ }).count()) === 1);
   // Live is honest when no key is set.
   await page.getByRole('button', { name: 'View', exact: true }).click(); ok('Live is disabled without a data key', await page.getByRole('button', { name: 'Live', exact: true }).isDisabled()); await page.keyboard.press('Escape');
 

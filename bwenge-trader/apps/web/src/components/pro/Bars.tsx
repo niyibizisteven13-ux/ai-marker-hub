@@ -22,8 +22,8 @@ export function RangeBar({ tf, go }: { tf: Timeframe; go: (s: Span) => void }) {
 }
 
 /** Everything that takes the chart somewhere else. */
-export function SaveMenu({ onShot, onCopyShot, onCsv, onKeep, onPine }: { onShot: () => void; onCopyShot: () => void; onCsv: () => void; onKeep?: () => void; onPine?: () => void }) {
-  return <Menu label="Save the chart" trigger={<ToolIcon name="camera" size={16} />}><button className="mrow" data-close onClick={onShot}><ToolIcon name="camera" size={16} /><span>Save image</span></button><button className="mrow" data-close onClick={onCopyShot}><ToolIcon name="clone" size={16} /><span>Copy image</span></button><button className="mrow" data-close onClick={onCsv}><ToolIcon name="save" size={16} /><span>Candles as CSV</span></button>{onKeep && <button className="mrow" data-close onClick={onKeep}><Icon name="folder" size={16} /><span>Keep in chart memory</span></button>}{onPine && <button className="mrow" data-close onClick={onPine}><ToolIcon name="code" size={16} /><span>Copy signals as Pine</span></button>}</Menu>;
+export function SaveMenu({ onShot, onCopyShot, onCsv, onKeep }: { onShot: () => void; onCopyShot: () => void; onCsv: () => void; onKeep?: () => void }) {
+  return <Menu label="Save the chart" trigger={<ToolIcon name="camera" size={16} />}><button className="mrow" data-close onClick={onShot}><ToolIcon name="camera" size={16} /><span>Save image</span></button><button className="mrow" data-close onClick={onCopyShot}><ToolIcon name="clone" size={16} /><span>Copy image</span></button><button className="mrow" data-close onClick={onCsv}><ToolIcon name="save" size={16} /><span>Candles as CSV</span></button>{onKeep && <button className="mrow" data-close onClick={onKeep}><Icon name="folder" size={16} /><span>Keep in chart memory</span></button>}</Menu>;
 }
 
 /** Replay on real history, with practice trades. */

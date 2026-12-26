@@ -17,7 +17,7 @@ let bad = 0; const ok = (n, c, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} 
   await p.screenshot({ path: `${OUT}/dock-bottom.png` });
   await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Panel right').click(); await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Hide panel').click(); ok('can hide the panel', (await p.locator('.side').count()) === 0 || !(await p.locator('.side').isVisible()));
   await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByLabel('Show panel').click(); ok('and show it again', await p.locator('.side').isVisible());
-  const rail = p.getByRole('tab', { name: 'Paper' }); await rail.click(); ok('a rail icon opens its panel', (await p.locator('.ptitle').innerText()) === 'Paper'); await rail.click(); ok('the same icon closes the panel and the rail stays', !(await p.locator('.side').isVisible()) && await rail.isVisible()); await rail.click(); ok('and opens it again', await p.locator('.side').isVisible());
+  const rail = p.getByRole('tab', { name: 'News' }); await rail.click(); ok('a rail icon opens its panel', (await p.locator('.ptitle').innerText()) === 'News'); await rail.click(); ok('the same icon closes the panel and the rail stays', !(await p.locator('.side').isVisible()) && await rail.isVisible()); await rail.click(); ok('and opens it again', await p.locator('.side').isVisible());
   await p.screenshot({ path: `${OUT}/dock-right.png` });
   ok('no page errors', errs.length === 0, errs.join('|')); await b.close(); process.exit(bad ? 1 : 0);
 })();

@@ -7,7 +7,7 @@ const { chromium } = require('playwright'); const fs = require('node:fs'); const
   await p.route('**/api/backtest', (r) => { body = JSON.parse(r.request().postData() || '{}'); r.fulfill({ body: fs.readFileSync(REPORT, 'utf8'), contentType: 'application/json' }); });
   await p.route('**/api/backtest/candles*', (r) => r.fulfill({ body: fs.readFileSync(BARS, 'utf8'), contentType: 'application/json' }));
   await p.route('**/api/ai/chat', (r) => r.fulfill({ json: { answer: 'Short answer.', unverified: [] } }));
-  await p.goto(BASE); await p.getByRole('tab', { name: 'Backtest' }).click(); await p.getByTestId('backtest').waitFor();
+  await p.goto(BASE); await p.getByRole('button', { name: 'More panels' }).click(); await p.locator('.railmore .mrow', { hasText: 'Backtest' }).click(); await p.getByTestId('backtest').waitFor();
   await p.locator('.btdata.ready').waitFor(); ok('shows the real data status', (await p.locator('.btdata').innerText()).includes('365d'));
   await p.getByRole('group', { name: 'Period' }).getByText('3M').click(); await p.getByRole('group', { name: 'Strategy' }).getByText('Swift').click(); await p.getByRole('group', { name: 'Exit' }).getByText('TP2').click();
   await p.screenshot({ path: `${OUT}/bt-controls.png` });

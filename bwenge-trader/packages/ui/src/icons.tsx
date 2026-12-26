@@ -33,6 +33,7 @@ const P: Record<string, ReactNode> = {
   news: <path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM9 8h6M9 12h6M9 16h3" />, dollar: <path d="M12 3v18M16 7.5C15 6 13.7 5.5 12 5.5c-2 0-3.5 1-3.5 2.7S10 10.5 12 11s3.8 1 3.8 2.8S14 17 12 17c-1.8 0-3.2-.6-4.2-2" />,
   expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />, shrink: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
   ai: <g fill="currentColor" stroke="none"><path d={AI_LEFT} /><path d={AI_RIGHT} /></g>, send: <path d="M4 12l16-8-6 16-2-6zM14 14l-3.5-2" />, eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+  more: <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></g>,
   external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />, pine: <path d="M12 3l6 8h-3l4 6H5l4-6H6zM12 17v4" />,
 };
 export type IconName = keyof typeof P;

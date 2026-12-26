@@ -125,8 +125,8 @@ describe('agent evaluation scenarios', () => {
     const m = model([[use('position_size', { entry: 2400, stop: 2394, risk_amount: 120 }), use('position_size', { entry: 2400, stop: 2400 }, 't2'), use('position_size', { entry: 2400, stop: 2394 }, 't3')], [text('Sized.')]]); await agent(m.f, WED).agent('how many lots to risk 120 dollars', [], '15.3.3.3'); const out = results(m.seen, 1);
     expect(out).toContain('size 0.2000 lots'); expect(out).toContain('REJECTED: give an entry price and a different stop'); expect(out).toContain('Risking 100 dollars');
   });
-  it('set_view asks the page to change timeframe and chart detail, and refuses nonsense', async () => {
-    const m = model([[use('set_view', { timeframe: 'H1', chart_mode: 'clean' }), use('set_view', { timeframe: 'H9' }, 't2')], [text('Switched.')]]); const r = await agent(m.f, WED).agent('show me the hourly chart, clean', [], '15.4.4.4'); expect(r.ui).toEqual({ timeframe: 'H1', chartMode: 'clean' }); expect(results(m.seen, 1)).toContain('REJECTED');
+  it('set_view asks the page to change timeframe, and refuses nonsense', async () => {
+    const m = model([[use('set_view', { timeframe: 'H1' }), use('set_view', { timeframe: 'H9' }, 't2')], [text('Switched.')]]); const r = await agent(m.f, WED).agent('show me the hourly chart', [], '15.4.4.4'); expect(r.ui).toEqual({ timeframe: 'H1' }); expect(results(m.seen, 1)).toContain('REJECTED');
   });
   it('the prompt lists what the agent can do so it never says it cannot', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '15.5.5.5'); const sys = JSON.stringify(m.seen[0].system); for (const w of ['whole chart assistant', 'trend lines', 'Fibonacci', 'clear_drawings', 'set_view', 'position_size']) expect(sys).toContain(w);

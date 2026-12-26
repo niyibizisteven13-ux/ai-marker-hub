@@ -58,3 +58,6 @@
 .replay.live .menu .iconbtn { width: auto; padding: 0 8px; } .replay.live .menupanel { top: auto; bottom: auto; } .rdate input { margin-left: auto; background: none; border: 0; color: inherit; font: inherit; color-scheme: dark; }
 .replay.live .mrow { background: none; border: 0; font-weight: 400; font-size: 13px; height: 36px; } .replay.live .mrow:hover { background: var(--hover); }
 @media (max-width: 760px) { .replay.live .menupanel.right { right: 12px; } }
+.railmore { position: relative; } .rail .railmore .menupanel { top: 0; right: calc(100% + 8px); min-width: 190px; } .rail .railmore .mrow { display: flex; width: 100%; height: 36px; margin: 0; border-radius: 8px; color: var(--text); } .rail .railmore .iconbtn { margin: 0; }
+.app:not(.phone) .askbar .aibar .agenterr { max-width: 240px; }
+.rail .railmore .mrow svg { flex: none; } .rail button[aria-label=Settings] { order: 9; margin-top: auto; }
