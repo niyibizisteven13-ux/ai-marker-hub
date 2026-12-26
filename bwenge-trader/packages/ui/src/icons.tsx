@@ -1,3 +1,4 @@
+import { AI_LEFT, AI_RIGHT } from './Brand.js';
 import type { ReactNode, SVGProps } from 'react';
 
 /** A small icon set drawn from plain strokes. Every icon is decoration: words live in `title`/aria-label so screen readers and hover still say what it is. */
@@ -23,13 +24,14 @@ const P: Record<string, ReactNode> = {
   scale: <path d="M12 3v18M6 21h12M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z" />,
   layers: <path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" />, drop: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" />,
   candle: <path d="M7 3v3M7 18v3M5 6h4v12H5zM17 7v3M17 20v-1M15 10h4v9h-4z" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>, star: <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" />, calendar: <path d="M4 6h16v14H4zM4 10.5h16M8 3.5V8M16 3.5V8" />,
   wave: <path d="M3 15l4-6 4 5 4-9 6 10" />, gap: <path d="M4 8h16M4 16h16M12 8v8" />, flag: <path d="M5 21V4M5 4h13l-3 4.5 3 4.5H5" />,
   chevron: <path d="M6 9l6 6 6-6" />, plus: <path d="M12 5v14M5 12h14" />, trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,
   moon: <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />, sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19" /></>,
   news: <path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM9 8h6M9 12h6M9 16h3" />, dollar: <path d="M12 3v18M16 7.5C15 6 13.7 5.5 12 5.5c-2 0-3.5 1-3.5 2.7S10 10.5 12 11s3.8 1 3.8 2.8S14 17 12 17c-1.8 0-3.2-.6-4.2-2" />,
   expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />, shrink: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
-  sparkle: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" />, send: <path d="M4 12l16-8-6 16-2-6zM14 14l-3.5-2" />, eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+  ai: <g fill="currentColor" stroke="none"><path d={AI_LEFT} /><path d={AI_RIGHT} /></g>, send: <path d="M4 12l16-8-6 16-2-6zM14 14l-3.5-2" />, eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
   external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />, pine: <path d="M12 3l6 8h-3l4 6H5l4-6H6zM12 17v4" />,
 };
 export type IconName = keyof typeof P;

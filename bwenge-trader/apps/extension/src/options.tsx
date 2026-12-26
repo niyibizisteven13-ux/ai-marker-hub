@@ -9,17 +9,16 @@ const DET: Array<[Detector, IconName, string]> = [['structure', 'wave', 'Structu
 const Toggle = ({ on, icon, text, onClick }: { on: boolean; icon: IconName; text: string; onClick: () => void }) => <button type="button" role="switch" aria-checked={on} className={`toggle ${on ? 'on' : ''}`} onClick={onClick}><Icon name={icon} size={15} />{text}</button>;
 
 function Options() {
-  const [s, setS] = useState<Settings>(DEFAULT_SETTINGS); const [key, setKey] = useState(''); const [saved, setSaved] = useState(false);
-  useEffect(() => { void store.loadSettings().then(setS); void store.loadApiKey().then(setKey); }, []);
+  const [s, setS] = useState<Settings>(DEFAULT_SETTINGS); const [demo, setDemo] = useState(false);
+  useEffect(() => { void store.loadSettings().then(setS); void store.loadDemo().then(setDemo); }, []);
   const update = (n: Settings) => { setS(n); void store.saveSettings(n); };
   const num = (v: string, d: number) => (v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
   return (
     <div className="pad" style={{ maxWidth: 560, margin: '0 auto' }}>
-      <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="sliders" size={20} /> Bwenge</h2>
+      <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="sliders" size={20} /> Fidxtrade</h2>
       <section className="card"><h4><Icon name="live" size={14} /> Live data</h4>
-        <label className="field">Twelve Data key<input type="password" autoComplete="off" spellCheck={false} aria-label="Twelve Data API key" value={key} onChange={(e) => { setKey(e.target.value); setSaved(false); }} placeholder="demo mode if empty" /></label>
-        <div className="row"><button className="ib wide" onClick={() => { void store.saveApiKey(key).then(() => setSaved(true)); }}><Icon name="check" size={15} /> Save</button>{saved && <span className="chip green">Saved</span>}</div>
-        <p className="tiny"><Icon name="info" size={12} /> Free key from twelvedata.com. It stays on this computer and is only sent to Twelve Data. It is a data key, never a broker key.</p>
+        <Toggle on={demo} icon="flask" text="Demo prices" onClick={() => { setDemo(!demo); void store.saveDemo(!demo); }} />
+        <p className="tiny"><Icon name="info" size={12} /> Live gold needs no account and no key.</p>
       </section>
       <section className="card"><h4><Icon name="dollar" size={14} /> Risk</h4>
         <label className="field">Account $<input type="number" aria-label="Account size" value={s.accountSize} min={100} onChange={(e) => update({ ...s, accountSize: num(e.target.value, s.accountSize) })} /></label>

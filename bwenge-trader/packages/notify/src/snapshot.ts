@@ -1,12 +1,11 @@
 import type { Candle, Drawing, Signal } from '@bwenge/engine';
 
-const f = (n: number) => n.toFixed(2);
 /**
  * A picture of the setup as SVG: the last candles, the supply and demand zones, and the signal as green reward and red risk boxes with
  * entry, stop and target lines. Pure text in, text out, so it can be tested and turned into a PNG for email and push.
  */
 export function renderSnapshotSvg(opts: { candles: Candle[]; signal: Signal; drawings?: Drawing[]; width?: number; height?: number; bars?: number }): string {
-  const W = opts.width ?? 960, H = opts.height ?? 540, pad = { l: 12, r: 78, t: 40, b: 26 }; const s = opts.signal;
+  const W = opts.width ?? 960, H = opts.height ?? 540, pad = { l: 12, r: 78, t: 40, b: 26 }; const s = opts.signal, f = (n: number) => n.toFixed(s.digits ?? 2);
   const sigIx = opts.candles.findIndex((c) => c.time >= s.time - 1);
   const slice = opts.candles.slice(-(opts.bars ?? 90)); if (!slice.length) return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#0b0e13"/></svg>`;
   const prices = [...slice.flatMap((c) => [c.high, c.low]), s.entryPrice, s.stopLoss, ...s.takeProfits];
@@ -24,7 +23,7 @@ export function renderSnapshotSvg(opts: { candles: Candle[]; signal: Signal; dra
   out.push(`<rect x="${x0.toFixed(1)}" y="${Math.min(yE, yS).toFixed(1)}" width="${(x1 - x0).toFixed(1)}" height="${Math.abs(yS - yE).toFixed(1)}" fill="rgba(240,82,82,0.16)" stroke="rgba(240,82,82,0.6)"/>`);
   const line = (yy: number, col: string, label: string, dash = '') => out.push(`<line x1="${x0.toFixed(1)}" x2="${x1}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="${col}" stroke-width="1.5"${dash ? ` stroke-dasharray="${dash}"` : ''}/><text x="${W - pad.r + 6}" y="${(yy + 4).toFixed(1)}" fill="${col}" font-size="12" font-weight="bold">${label}</text>`);
   line(yE, '#e6b84a', f(s.entryPrice)); line(yS, '#f05252', f(s.stopLoss)); s.takeProfits.forEach((tp, i) => line(y(tp), '#22c59a', f(tp), i ? '5 4' : ''));
-  out.push(`<text x="${pad.l}" y="26" fill="${s.direction === 'long' ? '#22c59a' : '#f05252'}" font-size="20" font-weight="bold">${s.direction === 'long' ? 'BUY' : 'SELL'} XAUUSD ${f(s.entryPrice)}</text><text x="${W - pad.r}" y="26" fill="#8b95a5" font-size="13" text-anchor="end">${s.timeframe} · RR 1:${s.riskReward.toFixed(1)} · ${s.confidence}%</text>`);
+  out.push(`<text x="${pad.l}" y="26" fill="${s.direction === 'long' ? '#22c59a' : '#f05252'}" font-size="20" font-weight="bold">${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.symbol} ${f(s.entryPrice)}</text><text x="${W - pad.r}" y="26" fill="#8b95a5" font-size="13" text-anchor="end">${s.timeframe} · RR 1:${s.riskReward.toFixed(1)} · ${s.confidence}%</text>`);
   out.push(`<text x="${pad.l}" y="${H - 8}" fill="#5f6978" font-size="11">AI analysis, not financial advice · trading can lose money</text></svg>`);
   return out.join('');
 }

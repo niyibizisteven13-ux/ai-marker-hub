@@ -1,6 +1,6 @@
 import { createResendSender, createSmtpSender, type MailSender } from '@bwenge/notify';
 
-export const DEFAULT_FROM = 'Bwenge Trader <trader@bwenge.space>';
+export const DEFAULT_FROM = 'Fidxtrade <trader@bwenge.space>';
 type Env = Record<string, string | undefined>;
 
 /** Which mail service the server is set up with: Resend if RESEND_API_KEY is set, else any SMTP server if SMTP_HOST is. The sender defaults to trader@bwenge.space. */

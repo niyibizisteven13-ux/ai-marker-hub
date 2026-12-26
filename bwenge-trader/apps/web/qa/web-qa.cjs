@@ -1,4 +1,4 @@
-// Browser check for the Bwenge web app. Start the dev server first:  pnpm --filter @bwenge/web dev   then:  node apps/web/qa/web-qa.cjs
+// Browser check for the Fidxtrade web app. Start the dev server first:  pnpm --filter @bwenge/web dev   then:  node apps/web/qa/web-qa.cjs
 const { chromium } = require('playwright');
 const BASE = process.env.BASE || 'http://127.0.0.1:5174';
 const results = []; const ok = (name, pass, info = '') => { results.push(pass); console.log(pass ? 'PASS' : 'FAIL', name, info); };
@@ -9,11 +9,10 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   ok('chart canvas is drawn', (await page.getByTestId('chart').locator('canvas').count()) >= 2);
   const painted = await page.getByTestId('chart').locator('canvas').first().evaluate((c) => { const x = c.getContext('2d'); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 40) if (d[i] > 40 || d[i + 1] > 40) n++; return n; });
   ok('candles and drawings are painted (not blank)', painted > 500, String(painted));
-  ok('price is shown', /^\d{4}\.\d{2}/.test(await page.getByTestId('price').innerText()));
+  ok('price is shown', /^\d,\d{3}\.\d{2}/.test(await page.getByTestId('price').innerText()));
   ok('disclaimer is always visible', await page.getByText(/not financial advice/).isVisible());
   ok('demo banner says the data is not real', await page.getByText(/synthetic/).first().isVisible());
   ok('screen is mostly icons: few words in the top bar', (await page.locator('header.top').innerText()).split(/\s+/).filter(Boolean).length < 25);
-  ok('trend chips show higher-timeframe bias', (await page.locator('.bias .b').count()) >= 3);
 
   ok('the TradingView logo is not drawn on the chart', (await page.locator('#tv-attr-logo').count()) === 0);
   ok('the required TradingView credit is a small link in the footer', (await page.getByRole('link', { name: /TradingView Lightweight Charts/ }).count()) === 1);
@@ -41,8 +40,8 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   if (rows) {
     await page.getByTestId('signal-log').locator('button.logrow').first().click();
     ok('clicking a log row opens it in the Signal tab', await page.getByTestId('signal-card').isVisible());
-    ok('signal shows entry, stop, targets, size and tags', (await page.locator('.lv').count()) >= 3 && (await page.getByText(/ lot$/).count()) >= 1 && (await page.locator('.tag').count()) >= 2);
-    await page.getByRole('button', { name: 'Why and how' }).click(); ok('the info button opens the reasons and the plain-language story', (await page.locator('.why-open li').count()) >= 3 && (await page.getByText(/Losses can happen/).count()) >= 1);
+    ok('signal shows entry, stop, targets and size', (await page.locator('.lv').count()) >= 3 && (await page.getByText(/ lot$/).count()) >= 1);
+    await page.getByRole('button', { name: 'Why and how' }).click(); ok('Why opens the tags, the reasons and the plain-language story', (await page.locator('.tag').count()) >= 2 && (await page.locator('.why-open li').count()) >= 3 && (await page.getByText(/Losses can happen/).count()) >= 1);
     await page.getByTestId('signal-card').locator('.lv').first().click(); ok('clicking a level copies it', await page.getByRole('status').filter({ hasText: 'Copied' }).isVisible());
     await page.screenshot({ path: process.env.SHOTS ? `${process.env.SHOTS}/signal.png` : undefined });
   }
@@ -56,7 +55,7 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   await page.getByLabel('Risk per trade (%)').fill('1');
   ok('every detector, session and the news filter are toggles', (await page.getByTestId('settings').locator('[role=switch]').count()) >= 12);
 
-  ok('the chart switch offers Bwenge and TradingView', (await page.getByRole('button', { name: 'TradingView chart' }).count()) === 1 && (await page.getByRole('button', { name: 'Bwenge chart with zones' }).count()) === 1);
+  await page.getByRole('button', { name: 'View', exact: true }).click(); ok('the chart switch offers Fidxtrade and TradingView', (await page.getByRole('button', { name: 'TradingView chart' }).count()) === 1 && (await page.getByRole('button', { name: 'Fidxtrade chart' }).count()) === 1); await page.keyboard.press('Escape');
   // Live is honest when no key is set.
   await page.getByRole('button', { name: 'View', exact: true }).click(); ok('Live is disabled without a data key', await page.getByRole('button', { name: 'Live', exact: true }).isDisabled()); await page.keyboard.press('Escape');
 

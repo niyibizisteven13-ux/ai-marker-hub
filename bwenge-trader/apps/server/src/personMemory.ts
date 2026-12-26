@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Candle, Drawing } from '@bwenge/engine';
+import { specOf } from '@bwenge/data';
 
 /** Why a chart was kept: an AI analysis, an order placed, an order finished, an order refused, or saved by the person. */
 export type SnapKind = 'analysis' | 'entry' | 'exit' | 'refused' | 'saved';
@@ -17,7 +18,7 @@ export interface SnapFilter { symbol?: string; kind?: SnapKind; show?: 'all' | '
 interface Store { snaps: ChartSnap[]; notes: Record<string, PersonNote[]>; talks: Record<string, Talk[]> }
 
 const MAX_CANDLES = 160, MAX_DRAWINGS = 60, MAX_NOTES = 40, MAX_TALKS = 600;
-const r2 = (n: number) => Math.round(n * 100) / 100;
+const at = (symbol: string) => (n: number) => Number(n.toFixed(specOf(symbol).decimals));
 export const isFailed = (s: ChartSnap) => s.kind === 'refused' || (s.kind === 'exit' && ((s.trade?.r ?? 0) < 0 || s.trade?.outcome === 'expired' || s.trade?.outcome === 'sl'));
 export const isWin = (s: ChartSnap) => s.kind === 'exit' && (s.trade?.r ?? 0) > 0;
 
@@ -40,7 +41,7 @@ export class PersonMemory {
   /** Keeps a chart. Entry and exit snapshots are kept once per order. */
   add(x: Omit<ChartSnap, 'id' | 'at' | 'candles' | 'drawings'> & { at?: number; candles?: Candle[]; drawings?: Drawing[] }): ChartSnap | null {
     if ((x.kind === 'entry' || x.kind === 'exit') && x.trade && this.s.snaps.some((s) => s.user === x.user && s.kind === x.kind && s.trade?.orderId === x.trade!.orderId)) return null;
-    const snap: ChartSnap = { ...x, price: x.price === null ? null : r2(x.price), id: randomBytes(6).toString('hex'), at: x.at ?? this.now(), title: x.title.slice(0, 160), ...(x.why ? { why: x.why.slice(0, 400) } : {}), ...(x.note ? { note: x.note.slice(0, 400) } : {}), ...(x.question ? { question: x.question.slice(0, 300) } : {}),
+    const r2 = at(x.symbol), snap: ChartSnap = { ...x, price: x.price === null ? null : r2(x.price), id: randomBytes(6).toString('hex'), at: x.at ?? this.now(), title: x.title.slice(0, 160), ...(x.why ? { why: x.why.slice(0, 400) } : {}), ...(x.note ? { note: x.note.slice(0, 400) } : {}), ...(x.question ? { question: x.question.slice(0, 300) } : {}),
       candles: (x.candles ?? []).slice(-MAX_CANDLES).map((c) => [c.time, r2(c.open), r2(c.high), r2(c.low), r2(c.close)] as [number, number, number, number, number]), drawings: (x.drawings ?? []).slice(-MAX_DRAWINGS) };
     this.s.snaps.push(snap);
     const cap = this.opts.perUser ?? 800, mine = this.s.snaps.filter((s) => s.user === x.user);
@@ -82,7 +83,7 @@ export class PersonMemory {
 }
 
 const day = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
-const short = (sym: string) => (sym === 'BTCUSD' ? 'BTC' : sym === 'XAUUSD' ? 'XAU' : sym);
+const short = (sym: string) => specOf(sym).short;
 /** One line per saved chart, for the agent. */
 export function snapLine(s: ChartSnap): string {
   const t = s.trade, res = t?.r !== undefined ? ` → ${t.outcome ?? ''} ${t.r >= 0 ? '+' : ''}${t.r}R` : t?.outcome ? ` → ${t.outcome}` : '';

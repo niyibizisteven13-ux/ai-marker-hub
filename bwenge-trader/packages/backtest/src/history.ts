@@ -11,7 +11,7 @@ export interface DownloadOptions {
 export interface DownloadResult { candles: number; added: number; requests: number; from: number | null; to: number | null }
 
 /**
- * Downloads gold history into one CSV file, ready for the backtester. Twelve Data answers "the NEWEST `limit` candles up to the end date" no matter
+ * Downloads gold history into one CSV file, ready for the backtester. The feed answers "the NEWEST `limit` candles up to the end date" no matter
  * what the start date is, so history is collected backwards: the newest chunk first, then one chunk further back each time until `days` are covered.
  * A file that already exists is topped up with everything newer, then extended backwards if it is too short. It can be stopped and run again.
  * It waits between requests and, if the vendor says "too many requests", waits a minute and retries.

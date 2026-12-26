@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, TF_MS, type Analysis, type Candle, type Timeframe } from '@bwenge/engine';
-import { parseCsv, specOf, type SymbolId } from '@bwenge/data';
+import { marketOf, parseCsv, specOf, type SymbolId } from '@bwenge/data';
 import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot, type StreamOpener } from './feed.js';
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
@@ -28,7 +28,7 @@ const openStream = (symbol: SymbolId): StreamOpener => (onCandle, onState) => {
 
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */
 export function useBwenge(symbol: SymbolId = 'XAUUSD') {
-  const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always', maxSpread: spec.maxSpread }), [spec.id, spec.hours, spec.maxSpread]);
+  const spec = specOf(symbol), market = useMemo(() => marketOf(spec.id), [spec.id]);
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   // The engine's costs follow the market: a bitcoin spread is not a gold spread.
   const eff = useMemo<Settings>(() => (spec.id === 'XAUUSD' ? settings : { ...settings, spread: spec.spread }), [settings, spec.id, spec.spread]);
@@ -39,7 +39,7 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const [file, setFile] = useState<LoadedFile | null>(null);
   const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { setLiveAvailable(!!j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
+  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { if (typeof j.live !== 'boolean') return; setLiveAvailable(j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
 
   const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id), undefined, openStream(spec.id)) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());

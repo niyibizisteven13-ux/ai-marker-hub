@@ -1,6 +1,6 @@
 # Deploy Bwenge Trader to trader.bwenge.space
 
-The trader is a small Node server (`apps/server`) that serves the web app and keeps your Twelve Data key on the server. It runs next to the main Bwenge app on the same VPS, on its own port (**5180**), under PM2 as `bwenge-trader`. Deploying the main site does not touch it and the reverse.
+The trader is a small Node server (`apps/server`) that serves the web app and streams live prices (no data account, no key). It runs next to the main Bwenge app on the same VPS, on its own port (**5180**), under PM2 as `bwenge-trader`. Deploying the main site does not touch it and the reverse.
 
 ## Fastest way: one script
 
@@ -10,17 +10,16 @@ After the DNS record exists (step 1 below), SSH into the server and run, from th
 git pull && bash bwenge-trader/deploy/setup-vps.sh
 ```
 
-It checks Node and DNS, installs and builds, asks for your Twelve Data key, a site password and an alert email at the prompt, makes the push keys, sets up HTTPS with **Caddy** (if the server has it, as nexus-1 does) or nginx plus certbot, runs the app as a **systemd** service called `bwenge-trader`, and checks it. Use `SKIP_PROXY=1` if a Cloudflare Tunnel publishes the site, or `USE_PM2=1` to use PM2 instead of systemd. Check it later with `systemctl status bwenge-trader` and `journalctl -u bwenge-trader -n 50`. Later updates only need the **Deploy trader** workflow. The manual steps are below if you prefer them.
+It checks Node and DNS, installs and builds, asks for a site password and an alert email at the prompt, makes the push keys, sets up HTTPS with **Caddy** (if the server has it, as nexus-1 does) or nginx plus certbot, runs the app as a **systemd** service called `bwenge-trader`, and checks it. Use `SKIP_PROXY=1` if a Cloudflare Tunnel publishes the site, or `USE_PM2=1` to use PM2 instead of systemd. Check it later with `systemctl status bwenge-trader` and `journalctl -u bwenge-trader -n 50`. Later updates only need the **Deploy trader** workflow. The manual steps are below if you prefer them.
 
 ## One-time setup (on the VPS, over SSH)
 
 1. **DNS:** add an `A` record `trader` for `bwenge.space` pointing to the VPS address (same as `www`). If the site is behind Cloudflare, add it there.
 2. **Server file** `~/<app folder>/bwenge-trader/.env` (never committed):
    ```
-   TWELVEDATA_API_KEY=your_free_key
    TRADER_PASSWORD=choose_a_long_password     # recommended: a sign-in page; the session lasts 30 days
    ```
-   Leave `TWELVEDATA_API_KEY` out to run demo-only. Without `TRADER_PASSWORD` the page is public (it only shows analysis).
+   Live prices need nothing here. Without `TRADER_PASSWORD` the page is public (it only shows analysis).
 3. **Web server (nginx):** `sudo cp bwenge-trader/deploy/nginx-trader.conf /etc/nginx/conf.d/trader.bwenge.space.conf`, then `sudo certbot --nginx -d trader.bwenge.space`, then `sudo nginx -t && sudo systemctl reload nginx`.
    *If you use a Cloudflare Tunnel instead of nginx:* add a public hostname `trader.bwenge.space` pointing to `http://localhost:5180` in the Cloudflare dashboard, and skip step 3.
 4. **Alerts (optional but the point of the server):** run `pnpm vapid` once (on your computer or the VPS) and add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT=mailto:you@yourdomain` to `.env`. For email add `ALERT_EMAIL_TO=you@example.com` and either `RESEND_API_KEY=...` or the `SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS` you already use for Bwenge. Set `PUBLIC_URL=https://trader.bwenge.space`. Restart is done by the deploy.
@@ -33,8 +32,8 @@ GitHub, **Actions, "Deploy trader", Run workflow**, ref `main`. It uses the same
 ## Check it
 
 * `curl https://trader.bwenge.space/healthz` returns `{"ok":true}`.
-* `pm2 logs bwenge-trader` shows `live data: on` when the key is read.
-* Open the site and press the live icon (broadcast waves). It is greyed out if the key is missing.
+* `pm2 logs bwenge-trader` shows `live data: 45 markets from public feeds`.
+* Open the site and press the live icon (broadcast waves). It is greyed out only with `LIVE_DATA=off`. The server must be able to reach `api.hyperliquid.xyz` (HTTPS and WebSocket).
 
 ## AI analyst
 

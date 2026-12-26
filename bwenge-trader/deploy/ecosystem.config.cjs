@@ -5,7 +5,7 @@ module.exports = {
     name: 'bwenge-trader',
     cwd: path.resolve(__dirname, '..'),
     script: 'apps/server/dist/server.mjs',
-    node_args: '--env-file=.env', // bwenge-trader/.env on the server holds TWELVEDATA_API_KEY and optional TRADER_PASSWORD
+    node_args: '--env-file=.env', // bwenge-trader/.env on the server holds the optional settings (.env.example lists them)
     instances: 1, exec_mode: 'fork', watch: false, max_memory_restart: '300M',
     env: { NODE_ENV: 'production', PORT: 5180, HOST: '127.0.0.1' },
   }],

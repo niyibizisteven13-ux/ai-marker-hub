@@ -8,7 +8,7 @@ import { ToolIcon } from './ToolIcon.js';
  * with a flyout for the rest; then magnet, keep drawing, show/hide, undo, redo, remove all; and full width at the bottom.
  */
 export function ToolRail({ draw, full, onFull }: { draw: DrawCtl; full: boolean; onFull: () => void }) {
-  const [last, setLast] = useState<Record<ToolGroup, ToolId>>({ cursor: 'cursor', lines: 'trend', fib: 'fib', shapes: 'rect', positions: 'long', notes: 'text' });
+  const [last, setLast] = useState<Record<ToolGroup, ToolId>>({ cursor: 'cursor', lines: 'trend', fib: 'fib', forks: 'pitchfork', shapes: 'rect', patterns: 'xabcd', positions: 'long', notes: 'text' });
   const [open, setOpen] = useState<ToolGroup | null>(null); const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!open) return; const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(null); }; window.addEventListener('pointerdown', close); return () => window.removeEventListener('pointerdown', close); }, [open]);
   useEffect(() => { const g = toolOf(draw.tool).group; setLast((l) => (l[g] === draw.tool ? l : { ...l, [g]: draw.tool })); }, [draw.tool]);

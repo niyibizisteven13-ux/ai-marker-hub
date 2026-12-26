@@ -1,3 +1,4 @@
+import { asStream, sys as sysOf } from './asStream.testutil.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, stepRun, type RunState } from '@bwenge/core';
 import { AiError, createAnalyst } from './ai.js';
@@ -13,7 +14,7 @@ const run = { ...base, price: 2400 } as RunState;
 const candles = Array.from({ length: 60 }, (_, i) => ({ time: i * 900_000, open: 2400, high: 2402, low: 2398, close: 2400 })); // ATR about 4
 const use = (name: string, input: unknown, id = 't1') => ({ type: 'tool_use', id, name, input }); const text = (t: string) => ({ type: 'text', text: t });
 function model(turns: Array<Array<object>>, status = 200) { const seen: any[] = []; let i = 0; const f = (async (_u: unknown, init?: RequestInit) => { seen.push(JSON.parse(String(init?.body))); if (status !== 200) return new Response('{}', { status }); const content = turns[Math.min(i++, turns.length - 1)]!; return new Response(JSON.stringify({ content, stop_reason: content.some((b: any) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 500, output_tokens: 50 } }), { status: 200 }); }) as unknown as typeof fetch; return { f, seen }; }
-const agent = (f: typeof fetch, now: number, extra: object = {}) => createAnalyst({ apiKey: 'k', fetcher: f, getRun: () => run, now: () => now, getCandles: () => candles, perIpPer10Min: 999, dailyLimit: 999, ...extra });
+const agent = (f: typeof fetch, now: number, extra: object = {}) => createAnalyst({ apiKey: 'k', fetcher: asStream(f), getRun: () => run, now: () => now, getCandles: () => candles, perIpPer10Min: 999, dailyLimit: 999, ...extra });
 const GOOD = { direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' };
 const results = (seen: any[], turn: number) => JSON.stringify(seen[turn].messages.at(-1).content);
 
@@ -21,12 +22,12 @@ describe('agent evaluation scenarios', () => {
   it('loads a missing market on demand before answering, so "give me signal" gets real data', async () => {
     let loaded = false; const m = model([[use('market_snapshot', {})], [text('Bias up.')]]);
     await agent(m.f, WED, { getRun: () => (loaded ? run : undefined), ensureData: async () => { loaded = true; } }).agent('give me signal', [], '8.8.8.1');
-    expect(loaded).toBe(true); const out = results(m.seen, 1); expect(out).not.toMatch(/No data yet|NO MARKET DATA/); expect(out).toContain('2400'); expect(String(m.seen[0].system)).toMatch(/When asked for a signal/);
+    expect(loaded).toBe(true); const out = results(m.seen, 1); expect(out).not.toMatch(/No data yet|NO MARKET DATA/); expect(out).toContain('2400'); expect(sysOf(m.seen[0])).toMatch(/When asked for a signal/);
   });
   it('says why there is no data (never a made-up ATR) when the load fails, and flags delayed data', async () => {
     const m = model([[use('market_snapshot', {})], [text('No market data right now: rate limit.')]]);
-    await agent(m.f, WED, { getRun: () => undefined, ensureData: async () => { throw new Error('rate limit'); }, dataNote: () => 'NO MARKET DATA for Gold: Twelve Data rate limit reached. It retries on its own.' }).agent('give me signal', [], '8.8.8.2');
-    const out = results(m.seen, 1); expect(out).toMatch(/NO MARKET DATA for Gold: Twelve Data rate limit/); expect(out).not.toMatch(/ATR/);
+    await agent(m.f, WED, { getRun: () => undefined, ensureData: async () => { throw new Error('rate limit'); }, dataNote: () => 'NO MARKET DATA for Gold: Hyperliquid rate limit reached. It retries on its own.' }).agent('give me signal', [], '8.8.8.2');
+    const out = results(m.seen, 1); expect(out).toMatch(/NO MARKET DATA for Gold: Hyperliquid rate limit/); expect(out).not.toMatch(/ATR/);
     const m2 = model([[use('market_snapshot', {})], [text('Delayed.')]]);
     await agent(m2.f, WED, { dataNote: () => 'DATA IS DELAYED: the live load failed (rate limit).' }).agent('give me signal', [], '8.8.8.3');
     expect(results(m2.seen, 1)).toMatch(/"content":"DATA IS DELAYED[^]*ATR\(14\)/);
@@ -39,7 +40,7 @@ describe('agent evaluation scenarios', () => {
   it('reads the person\'s own paper account when asked about an order, and passes the right account', async () => {
     const asked: string[] = []; const m = model([[use('my_orders', {})], [text('Your buy expired unfilled.')]]);
     const r = await agent(m.f, WED, { getAccount: (u: string) => { asked.push(u); return 'PAPER ACCOUNT: - EXPIRED: the entry price was never reached'; } }).agent('is our order failed', [], '6.6.6.6', undefined, undefined, 'alice');
-    expect(asked).toEqual(['alice']); expect(r.steps).toContain('Checked your paper account'); expect(results(m.seen, 1)).toMatch(/EXPIRED/); expect(m.seen[0].tools.map((t: any) => t.name)).toContain('my_orders'); expect(m.seen[0].system).toMatch(/call my_orders FIRST/);
+    expect(asked).toEqual(['alice']); expect(r.steps).toContain('Checked your paper account'); expect(results(m.seen, 1)).toMatch(/EXPIRED/); expect(m.seen[0].tools.map((t: any) => t.name)).toContain('my_orders'); expect(sysOf(m.seen[0])).toMatch(/call my_orders FIRST/);
   });
   const rejects: Array<[string, object, number, RegExp]> = [
     ['market closed', GOOD, SAT, /closed/i], ['entry far from the price', { ...GOOD, entry: 2450, stop: 2444, targets: [2470] }, WED, /too far/], ['stop too tight', { ...GOOD, stop: 2398.5 }, WED, /too tight/], ['stop too wide', { ...GOOD, stop: 2370 }, WED, /too wide/],
@@ -68,7 +69,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'gold_tokens', 'market_snapshot', 'my_orders', 'news_brief', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'recall_similar', 'remember', 'run_backtest', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'my_orders', 'news_brief', 'open_market', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'read_candles', 'recall_similar', 'remember', 'run_backtest', 'scan_markets', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'weekly_brief']);
   });
   it('switches auto-trading on for the person who asked, and only paper', async () => {
     const calls: Array<[string, { engine?: boolean; ai?: boolean }]> = [];
@@ -125,7 +126,7 @@ describe('agent evaluation scenarios', () => {
     expect(out).toContain('size 0.2000 lots'); expect(out).toContain('REJECTED: give an entry price and a different stop'); expect(out).toContain('Risking 100 dollars');
   });
   it('set_view asks the page to change timeframe and chart detail, and refuses nonsense', async () => {
-    const m = model([[use('set_view', { timeframe: 'H1', chart_mode: 'clean' }), use('set_view', { timeframe: 'W1' }, 't2')], [text('Switched.')]]); const r = await agent(m.f, WED).agent('show me the hourly chart, clean', [], '15.4.4.4'); expect(r.ui).toEqual({ timeframe: 'H1', chartMode: 'clean' }); expect(results(m.seen, 1)).toContain('REJECTED');
+    const m = model([[use('set_view', { timeframe: 'H1', chart_mode: 'clean' }), use('set_view', { timeframe: 'H9' }, 't2')], [text('Switched.')]]); const r = await agent(m.f, WED).agent('show me the hourly chart, clean', [], '15.4.4.4'); expect(r.ui).toEqual({ timeframe: 'H1', chartMode: 'clean' }); expect(results(m.seen, 1)).toContain('REJECTED');
   });
   it('the prompt lists what the agent can do so it never says it cannot', async () => {
     const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '15.5.5.5'); const sys = JSON.stringify(m.seen[0].system); for (const w of ['whole chart assistant', 'trend lines', 'Fibonacci', 'clear_drawings', 'set_view', 'position_size']) expect(sys).toContain(w);
@@ -146,7 +147,7 @@ describe('agent evaluation scenarios', () => {
     const news = model([[use('paper_order', { direction: 'long', stop: 2394, target: 2412, reason: 'x' })], [text('Wait.')]]); const nb = await agent(news.f, WED, { newsBlock: () => 'Big US news: CPI is within 30 minutes. Wait until it has passed.' }).agent('buy', [], '10.4.4.4'); expect(nb.proposal).toBeNull(); expect(results(news.seen, 1)).toMatch(/CPI/);
   });
   it('the agent instructions keep answers short and send off-topic requests away without tools', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.1.1.1'); const sys = String(m.seen[0].system);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '11.1.1.1'); const sys = sysOf(m.seen[0]);
     expect(sys).toMatch(/HARD LIMIT of 100 words/); expect(sys).toMatch(/not about gold[^.]*call NO tools/i); expect(sys).toMatch(/Bias, Levels, Plan, Risk, News/);
   });
   it('reads the technical read tool, and the one-line bias reaches every answer', async () => {
@@ -165,7 +166,7 @@ describe('agent evaluation scenarios', () => {
     it('is told it is analysing bitcoin, reads its own brief, can propose bitcoin paper orders, and has every tool gold has (edge table, backtests)', async () => {
       const m = model([[use('weekly_brief', {}), use('news_brief', {}, 't2'), use('edge_stats', {}, 't3'), use('run_backtest', { days: 90, strategies: 'both', exit: 'tp1' }, 't4'), use('paper_order', { direction: 'long', stop: 99_700, target: 100_500, reason: 'x' }, 't5')], [text('Bias neutral.')]]);
       const asked: Array<string | undefined> = []; const r = await btc(m.f, WED, { getBrief: (sym?: string) => (sym === 'BTCUSD' ? 'BTC BRIEF' : 'GOLD BRIEF'), getEdge: (sym?: string) => (sym === 'BTCUSD' ? 'BTC EDGE' : 'GOLD EDGE'), runBacktest: async (_p: unknown, sym?: string) => { asked.push(sym); return {} as never; } }).agent('analyse bitcoin', [], '13.3.3.3', 'BTCUSD');
-      expect(String(m.seen[0].system)).toMatch(/bitcoin \(BTCUSD\)/); expect(String(m.seen[0].system)).not.toMatch(/gold \(XAUUSD\)/); const out = results(m.seen, 1); expect(out).not.toMatch(/Not available/); expect(out).toContain('BTC EDGE'); expect(asked).toEqual(['BTCUSD']); expect(out).toContain('BTC BRIEF'); expect(out).not.toContain('GOLD BRIEF'); expect(out).toMatch(/PROPOSED|REJECTED/); void r;
+      expect(sysOf(m.seen[0])).toMatch(/bitcoin \(BTCUSD\)/); expect(sysOf(m.seen[0])).not.toMatch(/gold \(XAUUSD\)/); const out = results(m.seen, 1); expect(out).not.toMatch(/Not available/); expect(out).toContain('BTC EDGE'); expect(asked).toEqual(['BTCUSD']); expect(out).toContain('BTC BRIEF'); expect(out).not.toContain('GOLD BRIEF'); expect(out).toMatch(/PROPOSED|REJECTED/); void r;
     });
     it('chat context and the Analyse call name the right market and never say bitcoin is closed', async () => {
       const m = model([[text('ok')]]); await btc(m.f, SAT).chat('what now?', [], '13.4.4.4', 'BTCUSD'); const ctx = JSON.stringify(m.seen[0].messages); expect(ctx).toContain('Bitcoin price'); expect(ctx).toContain('MARKET: OPEN'); expect(ctx).not.toContain('Gold price');

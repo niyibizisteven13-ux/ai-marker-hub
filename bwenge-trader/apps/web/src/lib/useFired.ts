@@ -22,7 +22,7 @@ export function useFired(enabled: boolean) {
     const load = () => fetch('/api/watches').then((r) => (r.ok ? r.json() : Promise.reject())).then((j: { recent?: WatchRow[] }) => {
       if (!alive) return; const seen = readSeen() ?? Date.now(), fresh = newlyFired(j.recent ?? [], seen); if (!fresh.length) return;
       writeSeen(Math.max(...fresh.map((f) => f.firedAt))); setFired((cur) => [...fresh, ...cur].slice(0, 5));
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') for (const f of fresh) { try { new Notification(`Bwenge alert · ${f.symbol}`, { body: `${f.text}${f.firedPrice ? `. Price now ${f.firedPrice}.` : ''}`, tag: `watch-${f.id}` }); } catch { /* not allowed here */ } }
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') for (const f of fresh) { try { new Notification(`Fidxtrade alert · ${f.symbol}`, { body: `${f.text}${f.firedPrice ? `. Price now ${f.firedPrice}.` : ''}`, tag: `watch-${f.id}` }); } catch { /* not allowed here */ } }
     }).catch(() => {});
     load(); const t = setInterval(load, 15_000); return () => { alive = false; clearInterval(t); };
   }, [enabled]);

@@ -1,99 +1,98 @@
-import { useState, type ReactNode } from 'react';
-import { Icon, type IconName } from '@bwenge/ui';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AiMark, Icon, type IconName } from '@bwenge/ui';
 import type { PaperSnap } from '../lib/usePaper.js';
-import type { SymbolId } from '@bwenge/data';
+import { priceText, specOf, type SymbolId } from '@bwenge/data';
 import { full } from '../lib/tz.js';
+import { px } from '../lib/markets.js';
+import { TF_LABEL } from '../lib/tfLabel.js';
+import { Sheet, type Detent } from './Sheet.js';
 import '../mt5.css';
 
 export type M5Tab = 'quotes' | 'chart' | 'trade' | 'history' | 'settings';
-export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'runs' | 'order' | 'bot' | 'memory' | null;
+export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'runs' | 'order' | 'bot' | 'memory' | 'news' | null;
 export interface Quote { price: number | null; bid: string; ask: string; up: boolean; pct: number; time: string; high: number | null; low: number | null; spreadPts: number }
 export interface Idea { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; stop: number; target: number; rr: number; ai: boolean; price: number | null }
 export interface Deal { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; exit: number; r: number; time: number }
-const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Quotes'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']];
-const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order', bot: 'AI bot', memory: 'Chart memory' };
-const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, ' ');
+const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Markets'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['settings', 'sliders', 'Settings']];
+const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order', bot: 'AI bot', memory: 'Chart memory', news: 'News' };
+const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dt = full;
 
 export interface Mt5Props {
-  symbol: SymbolId; /** Paper orders and following ideas (gold and bitcoin). */ tradeEnabled: boolean; onSymbol: (s: SymbolId) => void; other: { id: SymbolId; price: number | null; pct: number | null };
+  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; strip: ReactNode; onSearch: () => void;
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   chartSrc: 'bwenge' | 'tv'; onChartSrc: (c: 'bwenge' | 'tv') => void; marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
   paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
+  /** Today's change in percent. */ pct: number | null; /** To the market before or after this one. */ onStep: (by: 1 | -1) => void; /** An AI call on the chart, at once. */ onAnalyse: () => void; aiBusy: boolean;
 }
 
 export function Mt5Shell(p: Mt5Props) {
-  const [tfOpen, setTfOpen] = useState(false); const q = p.quote;
-  const rows: Array<[IconName, string, string, () => void]> = [
-    ...(p.hasAi ? [['sparkle', 'Bwenge AI', 'Chat, agent, drawings', () => p.setSub('ai')] as [IconName, string, string, () => void]] : []),
-    ['folder', 'Chart memory', 'Every order, failure and AI analysis, kept', () => p.setSub('memory')], ['bolt', 'AI bot', 'Demo money it trades by itself', () => p.setSub('bot')], ['scale', 'Paper account', 'Simulated money, scorecard: AI vs engine', () => p.setSub('paper')], ['list', 'Agent log', 'Every AI run, step by step', () => p.setSub('runs')],
-    ['news', 'Weekly brief', 'News, key levels, what worked', () => p.setSub('brief')], ['candle', 'Backtest', 'Strategies on real history', () => p.setSub('backtest')], ['sliders', 'Strategies and risk', 'Account, risk, detectors, news filter', () => p.setSub('strategy')],
-    ['list', 'Signal log', 'Every signal and its result', () => p.setSub('log')], ['chart', 'Performance', 'Win rate and R', () => p.setSub('stats')],
-    ...(p.alerts.supported ? [['bell', p.alerts.on ? 'Alerts: on' : 'Alerts: off', 'Push alerts for new signals', p.alerts.toggle] as [IconName, string, string, () => void]] : []),
-    ['layers', 'Style: MetaTrader', 'Tap to use the Bwenge style', p.onSkin],
+  const n2 = (n: number) => n.toFixed(p.digits), of = (s: string | undefined, n: number) => priceText(specOf(s).id, n), [detent, setDetent] = useState<Detent>('half'), [way, setWay] = useState<1 | -1>(1);
+  // Over the chart a page opens halfway, so the chart stays in sight; elsewhere it opens in full.
+  const onChart = p.tab === 'chart', half = p.sub === 'ai' || p.sub === 'signal' || p.sub === 'order'; useEffect(() => { if (p.sub) setDetent(onChart && half ? 'half' : 'full'); }, [p.sub]); // eslint-disable-line react-hooks/exhaustive-deps
+  const strip = useRef<HTMLElement>(null); useEffect(() => { const el = strip.current?.querySelector<HTMLElement>('.on'); if (el && strip.current) strip.current.scrollTo({ left: el.offsetLeft - strip.current.clientWidth / 2 + el.offsetWidth / 2, behavior: 'smooth' }); }, [p.tf, p.tab]);
+  // Swipe across the name: the next market. Hold the AI button: a call on this chart without a word typed.
+  const x0 = useRef<number | null>(null), swiped = useRef(false), hold = useRef<ReturnType<typeof setTimeout> | null>(null), held = useRef(false);
+  const step = (by: 1 | -1) => { setWay(by); p.onStep(by); }, endHold = () => { if (hold.current) clearTimeout(hold.current); hold.current = null; };
+  type Item = [IconName, string, () => void, string?];
+  const groups: Item[][] = [
+    [...(p.hasAi ? [['ai', 'Ask AI', () => p.setSub('ai')] as Item] : []), ['bolt', 'AI bot', () => p.setSub('bot')], ['folder', 'Chart memory', () => p.setSub('memory')], ['list', 'Agent log', () => p.setSub('runs')]],
+    [['news', 'News', () => p.setSub('news')], ['calendar', 'Weekly brief', () => p.setSub('brief')], ['candle', 'Backtest', () => p.setSub('backtest')], ['clock', 'Signal log', () => p.setSub('log')], ['chart', 'Performance', () => p.setSub('stats')]],
+    [['dollar', 'Paper account', () => p.setSub('paper')], ['sliders', 'Strategies and risk', () => p.setSub('strategy')], ...(p.alerts.supported ? [['bell', 'Alerts', p.alerts.toggle, p.alerts.on ? 'On' : 'Off'] as Item] : []), ['layers', 'Classic layout', p.onSkin]],
   ];
+  const tradeHead = <header className="m5-bar"><b>Trade</b><span className="ph-seg" role="group" aria-label="Show">{([['trade', 'Open'], ['history', 'History']] as Array<[M5Tab, string]>).map(([k, l]) => <button key={k} className={p.tab === k ? 'on' : ''} aria-pressed={p.tab === k} onClick={() => p.setTab(k)}>{l}</button>)}</span></header>;
   return (
-    <div className="mt5" data-testid="mt5">
+    <div className={`mt5${onChart ? ' at-chart' : ''}${p.sub && detent === 'half' ? ' half' : ''}`} data-testid="mt5">
       <section className="mt5-page">
         {p.tab === 'quotes' && <div className="m5-quotes">
-          <header className="m5-bar"><b>Quotes</b>{p.marketText && <span className="m5-chip">{p.marketText}</span>}</header>
-          <button className="m5-qrow" onClick={() => p.setTab('chart')} aria-label={`Open ${p.symbol} chart`}>
-            <div className="m5-qleft"><b>{p.symbol}</b><span>{q.time}</span><span className="m5-pct" data-up={q.pct >= 0}>{q.pct >= 0 ? '+' : ''}{q.pct.toFixed(2)}%</span></div>
-            <div className="m5-qmid"><span>{q.spreadPts}</span></div>
-            <div className="m5-qright"><div className="m5-bid" data-up={q.up}>{q.bid}</div><div className="m5-ask" data-up={q.up}>{q.ask}</div><span className="m5-hl">L: {q.low !== null ? q.low.toFixed(2) : '–'}  H: {q.high !== null ? q.high.toFixed(2) : '–'}</span></div>
-          </button>
-          <button className="m5-qrow other" onClick={() => { p.onSymbol(p.other.id); p.setTab('chart'); }} aria-label={`Switch to ${p.other.id}`}><div className="m5-qleft"><b>{p.other.id}</b><span>Tap to switch</span></div><div /><div className="m5-qright"><div className="m5-bid" data-up={(p.other.pct ?? 0) >= 0}>{p.other.price !== null ? p.other.price.toFixed(2) : '–'}</div>{p.other.pct !== null && <span className="m5-hl">{p.other.pct >= 0 ? '+' : ''}{p.other.pct.toFixed(2)}% 24h</span>}</div></button>
-          <p className="m5-note">Tap a row to open its chart.</p>
+          <header className="m5-bar"><b>Markets</b>{p.marketText && <span className="m5-chip">{p.marketText}</span>}<button className="iconbtn" onClick={() => p.setSub('news')} aria-label="News"><Icon name="news" size={20} /></button></header>
+          {p.quotes}
         </div>}
         {p.tab === 'chart' && <div className="m5-chart">
-          <header className="m5-chartbar">
-            <div className="m5-sym"><b>{p.symbol}, {p.tf}</b><span>{p.ohlc}</span></div>
-            <div className="m5-tools">
-              <button className="m5-ic" onClick={() => setTfOpen(!tfOpen)} aria-label="Timeframe" aria-expanded={tfOpen}>{p.tf}</button>
-              <button className="m5-ic" onClick={() => p.onChartSrc(p.chartSrc === 'bwenge' ? 'tv' : 'bwenge')} aria-label="Switch chart" title={p.chartSrc === 'bwenge' ? 'Switch to TradingView' : 'Switch to the Bwenge chart'}>{p.chartSrc === 'bwenge' ? 'TV' : <Icon name="layers" size={17} />}</button>
-              <button className="m5-ic" onClick={() => p.setTab('trade')} aria-label="Trade"><Icon name="scale" size={17} /></button>
-            </div>
-            {tfOpen && <div className="m5-pop" role="menu">{p.tfs.map((t) => <button key={t} className={t === p.tf ? 'on' : ''} onClick={() => { p.onTf(t); setTfOpen(false); }}>{t}</button>)}</div>}
+          <header className="ph-head" onPointerDown={(e) => { x0.current = e.clientX; swiped.current = false; }} onPointerCancel={() => { x0.current = null; }} onPointerUp={(e) => { const dx = x0.current === null ? 0 : e.clientX - x0.current; x0.current = null; if (Math.abs(dx) > 44) { swiped.current = true; step(dx < 0 ? 1 : -1); } }}>
+            <button className="m5-sym" key={p.symbol} data-way={way} onClick={() => { if (!swiped.current) p.onSearch(); swiped.current = false; }} aria-label="Search markets"><b>{specOf(p.symbol).name}<Icon name="chevron" size={14} /></b><span>{p.marketText ?? <><i />Live</>}</span></button>
+            <div className="ph-px" data-testid="price"><b>{p.quote.price !== null ? px(p.symbol, p.quote.price) : '–'}</b>{p.pct !== null && <span className={p.pct >= 0 ? 'up' : 'down'}>{p.pct >= 0 ? '+' : '−'}{Math.abs(p.pct).toFixed(2)}%</span>}</div>
           </header>
+          <nav className="ph-tfs" aria-label="Timeframe" ref={strip}>{p.tfs.map((t) => <button key={t} className={t === p.tf ? 'on' : ''} aria-label={t} aria-pressed={t === p.tf} onClick={() => p.onTf(t)}>{TF_LABEL[t] ?? t}</button>)}</nav>
+          {p.strip}
           <div className="m5-chartbody">{p.chartCol}</div>
-          {p.hasAi && <button className="m5-fab" onClick={() => p.setSub('ai')} aria-label="Open Bwenge AI"><Icon name="sparkle" size={22} /></button>}
         </div>}
         {p.tab === 'trade' && <div className="m5-trade">
-          <header className="m5-bar"><b>Trade</b><span className="m5-sub">Demo account · analysis only</span></header>
-          <dl className="m5-acct">{[['Balance', money(p.paper?.balance ?? p.balance)], ['Equity', money(p.paper?.equity ?? p.balance)], ['Margin', '0.00'], ['Free Margin', money(p.paper?.equity ?? p.balance)]].map(([k, v]) => <div key={k}><dt>{k}:</dt><i /><dd>{v}</dd></div>)}{p.paper && p.paper.open.length > 0 && <div><dt>Profit:</dt><i /><dd className={p.paper.floating >= 0 ? 'up' : 'down'}>{money(p.paper.floating)}</dd></div>}</dl>
-          {p.tradeEnabled ? <button className="m5-cta" style={{ margin: '12px 16px 4px' }} onClick={() => p.setSub('order')}><Icon name="dollar" size={16} /> New order</button> : <p className="m5-empty">Paper trading is for gold for now.</p>}
+          {tradeHead}
+          <div className="m5-acct ph-bal"><small>{p.paper?.open.length ? 'Equity' : 'Balance'}, demo</small><b>{money(p.paper?.open.length ? p.paper.equity : p.paper?.balance ?? p.balance)}</b>{p.paper && p.paper.open.length > 0 && <span className={p.paper.floating >= 0 ? 'up' : 'down'}>{p.paper.floating >= 0 ? '+' : '−'}{money(Math.abs(p.paper.floating))}<small>Balance {money(p.paper.balance)}</small></span>}</div>
+          {p.tradeEnabled ? <button className="m5-cta ph-cta" onClick={() => p.setSub('order')}>New order</button> : <p className="m5-empty">Paper trading is off.</p>}
           <div className="m5-sec"><span>Positions</span><em>{p.paper?.open.length ?? 0}</em></div>
-          {(p.paper?.open.length ?? 0) === 0 && <p className="m5-empty">No open trades. Follow an idea below to paper trade it.</p>}
-          {p.paper?.open.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>{p.symbol}, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {o.lots.toFixed(2)}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.floatingPnl ?? 0) >= 0 ? 'up' : 'down'}`}>{o.status === 'pending' ? 'pending' : money(o.floatingPnl ?? 0)}</span></div><div className="m5-l2">{o.signal.entryPrice.toFixed(2)} → {p.quote.price !== null ? p.quote.price.toFixed(2) : '–'}</div><div className="m5-l3">S/L: {o.signal.stopLoss.toFixed(2)}   T/P: {o.signal.takeProfits[0]!.toFixed(2)}   <button className="m5-x" onClick={() => p.onCancel(o.id)}>Close</button></div></div>)}
+          {(p.paper?.open.length ?? 0) === 0 && <p className="m5-empty">No open trades</p>}
+          {p.paper?.open.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>{specOf(o.signal.symbol).id}, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {Number(o.lots.toFixed(6))}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.floatingPnl ?? 0) >= 0 ? 'up' : 'down'}`}>{o.status === 'pending' ? 'pending' : money(o.floatingPnl ?? 0)}</span></div><div className="m5-l2">{of(o.signal.symbol, o.signal.entryPrice)} → {p.quote.price !== null ? (specOf(o.signal.symbol).id === p.symbol ? n2(p.quote.price) : '–') : '–'}</div><div className="m5-l3">S/L: {of(o.signal.symbol, o.signal.stopLoss)}   T/P: {of(o.signal.symbol, o.signal.takeProfits[0]!)}   <button className="m5-x" onClick={() => p.onCancel(o.id)}>Close</button></div></div>)}
           <div className="m5-sec"><span>Ideas</span><em>{p.ideas.length}</em></div>
-          {p.ideas.length === 0 && <p className="m5-empty">No ideas. The engine is waiting for a setup.</p>}
+          {p.ideas.length === 0 && <p className="m5-empty">Nothing worth taking right now</p>}
           {p.ideas.map((i) => <div key={i.id} className="m5-pos static">
-            <div className="m5-l1"><b>{p.symbol}, <span className={i.dir}>{i.dir === 'buy' ? 'buy' : 'sell'}</span> {i.lots.toFixed(2)}{i.ai && <em>AI</em>}</b><span className="m5-profit">RR {i.rr.toFixed(1)}</span></div>
-            <div className="m5-l2">{i.entry.toFixed(2)} → {i.price !== null ? i.price.toFixed(2) : '–'}</div>
-            <div className="m5-l3">S/L: {i.stop.toFixed(2)}   T/P: {i.target.toFixed(2)}   {!p.tradeEnabled ? null : p.followed.has(i.id) ? <span className="m5-fl">Following</span> : <button className="m5-x" onClick={() => p.onFollow(i.id)}>Follow</button>} <button className="m5-x" onClick={() => p.onOpenIdea(i.id)}>Details</button></div>
+            <div className="m5-l1"><b>{p.symbol}, <span className={i.dir}>{i.dir === 'buy' ? 'buy' : 'sell'}</span> {Number(i.lots.toFixed(6))}{i.ai && <em>AI</em>}</b><span className="m5-profit">RR {i.rr.toFixed(1)}</span></div>
+            <div className="m5-l2">{n2(i.entry)} → {i.price !== null ? n2(i.price) : '–'}</div>
+            <div className="m5-l3">S/L: {n2(i.stop)}   T/P: {n2(i.target)}   {!p.tradeEnabled ? null : p.followed.has(i.id) ? <span className="m5-fl">Following</span> : <button className="m5-x" onClick={() => p.onFollow(i.id)}>Follow</button>} <button className="m5-x" onClick={() => p.onOpenIdea(i.id)}>Details</button></div>
           </div>)}
-          {p.hasAi && <button className="m5-cta" onClick={() => p.setSub('ai')}><Icon name="sparkle" size={16} /> Ask Bwenge AI for a plan</button>}
+          {p.hasAi && <button className="m5-cta" onClick={() => p.setSub('ai')}><Icon name="ai" size={16} /> Ask for a plan</button>}
         </div>}
         {p.tab === 'history' && <div className="m5-history">
-          <header className="m5-bar"><b>History</b><span className="m5-sub">Signals, in R</span></header>
-          {p.paper && p.paper.closed.length > 0 ? <><dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.paper.balance - p.paper.start >= 0 ? 'up' : 'down'}>{money(p.paper.balance - p.paper.start)}</dd></div><div><dt>Deals:</dt><i /><dd>{p.paper.score.all.trades}</dd></div><div><dt>Win rate:</dt><i /><dd>{Math.round(p.paper.score.all.winRate * 100)}%</dd></div></dl>{p.paper.closed.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>{p.symbol}, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {o.lots.toFixed(2)}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.pnl ?? 0) >= 0 ? 'up' : 'down'}`}>{money(o.pnl ?? 0)}</span></div><div className="m5-l2">{o.signal.entryPrice.toFixed(2)} → {(o.outcome === 'tp' ? o.signal.takeProfits[0]! : o.outcome === 'sl' ? o.signal.stopLoss : o.signal.entryPrice).toFixed(2)}</div><div className="m5-l3">{o.outcome === 'tp' ? 'Target' : o.outcome === 'sl' ? 'Stop' : o.outcome === 'expired' ? 'Not triggered' : 'Cancelled'} · {o.closedAt ? dt(o.closedAt) : ''}</div></div>)}</> : <>
+          {tradeHead}
+          {p.paper && p.paper.closed.length > 0 ? <><dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.paper.balance - p.paper.start >= 0 ? 'up' : 'down'}>{money(p.paper.balance - p.paper.start)}</dd></div><div><dt>Deals:</dt><i /><dd>{p.paper.score.all.trades}</dd></div><div><dt>Win rate:</dt><i /><dd>{Math.round(p.paper.score.all.winRate * 100)}%</dd></div></dl>{p.paper.closed.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>{specOf(o.signal.symbol).id}, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {Number(o.lots.toFixed(6))}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.pnl ?? 0) >= 0 ? 'up' : 'down'}`}>{money(o.pnl ?? 0)}</span></div><div className="m5-l2">{of(o.signal.symbol, o.signal.entryPrice)} → {of(o.signal.symbol, o.outcome === 'tp' ? o.signal.takeProfits[0]! : o.outcome === 'sl' ? o.signal.stopLoss : o.signal.entryPrice)}</div><div className="m5-l3">{o.outcome === 'tp' ? 'Target' : o.outcome === 'sl' ? 'Stop' : o.outcome === 'expired' ? 'Not triggered' : 'Cancelled'} · {o.closedAt ? dt(o.closedAt) : ''}</div></div>)}</> : <>
           <dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.deals.reduce((a, d) => a + d.r, 0) >= 0 ? 'up' : 'down'}>{p.deals.reduce((a, d) => a + d.r, 0).toFixed(2)} R</dd></div><div><dt>Deals:</dt><i /><dd>{p.deals.length}</dd></div><div><dt>Win rate:</dt><i /><dd>{p.deals.length ? Math.round((p.deals.filter((d) => d.r > 0).length / p.deals.length) * 100) : 0}%</dd></div></dl>
           {p.deals.length === 0 && <p className="m5-empty">No finished signals yet.</p>}
-          {p.deals.map((d) => <div key={d.id} className="m5-pos static"><div className="m5-l1"><b>{p.symbol}, <span className={d.dir}>{d.dir}</span> {d.lots.toFixed(2)}</b><span className={`m5-profit ${d.r >= 0 ? 'up' : 'down'}`}>{d.r >= 0 ? '+' : ''}{d.r.toFixed(2)} R</span></div><div className="m5-l2">{d.entry.toFixed(2)} → {d.exit.toFixed(2)}</div><div className="m5-l3">{dt(d.time)}</div></div>)}</>}
+          {p.deals.map((d) => <div key={d.id} className="m5-pos static"><div className="m5-l1"><b>{p.symbol}, <span className={d.dir}>{d.dir}</span> {Number(d.lots.toFixed(6))}</b><span className={`m5-profit ${d.r >= 0 ? 'up' : 'down'}`}>{d.r >= 0 ? '+' : ''}{d.r.toFixed(2)} R</span></div><div className="m5-l2">{n2(d.entry)} → {n2(d.exit)}</div><div className="m5-l3">{dt(d.time)}</div></div>)}</>}
         </div>}
         {p.tab === 'settings' && <div className="m5-settings">
           <header className="m5-bar"><b>Settings</b></header>
-          <div className="m5-acc"><span className="avatar big">{(p.email[0] ?? 'B').toUpperCase()}</span><div><b>{p.email || 'Bwenge'}</b><small>Demo account · XAUUSD</small></div></div>
-          {rows.map(([ic, t, d, fn]) => <button key={t} className="m5-row" onClick={fn}><Icon name={ic} size={20} /><div><b>{t}</b><span>{d}</span></div><Icon name="chevron" size={16} /></button>)}
-          {p.authOn && <form method="post" action="/logout"><button className="m5-row danger" type="submit"><Icon name="stop" size={20} /><div><b>Sign out</b></div></button></form>}
+          <div className="m5-acc"><span className="avatar big">{(p.email[0] ?? 'F').toUpperCase()}</span><div><b>{p.email || 'Account'}</b><small>Demo account</small></div></div>
+          {groups.map((g, i) => <div key={i} className="ph-group">{g.map(([ic, t, fn, state]) => <button key={t} className="m5-row" onClick={fn}><Icon name={ic} size={20} /><b>{t}</b>{state && <span>{state}</span>}<Icon name="chevron" size={14} /></button>)}</div>)}
+          {p.authOn && <form method="post" action="/logout" className="ph-group"><button className="m5-row danger" type="submit"><Icon name="stop" size={20} /><b>Sign out</b></button></form>}
           <p className="m5-note">Analysis only. No orders are ever placed.</p>
         </div>}
       </section>
-      {p.sub && <section className="m5-subpage" role="dialog" aria-label={SUB_TITLE[p.sub]}>
-        <header className="m5-bar"><button className="m5-back" onClick={() => p.setSub(null)} aria-label="Back"><Icon name="chevron" size={20} /></button><b>{SUB_TITLE[p.sub]}</b></header>
-        <div className="m5-subbody">{p.pages[p.sub]}</div>
-      </section>}
-      <nav className="mt5-nav" aria-label="Sections">{TABS.map(([k, ic, label]) => <button key={k} className={p.tab === k && !p.sub ? 'on' : ''} aria-label={label} aria-pressed={p.tab === k && !p.sub} onClick={() => { p.setSub(null); p.setTab(k); }}><Icon name={ic} size={22} /><span>{label}</span></button>)}</nav>
+      {p.sub && <Sheet key={p.sub} title={SUB_TITLE[p.sub]} detent={detent} onDetent={setDetent} onClose={() => p.setSub(null)}>{p.pages[p.sub]}</Sheet>}
+      <nav className="mt5-nav" aria-label="Sections">
+        <div className="ph-pill">{TABS.map(([k, ic, label]) => { const on = p.tab === k || (k === 'trade' && p.tab === 'history'); return <button key={k} className={on ? 'on' : ''} aria-label={label} aria-pressed={on && !p.sub} onClick={() => { p.setSub(null); p.setTab(k); }}><Icon name={ic} size={22} /><span>{label}</span></button>; })}</div>
+        {p.hasAi && <button className="ph-ai" aria-label="Ask AI" title="Hold for a call on this chart" onContextMenu={(e) => e.preventDefault()} onPointerDown={() => { held.current = false; endHold(); hold.current = setTimeout(() => { held.current = true; navigator.vibrate?.(12); p.setTab('chart'); p.setSub(null); p.onAnalyse(); }, 480); }} onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold} onClick={() => { if (held.current) { held.current = false; return; } p.setSub('ai'); }}><AiMark size={26} busy={p.aiBusy} /></button>}
+      </nav>
     </div>
   );
 }

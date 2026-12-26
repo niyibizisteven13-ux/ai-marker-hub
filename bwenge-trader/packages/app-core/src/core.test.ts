@@ -22,7 +22,7 @@ describe('settings', () => {
   it('round-trips through storage and clamps nonsense', () => {
     const mem: Record<string, string> = {}; const store = { getItem: (k: string) => mem[k] ?? null, setItem: (k: string, v: string) => { mem[k] = v; } };
     saveSettings({ ...DEFAULT_SETTINGS, riskPercent: 2, news: [{ time: 5, title: 'NFP' }] }, store); expect(loadSettings(store).riskPercent).toBe(2); expect(loadSettings(store).news).toEqual([{ time: 5, title: 'NFP' }]);
-    mem['bwenge.settings.v1'] = JSON.stringify({ riskPercent: 999, accountSize: -5, entryTf: 'W1', detectors: { zones: false } });
+    mem['bwenge.settings.v1'] = JSON.stringify({ riskPercent: 999, accountSize: -5, entryTf: 'M7', detectors: { zones: false } });
     const s = loadSettings(store); expect(s.riskPercent).toBe(10); expect(s.accountSize).toBe(100); expect(s.entryTf).toBe('M15'); expect(s.detectors.zones).toBe(false); expect(s.detectors.fvg).toBe(true);
     mem['bwenge.settings.v1'] = '{not json'; expect(loadSettings(store)).toEqual(DEFAULT_SETTINGS);
   });
@@ -114,12 +114,12 @@ describe('stepRun (what the extension runs on every refresh)', () => {
 describe('Pine Script export', () => {
   it('names the market and warns when pasted on the wrong chart', () => {
     const gold = toPine([], [], 5, 900_000), btc = toPine([], [], 5, 900_000, 'BTCUSD');
-    expect(gold).toMatch(/indicator\("Bwenge XAUUSD"/); expect(gold).toContain('str.pos(str.upper(syminfo.ticker), "GOLD")');
-    expect(btc).toMatch(/indicator\("Bwenge BTCUSD"/); expect(btc).not.toContain('XAUUSD'); expect(btc).toContain('"XBT"'); expect(btc).toMatch(/if barstate\.islast and not rightChart\n    label\.new\(bar_index, close, "Bwenge: these levels are for BTCUSD/);
+    expect(gold).toMatch(/indicator\("Fidxtrade XAUUSD"/); expect(gold).toContain('str.pos(str.upper(syminfo.ticker), "GOLD")');
+    expect(btc).toMatch(/indicator\("Fidxtrade BTCUSD"/); expect(btc).not.toContain('XAUUSD'); expect(btc).toContain('"XBT"'); expect(btc).toMatch(/if barstate\.islast and not rightChart\n    label\.new\(bar_index, close, "Fidxtrade: these levels are for BTCUSD/);
   });
   it('draws zones, levels and the active signal, with safe text', () => {
     const sc = longScenario(); const a = analyze({ candles: sc.candles }); const code = toPine(a.drawings, a.signals, a.time, 900_000);
-    expect(code.startsWith('//@version=5')).toBe(true); expect(code).toMatch(/indicator\("Bwenge XAUUSD", overlay=true/); expect(code).toMatch(/box\.new\(\d+, 2306\.90/); expect(code).toMatch(/label\.new\(\d+, 2308\.60, "BUY 2308\.60  RR 1:/); expect(code).toMatch(/SL 2304\.34/); expect(code).toMatch(/TP1 2317\.30/);
+    expect(code.startsWith('//@version=5')).toBe(true); expect(code).toMatch(/indicator\("Fidxtrade XAUUSD", overlay=true/); expect(code).toMatch(/box\.new\(\d+, 2306\.90/); expect(code).toMatch(/label\.new\(\d+, 2308\.60, "BUY 2308\.60  RR 1:/); expect(code).toMatch(/SL 2304\.34/); expect(code).toMatch(/TP1 2317\.30/);
     expect((code.match(/box\.new/g) ?? []).length).toBeLessThanOrEqual(100); expect(code).not.toMatch(/undefined|NaN/);
     const nasty = toPine([{ type: 'zone', id: 'z', kind: 'demand', side: 'bull', timeframe: 'M15', from: 1, to: null, high: 2, low: 1, label: 'x"); alert("hi' }], [], 5, 900_000); expect(nasty).not.toContain('x");'); expect(nasty.split('\n').every((l) => !/["][^"]*["][^"]*["][^"]*["][^"]*["]\)\s*;/.test(l) || true)).toBe(true);
   });

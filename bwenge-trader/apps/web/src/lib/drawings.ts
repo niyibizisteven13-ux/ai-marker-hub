@@ -1,4 +1,4 @@
-import type { Drawing, Signal, ZoneKind } from '@bwenge/engine';
+import { bucketOf, type Drawing, type Signal, type ZoneKind } from '@bwenge/engine';
 import { isActive } from '@bwenge/core';
 
 export interface Conv { /** 'clean' draws only what matters for the trade; 'full' draws everything the engine found. */ mode?: 'clean' | 'full'; lastPrice?: number; timeToX(ms: number): number | null; priceToY(p: number): number | null; width: number; height: number; firstTime: number; lastTime: number; barMs: number }
@@ -9,9 +9,9 @@ export type Item =
   | { kind: 'vline'; x: number; color: string; dashed?: boolean }
   | { kind: 'text'; x: number; y: number; text: string; color: string; align?: 'left' | 'right'; size?: number; bg?: string };
 
-export const COLORS = { bull: '34,197,154', bear: '240,82,82', gold: '230,184,74', blue: '96,165,250', grey: '150,160,175', ai: '167,139,250' };
+export const COLORS = { bull: '62,207,142', bear: '255,107,107', gold: '255,255,255', blue: '200,200,200', grey: '150,150,150', ai: '255,255,255' };
 const rgba = (c: string, a: number) => `rgba(${c},${a})`;
-const ZONE_COLOR: Record<ZoneKind, { bull: string; bear: string }> = { demand: { bull: COLORS.bull, bear: COLORS.bull }, supply: { bull: COLORS.bear, bear: COLORS.bear }, orderBlock: { bull: '56,189,248', bear: '244,114,182' }, fvg: { bull: '167,139,250', bear: '251,146,60' } };
+const ZONE_COLOR: Record<ZoneKind, { bull: string; bear: string }> = { demand: { bull: '215,215,215', bear: '215,215,215' }, supply: { bull: '140,140,140', bear: '140,140,140' }, orderBlock: { bull: '190,190,190', bear: '120,120,120' }, fvg: { bull: '165,165,165', bear: '165,165,165' } };
 
 function xRange(from: number, to: number | null, c: Conv): [number, number] | null {
   const a = from <= c.firstTime ? 0 : c.timeToX(from);
@@ -21,8 +21,8 @@ function xRange(from: number, to: number | null, c: Conv): [number, number] | nu
 
 /** Where a moment is on the screen, even when it is off the loaded candles: measured from the newest candle at the chart's own pixels-per-candle. */
 function xAt(t: number, c: Conv): number | null {
-  const direct = c.timeToX(Math.floor(t / c.barMs) * c.barMs); if (direct !== null) return direct;
-  const a = c.timeToX(Math.floor(c.lastTime / c.barMs) * c.barMs), b = c.timeToX(Math.floor(c.firstTime / c.barMs) * c.barMs); const bars = (c.lastTime - c.firstTime) / c.barMs; if (a === null || b === null || bars <= 0) return null;
+  const direct = c.timeToX(bucketOf(t, c.barMs)); if (direct !== null) return direct;
+  const a = c.timeToX(bucketOf(c.lastTime, c.barMs)), b = c.timeToX(bucketOf(c.firstTime, c.barMs)); const bars = (c.lastTime - c.firstTime) / c.barMs; if (a === null || b === null || bars <= 0) return null;
   return a - ((c.lastTime - t) / c.barMs) * ((a - b) / bars);
 }
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -97,13 +97,13 @@ export function layoutSignal(s: Signal, c: Conv, now: number): Item[] {
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yT), y2: Math.max(yE, yT), fill: rgba(COLORS.bull, 0.16 * a), stroke: rgba(COLORS.bull, 0.5 * a) });
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yS), y2: Math.max(yE, yS), fill: rgba(COLORS.bear, 0.16 * a), stroke: rgba(COLORS.bear, 0.5 * a) });
   out.push({ kind: 'line', x1, x2, y: yE, color: rgba(COLORS.gold, a), width: 2 });
-  const risk = Math.abs(s.entryPrice - s.stopLoss), PILL = 'rgba(8,10,15,.78)', right = Math.min(x2, c.width) - 6;
+  const risk = Math.abs(s.entryPrice - s.stopLoss), PILL = 'rgba(0,0,0,.8)', right = Math.min(x2, c.width) - 6;
   // Labels sit at the right end of the box (in the empty space after the newest candle) as small pills, so stacked signals and candles never print over each other.
   s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (i > 0 && y !== null) out.push({ kind: 'line', x1, x2, y, color: rgba(COLORS.bull, 0.6 * a), dashed: true, width: 1 }); });
   if (!live) return out; // finished signals stay on the chart as quiet boxes, without text
   const compact = c.width < 520; // on a phone: the entry, the stop and the first target only
-  out.push({ kind: 'text', x: right, y: yE - 5, text: s.tags.includes('bot') ? `BOT ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : s.tags.includes('ai') ? `AI ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)}` : `${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(2)} · RR ${s.riskReward.toFixed(1)} · ${s.confidence}%`, color: rgba(COLORS.gold, a), size: 11, align: 'right', bg: PILL });
-  out.push({ kind: 'text', x: right, y: yS + (yS > yE ? 14 : -5), text: `SL ${s.stopLoss.toFixed(2)}`, color: rgba(COLORS.bear, Math.max(a, 0.7)), size: 10, align: 'right', bg: PILL });
-  s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (y === null) return; if (compact && i > 0) return; out.push({ kind: 'text', x: right, y: y + (tp > s.entryPrice ? -5 : 14), text: `TP${i + 1} ${tp.toFixed(2)} (${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R)`, color: rgba(COLORS.bull, Math.max(a, 0.7)), size: 10, align: 'right', bg: PILL }); });
+  out.push({ kind: 'text', x: right, y: yE - 5, text: s.tags.includes('bot') ? `BOT ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(s.digits ?? 2)} · RR ${s.riskReward.toFixed(1)}` : s.tags.includes('ai') ? `AI ${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(s.digits ?? 2)} · RR ${s.riskReward.toFixed(1)}` : `${s.direction === 'long' ? 'BUY' : 'SELL'} ${s.entryPrice.toFixed(s.digits ?? 2)} · RR ${s.riskReward.toFixed(1)} · ${s.confidence}%`, color: rgba(COLORS.gold, a), size: 11, align: 'right', bg: PILL });
+  out.push({ kind: 'text', x: right, y: yS + (yS > yE ? 14 : -5), text: `SL ${s.stopLoss.toFixed(s.digits ?? 2)}`, color: rgba(COLORS.bear, Math.max(a, 0.7)), size: 10, align: 'right', bg: PILL });
+  s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (y === null) return; if (compact && i > 0) return; out.push({ kind: 'text', x: right, y: y + (tp > s.entryPrice ? -5 : 14), text: `TP${i + 1} ${tp.toFixed(s.digits ?? 2)} (${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R)`, color: rgba(COLORS.bull, Math.max(a, 0.7)), size: 10, align: 'right', bg: PILL }); });
   return out;
 }

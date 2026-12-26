@@ -7,10 +7,10 @@ export function newsBlock(time: number, events: NewsEvent[], before: number, aft
 }
 
 /** Spread is abnormal if it is above the absolute cap or eats too much of the trade's risk. `spread` is in price units. Unknown spread passes. */
-export function spreadProblem(spread: number | undefined, risk: number, maxPrice: number, maxRiskFraction: number): string | null {
+export function spreadProblem(spread: number | undefined, risk: number, maxPrice: number, maxRiskFraction: number, digits = 2): string | null {
   if (spread === undefined) return null;
-  if (spread > maxPrice) return `spread ${spread.toFixed(2)} is above the ${maxPrice.toFixed(2)} limit`;
-  if (risk > 0 && spread / risk > maxRiskFraction) return `spread ${spread.toFixed(2)} is more than ${Math.round(maxRiskFraction * 100)}% of the risk`;
+  if (spread > maxPrice) return `spread ${spread.toFixed(digits)} is above the ${maxPrice.toFixed(digits)} limit`;
+  if (risk > 0 && spread / risk > maxRiskFraction) return `spread ${spread.toFixed(digits)} is more than ${Math.round(maxRiskFraction * 100)}% of the risk`;
   return null;
 }
 

@@ -53,6 +53,10 @@ describe('data API', () => {
     const b2 = await boot({ history: async () => { throw new Error('down'); } }); expect((await fetch(`${b2}/api/history?tf=M5`)).status).toBe(502);
   });
   it('never leaks an upstream error message or key', async () => { const b = await boot({ history: async () => { throw new Error('apikey=SECRET123 failed'); } }); expect(await (await fetch(`${b}/api/history?tf=M5`)).text()).not.toContain('SECRET123'); });
+  it('gives charts already in memory a wider limit of their own, and downloads none of it', async () => {
+    const b = await boot({ ratePerMinute: 3, history: async () => [candle(0)], held: (s) => (s === 'EURUSD' ? [candle(0)] : null) }), ask = async (s: string) => (await fetch(`${b}/api/history?tf=M15&symbol=${s}`)).status, many = async (s: string, n: number) => { let last = 0; for (let i = 0; i < n; i++) last = await ask(s); return last; };
+    expect(await many('EURUSD', 30)).toBe(200); expect(await ask('EURUSD')).toBe(429); expect(await many('GBPUSD', 3)).toBe(200); expect(await ask('GBPUSD')).toBe(429);
+  });
   it('rate limits a single visitor', async () => { const b = await boot({ ratePerMinute: 5 }); let last = 200; for (let i = 0; i < 8; i++) last = (await fetch(`${b}/api/status`)).status; expect(last).toBe(429); });
   it('candle-aligned cache expiry', () => { const t = Date.UTC(2026, 2, 10, 14, 7, 0); expect(validUntil('M15', t)).toBe(Date.UTC(2026, 2, 10, 14, 15, 5)); expect(validUntil('H1', t)).toBe(Date.UTC(2026, 2, 10, 15, 0, 5)); expect(validUntil('M5', t) - t).toBeLessThanOrEqual(TF_MS.M5 + 5000); });
 });
@@ -177,7 +181,7 @@ describe('history for more than one market', () => {
     const calls: string[] = []; const b = await boot({ history: async (tf, _l, sym) => { calls.push(`${sym ?? 'XAUUSD'}:${tf}`); return rows(sym === 'BTCUSD' ? 5 : 3); } });
     const g = (await (await fetch(`${b}/api/history?tf=M15`)).json()) as { candles: unknown[] }, c = (await (await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`)).json()) as { candles: unknown[] };
     expect(g.candles).toHaveLength(3); expect(c.candles).toHaveLength(5); await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`); await fetch(`${b}/api/history?tf=M15`); expect(calls).toEqual(['XAUUSD:M15', 'BTCUSD:M15']);
-    expect((await fetch(`${b}/api/history?tf=M15&symbol=EURUSD`)).status).toBe(400);
+    expect((await fetch(`${b}/api/history?tf=M15&symbol=NOPEUSD`)).status).toBe(400);
   });
 });
 
@@ -212,7 +216,7 @@ describe('live tick route', () => {
     await get(); t += 2000; await get(); t += 2000; expect((await get()).capped).toBe(true); expect(calls).toBe(2);
     t = Date.UTC(2026, 11, 12, 12, 0); const closed = await get(); expect(closed.closed).toBe(true); expect(calls).toBe(2);
   });
-  it('refuses an unknown symbol', async () => { const b = await boot({ history: async () => [c(1)] } as never); expect((await fetch(`${b}/api/live?symbol=EURUSD`)).status).toBe(400); });
+  it('refuses an unknown symbol', async () => { const b = await boot({ history: async () => [c(1)] } as never); expect((await fetch(`${b}/api/live?symbol=NOPEUSD`)).status).toBe(400); });
 });
 
 describe('real-time ticks on the live route', () => {
@@ -257,10 +261,12 @@ describe('alerts the agent sets', () => {
     const l = (await (await fetch(`${b}/api/watches`)).json()) as { active: Array<{ id: string; text: string }> }; expect(l.active).toHaveLength(1); expect(w.active('local')).toHaveLength(1);
     expect((await post(b, '/api/watches/cancel', { id: 'nope' }).then((x) => x.json())) as { ok: boolean }).toEqual({ ok: false }); expect(((await (await post(b, '/api/watches/cancel', { id: r.alerts[0]!.id })).json()) as { ok: boolean }).ok).toBe(true); expect(((await (await fetch(`${b}/api/watches`)).json()) as { active: unknown[] }).active).toHaveLength(0);
     expect((await fetch(`${b}/api/watches/cancel`, { method: 'POST', body: '{}' })).status).toBe(403);
+    const made = (await (await post(b, '/api/watches/add', { symbol: 'BTCUSD', kind: 'below', price: 60000, tf: 'H4', hours: 24, note: 'x', recheck: true })).json()) as { id: string }; const row = ((await (await fetch(`${b}/api/watches`)).json()) as { active: Array<Record<string, unknown>> }).active.find((x) => x.id === made.id); expect(row).toMatchObject({ symbol: 'BTCUSD', kind: 'below', price: 60000, tf: 'H4', recheck: false });
+    expect((await post(b, '/api/watches/add', { symbol: 'NOPE', kind: 'below', price: 1 })).status).toBe(400); expect((await post(b, '/api/watches/add', { symbol: 'BTCUSD', kind: 'below', price: -1 })).status).toBe(400); expect((await fetch(`${b}/api/watches/add`, { method: 'POST', body: '{}' })).status).toBe(403); expect((await fetch(`${b}/api/screener?tf=M7`)).status).toBe(400); expect((await fetch(`${b}/api/screener`)).status).toBe(503);
   });
   it('reports a refusal (too many alerts) instead of pretending it worked', async () => {
     const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); const w = new Watches(join(mkdtempSync(join(tmpdir(), 'wb-')), 'w.json'));
-    for (let i = 0; i < 10; i++) w.add('local', 'BTCUSD', { kind: 'above', price: 100 + i, tf: 'M15', note: '', hours: 24, recheck: false });
+    for (let i = 0; i < 50; i++) w.add('local', 'BTCUSD', { kind: 'above', price: 100 + i, tf: 'M15', note: '', hours: 24, recheck: false });
     const b = await boot({ ai: agentOk([{ kind: 'above', price: 999, tf: 'M15', note: '', hours: 24, recheck: false }]), watches: w } as never); const r = (await (await post(b, '/api/ai/agent', { question: 'alert me', symbol: 'BTCUSD' })).json()) as { alerts: Array<{ ok: boolean; text: string }> }; expect(r.alerts[0]).toMatchObject({ ok: false }); expect(r.alerts[0]!.text).toContain('Cancel one first');
   });
 });
@@ -312,7 +318,7 @@ describe('bitcoin ticks use the same live routes', () => {
   it('streams bitcoin on its own channel, and 404s a market with no feed', async () => {
     const btc = feed(48700.5); const b = await boot({ ticks: { BTCUSD: btc.feed }, history: async () => [{ time: T, open: 1, high: 2, low: 1, close: 1 }], now: () => T + 60_000 } as never);
     const ac = new AbortController(); const res = await fetch(`${b}/api/live/stream?symbol=BTCUSD`, { signal: ac.signal }); expect(res.status).toBe(200); const rd = res.body!.getReader(); let txt = ''; while (!txt.includes('data: ')) { const { value } = await rd.read(); txt += new TextDecoder().decode(value); } ac.abort(); expect(txt).toContain('48700.5');
-    expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); expect((await fetch(`${b}/api/live/stream?symbol=EURUSD`)).status).toBe(400);
+    expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); expect((await fetch(`${b}/api/live/stream?symbol=NOPEUSD`)).status).toBe(400);
   });
 });
 
@@ -336,7 +342,7 @@ describe('memory and outlook per market', () => {
     const asked: string[] = [], warmed: string[] = []; const o = (s: string) => ({ buy: { chance: 0.5, expectedR: 0, base: 0.4 }, sell: { chance: 0.4, expectedR: 0, base: 0.4 }, lean: 'none' as const, quality: { buy: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' }, sell: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' } }, asOf: 1, price: s === 'BTCUSD' ? 48000 : 2400, moves: 9 });
     const b = await boot({ outlook: (s: string) => { asked.push(s); return o(s); }, warm: async (s: string) => { warmed.push(s); }, history: async () => [] } as never);
     expect(((await (await fetch(`${b}/api/outlook`)).json()) as { outlook: { price: number } }).outlook.price).toBe(2400); expect(((await (await fetch(`${b}/api/outlook?symbol=BTCUSD`)).json()) as { outlook: { price: number } }).outlook.price).toBe(48000);
-    expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect(warmed).toEqual(['BTCUSD']); expect((await fetch(`${b}/api/outlook?symbol=EURUSD`)).status).toBe(400);
+    expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect(warmed).toEqual(['BTCUSD']); expect((await fetch(`${b}/api/outlook?symbol=NOPEUSD`)).status).toBe(400);
   });
   it('reports and exports each market\'s own book', async () => {
     const seen: string[] = []; const info = (s?: string) => { seen.push(`info:${s}`); return { size: s === 'BTCUSD' ? 700 : 9000, wins: 1, builtAt: 1, building: false }; }; const ev = (s?: string) => ({ verdict: 'weak' as const, trainSize: 1, testSize: 1, topHalfAvgR: 0, bottomHalfAvgR: 0, correlation: 0, text: s ?? '' });

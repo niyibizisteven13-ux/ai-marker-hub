@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { bollinger, cci, compute, donchian, makeStudy, parseStudies, STUDIES, stochastic, studyLabel, vwap } from './studies.js';
 
 const H = 3_600_000, T0 = Date.UTC(2026, 11, 7);
-const candles = Array.from({ length: 120 }, (_, i) => { const c = 100 + Math.sin(i / 6) * 5 + i * 0.05; return { time: T0 + i * H, open: c - 0.3, high: c + 1, low: c - 1, close: c, volume: 10 + (i % 5) }; });
+const candles = Array.from({ length: 420 }, (_, i) => { const c = 100 + Math.sin(i / 6) * 5 + i * 0.05; return { time: T0 + i * H, open: c - 0.3, high: c + 1, low: c - 1, close: c, volume: 10 + (i % 5) }; });
 
 describe('indicators', () => {
   it('Bollinger bands sit the right number of deviations from the average', () => {
@@ -22,7 +22,7 @@ describe('indicators', () => {
   it('every study computes over real-looking candles, with its pane, levels and colours', () => {
     for (const def of STUDIES) {
       const s = makeStudy(def.id), out = compute(s, candles); expect(out.plots.length).toBe(def.plots.length);
-      for (const p of out.plots) { expect(p.values).toHaveLength(candles.length); expect(p.values.at(-1)).not.toBeNull(); expect(p.color).toBe(def.plots.find((q) => q.key === p.key)!.color); }
+      for (const p of out.plots) { expect(p.values.length).toBeGreaterThanOrEqual(candles.length); if (!def.gaps && p.kind !== 'dots' && p.key !== 'lag') expect([def.id, p.values.at(-1)]).not.toEqual([def.id, null]); expect(p.color).toBe(def.plots.find((q) => q.key === p.key)!.color); }
     }
     expect(compute(makeStudy('rsi'), candles).levels).toEqual([70, 50, 30]);
     expect(compute(makeStudy('volume'), candles.map(({ volume: _v, ...x }) => x))).toMatchObject({ plots: [], note: expect.stringContaining('no volume') });

@@ -24,15 +24,15 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Each chart timeframe's bias timeframe: the next one up (the highest bias is the daily itself). */
-export const BIAS_FOR: Record<Timeframe, Timeframe> = { M1: 'M15', M3: 'M15', M5: 'H1', M10: 'H1', M15: 'H1', M30: 'H4', H1: 'H4', H4: 'D1', D1: 'D1' };
-export const CHART_TIMEFRAMES: Timeframe[] = ['M1', 'M3', 'M5', 'M10', 'M15', 'M30', 'H1', 'H4', 'D1'];
+export const BIAS_FOR: Record<Timeframe, Timeframe> = { M1: 'M15', M2: 'M15', M3: 'M15', M5: 'H1', M10: 'H1', M15: 'H1', M30: 'H4', M45: 'H4', H1: 'H4', H2: 'D1', H3: 'D1', H4: 'D1', H6: 'D1', H12: 'D1', D1: 'D1', W1: 'W1' };
+export const CHART_TIMEFRAMES: Timeframe[] = ['M1', 'M2', 'M3', 'M5', 'M10', 'M15', 'M30', 'M45', 'H1', 'H2', 'H3', 'H4', 'H6', 'H12', 'D1', 'W1'];
 
 /** Turns the person's settings into the engine's configuration and news list. */
-export interface Market { symbol: string; /** True for a market that never closes (bitcoin): the gold trading-session and news filters do not apply. */ always: boolean; /** The market's own spread limit for the engine (dollars). */ maxSpread?: number }
+export interface Market { symbol: string; /** True for a market that never closes (bitcoin): the gold trading-session and news filters do not apply. */ always: boolean; /** The market's own spread limit for the engine, in price units. */ maxSpread?: number; /** Decimals in its prices, when not two. */ digits?: number }
 export function toEngine(s: Settings, market?: Market): { config: DeepPartial<EngineConfig>; news: NewsEvent[] } {
   const allowed = market?.always ? [] : (['asia', 'london', 'newyork'] as const).filter((k) => s.sessions[k]);
   return {
-    config: { ...(market ? { symbol: market.symbol } : {}), entryTimeframe: s.entryTf, biasTimeframe: BIAS_FOR[s.entryTf], risk: { minRR: s.minRR, minConfidence: s.minConfidence, ...(market?.maxSpread ? { maxSpreadPrice: market.maxSpread } : {}) }, allowedSessions: allowed, news: { windowBeforeMin: s.newsWindowMin, windowAfterMin: s.newsWindowMin }, detectors: s.detectors, strategies: s.strategies },
+    config: { ...(market ? { symbol: market.symbol, ...(market.digits !== undefined ? { digits: market.digits } : {}) } : {}), entryTimeframe: s.entryTf, biasTimeframe: BIAS_FOR[s.entryTf], risk: { minRR: s.minRR, minConfidence: s.minConfidence, ...(market?.maxSpread ? { maxSpreadPrice: market.maxSpread } : {}) }, allowedSessions: allowed, news: { windowBeforeMin: s.newsWindowMin, windowAfterMin: s.newsWindowMin }, detectors: s.detectors, strategies: s.strategies },
     news: s.newsFilter && !market?.always ? s.news.map((n) => ({ time: n.time, title: n.title, impact: 'high' as const })) : [],
   };
 }

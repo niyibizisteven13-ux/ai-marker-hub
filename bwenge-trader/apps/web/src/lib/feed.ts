@@ -1,5 +1,5 @@
 import { buildAllTimeframes, generateSyntheticGold, resample } from '@bwenge/data';
-import { DERIVED_FROM, TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
+import { bucketOf, DERIVED_FROM, TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
 
 export type FeedMode = 'demo' | 'file' | 'live';
 export interface ReplayState { index: number; total: number; playing: boolean; speed: number }
@@ -48,6 +48,12 @@ export type HistoryFetcher = (tf: Timeframe, limit: number) => Promise<Candle[]>
 export type StreamOpener = (onCandle: (c: Candle, m1?: Candle) => void, onState: (open: boolean) => void) => () => void;
 export type TickFetcher = () => Promise<{ candle: Candle; m1?: Candle; fast?: boolean } | null>;
 const TICK_TFS: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
+/** A candle that is still open, from its real start: the closed smaller candles inside it, then the newest tick. Without them an hour would begin at the moment the page was opened. */
+export function begun(small: Candle[] | undefined, bucket: number, ms: number, c: Candle): Candle {
+  const out: Candle = { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }; if (!small) return out;
+  for (let i = small.length - 1; i >= 0; i--) { const x = small[i]!; if (x.time < bucket) break; if (x.time >= c.time || x.time >= bucket + ms) continue; out.open = x.open; out.high = Math.max(out.high, x.high); out.low = Math.min(out.low, x.low); }
+  return out;
+}
 /**
  * Folds the forming M5 candle into every timeframe: the last candle of each one moves (high, low, close) and a new one starts when the clock
  * passes into a new bucket. Pure: returns new arrays only for the timeframes that changed, and `sets` itself when nothing did.
@@ -55,11 +61,11 @@ const TICK_TFS: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
 export function applyTick(sets: CandleSet, tick: Candle, m1?: Candle): CandleSet {
   let out = sets;
   const fold = (tf: Timeframe, c: Candle) => {
-    const list = sets[tf]; if (!list?.length) return; const ms = TF_MS[tf], bucket = Math.floor(c.time / ms) * ms, last = list[list.length - 1]!;
+    const list = sets[tf]; if (!list?.length) return; const ms = TF_MS[tf], bucket = bucketOf(c.time, ms), last = list[list.length - 1]!;
     if (bucket < last.time) return; // an old candle: ignore
     let next: Candle[];
     if (bucket === last.time) { const merged = { ...last, high: Math.max(last.high, c.high), low: Math.min(last.low, c.low), close: c.close }; if (merged.high === last.high && merged.low === last.low && merged.close === last.close) return; next = [...list.slice(0, -1), merged]; }
-    else next = [...list.slice(-1999), { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }];
+    else next = [...list.slice(-1999), ms > TF_MS.M5 ? begun(sets.M5, bucket, ms, c) : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }];
     if (out === sets) out = { ...sets }; out[tf] = next;
   };
   for (const tf of TICK_TFS) fold(tf, tick);
@@ -70,7 +76,7 @@ export function applyTick(sets: CandleSet, tick: Candle, m1?: Candle): CandleSet
 export class LiveFeed extends Base implements Feed {
   readonly mode = 'live' as const; readonly label: string;
   private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
-  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol} (Twelve Data)`; }
+  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1', 'M1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol}`; }
   snapshot(): Snapshot {
     if (this.derived.size === 0) return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null };
     if (this.dcache?.v !== this.version) { const out: CandleSet = { ...this.sets }; for (const tf of this.derived) { const base = DERIVED_FROM[tf]!, c = this.sets[base]; if (c?.length) out[tf] = resample(c, base, tf, true); } this.dcache = { v: this.version, sets: out }; }

@@ -1,7 +1,6 @@
 import type { Drawing, Signal } from '@bwenge/engine';
 
 const esc = (s: string) => s.replace(/["\\\n\r]/g, ' ').slice(0, 40);
-const num = (n: number) => n.toFixed(2);
 const COLOR = { bull: 'color.rgb(34,197,154', bear: 'color.rgb(240,82,82', gold: 'color.rgb(230,184,74', blue: 'color.rgb(96,165,250', grey: 'color.rgb(150,160,175', purple: 'color.rgb(167,139,250' };
 const col = (c: keyof typeof COLOR, a?: number) => `${COLOR[c]}${a === undefined ? '' : `, ${a}`})`;
 
@@ -12,11 +11,12 @@ const col = (c: keyof typeof COLOR, a?: number) => `${COLOR[c]}${a === undefined
 /** Ticker words that mean the right chart for each market; anything else gets a warning on the chart. */
 const TICKERS: Record<string, string[]> = { XAUUSD: ['XAU', 'GOLD'], BTCUSD: ['BTC', 'XBT'] };
 
-export function toPine(drawings: Drawing[], signals: readonly Signal[], now: number, barMs: number, symbol = 'XAUUSD'): string {
+export function toPine(drawings: Drawing[], signals: readonly Signal[], now: number, barMs: number, symbol = 'XAUUSD', digits = 2): string {
+  const num = (n: number) => n.toFixed(digits);
   const sym = esc(symbol), words = TICKERS[symbol] ?? [sym];
-  const out: string[] = ['//@version=5', `indicator("Bwenge ${sym}", overlay=true, max_boxes_count=100, max_lines_count=200, max_labels_count=100)`, `// ${sym} levels. Snapshot ${new Date(now).toISOString().slice(0, 16)} UTC. Analysis only, not financial advice. Re-copy from Bwenge to refresh.`,
+  const out: string[] = ['//@version=5', `indicator("Fidxtrade ${sym}", overlay=true, max_boxes_count=100, max_lines_count=200, max_labels_count=100)`, `// ${sym} levels. Snapshot ${new Date(now).toISOString().slice(0, 16)} UTC. Analysis only, not financial advice. Re-copy from Fidxtrade to refresh.`,
     `rightChart = ${words.map((w) => `not na(str.pos(str.upper(syminfo.ticker), "${w}"))`).join(' or ')}`,
-    `if barstate.islast and not rightChart\n    label.new(bar_index, close, "Bwenge: these levels are for ${sym}, this chart is " + syminfo.ticker, style=label.style_label_down, color=color.rgb(240,82,82), textcolor=color.white)`];
+    `if barstate.islast and not rightChart\n    label.new(bar_index, close, "Fidxtrade: these levels are for ${sym}, this chart is " + syminfo.ticker, style=label.style_label_down, color=color.rgb(240,82,82), textcolor=color.white)`];
   const far = now + 20 * barMs;
   let boxes = 0, lines = 0;
   for (const d of drawings) {

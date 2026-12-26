@@ -1,3 +1,4 @@
+import { typedTf } from './keys.js';
 import { describe, expect, it } from 'vitest';
 import type { Candle, Signal } from '@bwenge/engine';
 import { layoutDrawings, layoutSignal, type Conv } from './drawings.js';
@@ -42,14 +43,22 @@ describe('drawing layout', () => {
   it('draws a signal as a green reward box and a red risk box with the RR label', () => {
     const s = baseSignal({ time: 50 * 900_000, entryPrice: 2308, stopLoss: 2304, takeProfits: [2316, 2320], expiresAt: 58 * 900_000 });
     const items = layoutSignal(s, conv, 60 * 900_000); const rects = items.filter((i) => i.kind === 'rect') as Array<{ y1: number; y2: number; fill: string }>;
-    expect(rects).toHaveLength(2); expect(rects[0]!.fill).toContain('34,197,154'); expect(rects[1]!.fill).toContain('240,82,82');
+    expect(rects).toHaveLength(2); expect(rects[0]!.fill).toContain('62,207,142'); expect(rects[1]!.fill).toContain('255,107,107');
     expect(items.some((i) => i.kind === 'text' && /BUY 2308\.00 · RR 2\.0/.test(i.text))).toBe(true);
     expect(layoutSignal({ ...s, status: 'hit_tp' }, conv, 60 * 900_000).filter((i) => i.kind === 'rect')[0]).toMatchObject({ fill: expect.stringContaining('0.064') });
   });
 });
 
 
-import { applyTick, LiveFeed } from './feed.js';
+import { applyTick, begun, LiveFeed } from './feed.js';
+describe('a candle that is still open starts where it really started', () => {
+  const T = Date.UTC(2026, 2, 11), F = 300_000, k = (time: number, open: number, high: number, low: number, close: number): Candle => ({ time, open, high, low, close });
+  const m5 = [k(T - F, 1, 99, 0.1, 5), k(T, 5, 8, 4, 6), k(T + F, 6, 9, 5, 7), k(T + 2 * F, 7, 7.5, 3, 7.2)], tick = k(T + 3 * F, 7.2, 7.4, 7.1, 7.3);
+  it('takes the open, high and low from the candles inside it, on every timeframe', () => {
+    const old = [k(T - 86_400_000, 1, 2, 1, 2)], out = applyTick({ M5: m5, H1: old, H4: old, D1: old }, tick); for (const tf of ['H1', 'H4', 'D1'] as const) expect(out[tf]!.at(-1)).toEqual(k(T, 5, 9, 3, 7.3)); expect(out.M5!.at(-1)).toEqual(tick);
+  });
+  it('without smaller candles it is the tick itself', () => { expect(begun(undefined, T, 3_600_000, tick)).toEqual({ ...tick, time: T }); });
+});
 describe('live tick', () => {
   const c = (time: number, o: number, h: number, l: number, cl: number) => ({ time, open: o, high: h, low: l, close: cl });
   const M5 = 300_000, H = 3_600_000, T0 = Date.UTC(2026, 11, 9, 10, 0);
@@ -206,17 +215,21 @@ describe('signal labels on the chart', () => {
 describe('the live chart appears with the first answer', () => {
   const cd = (t: number) => ({ time: t, open: 1, high: 2, low: 0.5, close: 1.5 });
   it('loads every timeframe at once and shows each one the moment it arrives (not after the slowest)', async () => {
-    const T = Date.UTC(2026, 11, 14, 10, 0); const delay: Record<string, number> = { M5: 120, M15: 10, H1: 60, H4: 90, D1: 30 }; const started: string[] = [];
+    const T = Date.UTC(2026, 11, 14, 10, 0); const delay: Record<string, number> = { M1: 110, M5: 120, M15: 10, H1: 60, H4: 90, D1: 30 }; const started: string[] = [];
     const f = new LiveFeed((async (tf: string) => { started.push(tf); await new Promise((r) => setTimeout(r, delay[tf])); return [cd(T)]; }) as never); const versions: string[][] = []; f.subscribe(() => versions.push(Object.keys(f.snapshot().sets).sort())); f.start();
-    await new Promise((r) => setTimeout(r, 25)); expect(started.sort()).toEqual(['D1', 'H1', 'H4', 'M15', 'M5']); expect(Object.keys(f.snapshot().sets)).toEqual(['M15']); await new Promise((r) => setTimeout(r, 15)); expect(Object.keys(f.snapshot().sets).sort()).toEqual(['D1', 'M15']);
-    await new Promise((r) => setTimeout(r, 160)); expect(Object.keys(f.snapshot().sets).sort()).toEqual(['D1', 'H1', 'H4', 'M15', 'M5']); expect(versions[0]).toEqual(['M15']); f.stop();
+    await new Promise((r) => setTimeout(r, 25)); expect(started.sort()).toEqual(['D1', 'H1', 'H4', 'M1', 'M15', 'M5']); expect(Object.keys(f.snapshot().sets)).toEqual(['M15']); await new Promise((r) => setTimeout(r, 15)); expect(Object.keys(f.snapshot().sets).sort()).toEqual(['D1', 'M15']);
+    await new Promise((r) => setTimeout(r, 160)); expect(Object.keys(f.snapshot().sets).sort()).toEqual(['D1', 'H1', 'H4', 'M1', 'M15', 'M5']); expect(versions[0]).toEqual(['M15']); f.stop();
   });
   it('keeps what did arrive when one timeframe fails, and says what went wrong', async () => {
     const f = new LiveFeed((async (tf: string) => { if (tf === 'H4') throw new Error('The data provider is rate limiting. Try again in a minute.'); return [cd(1)]; }) as never); f.start(); await new Promise((r) => setTimeout(r, 40));
-    const s = f.snapshot(); expect(Object.keys(s.sets).sort()).toEqual(['D1', 'H1', 'M15', 'M5']); expect(s.error).toContain('rate limiting'); expect(s.status).toBe('Live feed problem'); f.stop();
+    const s = f.snapshot(); expect(Object.keys(s.sets).sort()).toEqual(['D1', 'H1', 'M1', 'M15', 'M5']); expect(s.error).toContain('rate limiting'); expect(s.status).toBe('Live feed problem'); f.stop();
   });
   it('looks once more a few seconds later, to pick up what the server was still fetching, and not again', async () => {
     const calls: string[] = []; const f = new LiveFeed((async (tf: string) => { calls.push(tf); return [cd(1)]; }) as never, ['M15']); f.start(); await new Promise((r) => setTimeout(r, 20)); expect(calls).toEqual(['M15']);
     await new Promise((r) => setTimeout(r, 4100)); expect(calls).toEqual(['M15', 'M15']); f.stop(); const n = calls.length; await new Promise((r) => setTimeout(r, 200)); expect(calls.length).toBe(n);
   }, 15_000);
+});
+
+describe('typing a timeframe', () => {
+  it('reads what traders type, and refuses charts that do not exist', () => { expect(['15', '4h', '1d', '1W', '240', '60m'].map(typedTf)).toEqual(['M15', 'H4', 'D1', 'W1', 'H4', 'H1']); expect(['7', '0', '9h', 'h', ''].map(typedTf)).toEqual([null, null, null, null, null]); });
 });

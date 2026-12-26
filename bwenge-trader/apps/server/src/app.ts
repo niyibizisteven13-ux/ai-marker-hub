@@ -1,25 +1,29 @@
+import type { BookFeed } from './book.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { BoardRow } from './board.js';
+import type { WireItem } from './wire.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
-import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
+import { bucketOf, TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
 import type { BacktestApi } from './btHistory.js';
 import type { RunLog } from './runlog.js';
 import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
-import { isSymbolId, marketStatus, statusFor, type SymbolId } from '@bwenge/data';
+import { isSymbolId, marketStatus, specOf, statusFor, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
-import { describe as describeWatch } from './watches.js';
+import { describe as describeWatch, Watches } from './watches.js';
+import { screen } from './screener.js';
 
 export type HistoryFn = (tf: Timeframe, limit: number, symbol?: SymbolId) => Promise<Candle[]>;
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
 export interface AlertsApi {
   publicKey?: string; email: boolean; kinds: string[];
-  subscribe(sub: PushSubscription, user?: string): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
+  subscribe(sub: PushSubscription, user?: string, markets?: string[]): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
   snapshot(token: string): Uint8Array | null;
 }
 /** Bwenge accounts pay for the AI with their own credits. The trader site never holds anyone's balance; the main site does. */
@@ -53,13 +57,14 @@ export interface AppOptions {
   cacheFile?: string;
   /** Keep the candles of the charts people have looked at lately fresh in the background, one request every few seconds, so opening the chart never waits for the data vendor. */
   keepFresh?: boolean; /** How often the background top-up looks (ms, default 8 000: one request each time) and how long a change waits before it is saved (ms, default 15 000). */ keepFreshMs?: number; cacheSaveMs?: number;
-  /** Gold-backed tokens on CoinGecko (PAX Gold, Tether Gold) next to the chart's spot price. */
-  goldTokens?: () => Promise<unknown>;
+  /** Candles already in memory and current, or null. */ held?: (symbol: SymbolId, tf: Timeframe, limit: number) => Candle[] | null;
+  /** Candles from before a moment, for someone scrolling back. */
+  older?: (tf: Timeframe, symbol: SymbolId, before: number) => Promise<Candle[]>;
   /** Whether an alert can be emailed to this address (undefined = the owner's ALERT_EMAIL_TO list). False when no mail service is set up. */
   canEmail?: (email?: string) => boolean;
   /** Levels the agent was asked to watch. The server (index.ts) checks them and sends the alerts. */
   watches?: import('./watches.js').Watches;
-  /** Real-time ticks per market (Finnhub). When flowing, that market's live candle moves on every tick. */
+  /** Real-time ticks per market. When flowing, that market's live candle moves on every tick. */
   ticks?: Partial<Record<SymbolId, import('./ticks.js').TickFeed>>;
   /** How long the forming candle is shared between viewers (ms, default 30 000) and how many vendor calls a day it may use (default 400, so the free plan keeps room for everything else). */
   liveTtlMs?: number; liveDailyBudget?: number;
@@ -73,12 +78,14 @@ export interface AppOptions {
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
+  /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
+  /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
   billing?: Billing;
   /** Real-history backtests. Undefined = no data key. */
   backtest?: BacktestApi; /** Backtests of other markets (bitcoin), when this server keeps their history. */ backtests?: Partial<Record<SymbolId, BacktestApi>>;
   /** The AI analyst. Undefined when no Anthropic key is set. */
   ai?: Analyst;
-  alerts?: AlertsApi;
+  alerts?: AlertsApi; /** The order book of the market someone is looking at. */ book?: BookFeed;
   webRoot: string;
   /** Fetches candles from the data vendor. Undefined = no key configured (live data off). */
   history?: HistoryFn;
@@ -101,19 +108,25 @@ const FETCH_LIMIT = 500;
 export const validUntil = (tf: Timeframe, fetchedAt: number, delayMs = 5000) => (Math.floor((fetchedAt - delayMs) / TF_MS[tf]) + 1) * TF_MS[tf] + delayMs;
 
 const SESSION_MS = 30 * 86_400_000;
-const LOGIN_PAGE = (msg = '', sso = '', pw = true) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Bwenge · Sign in</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 500px at 80% -10%,rgba(230,184,74,.1),transparent 60%),#0a0d12;color:#e8ecf2;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-form{width:min(340px,90vw);background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:26px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
-.mark{width:44px;height:44px;border-radius:13px;background:#161b24;display:grid;place-items:center;margin-bottom:14px}h1{font-size:19px;margin:0 0 4px}p{margin:0 0 16px;color:#8b95a5;font-size:13px}
-input{width:100%;padding:11px 12px;border-radius:11px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:inherit;font:inherit}input:focus{outline:2px solid #e6b84a}
-button{margin-top:12px;width:100%;padding:11px;border-radius:11px;border:0;background:#e6b84a;color:#0a0d12;font:inherit;font-weight:700;cursor:pointer}.err{color:#f08080;font-size:13px;margin:10px 0 0}a.sso{display:block;text-align:center;padding:11px;border-radius:11px;background:#e6b84a;color:#0a0d12;font-weight:700;text-decoration:none;margin-bottom:12px}small{display:block;margin-top:14px;color:#6b7686;font-size:11px;text-align:center}</style></head><body>
-<form method="post" action="/login"><div class="mark"><svg width="26" height="26" viewBox="0 0 128 128"><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-<h1>Bwenge · XAUUSD</h1><p>Private.${pw ? ' Enter the password.' : ''}</p>${sso ? `<a class="sso" href="${sso}">Sign in with Bwenge</a>` : ''}${pw ? '<input type="password" name="password" autocomplete="current-password" autofocus required aria-label="Password"><button type="submit">Sign in</button>' : ''}${msg ? `<div class="err" role="alert">${msg}</div>` : ''}<small>AI analysis · not financial advice · trading can lose money</small></form></body></html>`;
+const LOGIN_PAGE = (msg = '', sso = '', pw = true) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#000000"><title>Fidxtrade · Sign in</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#fff;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+form{width:min(320px,88vw)}svg{display:block;margin-bottom:28px}h1{font-size:28px;font-weight:600;letter-spacing:-.02em;margin:0 0 24px}
+input{width:100%;height:48px;padding:0 18px;border-radius:24px;border:1px solid #2c2c2c;background:#0f0f0f;color:inherit;font:inherit}input:focus{outline:2px solid #fff;outline-offset:2px}
+button,a.sso{display:grid;place-items:center;width:100%;height:48px;margin-top:12px;border-radius:24px;border:0;background:#fff;color:#000;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}button:hover,a.sso:hover{background:#e2e2e2}button:focus-visible,a.sso:focus-visible{outline:2px solid #fff;outline-offset:3px}a.sso{margin:0 0 12px}.err{color:#ff6b6b;font-size:13px;margin:14px 0 0}small{display:block;margin-top:28px;color:#8f8f8f;font-size:12px}</style></head><body>
+<form method="post" action="/login"><svg width="44" height="44" viewBox="0 0 100 100" fill="#fff" aria-hidden="true"><path d="M27 2H43V16H90L74 40H12V16H27Z M12 53H67L51 77H43V98H27V77H12Z"/></svg>
+<h1>Fidxtrade</h1>${sso ? `<a class="sso" href="${sso}">Sign in with Bwenge</a>` : ''}${pw ? '<input type="password" name="password" autocomplete="current-password" placeholder="Password" autofocus required aria-label="Password"><button type="submit">Sign in</button>' : ''}${msg ? `<div class="err" role="alert">${msg}</div>` : ''}<small>Not financial advice. Trading can lose money.</small></form></body></html>`;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /** The whole server as one request handler, so it can be run by Node's http server or called directly in tests. */
 export function createApp(opts: AppOptions) {
+  /** One market's order book and trades, live. */
+  function bookOpen(req: IncomingMessage, res: ServerResponse, sym: string) {
+    if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown market.' }); const coin = specOf(sym).vendor.hyperliquid; if (!opts.book || !coin) return json(res, 404, { error: 'No order book for this market.' }); if (books.size >= 1000) return json(res, 503, { error: 'Too many live viewers.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); books.add(res);
+    const off = opts.book.watch(coin, (b) => { res.write(`data: ${JSON.stringify(b)}\n\n`); }), beat = setInterval(() => res.write(': ping\n\n'), 15_000); beat.unref?.(); req.on('close', () => { books.delete(res); clearInterval(beat); off(); });
+  }
+  const books = new Set<ServerResponse>();
   const now = opts.now ?? Date.now, rate = opts.ratePerMinute ?? 120; const root = resolve(opts.webRoot);
   const cache = new Map<string, { at: number; candles: Candle[] }>(); const inflight = new Map<string, Promise<Candle[]>>();
   const hits = new Map<string, { n: number; reset: number }>(); const tries = new Map<string, { n: number; reset: number }>();
@@ -149,7 +162,7 @@ export function createApp(opts: AppOptions) {
   };
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
   const who = (req: IncomingMessage) => { const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''); const xf = loop ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() : ''; return xf || req.socket.remoteAddress || 'unknown'; };
-  const limited = (ip: string) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > rate; };
+  const limited = (ip: string, max = rate) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > max; };
 
   // The forming candle, shared by everyone watching: one vendor call per interval no matter how many people have the chart open.
   const liveCache = new Map<SymbolId, { at: number; candle: Candle | null }>(), liveInflight = new Map<SymbolId, Promise<void>>(); let liveDay = '', liveUsed = 0;
@@ -166,28 +179,48 @@ export function createApp(opts: AppOptions) {
   // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription per market.
   type Sse = { clients: Set<ServerResponse>; off: (() => void) | null; pending: import('./ticks.js').TickInfo | null; timer: ReturnType<typeof setTimeout> | null; beat: ReturnType<typeof setInterval> | null };
   const sseBy = new Map<SymbolId, Sse>(); const sseOf = (s: SymbolId): Sse => { let x = sseBy.get(s); if (!x) { x = { clients: new Set(), off: null, pending: null, timer: null, beat: null }; sseBy.set(s, x); } return x; };
-  const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get(sym)?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
+  const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => {
+    const v = liveCache.get(sym)?.candle, c = v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle;
+    // Just after a start the ticks have not seen the whole five minutes; the finished minutes have.
+    const m = opts.held?.(sym, 'M1', 6)?.filter((x) => x.time >= c.time && x.time < c.time + TF_MS.M5); if (!m?.length || m[0]!.time !== c.time) return c;
+    return { ...c, open: m[0]!.open, high: Math.max(c.high, ...m.map((x) => x.high)), low: Math.min(c.low, ...m.map((x) => x.low)) };
+  };
   const sseFlush = (sym: SymbolId) => { const x = sseOf(sym); x.timer = null; const tk = x.pending; x.pending = null; if (!tk || x.clients.size === 0) return; const data = `data: ${JSON.stringify({ candle: mergeTick(sym, tk), ...(tk.candle1 ? { m1: tk.candle1 } : {}), at: tk.at })}\n\n`; for (const r of x.clients) r.write(data); };
   const sseStop = (sym: SymbolId) => { const x = sseOf(sym); if (x.clients.size > 0) return; x.off?.(); x.off = null; if (x.beat) clearInterval(x.beat); x.beat = null; if (x.timer) clearTimeout(x.timer); x.timer = null; };
   function sseOpen(req: IncomingMessage, res: ServerResponse, sym: SymbolId) {
-    const feed = opts.ticks?.[sym]; if (!feed) return json(res, 404, { error: 'No real-time feed for this market on this server.' }); const x = sseOf(sym); if ([...sseBy.values()].reduce((n, y) => n + y.clients.size, 0) >= 300) return json(res, 503, { error: 'Too many live viewers.' });
+    const feed = opts.ticks?.[sym]; if (!feed) return json(res, 404, { error: 'No real-time feed for this market on this server.' }); const x = sseOf(sym); if ([...sseBy.values()].reduce((n, y) => n + y.clients.size, 0) >= 2000) return json(res, 503, { error: 'Too many live viewers.' });
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); x.clients.add(res);
     if (!x.off) { x.off = feed.subscribe((tk) => { x.pending = tk; if (!x.timer) x.timer = setTimeout(() => sseFlush(sym), 40); }); x.beat = setInterval(() => { for (const r of x.clients) r.write(': ping\n\n'); }, 15_000); x.beat.unref?.(); }
     const cur = feed.latest(); if (cur) res.write(`data: ${JSON.stringify({ candle: mergeTick(sym, cur), ...(cur.candle1 ? { m1: cur.candle1 } : {}), at: cur.at })}\n\n`);
     req.on('close', () => { x.clients.delete(res); sseStop(sym); });
   }
 
+  const olderCache = new Map<string, Promise<Candle[]>>();
+  // Every market's price on one stream, for the list, the search and the signal line: only what changed, four times a second.
+  const pxClients = new Set<ServerResponse>(), pxLast = new Map<string, number>(); let pxDirty = new Set<string>(), pxOff: Array<() => void> = [], pxTimer: ReturnType<typeof setInterval> | null = null, pxBeat = 0;
+  function pricesOpen(req: IncomingMessage, res: ServerResponse) {
+    const feeds = Object.entries(opts.ticks ?? {}); if (!feeds.length) return json(res, 404, { error: 'No live prices on this server.' }); if (pxClients.size >= 2000) return json(res, 503, { error: 'Too many live viewers.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n');
+    if (!pxTimer) {
+      for (const [id, f] of feeds) pxOff.push(f!.subscribe((t) => { if (pxLast.get(id) !== t.price) { pxLast.set(id, t.price); pxDirty.add(id); } }));
+      pxTimer = setInterval(() => { if (!pxDirty.size) { if (++pxBeat % 60 === 0) for (const r of pxClients) r.write(': ping\n\n'); return; } const data = `data: ${JSON.stringify(Object.fromEntries([...pxDirty].map((id) => [id, pxLast.get(id)])))}\n\n`; pxDirty = new Set(); for (const r of pxClients) r.write(data); }, 250); pxTimer.unref?.();
+    }
+    const cur = Object.fromEntries(feeds.flatMap(([id, f]) => { const p = f!.latest()?.price; return p ? [[id, p]] : []; })); res.write(`data: ${JSON.stringify(cur)}\n\n`); pxClients.add(res);
+    req.on('close', () => { pxClients.delete(res); if (pxClients.size) return; for (const off of pxOff) off(); pxOff = []; if (pxTimer) clearInterval(pxTimer); pxTimer = null; });
+  }
+
   // The chart must open instantly. So: the candle cache survives a restart (saved to a file); a request is answered from the cache at once, even when it has just expired,
   // and the vendor is asked in the background; and the charts people look at stay fresh on their own, one vendor request every few seconds (the free plan allows eight a minute).
   const asked = new Map<string, number>(); let saveTimer: ReturnType<typeof setTimeout> | null = null;
   const saveSoon = () => { if (!opts.cacheFile || saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; try { mkdirSync(dirname(opts.cacheFile!), { recursive: true }); const tmp = `${opts.cacheFile}.tmp`; writeFileSync(tmp, JSON.stringify({ v: 1, items: Object.fromEntries([...cache.entries()].map(([k, v]) => [k, { at: v.at, candles: v.candles.slice(-FETCH_LIMIT) }])) })); renameSync(tmp, opts.cacheFile!); } catch { /* the cache is only a speed-up */ } }, opts.cacheSaveMs ?? 15_000); saveTimer.unref?.(); };
-  if (opts.cacheFile) { try { if (existsSync(opts.cacheFile)) { const j = JSON.parse(readFileSync(opts.cacheFile, 'utf8')) as { items?: Record<string, { at: number; candles: Candle[] }> }; for (const [k, v] of Object.entries(j.items ?? {})) if (/^[A-Z]+:(M1|M5|M15|H1|H4|D1)$/.test(k) && Array.isArray(v?.candles) && v.candles.length && Number.isFinite(v.at)) cache.set(k, { at: v.at, candles: v.candles }); } } catch { /* start with an empty cache */ } }
+  if (opts.cacheFile) { try { if (existsSync(opts.cacheFile)) { const j = JSON.parse(readFileSync(opts.cacheFile, 'utf8')) as { items?: Record<string, { at: number; candles: Candle[] }> }; for (const [k, v] of Object.entries(j.items ?? {})) if (/^[A-Z0-9]+:(M1|M5|M15|H1|H4|D1)$/.test(k) && Array.isArray(v?.candles) && v.candles.length && Number.isFinite(v.at)) cache.set(k, { at: v.at, candles: v.candles }); } } catch { /* start with an empty cache */ } }
   function refetch(tf: Timeframe, symbol: SymbolId): Promise<Candle[]> {
     const key = `${symbol}:${tf}`; let p = inflight.get(key);
     if (!p) { p = opts.history!(tf, FETCH_LIMIT, symbol).then((c) => { cache.set(key, { at: now(), candles: c }); saveSoon(); return c; }).finally(() => inflight.delete(key)); inflight.set(key, p); }
     return p;
   }
   async function candles(tf: Timeframe, symbol: SymbolId = 'XAUUSD'): Promise<{ candles: Candle[]; stale: boolean }> {
+    const held = opts.held?.(symbol, tf, FETCH_LIMIT); if (held) return { candles: held, stale: false };
     const key = `${symbol}:${tf}`, hit = cache.get(key); asked.set(key, now());
     if (hit && now() < validUntil(tf, hit.at)) return { candles: hit.candles, stale: false };
     if (hit) { refetch(tf, symbol).catch(() => {}); return { candles: hit.candles, stale: true }; } // answer now; the new candles follow in the background
@@ -196,7 +229,7 @@ export function createApp(opts: AppOptions) {
   if (opts.keepFresh && opts.history) {
     let busy = false; for (const s of ['XAUUSD', 'BTCUSD'] as SymbolId[]) for (const tf of ['M15', 'H1', 'H4', 'D1', 'M5'] as Timeframe[]) asked.set(`${s}:${tf}`, now());
     const t = setInterval(() => {
-      if (busy) return; const k = [...asked.entries()].filter(([key, at]) => now() - at < 30 * 60_000 && (() => { const h = cache.get(key), [, tf] = key.split(':'); return !h || now() >= validUntil(tf as Timeframe, h.at); })()).sort((x, y) => (cache.get(x[0])?.at ?? 0) - (cache.get(y[0])?.at ?? 0))[0];
+      if (busy) return; const k = [...asked.entries()].filter(([key, at]) => now() - at < 30 * 60_000 && !opts.held?.(key.split(':')[0] as SymbolId, key.split(':')[1] as Timeframe, 1) && (() => { const h = cache.get(key), [, tf] = key.split(':'); return !h || now() >= validUntil(tf as Timeframe, h.at); })()).sort((x, y) => (cache.get(x[0])?.at ?? 0) - (cache.get(y[0])?.at ?? 0))[0];
       if (!k) return; busy = true; const [sym, tf] = k[0].split(':'); refetch(tf as Timeframe, sym as SymbolId).catch(() => {}).finally(() => { busy = false; });
     }, opts.keepFreshMs ?? 8_000); t.unref?.();
   }
@@ -217,25 +250,26 @@ export function createApp(opts: AppOptions) {
       catch (e) { const rate = (e as { code?: string })?.code === 'RATE_LIMIT'; return json(res, 503, { error: rate ? `${symbol} data is not loaded because the data provider is rate limiting. Try again in a minute.` : `${symbol} data could not be loaded right now. Try again in a minute.` }); }
     }
     const t0 = now(), user = me?.u ?? 'local'; let asked = '';
+    // The person pressed Stop or closed the page: the model stops too.
+    const gone = new AbortController(); res.on('close', () => { if (!res.writableEnded) gone.abort(); });
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
     const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { const { usage, trace, watches: wanted, ...rest } = r; const alerts = wanted && opts.watches ? wanted.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); try { opts.charts?.answered(user, symbol, kind, asked, r); } catch { /* memory never breaks an answer */ } if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
+      const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson'), line = (o: object) => { if (res.writableEnded || res.destroyed) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify(o)}\n`); };
+      const live = { signal: gone.signal, ...(wantsStream ? { onText: (text: string) => line({ text }) } : {}) };
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
-        asked = String(body?.question ?? ''); return await finish(await opts.ai.chat(asked, history, ip, symbol), 'chat');
+        asked = String(body?.question ?? ''); return await finish(await opts.ai.chat(asked, history, ip, symbol, live), 'chat');
       }
       if (path === '/api/ai/agent') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
         asked = String(body?.question ?? '');
-        // The page asks for a stream so it can show each step as it happens (reading the market, the technicals...) instead of a blank wait.
-        const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson');
-        const onStep = wantsStream ? (s: string) => { if (res.writableEnded) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify({ step: s })}\n`); } : undefined;
-        return await finish(await opts.ai.agent(asked, history, ip, symbol, onStep, user), 'agent');
+        return await finish(await opts.ai.agent(asked, history, ip, symbol, wantsStream ? (step) => line({ step }) : undefined, user, live), 'agent');
       }
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
-    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
+    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (paying && e instanceof AiError && e.spent && opts.ai.model) await opts.billing!.charge(me!.u, { model: opts.ai.model, ...e.spent }).catch(() => null); if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.' }); }
   }
   const btHits = new Map<string, number[]>();
   /** Real-history backtest: same sign-in as everything else, a few runs per person per 10 minutes, one at a time on the server. */
@@ -243,7 +277,7 @@ export function createApp(opts: AppOptions) {
   const btOf = (sym: unknown): BacktestApi | undefined => (isSymbolId(sym) && sym !== 'XAUUSD' ? opts.backtests?.[sym] : opts.backtest);
   async function btRoute(req: IncomingMessage, res: ServerResponse) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
-    if (!opts.backtest) return json(res, 503, { error: 'Backtests need the live data key on this server.' });
+    if (!opts.backtest) return json(res, 503, { error: 'Backtests need live data on this server.' });
     const me = whoIs(req), id = me?.u ?? who(req), t = now(), recent = (btHits.get(id) ?? []).filter((x) => t - x < 600_000);
     if (recent.length >= 8) return json(res, 429, { error: 'You ran many backtests. Please wait a few minutes.' }, { 'Retry-After': '120' });
     let body: unknown; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
@@ -256,7 +290,12 @@ export function createApp(opts: AppOptions) {
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
-    if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) }); return json(res, 404, { error: 'Not found.' });
+    if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) });
+    if (path === '/api/watches/add') {
+      const symbol = body?.symbol; if (!isSymbolId(symbol)) return json(res, 400, { error: 'Unknown market.' }); const wanted = Watches.clean({ ...body, recheck: false }); if (!wanted) return json(res, 400, { error: 'That alert does not make sense.' });
+      const r = opts.watches.add(user, symbol, wanted, whoIs(req)?.e); return r.ok ? json(res, 200, { ok: true, id: r.watch.id, text: describeWatch(r.watch) }) : json(res, 409, { error: r.reason });
+    }
+    return json(res, 404, { error: 'Not found.' });
   }
   /** The simulated account: follow a signal or the last AI plan, cancel, switch auto-follow, reset. Same sign-in and app header as everything else. */
   /** Who may switch, fund or retrain the bot: the owner, listed emails (BOT_ADMINS), or anyone when the site has no sign-in. */
@@ -304,7 +343,7 @@ export function createApp(opts: AppOptions) {
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
     if (path === '/api/push/unsubscribe') { if (typeof body?.endpoint === 'string') alerts.unsubscribe(body.endpoint); return json(res, 200, { ok: true }); }
     const sub = cleanSubscription(body?.subscription); if (!sub) return json(res, 400, { error: 'That is not a valid push subscription.' });
-    if (path === '/api/push/subscribe') return alerts.subscribe(sub, whoIs(req)?.u ?? 'local') === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
+    if (path === '/api/push/subscribe') return alerts.subscribe(sub, whoIs(req)?.u ?? 'local', Array.isArray(body?.markets) ? (body.markets as unknown[]).filter(isSymbolId).slice(0, 60) : undefined) === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
     if (path === '/api/push/test') {
       const t = now(), recent = (testHits.get(ip) ?? []).filter((x) => t - x < 60_000); if (recent.length >= 3) return json(res, 429, { error: 'Wait a minute before another test.' });
       testHits.set(ip, [...recent, t]); const r = await alerts.test(sub); return json(res, r === 'ok' ? 200 : 502, { result: r });
@@ -358,9 +397,11 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
       if (path.startsWith('/api/')) {
-        if (limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        // A chart that is already in memory costs nothing, and many phones on one mobile network share an address: it has its own, wider limit.
+        const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
+        if (ready ? limited(`chart ${who(req)}`, rate * 10) : limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
-        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
+        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
         if (path === '/api/charts') {
           if (!opts.charts) return json(res, 200, { off: true, charts: [], notes: [], count: { charts: 0, failed: 0, wins: 0, notes: 0, talks: 0 } });
@@ -375,13 +416,17 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
         if (path === '/api/memory') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.memory ? { ...opts.memory.info(sym), check: opts.memory.evaluate(sym), moves: opts.memory.moves ? { ...opts.memory.moves.info(sym), check: opts.memory.moves.evaluate(sym) } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null }); }
         if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals', isSymbolId(url.searchParams.get('symbol')) ? (url.searchParams.get('symbol') as SymbolId) : 'XAUUSD'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
-        if (path === '/api/gold-tokens') { if (!opts.goldTokens) return json(res, 404, { error: 'CoinGecko is turned off on this server.' }); try { return json(res, 200, await opts.goldTokens()); } catch (e) { return json(res, 502, { error: (e as Error).message }); } }
+        if (path === '/api/screener') { const tf = url.searchParams.get('tf') ?? 'H1'; if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' }); return opts.board && opts.held ? json(res, 200, screen(tf as Timeframe, opts.board.rows(), opts.held, now())) : json(res, 503, { error: 'Live markets are not set up on this server.' }); }
+        if (path === '/api/markets') return opts.board ? json(res, 200, { at: now(), markets: opts.board.rows() }) : json(res, 503, { error: 'Live markets are not set up on this server.' });
+        if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list(), events: opts.wire.events() }) : json(res, 503, { error: 'News is turned off on this server.' });
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.brain ? opts.brain.snapshot(sym) : { news: { state: 'off', upcoming: [], headlines: [] } }); }
-        if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
+        if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
         if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/live/stream') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return sseOpen(req, res, sym); }
+        if (path === '/api/book/stream') return bookOpen(req, res, url.searchParams.get('symbol') ?? '');
+        if (path === '/api/prices/stream') return pricesOpen(req, res);
         if (path === '/api/live') {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
           const tk = opts.ticks?.[sym]?.latest() ?? null;
@@ -393,9 +438,15 @@ export function createApp(opts: AppOptions) {
         }
         if (path === '/api/history') {
           const tf = url.searchParams.get('tf') ?? '', limit = Math.min(FETCH_LIMIT, Math.max(10, Number(url.searchParams.get('limit') ?? 500) || 500));
-          if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' });
+          if (!(url.searchParams.has('before') ? Object.hasOwn(TF_MS, tf) : TFS.has(tf))) return json(res, 400, { error: 'Unknown timeframe.' });
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' });
           const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
+          const before = Number(url.searchParams.get('before'));
+          if (url.searchParams.has('before')) { // scrolling back: closed candles never change, so each stretch is asked once
+            const ms = TF_MS[tf as Timeframe]; if (!opts.older || !Number.isFinite(before) || before <= 0 || before > now() || bucketOf(before, ms) !== before) return json(res, 400, { error: 'Bad date.' }); if (limited(who(req))) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+            const k = `${sym}|${tf}|${before}`; let p = olderCache.get(k); if (!p) { if (olderCache.size > 200) olderCache.delete(olderCache.keys().next().value!); p = opts.older(tf as Timeframe, sym, before); olderCache.set(k, p); p.catch(() => olderCache.delete(k)); }
+            try { return json(res, 200, { candles: await p }); } catch { return json(res, 502, { error: 'Older candles are not available right now.' }); }
+          }
           try { const r = await candles(tf as Timeframe, sym); return json(res, 200, { candles: r.candles.slice(-limit) }, r.stale ? { 'X-Bwenge-Stale': '1' } : {}); }
           catch (e) { const code = (e as { code?: string })?.code; return json(res, code === 'RATE_LIMIT' ? 429 : 502, { error: code === 'RATE_LIMIT' ? 'The data provider is rate limiting. Try again in a minute.' : /has no M\d+ /.test((e as Error)?.message ?? '') ? (e as Error).message : 'The data provider is not answering.' }); }
         }

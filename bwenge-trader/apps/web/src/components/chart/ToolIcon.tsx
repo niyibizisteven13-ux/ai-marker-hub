@@ -1,8 +1,64 @@
 import type { ReactElement } from 'react';
 import type { ToolId } from '../../lib/tools.js';
+import type { MoreTool } from '../../lib/toolsMore.js';
+
+const MORE: Record<MoreTool, string> = {
+  infoline: 'M4 18L14 8M4 18h.01M15 5h6v5h-6zM17 7.5h2',
+  angle: 'M4 19h16M4 19L17 6M12 19a8 8 0 00-2.4-5.6',
+  cross: 'M12 2v20M2 12h20',
+  flat: 'M3 14L19 5M3 19h18M3 14v5',
+  regression: 'M3 17L21 7M3 12L21 2M3 22L21 12M7 12v.01M12 14v.01M16 7v.01',
+  pitchfork: 'M3 12h18M9 5l0 14M9 5h12M9 19h12',
+  schiff: 'M3 15L21 11M8 6v13M8 6l13-3M8 19l13-3',
+  mschiff: 'M5 14L21 10M9 6v13M9 6l12-3M9 19l12-3',
+  inside: 'M6 12h12M9 6v12M9 6h9M9 18h9',
+  gannbox: 'M4 4h16v16H4zM4 10h16M4 14h16M10 4v16M14 4v16',
+  gannsquare: 'M4 4h16v16H4zM4 20L20 4M4 20L12 4M4 20l16-8',
+  gannfan: 'M4 20L20 4M4 20L10 4M4 20L20 10M4 20L20 16M4 20h16',
+  fibtrend: 'M3 17l5-9 4 5M12 6h9M12 10h9M12 14h9M12 19h9',
+  fibchannel: 'M3 12L15 3M5 15L18 6M7 18L20 9M9 21L21 13',
+  fibtime: 'M4 3v18M7 3v18M12 3v18M20 3v18',
+  fibttime: 'M3 16l4-8 3 5M12 3v18M16 3v18M21 3v18',
+  fibfan: 'M4 20L20 4M4 20L14 4M4 20L20 10M4 20h16V4',
+  fibarcs: 'M5 18a7 7 0 0114 0M8.5 18a3.5 3.5 0 017 0M2 18a10 10 0 0120 0',
+  fibcircles: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 6a6 6 0 100 12 6 6 0 000-12zM12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19z',
+  fibspiral: 'M12 12a2 2 0 012-2 3.5 3.5 0 013 4 5.5 5.5 0 01-6 5 8 8 0 01-7-9 9 9 0 0110-7',
+  ellipse: 'M12 6c5.5 0 9 2.7 9 6s-3.5 6-9 6-9-2.7-9-6 3.5-6 9-6z',
+  circle: 'M12 4a8 8 0 100 16 8 8 0 000-16z',
+  triangle: 'M12 4L21 19H3z',
+  rotrect: 'M9 3l12 7-6 11L3 14z',
+  arc: 'M4 18a8.5 8.5 0 0116 0z',
+  curve: 'M4 18C6 6 16 4 20 14',
+  path: 'M3 18l5-9 5 6 7-10M15 5h5v5',
+  polygon: 'M12 3l8 6-3 11H7L4 9z',
+  brush: 'M4 20c4 0 5-2 5-4a2.5 2.5 0 00-5 0c0 2 0 3-1 4M9 14L19 3l2 2-10 11',
+  highlighter: 'M4 21h16M7 14l8-10 5 4-8 10H8z',
+  arrowup: 'M12 4l7 8h-4v8H9v-8H5z',
+  arrowdown: 'M12 20l7-8h-4V4H9v8H5z',
+  xabcd: 'M3 18L8 5l4 8 4-6 5 12M3 18l9-5 9 6',
+  cypher: 'M3 19L7 8l4 6 5-11 5 13M3 19l8-5 10 2',
+  abcd: 'M4 18L9 6l5 8 6-10',
+  drives: 'M2 19l4-7 3 4 4-8 3 4 5-9',
+  shoulders: 'M2 19l4-7 2.5 4L12 4l3.5 12L18 12l4 7',
+  trianglepat: 'M3 4L21 11M3 20L21 13M5 5l4 13 4-10 3 7',
+  elliott5: 'M2 20l4-7 3 4 4-11 3 6 5-9',
+  elliott3: 'M3 5l6 9 5-5 6 11',
+  elliottabcde: 'M3 4l3 15 4-12 4 9 3-6 4 3',
+  elliottwxy: 'M3 5l5 11 5-8 7 12',
+  cycles: 'M5 3v18M10 3v18M15 3v18M20 3v18',
+  timecycles: 'M2 16a4 4 0 018 0M8 16a4 4 0 018 0M14 16a4 4 0 018 0',
+  sine: 'M2 12c3-9 6-9 9 0s7 9 11 0',
+  pricerange: 'M5 4h14M5 20h14M12 7v10M9.5 9.500L12 7l2.5 2.500M9.5 14.500L12 17l2.5-2.5',
+  daterange: 'M4 5v14M20 5v14M7 12h10M9.5 9.500L7 12l2.5 2.500M14.5 9.500L17 12l-2.5 2.5',
+  avwap: 'M4 16c4 2 5-9 9-7s4 5 8-1M4 12v8',
+  vprofile: 'M4 3v18M4 5h6M4 9h13M4 13h16M4 17h8',
+  callout: 'M4 4h16v11h-8l-5 5v-5H4z',
+  pricelabel: 'M4 20l3-5h13V6H7v9',
+  flag: 'M6 21V4l12 4-12 5',
+};
 
 /** Small line icons for the drawing tools (24×24, drawn with the current colour). */
-const P: Record<ToolId | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo' | 'lock' | 'unlock' | 'clone' | 'full' | 'exitfull' | 'keep' | 'close' | 'edit' | 'gear' | 'fx' | 'search', ReactElement> = {
+const P: Record<Exclude<ToolId, MoreTool> | 'list' | 'bell' | 'plus' | 'layers' | 'camera' | 'replay' | 'code' | 'save' | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo' | 'lock' | 'unlock' | 'clone' | 'full' | 'exitfull' | 'keep' | 'close' | 'edit' | 'gear' | 'fx' | 'search', ReactElement> = {
   cursor: <path d="M6 3l12 9-5.5 1.2L15 19l-2.4 1-2.4-5.6L6 18z" />,
   trend: <><path d="M5 19L19 5" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="5" r="2" /></>,
   ray: <><path d="M5 19L21 3" /><circle cx="5" cy="19" r="2" /><circle cx="12" cy="12" r="2" /></>,
@@ -35,9 +91,17 @@ const P: Record<ToolId | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo'
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
   gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>,
   fx: <><path d="M3 17c3 0 4-10 7-10M5 11h5" /><path d="M13 9l7 8M20 9l-7 8" /></>,
+  list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  bell: <><path d="M12 6.5a7 7 0 100 14 7 7 0 000-14z" /><path d="M12 10v3.8l2.5 1.5M3.5 6.5L6.5 4M20.5 6.5L17.5 4" /></>,
+  plus: <><path d="M12 4a8 8 0 100 16 8 8 0 000-16z" /><path d="M12 8.5v7M8.5 12h7" /></>,
+  layers: <path d="M12 4l9 5-9 5-9-5zM3.5 14l8.5 4.7 8.5-4.7" />,
+  camera: <><path d="M4 8h4l2-3h4l2 3h4v11H4z" /><circle cx="12" cy="13" r="3.5" /></>,
+  replay: <path d="M11 6L4 12l7 6zM20 6l-7 6 7 6z" />,
+  code: <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />,
+  save: <path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-7h8v7" />,
   search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>,
 };
-export type ToolIconName = keyof typeof P;
+export type ToolIconName = keyof typeof P | MoreTool;
 export function ToolIcon({ name, size = 18 }: { name: ToolIconName; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[name]}</svg>;
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name in MORE ? <path d={MORE[name as MoreTool]} /> : P[name as keyof typeof P]}</svg>;
 }

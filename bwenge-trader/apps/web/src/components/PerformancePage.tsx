@@ -16,7 +16,7 @@ export function PerformancePage({ log }: { log: LoggedSignal[] }) {
         {stat('down', 'Drawdown', `${p.maxDrawdownR.toFixed(1)}R`)}{stat('dollar', 'Profit factor', p.profitFactor === null ? '–' : p.profitFactor.toFixed(2))}{stat('stop', 'Loss streak', String(p.longestLosingStreak))}
         {stat('check', 'Done', String(p.closed))}{stat('bolt', 'Open', String(p.open))}{stat('hourglass', 'Expired', String(p.expired))}
       </div>
-      <div className="card"><svg viewBox="0 0 300 76" className="curve" role="img" aria-label="Result curve in R"><line x1="0" x2="300" y1={y(0)} y2={y(0)} stroke="rgba(255,255,255,.15)" strokeDasharray="3 3" /><polyline points={path} fill="none" stroke="#e6b84a" strokeWidth="2" strokeLinejoin="round" /></svg></div>
+      <div className="card"><svg viewBox="0 0 300 76" className="curve" role="img" aria-label="Result curve in R"><line x1="0" x2="300" y1={y(0)} y2={y(0)} stroke="rgba(255,255,255,.15)" strokeDasharray="3 3" /><polyline points={path} fill="none" stroke="#ffffff" strokeWidth="2" strokeLinejoin="round" /></svg></div>
       <div className="card split">{(['long', 'short'] as const).map((d) => <div key={d}><span className={`dirbadge mini ${d}`}><Icon name={d === 'long' ? 'up' : 'down'} size={14} title={d === 'long' ? 'Buys' : 'Sells'} /></span><b>{p.byDirection[d].trades}</b><span className="sub">{(p.byDirection[d].winRate * 100).toFixed(0)}% · {p.byDirection[d].avgR.toFixed(2)}R</span></div>)}</div>
       <p className="tiny"><Icon name="info" size={12} /> Ideal fills, no costs. The backtester adds spread and slippage.</p>
     </div>

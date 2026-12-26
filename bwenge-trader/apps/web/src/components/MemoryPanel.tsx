@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { specOf } from '@bwenge/data';
 import { Icon } from '@bwenge/ui';
 import { TF_MS, type Candle, type Signal, type Timeframe } from '@bwenge/engine';
 import type { LoggedSignal } from '@bwenge/core';
@@ -6,7 +7,6 @@ import { Chart } from './Chart.js';
 import { mdHm } from '../lib/tz.js';
 import { isFailed, isWin, useCharts, type ChartSnap, type Show, type SnapRow } from '../lib/useCharts.js';
 
-const NAME: Record<string, string> = { XAUUSD: 'Gold', BTCUSD: 'Bitcoin' };
 const KIND: Record<SnapRow['kind'], string> = { analysis: 'AI analysis', entry: 'Order placed', exit: 'Order finished', refused: 'Not opened', saved: 'Saved by you' };
 const SHOWS: Array<[Show, string]> = [['all', 'All'], ['failed', 'Failed'], ['wins', 'Wins'], ['trades', 'Trades'], ['analyses', 'AI analyses'], ['saved', 'Saved']];
 const OUT: Record<string, string> = { tp: 'target hit', sl: 'stopped out', expired: 'never filled', manual: 'closed by you', timeout: 'closed on time', cancelled: 'cancelled' };
@@ -26,15 +26,15 @@ function Viewer({ c, onClose, onDelete, onAsk }: { c: ChartSnap; onClose: () => 
   const tf = (c.tf in TF_MS ? c.tf : 'M15') as Timeframe, candles: Candle[] = c.candles.map(([time, open, high, low, close]) => ({ time, open, high, low, close, volume: 0 }));
   const lv = c.trade ? `${c.trade.direction === 'long' ? 'buy' : 'sell'} ${c.trade.entry}, stop ${c.trade.stop}, target ${c.trade.target}` : c.plan ? `${c.plan.direction === 'long' ? 'buy' : 'sell'} plan ${c.plan.entry}, stop ${c.plan.stop}` : `price ${c.price ?? ''}`;
   const res = resultText(c), failed = isFailed(c);
-  const ask = `Look at my ${NAME[c.symbol] ?? c.symbol} chart from ${mdHm(c.at)} (${KIND[c.kind].toLowerCase()}: ${lv}${c.trade?.outcome ? `, ${res}` : ''}). ${failed ? 'Why did it fail, and what should I do differently next time?' : 'What can I learn from it, and is anything like it setting up now?'}`;
+  const ask = `Look at my ${specOf(c.symbol).name} chart from ${mdHm(c.at)} (${KIND[c.kind].toLowerCase()}: ${lv}${c.trade?.outcome ? `, ${res}` : ''}). ${failed ? 'Why did it fail, and what should I do differently next time?' : 'What can I learn from it, and is anything like it setting up now?'}`;
   return <div className="memview" data-testid="memview">
     <div className="memvhead"><b>{c.title}</b><button onClick={onClose} aria-label="Close chart" title="Close">×</button></div>
     <div className="memchart">{candles.length ? <Chart candles={candles} tf={tf} drawings={c.drawings} signals={signalsOf(c, candles, tf)} showEma={false} clean markers={false} resetKey={c.id} /> : <p className="tiny">No candles were available when this was kept.</p>}</div>
-    <p className="tiny"><span className={`memkind k-${c.kind}`}>{KIND[c.kind]}</span> {NAME[c.symbol] ?? c.symbol} · {tf} · {mdHm(c.at)}{res ? <> · <b className={tone(c)}>{res}</b></> : null}</p>
+    <p className="tiny"><span className={`memkind k-${c.kind}`}>{KIND[c.kind]}</span> {specOf(c.symbol).name} · {tf} · {mdHm(c.at)}{res ? <> · <b className={tone(c)}>{res}</b></> : null}</p>
     {c.question && <p className="tiny">You asked: "{c.question}"</p>}
     {c.why && <p className="memwhy">{c.why}</p>}
     {c.note && <p className="memwhy">Your note: {c.note}</p>}
-    <div className="memact">{onAsk && <button onClick={() => onAsk(ask)}><Icon name="sparkle" size={13} /> Ask AI about this chart</button>}<button className="ghost" onClick={() => { if (window.confirm('Delete this chart from your memory?')) onDelete(); }}>Delete</button></div>
+    <div className="memact">{onAsk && <button onClick={() => onAsk(ask)}><Icon name="ai" size={13} /> Ask AI about this chart</button>}<button className="ghost" onClick={() => { if (window.confirm('Delete this chart from your memory?')) onDelete(); }}>Delete</button></div>
   </div>;
 }
 
@@ -50,12 +50,12 @@ export function MemoryPanel({ symbol, onAsk }: { symbol: string; onAsk?: (q: str
     <div className="botmoney"><div><span>Charts</span><b>{d.count.charts}</b></div><div><span>Won</span><b className="up">{d.count.wins}</b></div><div><span>Failed</span><b className="down">{d.count.failed}</b></div><div><span>Talks</span><b>{d.count.talks}</b></div></div>
     {view && <Viewer c={view} onClose={() => setView(null)} onAsk={onAsk} onDelete={() => void m.post('delete', { id: view.id }).then(() => setView(null))} />}
     <div className="memfilters" role="group" aria-label="Show">{SHOWS.map(([k, t]) => <button key={k} className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{t}</button>)}</div>
-    <div className="memsearch"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search (e.g. breakout, London, 2400)" aria-label="Search your charts" /><label><input type="checkbox" checked={!both} onChange={(e) => setBoth(!e.target.checked)} /> Only {NAME[symbol] ?? symbol}</label></div>
+    <div className="memsearch"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search (e.g. breakout, London, 2400)" aria-label="Search your charts" /><label><input type="checkbox" checked={!both} onChange={(e) => setBoth(!e.target.checked)} /> Only {specOf(symbol).name}</label></div>
     <div className="memlist">
       {d.charts.map((s) => <button key={s.id} className={`memrow ${tone(s)}`} onClick={() => void open(s.id)} disabled={opening === s.id}>
         <span className={`memkind k-${s.kind}`}>{KIND[s.kind]}</span>
         <span className="memtitle">{s.title}</span>
-        <span className="memmeta">{NAME[s.symbol] ?? s.symbol} · {mdHm(s.at)}{resultText(s) ? <> · <b className={tone(s)}>{resultText(s)}</b></> : null}</span>
+        <span className="memmeta">{specOf(s.symbol).name} · {mdHm(s.at)}{resultText(s) ? <> · <b className={tone(s)}>{resultText(s)}</b></> : null}</span>
         {s.why && <span className="memwhyline">{s.why}</span>}
       </button>)}
       {!d.charts.length && <p className="tiny">{show === 'all' && !q ? 'Nothing kept yet. Every order you place, every AI analysis that draws or plans, and every chart you save (Save chart, under the chart) appears here.' : 'Nothing matches.'}</p>}

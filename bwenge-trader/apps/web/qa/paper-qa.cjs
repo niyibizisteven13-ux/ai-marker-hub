@@ -16,7 +16,7 @@ const RUNS = [{ id: 'r1', at: Date.now(), kind: 'agent', question: 'plan a buy',
   await d.locator('.runhead').first().click(); ok('a run opens to show every tool call and result', (await d.getByTestId('runs').innerText()).includes('plan_position') && (await d.locator('.runbody').count()) === 1);
   await d.screenshot({ path: `${OUT}/paper.png` });
   const m = await (await b.newContext({ ...devices['iPhone 14'] })).newPage(); await setup(m); await m.goto(BASE); await m.getByTestId('mt5').waitFor(); await m.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Trade' }).click(); await m.locator('.m5-acct').waitFor();
-  ok('the phone Trade tab uses the paper account and shows the open position', (await m.locator('.m5-acct').innerText()).includes('10 192.00') && (await m.locator('.m5-pos').first().innerText()).includes('AI'));
+  ok('the phone Trade tab uses the paper account and shows the open position', (await m.locator('.m5-acct').innerText()).includes('10,192.00') && (await m.locator('.m5-pos').first().innerText()).includes('AI'));
   await m.screenshot({ path: `${OUT}/mt5-paper.png` }); await m.getByRole('button', { name: 'History', exact: true }).click(); await m.locator('.m5-history').waitFor(); ok('History shows the closed paper trade in money', (await m.locator('.m5-history').innerText()).includes('192.00'));
   await m.getByRole('button', { name: 'Settings', exact: true }).click(); await m.getByRole('button', { name: /Paper account/ }).click(); await m.getByTestId('paper').waitFor(); ok('Settings opens the paper account page', true);
   ok('no page errors', errs.length === 0, errs.join()); await b.close(); process.exit(bad ? 1 : 0);

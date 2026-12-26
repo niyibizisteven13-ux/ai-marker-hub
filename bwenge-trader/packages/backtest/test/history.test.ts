@@ -8,7 +8,7 @@ import { downloadHistory, readDotEnv } from '../src/history.js';
 
 const M5 = 300_000, T0 = Date.UTC(2024, 0, 1);
 const candle = (t: number): Candle => ({ time: t, open: 100, high: 101, low: 99, close: 100.5 });
-/** A fake vendor holding `n` candles from T0. It answers like Twelve Data: the NEWEST `limit` candles between `from` and `to`, whatever the start date is. */
+/** A fake vendor holding `n` candles from T0. It answers like the real feed: the NEWEST `limit` candles between `from` and `to`, whatever the start date is. */
 const vendor = (n: number, fail: Array<'RATE_LIMIT' | 'AUTH'> = []) => {
   const calls: Array<{ from?: number; to?: number }> = [];
   const p: MarketDataProvider = { name: 'fake', async history(r) { calls.push({ from: r.from, to: r.to }); const f = fail.shift(); if (f) throw Object.assign(new Error(f), { code: f });
@@ -41,5 +41,5 @@ describe('history download', () => {
   it('other errors (like a bad key) are not hidden', async () => { await expect(run({ provider: vendor(10, ['AUTH']).p, out: join(mkdtempSync(join(tmpdir(), 'bw-h-')), 'z.csv') })).rejects.toThrow('AUTH'); });
 });
 describe('readDotEnv', () => {
-  it('reads keys, ignores comments and strips quotes', () => { const f = join(mkdtempSync(join(tmpdir(), 'bw-e-')), '.env'); writeFileSync(f, '# note\nTWELVEDATA_API_KEY="abc123"\nPORT=5180\n  BAD LINE\n'); expect(readDotEnv(f)).toEqual({ TWELVEDATA_API_KEY: 'abc123', PORT: '5180' }); expect(readDotEnv('/nonexistent/.env')).toEqual({}); });
+  it('reads keys, ignores comments and strips quotes', () => { const f = join(mkdtempSync(join(tmpdir(), 'bw-e-')), '.env'); writeFileSync(f, '# note\nRESEND_API_KEY="abc123"\nPORT=5180\n  BAD LINE\n'); expect(readDotEnv(f)).toEqual({ RESEND_API_KEY: 'abc123', PORT: '5180' }); expect(readDotEnv('/nonexistent/.env')).toEqual({}); });
 });

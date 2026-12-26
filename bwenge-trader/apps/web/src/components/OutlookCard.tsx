@@ -14,9 +14,9 @@ export function OutlookCard({ symbol = 'XAUUSD' }: { symbol?: string }) {
   const trusted = o.quality.buy.verdict === 'useful' || o.quality.sell.verdict === 'useful';
   const Bar = ({ label, s, cls }: { label: string; s: Side; cls: string }) => <div className="olrow"><span>{label}</span><div className="olbar"><i className={cls} style={{ width: `${Math.min(100, s.chance * 100)}%` }} /><b style={{ left: `${Math.min(100, s.base * 100)}%` }} title={`Typical: ${pct(s.base)}`} /></div><em>{pct(s.chance)}</em></div>;
   return (
-    <div className="card outlook" data-testid="outlook"><h4><Icon name="sparkle" size={14} />Outlook<span className={`olpill ${o.lean}`}>{o.lean === 'none' ? 'No edge' : o.lean === 'buy' ? 'Leans buy' : 'Leans sell'}</span></h4>
+    <div className="card outlook" data-testid="outlook"><h4>Outlook<span className={`olpill ${o.lean}`}>{o.lean === 'none' ? 'No edge' : o.lean === 'buy' ? 'Leans buy' : 'Leans sell'}</span></h4>
       <Bar label="Buy" s={o.buy} cls="up" /><Bar label="Sell" s={o.sell} cls="down" />
-      <p className="tiny">Chance a trade taken now ends in profit (stop 1.5 ATR, target 1.5R). The mark is the usual rate. {trusted ? 'The model beat guessing on newer data.' : 'On newer data the model was barely better than guessing, so do not lean on it.'}</p>
+      <p className="tiny">{trusted ? 'Beat guessing on newer data.' : 'Barely better than guessing on newer data. Do not lean on it.'}</p>
     </div>
   );
 }

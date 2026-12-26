@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import { TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
-import { degenerate, follow, logicalToTime, moveHandle, pick, pickHandle, place, shift, snap, start, timeToLogical, TOOLS, toolOf, type DrawTool, type Pt, type UserDrawing, type View } from '../../lib/tools.js';
+import { degenerate, endOpen, extend, follow, isFree, isOpen, slim, wantsText, logicalToTime, moveHandle, pick, pickHandle, place, shift, snap, start, timeToLogical, TOOLS, toolOf, type DrawTool, type Pt, type UserDrawing, type View } from '../../lib/tools.js';
 import type { DrawCtl } from '../../lib/useUserDrawings.js';
 import { DrawLayer } from './DrawLayer.js';
 
@@ -20,7 +20,9 @@ export interface Radial { x: number; y: number; pt: Pt }
  * - long-press or right-click (a tap on a phone) opens the circle of tools at that point
  * - Delete removes the selection; Ctrl+Z / Ctrl+Y undo and redo; Alt+letter picks a tool
  */
-export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: RefObject<{ chart: IChartApi; series: ISeriesApi<'Candlestick'> } | null>, latest: RefObject<{ candles: Candle[]; tf: Timeframe }>, draw: DrawCtl | undefined) {
+export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: RefObject<{ chart: IChartApi; series: ISeriesApi<'Candlestick'> } | null>, latest: RefObject<{ candles: Candle[]; tf: Timeframe }>, draw: DrawCtl | undefined, digits = 2, profile = false) {
+  const prof = useRef(profile); prof.current = profile;
+  const dec = useRef(digits); dec.current = digits;
   const [radial, setRadial] = useState<Radial | null>(null);
   const drawRef = useRef(draw); drawRef.current = draw;
   const mode = useRef<Mode>({ k: 'idle' });
@@ -30,7 +32,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
   const view = (): View | null => {
     const a = api.current, h = host.current, l = latest.current; if (!a || !h || !l || l.candles.length < 2) return null;
     const ts = a.chart.timeScale(), times = l.candles.map((c) => c.time), barMs = TF_MS[l.tf];
-    return { toX: (t) => ts.logicalToCoordinate(timeToLogical(times, barMs, t) as never), toY: (p) => a.series.priceToCoordinate(p), width: ts.width(), height: a.chart.paneSize(0).height || h.clientHeight - ts.height(), barMs, digits: 2 };
+    return { toX: (t) => ts.logicalToCoordinate(timeToLogical(times, barMs, t) as never), toY: (p) => a.series.priceToCoordinate(p), width: ts.width(), height: a.chart.paneSize(0).height || h.clientHeight - ts.height(), barMs, digits: dec.current, bars: l.candles };
   };
   const toPt = (x: number, y: number, magnet = drawRef.current?.magnet ?? false): Pt | null => {
     const a = api.current, l = latest.current; if (!a || !l || !l.candles.length) return null;
@@ -41,7 +43,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
   const refresh = () => {
     const d = drawRef.current, L = layer.current; if (!L || !d) return; const m = mode.current;
     const edited = m.k === 'handle' || m.k === 'body' ? m.d : null;
-    L.state = { items: edited ? d.items.map((x) => (x.id === edited.id ? edited : x)) : d.items, draft: m.k === 'placing' ? m.d : null, selectedId: d.selected?.id ?? null, hidden: d.hidden }; L.requestUpdate();
+    L.state = { items: edited ? d.items.map((x) => (x.id === edited.id ? edited : x)) : d.items, draft: m.k === 'placing' ? m.d : null, selectedId: d.selected?.id ?? null, hidden: d.hidden, profile: prof.current }; L.requestUpdate();
   };
   /** A new position's stop distance: 6% of the visible price range, so it is easy to grab at any zoom. */
   const stepNow = (v: View | null) => { const s = api.current?.series; if (!v || !s) return 1; return Math.abs((s.coordinateToPrice(0) ?? 0) - (s.coordinateToPrice(v.height) ?? 0)) * 0.06 || 1; };
@@ -62,16 +64,16 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
     const onOverlay = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.radial-scrim, .objbar, .drawhint, .studylg');
     let timer: ReturnType<typeof setTimeout> | null = null; const stopTimer = () => { if (timer) clearTimeout(timer); timer = null; };
     const openRadial = (x: number, y: number) => { const pt = toPt(x, y, false); if (pt) { mode.current = { k: 'idle' }; setRadial({ x, y, pt }); } };
-    const finish = (d: UserDrawing) => { mode.current = { k: 'idle' }; const v = view(); if (v && degenerate(d, v)) { refresh(); return; } drawRef.current?.add(d); };
+    const finish = (d: UserDrawing) => { mode.current = { k: 'idle' }; const v = view(); if (v && degenerate(d, v)) { refresh(); return; } if (d.tool === 'callout') { const t = window.prompt('Text', ''); if (!t) { refresh(); return; } d = { ...d, text: t.slice(0, 200) }; } drawRef.current?.add(d); };
     const step = () => stepNow(view());
 
     const down = (e: PointerEvent) => {
       const dc = drawRef.current; if (!dc || e.button === 2 || onOverlay(e)) return; const { x, y } = local(e); if (!inPane(x, y)) return; const v = view(); if (!v) return;
       if (dc.tool !== 'cursor') {
         e.preventDefault(); e.stopPropagation(); const pt = toPt(x, y); if (!pt) return; const m = mode.current;
-        if (m.k === 'placing') { const r = place(m.d, pt); if (r.done) finish(r.d); else { mode.current = { ...m, d: r.d }; refresh(); } return; }
+        if (m.k === 'placing') { const r = place(m.d, pt); if (isOpen(m.d.tool) && Math.hypot(x - m.downX, y - m.downY) < 6 && Date.now() - m.downAt < 450) { const o = endOpen(m.d); if (o) finish(o); return; } if (r.done) finish(r.d); else { mode.current = { ...m, d: r.d, downX: x, downY: y, downAt: Date.now() }; refresh(); } return; }
         const d = start(dc.tool as DrawTool, pt, dc.style, step(), v.barMs);
-        if (toolOf(d.tool).anchors <= 1) { if (d.tool === 'text') { const t = window.prompt('Text', ''); if (!t) return; d.text = t.slice(0, 200); } finish(d); return; }
+        if (toolOf(d.tool).anchors <= 1) { if (wantsText(d.tool)) { const t = window.prompt('Text', ''); if (!t) return; d.text = t.slice(0, 200); } finish(d); return; }
         mode.current = { k: 'placing', d, downX: x, downY: y, downAt: Date.now() }; refresh(); return;
       }
       const sel = dc.selected && !dc.hidden ? dc.selected : null, hi = sel && !sel.locked ? pickHandle(sel, v, x, y) : null;
@@ -85,7 +87,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
       const m = mode.current; if (m.k === 'idle') return; const { x, y } = local(e);
       if (m.k === 'press') { if (Math.hypot(x - m.x, y - m.y) > 6) { stopTimer(); mode.current = { k: 'idle' }; } return; }
       const pt = toPt(x, y); if (!pt) return;
-      if (m.k === 'placing') mode.current = { ...m, d: follow(m.d, pt) };
+      if (m.k === 'placing') { const raw = isFree(m.d.tool) ? toPt(x, y, false) : pt; if (raw) mode.current = { ...m, d: isFree(m.d.tool) ? extend(m.d, raw) : follow(m.d, raw) }; }
       else if (m.k === 'handle') mode.current = { ...m, d: moveHandle(drawRef.current?.items.find((q) => q.id === m.d.id) ?? m.d, m.i, pt), moved: true };
       else if (m.k === 'body') { const raw = toPt(x, y, false); if (!raw) return; const orig = drawRef.current?.items.find((q) => q.id === m.d.id) ?? m.d; mode.current = { ...m, d: shift(orig, raw.t - m.from.t, raw.p - m.from.p), moved: true }; }
       refresh();
@@ -93,6 +95,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
     const up = (e: PointerEvent) => {
       const m = mode.current; stopTimer();
       if (m.k === 'press') { mode.current = { k: 'idle' }; if (m.touch && Date.now() - m.at < 300) openRadial(m.x, m.y); return; }
+      if (m.k === 'placing' && isFree(m.d.tool)) { mode.current = { k: 'idle' }; if (m.d.pts.length > 3) finish(slim(m.d)); else refresh(); return; }
       if (m.k === 'placing') { const { x, y } = local(e); if (toolOf(m.d.tool).anchors === 2 && Math.hypot(x - m.downX, y - m.downY) > 8 && m.d.pts.length === 2) { const pt = toPt(x, y); if (pt) finish(place(m.d, pt).d); } return; }
       if (m.k === 'handle' || m.k === 'body') { mode.current = { k: 'idle' }; scrollable(drawRef.current?.tool === 'cursor'); if (m.moved) drawRef.current?.update(m.d); refresh(); }
     };
@@ -100,6 +103,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
     const key = (e: KeyboardEvent) => {
       const dc = drawRef.current; if (!dc) return; const tag = (e.target as HTMLElement | null)?.tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable) return;
       if (e.key === 'Escape') { if (mode.current.k === 'placing') { mode.current = { k: 'idle' }; refresh(); } if (dc.tool !== 'cursor') dc.setTool('cursor'); else if (dc.selected) dc.select(null); return; }
+      if (e.key === 'Enter' && mode.current.k === 'placing' && isOpen(mode.current.d.tool)) { const o = endOpen(mode.current.d); if (o) { e.preventDefault(); finish(o); } return; }
       if ((e.key === 'Delete' || e.key === 'Backspace') && dc.selected && !dc.selected.locked) { e.preventDefault(); dc.remove(dc.selected.id); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) { const k = e.key.toLowerCase(); if (k === 'z' && !e.shiftKey) { e.preventDefault(); dc.undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); dc.redo(); } return; }
       if (e.altKey && !e.ctrlKey && !e.metaKey) { const t = TOOLS.find((q) => q.key && q.key === e.code.replace('Key', '').toLowerCase()); if (t) { e.preventDefault(); dc.setTool(t.id); } }
@@ -112,7 +116,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
   const pickFromRadial = (t: DrawTool) => {
     const r = radial, dc = drawRef.current, v = view(); setRadial(null); if (!r || !dc || !v) return;
     const d = start(t, r.pt, dc.style, stepNow(v), v.barMs);
-    if (toolOf(t).anchors <= 1) { if (t === 'text') { const s = window.prompt('Text', ''); if (!s) return; d.text = s.slice(0, 200); } dc.add(d); return; }
+    if (toolOf(t).anchors <= 1) { if (wantsText(t)) { const s = window.prompt('Text', ''); if (!s) return; d.text = s.slice(0, 200); } dc.add(d); return; }
     dc.setTool(t); mode.current = { k: 'placing', d, downX: r.x, downY: r.y, downAt: Date.now() }; refresh();
   };
   return { radial, closeRadial: () => setRadial(null), pickFromRadial, view };

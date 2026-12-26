@@ -15,7 +15,7 @@ export function splitLots(lots: number, pct: number, step = 0.01): { partial: nu
 
 /** The management plan for one signal as plain steps, with lot sizes when known. */
 export function planSteps(s: Signal, lots: number | undefined, plan: PositionPlan = DEFAULT_PLAN): PlanStep[] {
-  const long = s.direction === 'long', f = (n: number) => n.toFixed(2); const tp1 = s.takeProfits[0]!, tp2 = s.takeProfits[1] ?? tp1;
+  const long = s.direction === 'long', f = (n: number) => n.toFixed(s.digits ?? 2); const tp1 = s.takeProfits[0]!, tp2 = s.takeProfits[1] ?? tp1;
   const sp = lots !== undefined ? splitLots(lots, plan.partialPct) : undefined; const pctText = `${Math.round(plan.partialPct * 100)}%`;
   const steps: PlanStep[] = [{ kind: 'entry', price: s.entryPrice, text: `${long ? 'Buy' : 'Sell'} at ${f(s.entryPrice)}${lots !== undefined ? ` (${lots.toFixed(2)} lot)` : ''}` }];
   steps.push({ kind: 'stop', price: s.stopLoss, text: `Stop loss ${f(s.stopLoss)}` });
@@ -29,5 +29,5 @@ export function planSteps(s: Signal, lots: number | undefined, plan: PositionPla
 export function adviceAfterTarget(s: Signal, plan: PositionPlan = DEFAULT_PLAN): string {
   const tp2 = s.takeProfits[1]; const pct = Math.round(plan.partialPct * 100);
   if (!tp2 || tp2 === s.takeProfits[0]) return 'The position is complete.';
-  return `Take ${pct}% off${plan.breakevenAfterPartial ? `, move the stop to ${s.entryPrice.toFixed(2)}` : ''} and let the rest run to ${tp2.toFixed(2)}.`;
+  return `Take ${pct}% off${plan.breakevenAfterPartial ? `, move the stop to ${s.entryPrice.toFixed(s.digits ?? 2)}` : ''} and let the rest run to ${tp2.toFixed(s.digits ?? 2)}.`;
 }

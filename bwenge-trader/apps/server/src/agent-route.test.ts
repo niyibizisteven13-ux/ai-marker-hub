@@ -1,3 +1,4 @@
+import { asStream } from './asStream.testutil.js';
 import { mkdtempSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,7 @@ const planTurns = [[{ type: 'tool_use', id: 't1', name: 'plan_position', input: 
 async function boot(firstTurn?: object[]) {
   const dir = mkdtempSync(join(tmpdir(), 'route-')); let i = 0; const turns = firstTurn ? [firstTurn, [{ type: 'text', text: 'Proposed. Press confirm.' }]] : planTurns;
   const f = (async () => new Response(JSON.stringify({ content: turns[Math.min(i++, 1)], usage: { input_tokens: 300, output_tokens: 30 } }), { status: 200 })) as unknown as typeof fetch;
-  const ai = createAnalyst({ apiKey: 'k', fetcher: f, getRun: () => run, now: () => WED, getCandles: () => candles }); const runlog = new RunLog(join(dir, 'r.jsonl')); const book = new PaperBook(join(dir, 'p.json'), { now: () => WED });
+  const ai = createAnalyst({ apiKey: 'k', fetcher: asStream(f), getRun: () => run, now: () => WED, getCandles: () => candles }); const runlog = new RunLog(join(dir, 'r.jsonl')); const book = new PaperBook(join(dir, 'p.json'), { now: () => WED });
   const last = candles.at(-1)!; const paper: PaperApi = { snapshot: (u) => book.snapshot(u, 2400), follow: () => 'ok', followPlan: (u) => { const r = book.followLastPlan(u, last, 'M15', M); return typeof r === 'string' ? r : 'ok'; }, cancel: (u, id) => book.cancel(u, id, 2400), order: async (u, req) => { const v = validateOrder(req, { price: 2400, atr: 4, open: true, minRR: req.from === 'ai' ? 1.5 : 0 }); if (!v.ok) return { result: 'invalid', error: v.error }; const r = book.openMarket(u, { source: req.from === 'ai' ? 'ai' : 'manual', direction: v.order.direction, lots: v.order.lots, entry: v.order.entry, stop: v.order.stop, target: v.order.target, rr: v.order.rr }, last.time); return typeof r === 'string' ? { result: r } : { result: 'ok' }; }, auto: (u, p) => book.setAuto(u, p), reset: (u) => book.reset(u), onAiPlan: (u, plan) => { book.aiPlan(u, plan, last, 'M15', M); } };
   const answered: unknown[][] = []; const charts = { list: () => ({ charts: [], count: { charts: 0, failed: 0, wins: 0, notes: 0, talks: 0 }, notes: [] }), get: () => null, save: () => null, remove: () => false, remember: () => null, forget: () => 0, answered: (...a: unknown[]) => { answered.push(a); } };
   const app = createApp({ now: () => WED, webRoot: dir, ai, runlog, paper, charts, price: () => 2400, login: { user: 't', password: 'pw-pw-pw' } }); const s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); servers.push(s);

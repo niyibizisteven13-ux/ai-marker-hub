@@ -3,7 +3,7 @@ const { chromium } = require('playwright'); const fs = require('node:fs'); const
 (async () => {
   const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message)); let body = null;
   await p.route('**/api/alerts/status', (r) => r.fulfill({ json: { ai: true } }));
-  await p.route('**/api/backtest/status', (r) => r.fulfill({ json: { state: 'ready', candles: 24980, days: 365 } }));
+  await p.route('**/api/backtest/status*', (r) => r.fulfill({ json: { state: 'ready', candles: 24980, days: 365 } }));
   await p.route('**/api/backtest', (r) => { body = JSON.parse(r.request().postData() || '{}'); r.fulfill({ body: fs.readFileSync(REPORT, 'utf8'), contentType: 'application/json' }); });
   await p.route('**/api/backtest/candles*', (r) => r.fulfill({ body: fs.readFileSync(BARS, 'utf8'), contentType: 'application/json' }));
   await p.route('**/api/ai/chat', (r) => r.fulfill({ json: { answer: 'Short answer.', unverified: [] } }));
@@ -17,7 +17,7 @@ const { chromium } = require('playwright'); const fs = require('node:fs'); const
   await p.locator('.panel').evaluate((e) => (e.scrollTop = 0)); await p.screenshot({ path: `${OUT}/bt-result.png` });
   await p.locator('.panel').evaluate((e) => (e.scrollTop = 99999)); await p.screenshot({ path: `${OUT}/bt-result2.png` });
   await p.getByText('Watch it live').click(); await p.locator('.btlive canvas').first().waitFor({ timeout: 15000 });
-  await p.locator('.live-top .when', { hasText: '2024' }).waitFor(); const t0 = await p.locator('.live-top .when').innerText(); await p.getByRole('group', { name: 'Speed' }).getByText('60×').click(); await p.waitForTimeout(2500);
+  await p.locator('.live-top .when', { hasText: /\d\d-\d\d \d\d:\d\d/ }).waitFor(); const t0 = await p.locator('.live-top .when').innerText(); await p.getByRole('group', { name: 'Speed' }).getByText('60×').click(); await p.waitForTimeout(2500);
   const t1 = await p.locator('.live-top .when').innerText(); ok('the live view runs: the clock moves forward', t1 > t0);
   await p.screenshot({ path: `${OUT}/live-1.png` });
   await p.getByLabel('Next trade').click(); await p.getByRole('group', { name: 'Speed' }).getByText('1×').click(); await p.waitForTimeout(3500);

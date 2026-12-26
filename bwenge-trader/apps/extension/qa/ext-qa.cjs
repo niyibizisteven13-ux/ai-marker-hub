@@ -8,9 +8,10 @@ const MOCK = (title, interval) => `<!doctype html><html><head><title>${title}</t
   const errors = []; ctx.on('page', (p) => p.on('pageerror', (e) => errors.push(String(e))));
   let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15000 }); const id = sw.url().split('/')[2];
   ok('extension loads and its background worker runs', !!id, id);
-  await sw.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' })).catch(() => {}); await new Promise((r) => setTimeout(r, 2500));
+  ok('live needs no key: the first run asks the public feed, never the demo', await sw.evaluate(async () => { for (let i = 0; i < 60; i++) { const s = (await chrome.storage.local.get('status')).status; if (s) return s.mode === 'live'; await new Promise((r) => setTimeout(r, 250)); } return false; }));
+  await sw.evaluate(() => chrome.storage.local.set({ demo: true })); await new Promise((r) => setTimeout(r, 2500));
   const stored = await sw.evaluate(() => chrome.storage.local.get(['run', 'status']));
-  ok('background analysed candles and stored a result (demo data, no key)', !!stored.run && stored.run.price > 1000 && stored.status.mode === 'demo', JSON.stringify({ price: stored.run?.price, log: stored.run?.log.length }));
+  ok('background analysed candles and stored a result (demo data)', !!stored.run && stored.run.price > 1000 && stored.status.mode === 'demo', JSON.stringify({ price: stored.run?.price, log: stored.run?.log.length }));
   ok('history was scanned into a signal log', (stored.run?.log.length ?? 0) >= 1);
 
   // Side panel page.
@@ -27,9 +28,7 @@ const MOCK = (title, interval) => `<!doctype html><html><head><title>${title}</t
   // Options page saves settings.
   const opt = await ctx.newPage(); await opt.goto(`chrome-extension://${id}/options.html`); await opt.getByLabel('Risk per trade').fill('2'); await opt.waitForTimeout(400);
   const savedRisk = await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => r.settings?.riskPercent)); ok('options page saves settings', savedRisk === 2, String(savedRisk));
-  await opt.getByLabel('Twelve Data API key').fill('TESTKEY123'); await opt.getByRole('button', { name: 'Save' }).click(); await opt.waitForTimeout(300);
-  ok('data key is kept in extension storage only', (await sw.evaluate(() => chrome.storage.local.get('apiKey').then((r) => r.apiKey))) === 'TESTKEY123');
-  await sw.evaluate(() => chrome.storage.local.remove('apiKey')); await opt.close();
+  await opt.getByRole('switch', { name: 'Demo prices' }).click(); await opt.waitForTimeout(300); ok('the demo switch is stored', (await sw.evaluate(() => chrome.storage.local.get('demo').then((r) => r.demo))) === false); await opt.getByRole('switch', { name: 'Demo prices' }).click(); await opt.waitForTimeout(2500); await opt.close();
 
   // Content script on a (mocked) TradingView gold chart.
   await ctx.route('https://www.tradingview.com/**', (route) => route.fulfill({ contentType: 'text/html', body: MOCK(route.request().url().includes('eur') ? 'EURUSD 1.0834 ▲ +0.1%' : 'XAUUSD 2,345.67 ▲ +0.32% Unnamed', '15') }));

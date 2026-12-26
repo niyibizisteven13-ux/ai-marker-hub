@@ -20,7 +20,7 @@ describe('service worker push handling', () => {
   });
   it('ignores images from other sites, trims long text, and copes with a broken payload', async () => {
     const w = boot(); w.handlers.push!(w.ev({ data: { json: () => ({ title: 'x'.repeat(500), body: 'y'.repeat(900), image: 'https://evil.example.com/p.png' }) } })); w.handlers.push!(w.ev({ data: { json: () => { throw new Error('plain text'); } } })); w.handlers.push!(w.ev({ data: null })); await w.settle();
-    expect(w.shown[0]![0].length).toBe(120); expect(w.shown[0]![1].body.length).toBe(300); expect(w.shown[0]![1].image).toBeUndefined(); expect(w.shown[1]![0]).toBe('Bwenge'); expect(w.shown).toHaveLength(3);
+    expect(w.shown[0]![0].length).toBe(120); expect(w.shown[0]![1].body.length).toBe(300); expect(w.shown[0]![1].image).toBeUndefined(); expect(w.shown[1]![0]).toBe('Fidxtrade'); expect(w.shown).toHaveLength(3);
   });
   it('a tap focuses the open app or opens it', async () => {
     const w = boot(); let closed = false; w.handlers.notificationclick!(w.ev({ notification: { close: () => { closed = true; } } })); await w.settle(); expect(closed).toBe(true); expect(w.focus()).toBe(1);

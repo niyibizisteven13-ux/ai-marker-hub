@@ -1,21 +1,22 @@
-/* Shared look for Bwenge's web app and extension: dark glass, gold accent, icons before words. */
-:root { --bg: #0a0d12; --panel: rgba(18,23,31,.82); --card: rgba(255,255,255,.04); --line: rgba(255,255,255,.09); --text: #e8ecf2; --muted: #8b95a5; --gold: #e6b84a; --green: #22c59a; --red: #f05252; --blue: #60a5fa; color-scheme: dark; }
-.chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 3px 8px; font-size: 12px; font-weight: 700; border: 1px solid var(--line); background: var(--card); color: var(--muted); white-space: nowrap; }
-.chip.green { color: var(--green); border-color: rgba(34,197,154,.4); background: rgba(34,197,154,.08); } .chip.red { color: var(--red); border-color: rgba(240,82,82,.4); background: rgba(240,82,82,.08); }
-.chip.amber { color: var(--gold); border-color: rgba(230,184,74,.4); background: rgba(230,184,74,.08); } .chip.blue { color: var(--blue); border-color: rgba(96,165,250,.4); background: rgba(96,165,250,.08); }
-.signal { background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.025)); border: 1px solid var(--line); border-radius: 16px; padding: 14px; backdrop-filter: blur(14px); box-shadow: 0 8px 30px rgba(0,0,0,.35); }
-.sig-head { display: flex; align-items: center; gap: 12px; }
-.dirbadge { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; } .dirbadge.long { background: rgba(34,197,154,.14); color: var(--green); box-shadow: inset 0 0 0 1px rgba(34,197,154,.4); } .dirbadge.short { background: rgba(240,82,82,.14); color: var(--red); box-shadow: inset 0 0 0 1px rgba(240,82,82,.4); }
-.sig-title { font-weight: 800; font-size: 20px; letter-spacing: .02em; line-height: 1.1; } .sig-title span { font-size: 11px; font-weight: 700; color: var(--muted); margin-left: 4px; } .sig-title.long { color: var(--green); } .sig-title.short { color: var(--red); }
-.sig-sub { color: var(--muted); font-size: 12px; margin-top: 3px; } .sig-sub svg { vertical-align: -2px; }
+/* Shared look for the Fidxtrade app and extension: black ground, white words and icons, green and red only for trade levels and results. */
+:root {
+  --bg: #000; --panel: #000; --card: #0b0b0b; --raised: #0f0f0f; --hover: #171717; --line: #1e1e1e; --line2: #2c2c2c;
+  --text: #fff; --muted: #a3a3a3; --green: #3ecf8e; --red: #ff6b6b;
+  /* Older names, still used around the app: both are the white accent now. */
+  --gold: #fff; --blue: #fff;
+  --font: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; color-scheme: dark;
+}
+.chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 3px 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--muted); white-space: nowrap; }
+.chip.green { color: var(--green); border-color: rgba(62,207,142,.4); background: rgba(62,207,142,.08); } .chip.red { color: var(--red); border-color: rgba(255,107,107,.4); background: rgba(255,107,107,.08); }
+.chip.amber { color: var(--gold); border-color: rgba(255,255,255,.26); background: rgba(255,255,255,.05); } .chip.blue { color: var(--blue); border-color: rgba(255,255,255,.26); background: rgba(255,255,255,.05); }
 .grow { flex: 1; min-width: 0; }
-.levels { display: grid; gap: 6px; margin: 14px 0 10px; }
-.lv { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 12px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text); transition: background .15s, border-color .15s; }
-.lv:hover { background: rgba(255,255,255,.07); } .lv b { flex: 1; font-size: 17px; font-variant-numeric: tabular-nums; } .lv em { font-style: normal; color: var(--muted); font-size: 12px; }
-.lv.gold { color: var(--gold); } .lv.red { color: var(--red); } .lv.green { color: var(--green); } .lv b, .lv em { color: var(--text); } .lv em { color: var(--muted); }
-.sig-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.pill { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--text); } .pill.btn { cursor: pointer; margin-left: auto; color: var(--muted); } .pill.warn { color: #f1d48a; border-color: rgba(230,184,74,.4); }
-.tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; } .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--muted); padding: 3px 8px; border-radius: 8px; background: rgba(255,255,255,.04); border: 1px solid var(--line); }
-.why-open { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; color: #c7cfdb; } .why-open ul { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 3px; } .why-open p { margin: 6px 0 0; line-height: 1.5; } .tiny { font-size: 12px; color: var(--muted); }
+.dirbadge { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--hover); } .dirbadge.long { color: var(--green); } .dirbadge.short { color: var(--red); }
+.signal .sig-head { margin-bottom: 14px; } .sig-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .sig-head h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
+.levels { display: grid; } .lv { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 11px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--muted); font-size: 13px; text-align: left; } button.lv:hover { border-color: #555; } .lv span { flex: 1; } .lv em { font-style: normal; font-size: 12px; } .lv b { color: var(--text); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; } .lv.red b { color: var(--red); } .lv.green b { color: var(--green); }
+.cta { display: flex; align-items: center; justify-content: center; width: 100%; height: 44px; margin-top: 18px; border: 0; border-radius: 22px; background: #fff; color: #000; font-size: 14px; font-weight: 600; } .cta:hover:not(:disabled) { background: #e2e2e2; } .cta:disabled { background: #1f1f1f; color: var(--muted); cursor: default; }
+.whybtn { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; padding: 4px 0; border: 0; background: none; color: var(--muted); font-size: 13px; } .whybtn:hover { color: var(--text); }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; } .tag { font-size: 12px; color: var(--muted); padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line2); display: inline-flex; gap: 4px; align-items: center; }
+.why-open { margin-top: 8px; font-size: 13px; line-height: 1.55; color: #d4d4d4; } .why-open ul { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 4px; } .why-open p { margin: 8px 0 0; } .tiny { font-size: 12px; color: var(--muted); }
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line2); font-size: 13px; color: var(--text); }
+.plan { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; } .plan li { display: flex; gap: 8px; align-items: flex-start; } .plan svg { flex: none; margin-top: 3px; color: var(--muted); }
 .gauge text { font-family: inherit; }
-.plan { list-style: none; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.035); border: 1px solid var(--line); display: grid; gap: 6px; font-size: 12.5px; color: #c7cfdb; } .plan li { display: flex; gap: 8px; align-items: flex-start; } .plan svg { flex: none; margin-top: 2px; color: var(--gold); }

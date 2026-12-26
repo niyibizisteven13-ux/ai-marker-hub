@@ -43,7 +43,7 @@ function Result({ r, onAsk, onWatch }: { r: BtReport; onAsk?: (q: string) => voi
       <div className="card"><h4><Icon name="layers" size={14} />Strategies</h4><Row name="Zones" g={r.byStrategy.zones} tone="gold" /><Row name="Swift trend" g={r.byStrategy.swift} tone="violet" /></div>
       <div className="card"><h4><Icon name="clock" size={14} />Older vs newest</h4><Row name="Older" g={r.split.before} /><Row name="Newest" g={r.split.after} /></div>
       <details className="card trades"><summary><Icon name="list" size={14} /> Recent trades ({r.trades.length})</summary>{r.trades.map((t, i) => <div key={i} className="trow"><span className={`dir ${t.dir}`}>{t.dir === 'buy' ? 'BUY' : 'SELL'}</span><span>{day(t.time)}</span><span className="sub">{t.strategy === 'swift' ? 'Swift' : 'Zones'} · {OUTCOME[t.outcome] ?? t.outcome}</span><em className={t.r >= 0 ? 'up' : 'down'}>{r2(t.r)}</em></div>)}</details>
-      {onAsk && <button className="askai" onClick={() => onAsk(ask)}><Icon name="sparkle" size={15} /> Explain with AI</button>}
+      {onAsk && <button className="askai" onClick={() => onAsk(ask)}><Icon name="ai" size={15} /> Explain with AI</button>}
       <p className="tiny fine"><Icon name="info" size={12} /> Spread and slippage included. Past results are not a promise.</p>
     </div>
   );
@@ -54,7 +54,7 @@ export function BacktestPanel({ onAsk, symbol = 'XAUUSD' }: { onAsk?: (q: string
   const off = st?.state === 'off', loading = st?.state === 'downloading', ready = st?.state === 'ready';
   return (
     <div className="stack" data-testid="backtest">
-      <div className="btHead"><span className="orb"><Icon name="candle" size={16} /></span><b>Backtest</b><div className={`btdata ${st?.state ?? ''}`}>{loading && <><Spark size={12} /> {st!.candles.toLocaleString()} candles…</>}{ready && <><i className="ok" /> XAUUSD · {st!.days}d</>}{off && 'Needs the data key'}{st?.state === 'error' && 'History unavailable'}{!st && <Spark size={12} />}</div></div>
+      <div className="btHead"><div className={`btdata ${st?.state ?? ''}`}>{loading && <><Spark size={12} /> {st!.candles.toLocaleString()} candles…</>}{ready && <><i className="ok" /> XAUUSD · {st!.days}d</>}{off && 'Needs the data key'}{st?.state === 'error' && 'History unavailable'}{!st && <Spark size={12} />}</div></div>
       <div className="card btctl">
         <Seg label="Period" value={s.days} options={[[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y']]} onChange={(days) => setS({ ...s, days })} />
         <Seg label="Strategy" value={s.strategies} options={[['both', 'Both'], ['smc', 'Zones'], ['swift', 'Swift']]} onChange={(strategies) => setS({ ...s, strategies })} />
