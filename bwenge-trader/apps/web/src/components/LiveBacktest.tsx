@@ -8,7 +8,7 @@ import { mdHm } from '../lib/tz.js';
 import type { BtReport } from '../lib/useBacktest.js';
 
 const SPEEDS: Array<[string, number]> = [['1×', 1.2], ['4×', 5], ['16×', 20], ['60×', 80]]; // candles per second
-const START = 90, UP = '#22c59a', DOWN = '#f05252', GOLD = '#e6b84a';
+const START = 90, UP = '#3ecf8e', DOWN = '#ff6b6b', ENTRY = '#ffffff';
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
 const r1 = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
@@ -26,8 +26,8 @@ export function LiveBacktest({ report, onClose, symbol = 'XAUUSD' }: { report: B
 
   useEffect(() => {
     if (!bars || !host.current) return;
-    const chart: IChartApi = createChart(host.current, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: 'transparent' }, textColor: '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: { vertLines: { color: 'rgba(255,255,255,0.03)' }, horzLines: { color: 'rgba(255,255,255,0.03)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)' }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 12 } });
-    const series: ISeriesApi<'Candlestick'> = chart.addSeries(CandlestickSeries, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false, priceLineColor: GOLD });
+    const chart: IChartApi = createChart(host.current, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: 'transparent' }, textColor: '#a3a3a3', fontFamily: "'Geist Variable', ui-sans-serif, system-ui, sans-serif" }, grid: { vertLines: { color: 'rgba(255,255,255,0.03)' }, horzLines: { color: 'rgba(255,255,255,0.03)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)' }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 12 } });
+    const series: ISeriesApi<'Candlestick'> = chart.addSeries(CandlestickSeries, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false, priceLineColor: ENTRY });
     const markers = createSeriesMarkers(series, []); let lines: IPriceLine[] = [], openKey = -1, shown = -1, lastCount = -1, raf = 0, last = performance.now(), hud = 0;
     const clear = () => { lines.forEach((l) => series.removePriceLine(l)); lines = []; };
     const frame = (now: number) => {
@@ -39,7 +39,7 @@ export function LiveBacktest({ report, onClose, symbol = 'XAUUSD' }: { report: B
       const c = formingCandle(bars[i]!, f); series.update({ ...c, time: c.time as UTCTimestamp });
       snap.current = snapshot(placed, pos.current, c.close, 10_000); cur.current = { price: c.close, time: c.time, forming: f };
       const s = snap.current, key = s.open ? placed.indexOf(s.open) : -1;
-      if (key !== openKey) { clear(); openKey = key; if (s.open) lines = [[s.open.entry, GOLD, 'Entry'], [s.open.stop, DOWN, 'Stop'], [s.open.target, UP, 'Target']].map(([price, color, title]) => series.createPriceLine({ price: price as number, color: color as string, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: title as string })); }
+      if (key !== openKey) { clear(); openKey = key; if (s.open) lines = [[s.open.entry, ENTRY, 'Entry'], [s.open.stop, DOWN, 'Stop'], [s.open.target, UP, 'Target']].map(([price, color, title]) => series.createPriceLine({ price: price as number, color: color as string, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: title as string })); }
       if (s.closed.length + (s.open ? 1 : 0) !== lastCount) {
         lastCount = s.closed.length + (s.open ? 1 : 0); const m: SeriesMarker<UTCTimestamp>[] = [];
         for (const t of [...s.closed, ...(s.open ? [s.open] : [])]) { m.push({ time: t.in as UTCTimestamp, position: t.dir === 1 ? 'belowBar' : 'aboveBar', shape: t.dir === 1 ? 'arrowUp' : 'arrowDown', color: t.dir === 1 ? UP : DOWN, text: t.dir === 1 ? 'BUY' : 'SELL' }); if (s.closed.includes(t)) m.push({ time: t.out as UTCTimestamp, position: t.dir === 1 ? 'aboveBar' : 'belowBar', shape: 'circle', color: t.r >= 0 ? UP : DOWN, text: r1(t.r) }); }

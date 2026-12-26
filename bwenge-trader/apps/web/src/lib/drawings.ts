@@ -9,9 +9,9 @@ export type Item =
   | { kind: 'vline'; x: number; color: string; dashed?: boolean }
   | { kind: 'text'; x: number; y: number; text: string; color: string; align?: 'left' | 'right'; size?: number; bg?: string };
 
-export const COLORS = { bull: '34,197,154', bear: '240,82,82', gold: '230,184,74', blue: '96,165,250', grey: '150,160,175', ai: '167,139,250' };
+export const COLORS = { bull: '62,207,142', bear: '255,107,107', gold: '255,255,255', blue: '200,200,200', grey: '150,150,150', ai: '255,255,255' };
 const rgba = (c: string, a: number) => `rgba(${c},${a})`;
-const ZONE_COLOR: Record<ZoneKind, { bull: string; bear: string }> = { demand: { bull: COLORS.bull, bear: COLORS.bull }, supply: { bull: COLORS.bear, bear: COLORS.bear }, orderBlock: { bull: '56,189,248', bear: '244,114,182' }, fvg: { bull: '167,139,250', bear: '251,146,60' } };
+const ZONE_COLOR: Record<ZoneKind, { bull: string; bear: string }> = { demand: { bull: '215,215,215', bear: '215,215,215' }, supply: { bull: '140,140,140', bear: '140,140,140' }, orderBlock: { bull: '190,190,190', bear: '120,120,120' }, fvg: { bull: '165,165,165', bear: '165,165,165' } };
 
 function xRange(from: number, to: number | null, c: Conv): [number, number] | null {
   const a = from <= c.firstTime ? 0 : c.timeToX(from);
@@ -97,7 +97,7 @@ export function layoutSignal(s: Signal, c: Conv, now: number): Item[] {
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yT), y2: Math.max(yE, yT), fill: rgba(COLORS.bull, 0.16 * a), stroke: rgba(COLORS.bull, 0.5 * a) });
   out.push({ kind: 'rect', x1, x2, y1: Math.min(yE, yS), y2: Math.max(yE, yS), fill: rgba(COLORS.bear, 0.16 * a), stroke: rgba(COLORS.bear, 0.5 * a) });
   out.push({ kind: 'line', x1, x2, y: yE, color: rgba(COLORS.gold, a), width: 2 });
-  const risk = Math.abs(s.entryPrice - s.stopLoss), PILL = 'rgba(8,10,15,.78)', right = Math.min(x2, c.width) - 6;
+  const risk = Math.abs(s.entryPrice - s.stopLoss), PILL = 'rgba(0,0,0,.8)', right = Math.min(x2, c.width) - 6;
   // Labels sit at the right end of the box (in the empty space after the newest candle) as small pills, so stacked signals and candles never print over each other.
   s.takeProfits.forEach((tp, i) => { const y = c.priceToY(tp); if (i > 0 && y !== null) out.push({ kind: 'line', x1, x2, y, color: rgba(COLORS.bull, 0.6 * a), dashed: true, width: 1 }); });
   if (!live) return out; // finished signals stay on the chart as quiet boxes, without text

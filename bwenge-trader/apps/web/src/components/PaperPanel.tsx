@@ -29,7 +29,7 @@ export function OrderTicket({ paper, market, balance, riskPercent }: { paper: Re
       <div className="tkgrid"><label>Lots<input inputMode="decimal" value={lots} placeholder={est ? `auto ${est.toFixed(2)}` : 'auto'} onChange={(e) => setLots(e.target.value)} aria-label="Lots" /></label><label>Stop<input inputMode="decimal" value={touched ? stop : ''} placeholder={sug('long')?.stop ?? '–'} onChange={(e) => { setTouched(true); setStop(e.target.value); }} aria-label="Stop loss" /></label><label>Target<input inputMode="decimal" value={touched ? target : ''} placeholder={sug('long')?.target ?? '–'} onChange={(e) => { setTouched(true); setTarget(e.target.value); }} aria-label="Take profit" /></label></div>
       <div className="tkbtns"><button className="sellbtn" disabled={paper.busy || price === null} onClick={() => void place('short')}><small>Sell</small><b>{price !== null ? price.toFixed(2) : '–'}</b></button><button className="buybtn" disabled={paper.busy || price === null} onClick={() => void place('long')}><small>Buy</small><b>{price !== null ? price.toFixed(2) : '–'}</b></button></div>
       <p className="tiny">{touched ? 'Your stop and target are used for both.' : 'Empty fields use 1.5 ATR for the stop and 3 ATR for the target, on the side you press.'} Paper money only.</p>
-      {note && <p className="tiny" role="status" style={{ color: note.includes('opened') ? 'var(--green)' : '#f1d48a' }}>{note}</p>}
+      {note && <p className="tiny" role="status" style={{ color: note.includes('opened') ? 'var(--green)' : '#d4d4d4' }}>{note}</p>}
     </div>
   );
 }
@@ -56,7 +56,7 @@ export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnTy
           <button className={`modechip ${snap.autoFollow.engine ? 'on' : ''}`} aria-pressed={snap.autoFollow.engine} disabled={busy} onClick={() => void act('auto', { engine: !snap.autoFollow.engine })} title="Follow every new signal from the rules engine">Engine signals</button>
         </div>
         <p className="tiny">Simulated money. Risk {snap.riskPercent}% per trade, spread and slippage included. No real order is ever placed.</p>
-        {msg && <p className="tiny" role="alert" style={{ color: '#f1d48a' }}>{msg}</p>}
+        {msg && <p className="tiny" role="alert" style={{ color: '#d4d4d4' }}>{msg}</p>}
       </div>
       {market && <OrderTicket paper={paper} market={market} balance={snap.balance} riskPercent={snap.riskPercent} />}
       <div className="card"><h4><Icon name="scale" size={14} />Scorecard</h4>

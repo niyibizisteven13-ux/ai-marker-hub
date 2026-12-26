@@ -15,7 +15,7 @@ function Options() {
   const num = (v: string, d: number) => (v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
   return (
     <div className="pad" style={{ maxWidth: 560, margin: '0 auto' }}>
-      <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="sliders" size={20} /> Bwenge</h2>
+      <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="sliders" size={20} /> Fidxtrade</h2>
       <section className="card"><h4><Icon name="live" size={14} /> Live data</h4>
         <label className="field">Twelve Data key<input type="password" autoComplete="off" spellCheck={false} aria-label="Twelve Data API key" value={key} onChange={(e) => { setKey(e.target.value); setSaved(false); }} placeholder="demo mode if empty" /></label>
         <div className="row"><button className="ib wide" onClick={() => { void store.saveApiKey(key).then(() => setSaved(true)); }}><Icon name="check" size={15} /> Save</button>{saved && <span className="chip green">Saved</span>}</div>

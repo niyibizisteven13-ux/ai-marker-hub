@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DISCLAIMER, Icon } from '@bwenge/ui';
+import { DISCLAIMER, Icon, Mark } from '@bwenge/ui';
 import uiCss from '@bwenge/ui/src/ui.css';
 import overlayCss from './overlay.css';
 import { readChart, type ChartInfo } from './tradingview.js';
@@ -26,7 +26,7 @@ function Overlay() {
     <div className="wrap" style={{ right: pos.right, bottom: pos.bottom }} data-testid="bwenge-overlay">
       <div className="panel">
         <div className="bar" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}>
-          <svg width="20" height="20" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <Mark size={18} />
           <b>{price ? price.toFixed(2) : '—'}</b>{r && <small className={r.change >= 0 ? 'up' : 'down'}>{r.change >= 0 ? '▲' : '▼'}{Math.abs(r.change).toFixed(2)}</small>}
           <span className="sp" />
           <button className="ib" title="Open side panel" aria-label="Open side panel" onClick={() => { void chrome.runtime.sendMessage({ type: 'open-panel' }); }}><Icon name="list" size={15} /></button>

@@ -10,7 +10,7 @@ const BOT = { canControl: false, config: { on: true, riskPercent: 1, dailyLossR:
 (async () => {
   const b = await chromium.launch(); const errs = []; const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); p.on('pageerror', (e) => { console.log('PAGEERR', e.message); errs.push(e.message); });
   await p.route('**/api/me', (r) => r.fulfill({ json: { owner: false, email: 'a@b.co' } })); await p.route('**/api/bot', (r) => r.fulfill({ json: BOT }));
-  await p.goto(BASE); await p.getByRole('tab', { name: 'AI bot' }).click(); await p.waitForTimeout(1500); await p.getByTestId('learning').waitFor({ timeout: 5000 }); const t = await p.getByTestId('learning').innerText();
+  await p.goto(BASE); await p.getByRole('tab', { name: 'Bot' }).click(); await p.waitForTimeout(1500); await p.getByTestId('learning').waitFor({ timeout: 5000 }); const t = await p.getByTestId('learning').innerText();
   ok('shows lessons and the champion', t.includes('312 lessons') && t.includes('1.5 ATR stop'));
   ok('shows the rule and the diary', t.includes('Asia session') && t.includes('Lost 2 of 3'));
   ok('shows why trades lose and the leaderboard', t.includes('Stopped within two candles') && t.includes('Random side') && t.includes('Champion twin'));

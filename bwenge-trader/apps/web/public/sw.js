@@ -1,6 +1,6 @@
 // App shell cache + phone/desktop push alerts. Live data and API calls are never cached.
-const CACHE = 'bwenge-shell-v3';
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon.svg', '/icon-128.png']))); self.skipWaiting(); });
+const CACHE = 'fidxtrade-shell-v1';
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png']))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
@@ -9,8 +9,8 @@ self.addEventListener('fetch', (e) => {
 });
 self.addEventListener('push', (e) => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch { /* plain text push */ }
-  const title = typeof d.title === 'string' ? d.title.slice(0, 120) : 'Bwenge';
-  e.waitUntil(self.registration.showNotification(title, { body: typeof d.body === 'string' ? d.body.slice(0, 300) : '', tag: typeof d.tag === 'string' ? d.tag : undefined, icon: '/icon-128.png', badge: '/icon-128.png', image: typeof d.image === 'string' && d.image.startsWith(self.location.origin) ? d.image : undefined, data: { url: '/' }, renotify: true }));
+  const title = typeof d.title === 'string' ? d.title.slice(0, 120) : 'Fidxtrade';
+  e.waitUntil(self.registration.showNotification(title, { body: typeof d.body === 'string' ? d.body.slice(0, 300) : '', tag: typeof d.tag === 'string' ? d.tag : undefined, icon: '/icon-192.png', badge: '/icon-192.png', image: typeof d.image === 'string' && d.image.startsWith(self.location.origin) ? d.image : undefined, data: { url: '/' }, renotify: true }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

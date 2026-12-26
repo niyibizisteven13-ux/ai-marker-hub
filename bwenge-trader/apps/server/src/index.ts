@@ -110,7 +110,7 @@ const alerts: AlertsApi | undefined = scanner ? {
   publicKey: vapid?.publicKey, email: !!mail && emailTo.length > 0, kinds,
   subscribe: (sub, user) => { const st = store.load(), mine = { ...sub, ...(user ? { user } : {}) }; const i = st.subs.findIndex((s) => s.endpoint === sub.endpoint); if (i >= 0) st.subs[i] = mine; else if (st.subs.length >= 100) return 'full'; else st.subs.push(mine); store.save(st); return 'ok'; },
   unsubscribe: (endpoint) => { const st = store.load(); st.subs = st.subs.filter((s) => s.endpoint !== endpoint); store.save(st); },
-  test: async (sub) => (pushSender ? pushSender(cleanSubscription(sub)!, { title: 'Bwenge test alert', body: 'Alerts are working on this device.', tag: 'bwenge-test', url: baseUrl }) : 'error'),
+  test: async (sub) => (pushSender ? pushSender(cleanSubscription(sub)!, { title: 'Fidxtrade test alert', body: 'Alerts are working on this device.', tag: 'bwenge-test', url: baseUrl }) : 'error'),
   snapshot: (token) => scanner.snapshotByToken(token),
 } : undefined;
 
@@ -251,7 +251,7 @@ const onClose = (user: string, o: PaperOrder) => {
   remember(user, o); if (user === 'bot') recordLesson(o); if (user === 'bot') botNote(symbolOf(o), `${o.tag ?? 'bot'}: ${o.signal.direction === 'long' ? 'buy' : 'sell'} ${o.signal.entryPrice} closed ${o.outcome === 'tp' ? 'at the target' : o.outcome === 'sl' ? 'at the stop' : o.outcome === 'timeout' ? 'on time' : o.outcome}, ${o.rNet}R ($${o.pnl}). ${o.why ?? ''}`); const sp = specOf(symbolOf(o)), dir = o.signal.direction === 'long' ? 'buy' : 'sell';
   const head = o.outcome === 'tp' ? `won ${o.rNet}R` : o.outcome === 'sl' ? `FAILED: stopped out ${o.rNet}R` : o.outcome === 'timeout' ? `closed on time ${o.rNet}R` : 'FAILED: never filled';
   log(`paper ${user}: ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`);
-  void notifyUser(user, `Bwenge · ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`, (o.why ?? '').slice(0, 280), `paper-${o.id}`, o.outcome !== 'tp' && o.outcome !== 'timeout' && user !== 'bot');
+  void notifyUser(user, `Fidxtrade · ${sp.short} ${dir} ${o.signal.entryPrice} ${head}`, (o.why ?? '').slice(0, 280), `paper-${o.id}`, o.outcome !== 'tp' && o.outcome !== 'timeout' && user !== 'bot');
 };
 const keepsMemory = (u: string) => u !== 'bot' && u !== 'system';
 const orderTitle = (o: PaperOrder) => `${specOf(symbolOf(o)).short} ${o.signal.direction === 'long' ? 'BUY' : 'SELL'} ${o.signal.entryPrice} · stop ${o.signal.stopLoss} · target ${o.signal.takeProfits[0]} (${o.source === 'engine' ? 'engine signal' : o.source === 'ai' ? 'AI plan' : o.source === 'bot' ? 'AI bot' : 'manual'})`;
@@ -264,7 +264,7 @@ const onExit = (user: string, o: PaperOrder) => {
   people.add({ user, kind: 'exit', symbol: sym, tf: entryTf, price: priceOf(sym), title: `${orderTitle(o)} → ${end}`, why: [o.why, o.note].filter(Boolean).join(' · ') || undefined, candles: candlesOf(sym), trade: t });
 };
 const onRefused = (user: string, text: string) => { if (!keepsMemory(user)) return; const sym = /bitcoin|\bBTC/i.test(text) ? 'BTCUSD' : 'XAUUSD'; people.add({ user, kind: 'refused', symbol: sym, tf: entryTf, price: priceOf(sym), title: `Order not opened: ${text.slice(0, 120)}`, why: text, candles: candlesOf(sym) }); };
-const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1, onClose, onOpen, onExit, onRefused, onRefuse: (u, text) => void notifyUser(u, 'Bwenge · order not opened', text, `refused-${Date.now()}`, true) });
+const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1, onClose, onOpen, onExit, onRefused, onRefuse: (u, text) => void notifyUser(u, 'Fidxtrade · order not opened', text, `refused-${Date.now()}`, true) });
 // Finished trades from before the memory existed are learned once.
 { let n = 0; for (const u of book.users()) for (const o of book.account(u).orders) if (o.status === 'closed' && o.outcome && o.outcome !== 'cancelled' && !journal.has(o.id) && remember(u, o)) n++; if (n) log(`trade memory: ${n} earlier trade${n > 1 ? 's' : ''} learned`); }
 const paper: PaperApi = {
@@ -306,7 +306,7 @@ const rebuildMissed = async () => {
         const read = technicalRead(setsAt(full, r.at), r.at), ctx = contextOf(read, undefined, r.at, undefined, r.question);
         const e = journal.add({ id: `plan-${sym}-${r.at}`, user: r.user, symbol: sym, source: 'ai', direction: plan.direction, entry: plan.entry, stop: plan.stop, target: plan.targets[0], rr: plan.rr, outcome: res.outcome, r: res.outcome === 'expired' ? null : res.r, best: res.best, nearest: res.nearest, ctx, openedAt: r.at, closedAt: res.closedAt, reconstructed: true });
         if (e) log(`trade memory: rebuilt ${sym} ${plan.direction} ${plan.entry} (${res.outcome})`);
-        if (e && e.outcome !== 'tp' && failed++ < 3) await notifyUser(r.user, `Bwenge · ${specOf(sym).short} ${plan.direction === 'long' ? 'buy' : 'sell'} ${plan.entry} ${e.outcome === 'sl' ? `FAILED ${e.r}R` : 'never filled'} (recorded)`, e.why.slice(0, 280), `rebuilt-${e.id}`, true);
+        if (e && e.outcome !== 'tp' && failed++ < 3) await notifyUser(r.user, `Fidxtrade · ${specOf(sym).short} ${plan.direction === 'long' ? 'buy' : 'sell'} ${plan.entry} ${e.outcome === 'sl' ? `FAILED ${e.r}R` : 'never filled'} (recorded)`, e.why.slice(0, 280), `rebuilt-${e.id}`, true);
       }
     }
   } catch (err) { log(`trade memory rebuild failed: ${(err as Error).message}`); } finally { rebuilding = false; }
@@ -387,15 +387,15 @@ const botTick = async () => {
           if (d.brain === 'model' && vec) learning.rememberVec(r.id, vec);
           const dir = r.signal.direction === 'long' ? 'BUY' : 'SELL', text = `${dir} ${r.signal.entryPrice} · stop ${r.signal.stopLoss} · target ${r.signal.takeProfits[0]} (${r.signal.riskReward}R)${r.status === 'pending' ? ', waiting for the entry' : ''}`;
           botNote(sym, `${d.brain}: opened ${text}. ${d.why}`); log(`bot ${sym} ${d.brain}: ${text}`);
-          void notifyUser('bot', `Bwenge bot · ${spec.short} ${text}`, d.why.slice(0, 200), `bot-${r.id}`, false);
+          void notifyUser('bot', `Fidxtrade bot · ${spec.short} ${text}`, d.why.slice(0, 200), `bot-${r.id}`, false);
         }
         saveBot();
       } catch (e) { log(`bot ${sym} failed: ${(e as Error).message}`); }
     }
     // Once per tick: keep the rulebook current, compare the variants (every six hours), and write yesterday's diary when the day has changed.
     try {
-      learning.refreshRulesIfStale(); const events = learning.runTournament(); for (const e of events) { botNote('XAUUSD', e.text); log(`learning: ${e.text}`); if (e.kind === 'promoted') void notifyUser('bot', 'Bwenge bot · new champion', e.text.slice(0, 240), `bot-champion-${e.at}`, false); }
-      const diary = learning.maybeDiary(); if (diary) { botNote('XAUUSD', `What I learned (${diary.day}): ${diary.headline}`); void notifyUser('bot', `Bwenge bot · what I learned (${diary.day})`, diary.lines.slice(0, 3).join(' ').slice(0, 240), `bot-diary-${diary.day}`, false); }
+      learning.refreshRulesIfStale(); const events = learning.runTournament(); for (const e of events) { botNote('XAUUSD', e.text); log(`learning: ${e.text}`); if (e.kind === 'promoted') void notifyUser('bot', 'Fidxtrade bot · new champion', e.text.slice(0, 240), `bot-champion-${e.at}`, false); }
+      const diary = learning.maybeDiary(); if (diary) { botNote('XAUUSD', `What I learned (${diary.day}): ${diary.headline}`); void notifyUser('bot', `Fidxtrade bot · what I learned (${diary.day})`, diary.lines.slice(0, 3).join(' ').slice(0, 240), `bot-diary-${diary.day}`, false); }
     } catch (e) { log(`learning failed: ${(e as Error).message}`); }
   } finally { botBusy = false; }
 };
@@ -434,7 +434,7 @@ const autopilot = new Autopilot({
     try {
       const r = await ai!.agent(trig.question, [], 'autopilot');
       runlog.add({ at: t0, kind: 'agent', user: 'system', question: `${trig.label}: ${trig.question}`.slice(0, 500), market: 'open', price, steps: r.steps ?? [], trace: r.trace ?? [], answer: r.answer.slice(0, 900), plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, ms: Date.now() - t0 });
-      if (r.plan) { book.aiPlan('system', r.plan, lastCandle(), entryTf, barMs, 'XAUUSD', ctxNow('XAUUSD', r.plan.reason)); await broadcast(`Bwenge agent · ${trig.label}`, `${r.plan.direction === 'long' ? 'BUY' : 'SELL'} ${r.plan.entry} · stop ${r.plan.stop} · target ${r.plan.targets[0]} (${r.plan.rr}R). ${r.answer.split(/(?<=[.!?])\s/)[0] ?? ''}`.slice(0, 220), 'bwenge-agent'); }
+      if (r.plan) { book.aiPlan('system', r.plan, lastCandle(), entryTf, barMs, 'XAUUSD', ctxNow('XAUUSD', r.plan.reason)); await broadcast(`Fidxtrade agent · ${trig.label}`, `${r.plan.direction === 'long' ? 'BUY' : 'SELL'} ${r.plan.entry} · stop ${r.plan.stop} · target ${r.plan.targets[0]} (${r.plan.rr}R). ${r.answer.split(/(?<=[.!?])\s/)[0] ?? ''}`.slice(0, 220), 'bwenge-agent'); }
       log(`autopilot: ${trig.label} done${r.plan ? ' (plan made)' : ''}`);
     } catch (e) { runlog.add({ at: t0, kind: 'agent', user: 'system', question: `${trig.label}: ${trig.question}`.slice(0, 500), market: 'open', price, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: Date.now() - t0, error: (e as Error).message.slice(0, 200) }); throw e; }
   },
@@ -443,7 +443,7 @@ const autopilot = new Autopilot({
     const st = store.load(), orders = book.users().flatMap((u) => book.account(u).orders);
     const facts = collectFacts({ day, run: st.run, orders, runs: runlog.all(), events: news?.events() ?? [], brief: st.brief, edge: st.edge }); const r = await ai!.review(facts);
     store.patch({ reviews: [...(st.reviews ?? []), { day, at: Date.now(), text: r.answer, facts, unverified: r.unverified }].slice(-30) }); log(`evening review written for ${day}`);
-    await broadcast('Bwenge evening review', r.answer.replace(/\s+/g, ' ').slice(0, 200), 'bwenge-review', true);
+    await broadcast('Fidxtrade evening review', r.answer.replace(/\s+/g, ' ').slice(0, 200), 'bwenge-review', true);
   },
 });
 // Levels the agent was asked to watch: checked here every 15 seconds while the market is open, with no one at the screen. Only symbols that have an active alert cost any data calls.
@@ -514,7 +514,7 @@ const measureGoldGap = () => {
 };
 const app = createApp({ cacheFile: resolve(dataBase, 'history-cache.json'), keepFresh: !!history,  goldTokens: goldTokensInfo, charts, canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 30)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 400), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest, backtests: btcBacktest ? { BTCUSD: btcBacktest } : undefined, bot: botApi, botAdmins: (env.BOT_ADMINS ?? (allowedList.includes('*') ? '' : allowedList.join(','))).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean), ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
-  log(`Bwenge Trader on http://${host}:${port}  live data: ${provider || goldFromGecko ? 'on' : 'off (demo only)'}  gold ticks: ${goldHub ? 'Finnhub' : tokenHub ? 'PAX Gold (Binance), anchored to spot' : 'off'}  gold: ${goldFromGecko ? 'CoinGecko (PAX Gold)' : provider ? `Twelve Data${gecko ? ', CoinGecko if it fails' : ''}` : 'none'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
+  log(`Fidxtrade on http://${host}:${port}  live data: ${provider || goldFromGecko ? 'on' : 'off (demo only)'}  gold ticks: ${goldHub ? 'Finnhub' : tokenHub ? 'PAX Gold (Binance), anchored to spot' : 'off'}  gold: ${goldFromGecko ? 'CoinGecko (PAX Gold)' : provider ? `Twelve Data${gecko ? ', CoinGecko if it fails' : ''}` : 'none'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
   log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);

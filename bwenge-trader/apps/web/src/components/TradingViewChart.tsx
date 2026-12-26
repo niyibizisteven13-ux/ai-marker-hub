@@ -19,7 +19,7 @@ export function TradingViewChart({ tf, symbol = 'OANDA:XAUUSD' }: { tf: Timefram
     const target = document.createElement('div'); target.id = `tv_${Math.random().toString(36).slice(2, 8)}`; target.style.height = '100%'; el.appendChild(target);
     loadScript().then(() => {
       if (dead || !window.TradingView) return;
-      new window.TradingView.widget({ autosize: true, symbol, interval: TV_INTERVAL[tf], timezone: getZone() === 'device' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'Etc/UTC' : getZone(), theme: 'dark', style: '1', locale: 'en', toolbar_bg: '#0b0e13', backgroundColor: '#0b0e13', enable_publishing: false, allow_symbol_change: false, withdateranges: true, hide_side_toolbar: false, container_id: target.id });
+      new window.TradingView.widget({ autosize: true, symbol, interval: TV_INTERVAL[tf], timezone: getZone() === 'device' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'Etc/UTC' : getZone(), theme: 'dark', style: '1', locale: 'en', toolbar_bg: '#000000', backgroundColor: '#000000', enable_publishing: false, allow_symbol_change: false, withdateranges: true, hide_side_toolbar: false, container_id: target.id });
     }).catch((e: Error) => { if (!dead) setError(e.message); });
     return () => { dead = true; el.innerHTML = ''; };
   }, [tf, symbol]);

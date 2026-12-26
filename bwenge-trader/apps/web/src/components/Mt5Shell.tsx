@@ -11,7 +11,7 @@ export interface Quote { price: number | null; bid: string; ask: string; up: boo
 export interface Idea { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; stop: number; target: number; rr: number; ai: boolean; price: number | null }
 export interface Deal { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; exit: number; r: number; time: number }
 const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Quotes'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']];
-const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Bwenge AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order', bot: 'AI bot', memory: 'Chart memory' };
+const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'Ask AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order', bot: 'AI bot', memory: 'Chart memory' };
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, ' ');
 const dt = full;
 
@@ -25,12 +25,12 @@ export interface Mt5Props {
 export function Mt5Shell(p: Mt5Props) {
   const [tfOpen, setTfOpen] = useState(false); const q = p.quote;
   const rows: Array<[IconName, string, string, () => void]> = [
-    ...(p.hasAi ? [['sparkle', 'Bwenge AI', 'Chat, agent, drawings', () => p.setSub('ai')] as [IconName, string, string, () => void]] : []),
+    ...(p.hasAi ? [['sparkle', 'Ask AI', 'Chat, agent, drawings', () => p.setSub('ai')] as [IconName, string, string, () => void]] : []),
     ['folder', 'Chart memory', 'Every order, failure and AI analysis, kept', () => p.setSub('memory')], ['bolt', 'AI bot', 'Demo money it trades by itself', () => p.setSub('bot')], ['scale', 'Paper account', 'Simulated money, scorecard: AI vs engine', () => p.setSub('paper')], ['list', 'Agent log', 'Every AI run, step by step', () => p.setSub('runs')],
     ['news', 'Weekly brief', 'News, key levels, what worked', () => p.setSub('brief')], ['candle', 'Backtest', 'Strategies on real history', () => p.setSub('backtest')], ['sliders', 'Strategies and risk', 'Account, risk, detectors, news filter', () => p.setSub('strategy')],
     ['list', 'Signal log', 'Every signal and its result', () => p.setSub('log')], ['chart', 'Performance', 'Win rate and R', () => p.setSub('stats')],
     ...(p.alerts.supported ? [['bell', p.alerts.on ? 'Alerts: on' : 'Alerts: off', 'Push alerts for new signals', p.alerts.toggle] as [IconName, string, string, () => void]] : []),
-    ['layers', 'Style: MetaTrader', 'Tap to use the Bwenge style', p.onSkin],
+    ['layers', 'Style: MetaTrader', 'Tap to use the Fidxtrade style', p.onSkin],
   ];
   return (
     <div className="mt5" data-testid="mt5">
@@ -50,13 +50,13 @@ export function Mt5Shell(p: Mt5Props) {
             <div className="m5-sym"><b>{p.symbol}, {p.tf}</b><span>{p.ohlc}</span></div>
             <div className="m5-tools">
               <button className="m5-ic" onClick={() => setTfOpen(!tfOpen)} aria-label="Timeframe" aria-expanded={tfOpen}>{p.tf}</button>
-              <button className="m5-ic" onClick={() => p.onChartSrc(p.chartSrc === 'bwenge' ? 'tv' : 'bwenge')} aria-label="Switch chart" title={p.chartSrc === 'bwenge' ? 'Switch to TradingView' : 'Switch to the Bwenge chart'}>{p.chartSrc === 'bwenge' ? 'TV' : <Icon name="layers" size={17} />}</button>
+              <button className="m5-ic" onClick={() => p.onChartSrc(p.chartSrc === 'bwenge' ? 'tv' : 'bwenge')} aria-label="Switch chart" title={p.chartSrc === 'bwenge' ? 'Switch to TradingView' : 'Switch to the Fidxtrade chart'}>{p.chartSrc === 'bwenge' ? 'TV' : <Icon name="layers" size={17} />}</button>
               <button className="m5-ic" onClick={() => p.setTab('trade')} aria-label="Trade"><Icon name="scale" size={17} /></button>
             </div>
             {tfOpen && <div className="m5-pop" role="menu">{p.tfs.map((t) => <button key={t} className={t === p.tf ? 'on' : ''} onClick={() => { p.onTf(t); setTfOpen(false); }}>{t}</button>)}</div>}
           </header>
           <div className="m5-chartbody">{p.chartCol}</div>
-          {p.hasAi && <button className="m5-fab" onClick={() => p.setSub('ai')} aria-label="Open Bwenge AI"><Icon name="sparkle" size={22} /></button>}
+          {p.hasAi && <button className="m5-fab" onClick={() => p.setSub('ai')} aria-label="Open Ask AI"><Icon name="sparkle" size={22} /></button>}
         </div>}
         {p.tab === 'trade' && <div className="m5-trade">
           <header className="m5-bar"><b>Trade</b><span className="m5-sub">Demo account · analysis only</span></header>
@@ -72,7 +72,7 @@ export function Mt5Shell(p: Mt5Props) {
             <div className="m5-l2">{i.entry.toFixed(2)} → {i.price !== null ? i.price.toFixed(2) : '–'}</div>
             <div className="m5-l3">S/L: {i.stop.toFixed(2)}   T/P: {i.target.toFixed(2)}   {!p.tradeEnabled ? null : p.followed.has(i.id) ? <span className="m5-fl">Following</span> : <button className="m5-x" onClick={() => p.onFollow(i.id)}>Follow</button>} <button className="m5-x" onClick={() => p.onOpenIdea(i.id)}>Details</button></div>
           </div>)}
-          {p.hasAi && <button className="m5-cta" onClick={() => p.setSub('ai')}><Icon name="sparkle" size={16} /> Ask Bwenge AI for a plan</button>}
+          {p.hasAi && <button className="m5-cta" onClick={() => p.setSub('ai')}><Icon name="sparkle" size={16} /> Ask for a plan</button>}
         </div>}
         {p.tab === 'history' && <div className="m5-history">
           <header className="m5-bar"><b>History</b><span className="m5-sub">Signals, in R</span></header>
@@ -83,7 +83,7 @@ export function Mt5Shell(p: Mt5Props) {
         </div>}
         {p.tab === 'settings' && <div className="m5-settings">
           <header className="m5-bar"><b>Settings</b></header>
-          <div className="m5-acc"><span className="avatar big">{(p.email[0] ?? 'B').toUpperCase()}</span><div><b>{p.email || 'Bwenge'}</b><small>Demo account · XAUUSD</small></div></div>
+          <div className="m5-acc"><span className="avatar big">{(p.email[0] ?? 'F').toUpperCase()}</span><div><b>{p.email || 'Account'}</b><small>Demo account · XAUUSD</small></div></div>
           {rows.map(([ic, t, d, fn]) => <button key={t} className="m5-row" onClick={fn}><Icon name={ic} size={20} /><div><b>{t}</b><span>{d}</span></div><Icon name="chevron" size={16} /></button>)}
           {p.authOn && <form method="post" action="/logout"><button className="m5-row danger" type="submit"><Icon name="stop" size={20} /><div><b>Sign out</b></div></button></form>}
           <p className="m5-note">Analysis only. No orders are ever placed.</p>

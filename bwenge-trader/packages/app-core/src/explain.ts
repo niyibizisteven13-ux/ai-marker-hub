@@ -13,7 +13,7 @@ export function explainSignal(s: Signal, biasTf = 'H1'): string {
   const pat = ['pin_bar', 'engulfing', 'morning_star', 'evening_star'].find((p) => s.tags.includes(p))?.replace('_', ' ') ?? 'reversal candle';
   const extras = [s.tags.includes('sweep') ? 'it grabbed liquidity just before' : '', s.tags.includes('choch') || s.tags.includes('bos') ? 'structure has broken in the same direction' : '', s.tags.includes('h4_agrees') ? 'the H4 trend agrees' : ''].filter(Boolean);
   return [
-    `The ${biasTf} trend is ${long ? 'up' : 'down'}, so Bwenge only looks for ${long ? 'buys' : 'sells'}.`,
+    `The ${biasTf} trend is ${long ? 'up' : 'down'}, so Fidxtrade only looks for ${long ? 'buys' : 'sells'}.`,
     `Price pulled back into ${fresh}${zone} and printed a ${long ? 'bullish' : 'bearish'} ${pat}, a sign that ${long ? 'buyers' : 'sellers'} defended the area.${extras.length ? ` In its favour: ${extras.join(', ')}.` : ''}`,
     `The idea: ${long ? 'buy' : 'sell'} at ${money(s.entryPrice)} with the stop at ${money(s.stopLoss)} (${money(risk)} away, just beyond the zone) aiming for ${money(tp1)}, which pays ${s.riskReward.toFixed(1)} times the risk.`,
     `It is cancelled if price closes ${long ? 'below' : 'above'} ${money(s.invalidationLevel)}, and it expires if not triggered by ${new Date(s.expiresAt).toISOString().slice(11, 16)} UTC.`,

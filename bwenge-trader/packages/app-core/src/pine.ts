@@ -14,9 +14,9 @@ const TICKERS: Record<string, string[]> = { XAUUSD: ['XAU', 'GOLD'], BTCUSD: ['B
 
 export function toPine(drawings: Drawing[], signals: readonly Signal[], now: number, barMs: number, symbol = 'XAUUSD'): string {
   const sym = esc(symbol), words = TICKERS[symbol] ?? [sym];
-  const out: string[] = ['//@version=5', `indicator("Bwenge ${sym}", overlay=true, max_boxes_count=100, max_lines_count=200, max_labels_count=100)`, `// ${sym} levels. Snapshot ${new Date(now).toISOString().slice(0, 16)} UTC. Analysis only, not financial advice. Re-copy from Bwenge to refresh.`,
+  const out: string[] = ['//@version=5', `indicator("Fidxtrade ${sym}", overlay=true, max_boxes_count=100, max_lines_count=200, max_labels_count=100)`, `// ${sym} levels. Snapshot ${new Date(now).toISOString().slice(0, 16)} UTC. Analysis only, not financial advice. Re-copy from Bwenge to refresh.`,
     `rightChart = ${words.map((w) => `not na(str.pos(str.upper(syminfo.ticker), "${w}"))`).join(' or ')}`,
-    `if barstate.islast and not rightChart\n    label.new(bar_index, close, "Bwenge: these levels are for ${sym}, this chart is " + syminfo.ticker, style=label.style_label_down, color=color.rgb(240,82,82), textcolor=color.white)`];
+    `if barstate.islast and not rightChart\n    label.new(bar_index, close, "Fidxtrade: these levels are for ${sym}, this chart is " + syminfo.ticker, style=label.style_label_down, color=color.rgb(240,82,82), textcolor=color.white)`];
   const far = now + 20 * barMs;
   let boxes = 0, lines = 0;
   for (const d of drawings) {

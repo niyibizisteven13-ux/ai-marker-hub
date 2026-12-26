@@ -38,13 +38,13 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     const now = conv.lastTime + barMs;
     const ids = new Set(signals.map((s) => s.signal.id));
     const items: Item[] = layer === 'bottom' ? layoutDrawings(drawings, conv, ids) : signals.flatMap((l) => layoutSignal(l.signal, conv, now));
-    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip(); ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip(); ctx.font = "10px 'Geist Variable', ui-sans-serif, sans-serif";
     for (const it of items) {
       if (it.kind === 'rect') { ctx.fillStyle = it.fill; ctx.fillRect(it.x1, it.y1, it.x2 - it.x1, it.y2 - it.y1); ctx.strokeStyle = it.stroke; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 3] : []); ctx.strokeRect(it.x1 + 0.5, it.y1 + 0.5, it.x2 - it.x1 - 1, it.y2 - it.y1 - 1); }
       else if (it.kind === 'seg') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke(); }
       else if (it.kind === 'vline') { ctx.strokeStyle = it.color; ctx.lineWidth = 1; ctx.setLineDash(it.dashed ? [4, 4] : []); ctx.beginPath(); ctx.moveTo(it.x, 0); ctx.lineTo(it.x, height); ctx.stroke(); }
       else if (it.kind === 'line') { ctx.strokeStyle = it.color; ctx.lineWidth = it.width; ctx.setLineDash(it.dashed ? [5, 4] : []); ctx.beginPath(); ctx.moveTo(it.x1, it.y); ctx.lineTo(it.x2, it.y); ctx.stroke(); }
-      else { ctx.font = `${it.size ?? 10}px ui-sans-serif, system-ui, sans-serif`; ctx.textAlign = it.align ?? 'left'; if (it.bg) { const w = ctx.measureText(it.text).width + 8, x = it.align === 'right' ? it.x - w + 4 : it.x - 4; ctx.fillStyle = it.bg; ctx.fillRect(x, it.y - (it.size ?? 10) - 2, w, (it.size ?? 10) + 6); } ctx.fillStyle = it.color; ctx.fillText(it.text, it.x, it.y); }
+      else { ctx.font = `${it.size ?? 10}px 'Geist Variable', ui-sans-serif, sans-serif`; ctx.textAlign = it.align ?? 'left'; if (it.bg) { const w = ctx.measureText(it.text).width + 8, x = it.align === 'right' ? it.x - w + 4 : it.x - 4; ctx.fillStyle = it.bg; ctx.fillRect(x, it.y - (it.size ?? 10) - 2, w, (it.size ?? 10) + 6); } ctx.fillStyle = it.color; ctx.fillText(it.text, it.x, it.y); }
     }
     ctx.restore();
   }
@@ -55,12 +55,12 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null; liveBar: Candle | null; /** Time of the newest bar on the candle series. */ top: number } | null>(null);
 
   useEffect(() => {
-    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: mt5 ? '#000000' : '#0b0e13' }, textColor: mt5 ? '#a8a8a8' : '#8b95a5', fontFamily: 'ui-sans-serif, system-ui, sans-serif' }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10, tickMarkFormatter: (t: number, type: number) => axis(Number(t) * 1000, type < 3) }, localization: { timeFormatter: (t: number) => mdHm(Number(t) * 1000) } });
-    const series = chart.addSeries(CandlestickSeries, { upColor: mt5 ? '#2ea66a' : '#22c59a', downColor: mt5 ? '#e8453c' : '#f05252', wickUpColor: mt5 ? '#2ea66a' : '#22c59a', wickDownColor: mt5 ? '#e8453c' : '#f05252', borderVisible: false, priceLineColor: mt5 ? '#3d9bff' : '#e6b84a' });
+    const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: '#000000' }, textColor: '#a3a3a3', fontFamily: "'Geist Variable', ui-sans-serif, system-ui, sans-serif" }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10, tickMarkFormatter: (t: number, type: number) => axis(Number(t) * 1000, type < 3) }, localization: { timeFormatter: (t: number) => mdHm(Number(t) * 1000) } });
+    const series = chart.addSeries(CandlestickSeries, { upColor: '#ffffff', downColor: '#777777', wickUpColor: '#ffffff', wickDownColor: '#777777', borderVisible: false, priceLineColor: '#8f8f8f' });
     const prim = new DrawingsPrimitive(); series.attachPrimitive(prim);
     const markers = createSeriesMarkers(series, []);
-    const emas = [['#e6b84a', 1], ['#60a5fa', 1], ['#a78bfa', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
-    const swift = chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    const emas = [['#ffffff', 1], ['#a3a3a3', 1], ['#666666', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
+    const swift = chart.addSeries(LineSeries, { lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null, liveBar: null, top: 0 };
     // The candle countdown, under the last-price tag on the price scale (like TradingView): 05:00 down to 00:00 on a 5-minute chart.
     const cd = document.createElement('div'); cd.className = 'cdown'; cd.setAttribute('data-testid', 'countdown'); cd.hidden = true; host.current!.appendChild(cd);
@@ -99,10 +99,10 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
-    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#22c59a' : '#f05252', size: 1 } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
+    const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#3ecf8e' : '#ff6b6b', size: 1 } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
     a.markers.setMarkers(markers ? ms : []);
-    // The Swift trend line: green in an uptrend, red in a downtrend, amber while a reversal is waiting to be confirmed.
-    a.swift.setData((swift ?? []).filter((p) => Number.isFinite(p.value)).map((p) => ({ time: toTime(p.time), value: p.value, color: p.pending ? '#ffa726' : p.dir === 1 ? '#26a65b' : '#ef5350' })));
+    // The Swift trend line: green in an uptrend, red in a downtrend, grey while a reversal is waiting to be confirmed.
+    a.swift.setData((swift ?? []).filter((p) => Number.isFinite(p.value)).map((p) => ({ time: toTime(p.time), value: p.value, color: p.pending ? '#a3a3a3' : p.dir === 1 ? '#3ecf8e' : '#ff6b6b' })));
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
   }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift]);
 

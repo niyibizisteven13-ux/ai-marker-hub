@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { Signal } from '@bwenge/engine';
 import { Icon, type IconName } from './icons.js';
-import { Gauge } from './Gauge.js';
 import { tagViews } from './tags.js';
 
 export const STATUS: Record<Signal['status'], { icon: IconName; tone: string; tip: string }> = {
@@ -11,42 +10,40 @@ export const STATUS: Record<Signal['status'], { icon: IconName; tone: string; ti
 export const StatusIcon = ({ status }: { status: Signal['status'] }) => <span className={`chip ${STATUS[status].tone}`} title={STATUS[status].tip}><Icon name={STATUS[status].icon} size={14} title={STATUS[status].tip} /></span>;
 
 const f2 = (n: number) => n.toFixed(2);
-const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 /** One line of the management plan: what kind of step it is and the words for it. */
 export interface PlanItem { kind: 'entry' | 'stop' | 'partial' | 'breakeven' | 'final'; text: string }
 const PLAN_ICON: Record<PlanItem['kind'], IconName> = { entry: 'flag', stop: 'stop', partial: 'target', breakeven: 'check', final: 'target' };
 
-export interface SignalCardProps { plan?: PlanItem[]; signal: Signal; lots?: { lots: number; riskAmount: number; tooBig: boolean }; riskPercent?: number; explanation?: string; onCopy?: (text: string) => void; extra?: React.ReactNode }
+export interface SignalCardProps { plan?: PlanItem[]; signal: Signal; lots?: { lots: number; riskAmount: number; riskPerLot: number; tooBig: boolean }; riskPercent?: number; explanation?: string; onCopy?: (text: string) => void; /** The main button under the levels. */ action?: React.ReactNode; extra?: React.ReactNode }
 
-/** One signal, icon first: direction, entry / stop / targets, reward:risk, confidence ring, size and expiry; the reasons and the plain-language story open behind the info icon. */
-export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, extra, plan }: SignalCardProps) {
-  const [open, setOpen] = useState(false); const long = s.direction === 'long', risk = Math.abs(s.entryPrice - s.stopLoss);
-  const copy = (label: string, v: number) => onCopy?.(`${label} ${f2(v)}`);
-  const row = (icon: IconName, tone: string, label: string, v: number, sub: string) => (
-    <button key={label} type="button" className={`lv ${tone}`} title={`${label} · click to copy`} onClick={() => copy(label, v)}><Icon name={icon} size={16} /><b>{f2(v)}</b><em>{sub}</em></button>
+/** One signal as an order ticket: the side, the levels, the size and the risk. The reasons, the plan and the confidence open behind "Why". */
+export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, action, extra, plan }: SignalCardProps) {
+  const [open, setOpen] = useState(false); const long = s.direction === 'long', risk = Math.abs(s.entryPrice - s.stopLoss), st = STATUS[s.status];
+  const level = (label: string, v: number, tone = '', sub = '') => (
+    <button key={label} type="button" className={`lv ${tone}`} title={`Copy ${label.toLowerCase()}`} onClick={() => onCopy?.(`${label} ${f2(v)}`)}><span>{label}</span>{sub && <em>{sub}</em>}<b>{f2(v)}</b></button>
   );
+  const fact = (label: string, v: string, tip?: string) => <div className="lv" title={tip}><span>{label}</span><b>{v}</b></div>;
   return (
     <div className="signal" data-testid="signal-card">
-      <div className="sig-head">
-        <span className={`dirbadge ${long ? 'long' : 'short'}`} title={long ? 'Buy' : 'Sell'}><Icon name={long ? 'up' : 'down'} size={22} /></span>
-        <div className="grow"><div className={`sig-title ${long ? 'long' : 'short'}`}>{long ? 'BUY' : 'SELL'} <span>XAUUSD</span></div><div className="sig-sub"><span title="Valid until (UTC)"><Icon name="clock" size={13} /> {hhmm(s.expiresAt)}</span></div></div>
-        <Gauge value={s.confidence} label={`Confidence ${s.confidence} out of 100`} />
-        <StatusIcon status={s.status} />
-      </div>
+      <div className="sig-head"><h2>{long ? 'Buy' : 'Sell'}</h2><span className={`chip ${st.tone}`}>{st.tip}</span></div>
       <div className="levels">
-        {row('entry', 'gold', 'Entry', s.entryPrice, '')}
-        {row('stop', 'red', 'Stop', s.stopLoss, `−${f2(risk)}`)}
-        {s.takeProfits.map((tp, i) => row('target', 'green', `TP${i + 1}`, tp, `${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R`))}
+        {level('Entry', s.entryPrice)}
+        {level('Stop', s.stopLoss, 'red')}
+        {s.takeProfits.map((tp, i) => level(s.takeProfits.length > 1 ? `Target ${i + 1}` : 'Target', tp, 'green', `${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R`))}
+        {lots && fact('Size', `${lots.lots.toFixed(2)} lot`, lots.tooBig ? 'The smallest lot already risks more than your limit' : undefined)}
+        {lots && fact('Risk', `$${(lots.lots * lots.riskPerLot).toFixed(0)}`, riskPercent ? `Your limit is ${riskPercent}% per trade` : undefined)}
       </div>
-      <div className="sig-meta">
-        <span className="pill" title="Reward to risk"><Icon name="scale" size={14} />1:{s.riskReward.toFixed(1)}</span>
-        {lots && <span className={`pill ${lots.tooBig ? 'warn' : ''}`} title={`Size risking about $${lots.riskAmount.toFixed(0)}${riskPercent ? ` (${riskPercent}%)` : ''}${lots.tooBig ? ' · smallest lot is already above your risk' : ''} · 1 lot = 100 oz`}><Icon name="dollar" size={14} />{lots.lots.toFixed(2)} lot</span>}
-        <button type="button" className="pill btn" title="Why and how" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="info" size={14} /><Icon name="chevron" size={12} style={{ transform: open ? 'rotate(180deg)' : undefined }} /></button>
-      </div>
-      <div className="tags">{tagViews(s.tags).map((t) => <span key={t.text + t.icon} className="tag" title={t.tip}><Icon name={t.icon} size={13} />{t.text}</span>)}</div>
-      {plan && plan.length > 1 && <ol className="plan" aria-label="How to manage the position">{plan.filter((p) => p.kind !== 'stop').map((p, i) => <li key={i}><Icon name={PLAN_ICON[p.kind]} size={14} /><span>{p.text}</span></li>)}</ol>}
-      {open && <div className="why-open"><ul>{s.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>{explanation && <p>{explanation}</p>}<p className="tiny">Invalid if price closes {long ? 'below' : 'above'} {f2(s.invalidationLevel)}. Confidence = how many signs agree, not a win chance.</p></div>}
+      {lots?.tooBig && <p className="tiny">Smallest lot risks more than your limit.</p>}
+      {action}
+      <button type="button" className="whybtn" aria-label="Why and how" aria-expanded={open} onClick={() => setOpen(!open)}>Why<Icon name="chevron" size={14} style={{ transform: open ? 'rotate(180deg)' : undefined }} /></button>
+      {open && <div className="why-open">
+        <div className="tags">{tagViews(s.tags).map((t) => <span key={t.text + t.icon} className="tag" title={t.tip}>{t.text}</span>)}</div>
+        <ul>{s.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>{explanation && <p>{explanation}</p>}
+        {plan && plan.length > 1 && <ol className="plan" aria-label="How to manage the position">{plan.filter((p) => p.kind !== 'stop').map((p, i) => <li key={i}><Icon name={PLAN_ICON[p.kind]} size={14} /><span>{p.text}</span></li>)}</ol>}
+        <div className="lv" title="How many signs agree, not a win chance"><span>Signs in agreement</span><b>{s.confidence}/100</b></div>
+        <p className="tiny">Invalid if price closes {long ? 'below' : 'above'} {f2(s.invalidationLevel)}.</p>
+      </div>}
       {extra}
     </div>
   );

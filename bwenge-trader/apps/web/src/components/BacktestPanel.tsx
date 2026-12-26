@@ -54,7 +54,7 @@ export function BacktestPanel({ onAsk, symbol = 'XAUUSD' }: { onAsk?: (q: string
   const off = st?.state === 'off', loading = st?.state === 'downloading', ready = st?.state === 'ready';
   return (
     <div className="stack" data-testid="backtest">
-      <div className="btHead"><span className="orb"><Icon name="candle" size={16} /></span><b>Backtest</b><div className={`btdata ${st?.state ?? ''}`}>{loading && <><Spark size={12} /> {st!.candles.toLocaleString()} candles…</>}{ready && <><i className="ok" /> XAUUSD · {st!.days}d</>}{off && 'Needs the data key'}{st?.state === 'error' && 'History unavailable'}{!st && <Spark size={12} />}</div></div>
+      <div className="btHead"><div className={`btdata ${st?.state ?? ''}`}>{loading && <><Spark size={12} /> {st!.candles.toLocaleString()} candles…</>}{ready && <><i className="ok" /> XAUUSD · {st!.days}d</>}{off && 'Needs the data key'}{st?.state === 'error' && 'History unavailable'}{!st && <Spark size={12} />}</div></div>
       <div className="card btctl">
         <Seg label="Period" value={s.days} options={[[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y']]} onChange={(days) => setS({ ...s, days })} />
         <Seg label="Strategy" value={s.strategies} options={[['both', 'Both'], ['smc', 'Zones'], ['swift', 'Swift']]} onChange={(strategies) => setS({ ...s, strategies })} />

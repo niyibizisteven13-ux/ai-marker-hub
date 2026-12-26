@@ -50,7 +50,7 @@ async function alertFor(fresh: Signal[], live: boolean) {
 async function updateBadge(signals: Signal[]) {
   const active = [...signals].reverse().find((s) => s.status === 'pending' || s.status === 'triggered');
   await chrome.action.setBadgeText({ text: active ? (active.direction === 'long' ? 'BUY' : 'SELL') : '' });
-  if (active) await chrome.action.setBadgeBackgroundColor({ color: active.direction === 'long' ? '#22c59a' : '#f05252' });
+  if (active) await chrome.action.setBadgeBackgroundColor({ color: active.direction === 'long' ? '#3ecf8e' : '#ff6b6b' });
 }
 
 chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('tick', { periodInMinutes: 1 }); void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {}); void refresh(); });

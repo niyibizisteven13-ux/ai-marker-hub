@@ -1,4 +1,4 @@
-import { Icon, SignalCard, StatusIcon, Gauge } from '@bwenge/ui';
+import { Icon, Mark, SignalCard, StatusIcon, Gauge } from '@bwenge/ui';
 import { BIAS_FOR, explainSignal, performance, planSteps, suggestedLots, toPine, type LoggedSignal } from '@bwenge/core';
 import { TF_MS, type Signal } from '@bwenge/engine';
 import type { ExtView } from './useExt.js';
@@ -17,7 +17,7 @@ export function Header({ v, onRefresh }: { v: ExtView; onRefresh: () => void }) 
   const r = v.run, demo = v.status?.mode !== 'live';
   return (
     <header className="hd">
-      <svg width="24" height="24" viewBox="0 0 128 128" aria-hidden><rect width="128" height="128" rx="28" fill="#161b24" /><path d="M28 92 52 60l18 18 30-40" fill="none" stroke="#e6b84a" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      <Mark size={22} />
       <div className="px"><b>{r?.price ? r.price.toFixed(2) : '—'}</b><small className={(r?.change ?? 0) >= 0 ? 'up' : 'down'}>{(r?.change ?? 0) >= 0 ? '▲' : '▼'} {Math.abs(r?.change ?? 0).toFixed(2)}</small></div>
       <BiasChips v={v} />
       <span className={`chip ${demo ? 'blue' : 'green'}`} title={demo ? 'Demo data. Add a Twelve Data key in settings for live prices.' : 'Live XAUUSD'}><Icon name={demo ? 'flask' : 'live'} size={13} /></span>

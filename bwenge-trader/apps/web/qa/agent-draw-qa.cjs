@@ -1,4 +1,4 @@
-// Agent mode: steps, plan card, AI layer on the Bwenge chart and the Pine copy for TradingView. Needs the dev server (vite --port 5174).
+// Agent mode: steps, plan card, AI layer on the Fidxtrade chart and the Pine copy for TradingView. Needs the dev server (vite --port 5174).
 const { chromium } = require('playwright'); const BASE = process.env.BASE || 'http://127.0.0.1:5174/'; const OUT = process.env.SHOTS || '/tmp'; let bad = 0; const ok = (n, c) => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}`); if (!c) bad++; };
 (async () => {
   const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1440, height: 860 }, permissions: ['clipboard-read', 'clipboard-write'] }); const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message)); let sent = null;
@@ -15,7 +15,7 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
   await p.waitForTimeout(600); await p.screenshot({ path: `${OUT}/agent-draw.png` });
   await p.locator('.layerbar button[aria-label="Clear AI layer"]').click(); ok('the layer can be cleared', (await p.locator('.layerbar').count()) === 0);
   await p.getByText('Plan a trade for me').count(); await p.getByLabel('Ask the AI analyst').fill('plan again'); await p.keyboard.press('Enter'); await p.locator('.layerbar').waitFor();
-  await p.getByRole('button', { name: 'TradingView chart' }).click(); await p.waitForTimeout(500);
+  await p.getByRole('button', { name: 'View', exact: true }).click(); await p.getByRole('button', { name: 'TradingView chart' }).click(); await p.waitForTimeout(500);
   ok('on TradingView it says so and offers Pine', (await p.locator('.layerbar').innerText()).includes('TradingView cannot show') && (await p.locator('.layerbar button', { hasText: 'Copy Pine' }).count()) === 1);
   await p.locator('.layerbar button', { hasText: 'Copy Pine' }).click(); await p.waitForTimeout(300); const pine = await p.evaluate(() => navigator.clipboard.readText());
   ok('the Pine script contains the AI position (entry 2400.00, stop 2395.00) and the AI level', pine.includes('2400.00') && pine.includes('2395.00') && pine.includes('AI Floor'));

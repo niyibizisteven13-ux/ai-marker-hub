@@ -11,13 +11,14 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@bwenge/core": "workspace:*",
     "@bwenge/data": "workspace:*",
     "@bwenge/engine": "workspace:*",
+    "@bwenge/ui": "workspace:*",
+    "@fontsource-variable/geist": "^6.0.0",
     "lightweight-charts": "^5.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "@bwenge/ui": "workspace:*",
-    "@bwenge/core": "workspace:*"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

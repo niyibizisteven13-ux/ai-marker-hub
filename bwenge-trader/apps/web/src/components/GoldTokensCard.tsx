@@ -38,7 +38,7 @@ export function GoldTokensCard({ spot, onTick }: { spot?: number | null; /** The
   if (!g || !g.tokens.length) return null;
   const live = tickPx ?? spot ?? g.spot, avg = g.tokens.reduce((a, t) => a + t.price, 0) / g.tokens.length, weekend = !g.spotOpen && g.spot !== null, now = Date.now(), newest = Math.max(...g.tokens.map((t) => t.updatedAt));
   return (
-    <div className="card goldtok" data-testid="gold-tokens"><h4><Icon name="sparkle" size={14} />Gold on CoinGecko<span className="gtlive" title="CoinGecko updates its prices about once a minute"><i />{ago(now - newest)} ago</span></h4>
+    <div className="card goldtok" data-testid="gold-tokens"><h4>Gold on CoinGecko<span className="gtlive" title="CoinGecko updates its prices about once a minute"><i />{ago(now - newest)} ago</span></h4>
       {g.tokens.map((t) => { const m = seen.current.get(t.id), fresh = !!m && m.at > 0 && now - m.at < 4000, dir = m && m.move !== 0 ? (m.move > 0 ? 'up' : 'down') : '';
         return <div key={t.id} className="gtrow" title={`${t.name} · 24h range ${t.low24h?.toFixed(2) ?? '?'}–${t.high24h?.toFixed(2) ?? '?'}`}>
           <b>{t.symbol}</b>
@@ -48,9 +48,7 @@ export function GoldTokensCard({ spot, onTick }: { spot?: number | null; /** The
           <span className="gtgap" title="Gap to the chart's live price">{live ? sign(t.price - live) : ''}</span>
         </div>; })}
       {g.spark && g.spark.length > 2 && <Spark pts={g.spark} last={g.tokens[0]!.price} />}
-      <p className="tiny">{weekend
-        ? `Spot gold is closed at ${g.spot!.toFixed(2)}. The tokens trade at ${avg.toFixed(2)} (${sign(avg - g.spot!)}): a hint of the gap at the open, not a promise.`
-        : 'One troy ounce of vaulted gold per token, trading all week. Columns: price, last move, 24h, gap to the chart (live). CoinGecko refreshes about once a minute.'}</p>
+      {weekend && <p className="tiny">{`Spot gold is closed at ${g.spot!.toFixed(2)}. The tokens trade at ${avg.toFixed(2)} (${sign(avg - g.spot!)}): a hint of the gap at the open, not a promise.`}</p>}
     </div>
   );
 }

@@ -35,7 +35,7 @@ export const TOOLS: ToolDef[] = [
 ];
 export const toolOf = (id: ToolId) => TOOLS.find((t) => t.id === id)!;
 export const GROUPS: Array<{ id: ToolGroup; name: string }> = [{ id: 'cursor', name: 'Cursor' }, { id: 'lines', name: 'Lines' }, { id: 'fib', name: 'Fibonacci' }, { id: 'shapes', name: 'Shapes' }, { id: 'positions', name: 'Positions and measure' }, { id: 'notes', name: 'Text' }];
-export const PALETTE = ['#3b82f6', '#e6b84a', '#22c59a', '#f05252', '#a78bfa', '#f472b6', '#e7ecf3', '#94a3b8'];
+export const PALETTE = ['#ffffff', '#e6b84a', '#3ecf8e', '#ff6b6b', '#a78bfa', '#f472b6', '#3b82f6', '#94a3b8'];
 export const DEFAULT_STYLE: DStyle = { color: PALETTE[0]!, width: 2, dash: 'solid' };
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 export const FIBEXT_LEVELS = [0, 0.618, 1, 1.272, 1.618, 2, 2.618];
@@ -110,17 +110,17 @@ export function render(d: UserDrawing, v: View, selected = false): Prim[] {
     }
     case 'long': case 'short': {
       const s = positionStats(d), e = pts[0]!, st = pts[1]!, tg = pts[2]!, x1 = Math.min(e.x, st.x), x2 = Math.max(e.x, st.x, x1 + 8);
-      out.push({ k: 'rect', x1, y1: Math.min(e.y, tg.y), x2, y2: Math.max(e.y, tg.y), fill: 'rgba(34,197,154,0.2)', stroke: 'rgba(34,197,154,0.8)', width: 1 });
-      out.push({ k: 'rect', x1, y1: Math.min(e.y, st.y), x2, y2: Math.max(e.y, st.y), fill: 'rgba(240,82,82,0.2)', stroke: 'rgba(240,82,82,0.8)', width: 1 });
-      seg(x1, e.y, x2, e.y, '#e7ecf3', 1, 'solid');
+      out.push({ k: 'rect', x1, y1: Math.min(e.y, tg.y), x2, y2: Math.max(e.y, tg.y), fill: 'rgba(62,207,142,0.2)', stroke: 'rgba(62,207,142,0.8)', width: 1 });
+      out.push({ k: 'rect', x1, y1: Math.min(e.y, st.y), x2, y2: Math.max(e.y, st.y), fill: 'rgba(255,107,107,0.2)', stroke: 'rgba(255,107,107,0.8)', width: 1 });
+      seg(x1, e.y, x2, e.y, '#ffffff', 1, 'solid');
       const cx = (x1 + x2) / 2, up = d.tool === 'long';
-      out.push({ k: 'text', x: cx, y: up ? tg.y - 6 : tg.y + 15, text: `Target ${fmt(s.target, v.digits)} (${s.rewardPct.toFixed(2)}%) ${s.reward >= 0 ? '+' : ''}${fmt(s.reward, v.digits)}`, color: '#fff', bg: 'rgba(34,197,154,0.9)', align: 'center', size: 11 });
-      out.push({ k: 'text', x: cx, y: up ? st.y + 15 : st.y - 6, text: `Stop ${fmt(s.stop, v.digits)} (${s.riskPct.toFixed(2)}%) ${fmt(-s.risk, v.digits)}`, color: '#fff', bg: 'rgba(240,82,82,0.9)', align: 'center', size: 11 });
-      out.push({ k: 'text', x: cx, y: e.y + (up ? 15 : -6), text: `${up ? 'Long' : 'Short'} ${fmt(s.entry, v.digits)} · R:R ${s.valid ? s.rr.toFixed(2) : '–'}`, color: '#0b0e13', bg: 'rgba(231,236,243,0.92)', align: 'center', size: 11, bold: true });
+      out.push({ k: 'text', x: cx, y: up ? tg.y - 6 : tg.y + 15, text: `Target ${fmt(s.target, v.digits)} (${s.rewardPct.toFixed(2)}%) ${s.reward >= 0 ? '+' : ''}${fmt(s.reward, v.digits)}`, color: '#fff', bg: 'rgba(62,207,142,0.9)', align: 'center', size: 11 });
+      out.push({ k: 'text', x: cx, y: up ? st.y + 15 : st.y - 6, text: `Stop ${fmt(s.stop, v.digits)} (${s.riskPct.toFixed(2)}%) ${fmt(-s.risk, v.digits)}`, color: '#fff', bg: 'rgba(255,107,107,0.9)', align: 'center', size: 11 });
+      out.push({ k: 'text', x: cx, y: e.y + (up ? 15 : -6), text: `${up ? 'Long' : 'Short'} ${fmt(s.entry, v.digits)} · R:R ${s.valid ? s.rr.toFixed(2) : '–'}`, color: '#000000', bg: 'rgba(255,255,255,0.92)', align: 'center', size: 11, bold: true });
       break;
     }
     case 'measure': {
-      const p1 = d.pts[0]!, p2 = d.pts[1]!, dp = p2.p - p1.p, up = dp >= 0, col = up ? '#3b82f6' : '#f05252', bars = Math.round((p2.t - p1.t) / v.barMs);
+      const p1 = d.pts[0]!, p2 = d.pts[1]!, dp = p2.p - p1.p, up = dp >= 0, col = up ? '#ffffff' : '#ff6b6b', bars = Math.round((p2.t - p1.t) / v.barMs);
       out.push({ k: 'rect', x1: Math.min(a.x, b!.x), y1: Math.min(a.y, b!.y), x2: Math.max(a.x, b!.x), y2: Math.max(a.y, b!.y), fill: alpha(col, 0.18) });
       const mx = (a.x + b!.x) / 2; seg(mx, a.y, mx, b!.y, col, 1, 'solid'); out.push({ k: 'head', x: mx, y: b!.y, angle: up ? -Math.PI / 2 : Math.PI / 2, color: col, size: 8 });
       out.push({ k: 'text', x: mx, y: up ? Math.min(a.y, b!.y) - 8 : Math.max(a.y, b!.y) + 18, text: `${up ? '+' : ''}${fmt(dp, v.digits)} (${((dp / p1.p) * 100).toFixed(2)}%) · ${bars} bars, ${duration(p2.t - p1.t)}`, color: '#fff', bg: alpha(col, 0.92), align: 'center', size: 11 });
@@ -130,7 +130,7 @@ export function render(d: UserDrawing, v: View, selected = false): Prim[] {
   }
   return out;
 }
-const FIB_COLORS = ['#f05252', '#fb923c', '#e6b84a', '#22c59a', '#3b82f6', '#a78bfa', '#94a3b8'];
+const FIB_COLORS = ['#8f8f8f', '#a3a3a3', '#bdbdbd', '#ffffff', '#ffffff', '#bdbdbd', '#8f8f8f'];
 
 /** The grab points of a drawing on screen (in point order). Positions also get a right-edge handle for their length. */
 export function handles(d: UserDrawing, v: View): Array<{ i: number; x: number; y: number }> {

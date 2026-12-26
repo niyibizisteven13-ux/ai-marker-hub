@@ -21,7 +21,7 @@ export class DrawLayer implements ISeriesPrimitive<Time> {
     if (!hidden) for (const d of items) for (const q of render(d, v, d.id === selectedId)) prim(ctx, q);
     if (draft) for (const q of render(draft, v, true)) prim(ctx, q);
     const sel = hidden ? null : items.find((d) => d.id === selectedId) ?? null;
-    for (const d of [sel, draft]) if (d) for (const h of handles(d, v)) { ctx.beginPath(); ctx.arc(h.x, h.y, 5, 0, Math.PI * 2); ctx.fillStyle = '#0b0e13'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = d.locked ? '#94a3b8' : d.style.color; ctx.setLineDash([]); ctx.stroke(); }
+    for (const d of [sel, draft]) if (d) for (const h of handles(d, v)) { ctx.beginPath(); ctx.arc(h.x, h.y, 5, 0, Math.PI * 2); ctx.fillStyle = '#000000'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = d.locked ? '#94a3b8' : d.style.color; ctx.setLineDash([]); ctx.stroke(); }
     ctx.restore();
   }
 }

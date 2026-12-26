@@ -83,10 +83,10 @@ export function compute(s: Study, c: Candle[]): Output {
       const has = c.some((x) => (x.volume ?? 0) > 0); if (!has) return out([], 0, 'This market\'s feed has no volume');
       // The candle still forming from live prices has no volume yet: leave it blank rather than draw a zero.
       const v = c.map((x) => x.volume ?? 0), miss = c.map((x, i) => x.volume === undefined || (i === c.length - 1 && x.volume === 0)), ma = sma(v, p('length')).map((m, i) => (miss[i] ? NaN : m));
-      return out([plot('v', v.map((x, i) => (miss[i] ? NaN : x)), { barColors: c.map((x) => (x.close >= x.open ? 'rgba(34,197,154,0.55)' : 'rgba(240,82,82,0.55)')) }), plot('ma', ma)], 0);
+      return out([plot('v', v.map((x, i) => (miss[i] ? NaN : x)), { barColors: c.map((x) => (x.close >= x.open ? 'rgba(255,255,255,0.5)' : 'rgba(119,119,119,0.5)')) }), plot('ma', ma)], 0);
     }
     case 'rsi': return out([plot('v', rsi(closes, p('length')))]);
-    case 'macd': { const m = macd(closes, p('fast'), p('slow'), p('signal')); return out([plot('hist', m.hist, { barColors: m.hist.map((h, i) => (h >= 0 ? (h >= (m.hist[i - 1] ?? 0) ? 'rgba(34,197,154,0.8)' : 'rgba(34,197,154,0.4)') : (h <= (m.hist[i - 1] ?? 0) ? 'rgba(240,82,82,0.8)' : 'rgba(240,82,82,0.4)'))) }), plot('macd', m.macd), plot('signal', m.signal)], 3); }
+    case 'macd': { const m = macd(closes, p('fast'), p('slow'), p('signal')); return out([plot('hist', m.hist, { barColors: m.hist.map((h, i) => (h >= 0 ? (h >= (m.hist[i - 1] ?? 0) ? 'rgba(62,207,142,0.8)' : 'rgba(62,207,142,0.4)') : (h <= (m.hist[i - 1] ?? 0) ? 'rgba(255,107,107,0.8)' : 'rgba(255,107,107,0.4)'))) }), plot('macd', m.macd), plot('signal', m.signal)], 3); }
     case 'stoch': { const k = stochastic(c, p('k'), p('smooth'), p('d')); return out([plot('k', k.k), plot('d', k.d)]); }
     case 'cci': return out([plot('v', cci(c, p('length')))]);
     case 'atr': return out([plot('v', atr(c, p('length')))]);

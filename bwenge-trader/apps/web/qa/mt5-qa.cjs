@@ -15,10 +15,10 @@ const { chromium, devices } = require('playwright'); const BASE = process.env.BA
   await p.getByRole('button', { name: 'Trade', exact: true }).click(); await p.locator('.m5-acct').waitFor(); ok('Trade shows the demo account lines', (await p.locator('.m5-acct').innerText()).includes('Balance') && (await p.locator('.m5-acct').innerText()).includes('10 000.00'));
   await p.screenshot({ path: `${OUT}/mt5-trade.png` });
   await p.getByRole('button', { name: 'History', exact: true }).click(); await p.locator('.m5-history').waitFor(); await p.screenshot({ path: `${OUT}/mt5-history.png` });
-  await p.getByRole('button', { name: 'Settings', exact: true }).click(); await p.locator('.m5-settings').waitFor(); ok('Settings lists AI, brief, backtest', (await p.locator('.m5-settings').innerText()).includes('Bwenge AI') && (await p.locator('.m5-settings').innerText()).includes('Backtest'));
+  await p.getByRole('button', { name: 'Settings', exact: true }).click(); await p.locator('.m5-settings').waitFor(); ok('Settings lists AI, brief, backtest', (await p.locator('.m5-settings').innerText()).includes('Ask AI') && (await p.locator('.m5-settings').innerText()).includes('Backtest'));
   await p.screenshot({ path: `${OUT}/mt5-settings.png` });
-  await p.getByRole('button', { name: /Bwenge AI/ }).click(); await p.getByTestId('ask').waitFor(); await p.getByLabel('Ask the AI analyst').fill('range?'); await p.getByLabel('Send').click(); await p.locator('.msg.assistant').first().waitFor(); ok('the AI opens as a page with a back arrow and works', true);
+  await p.getByRole('button', { name: /Ask AI/ }).click(); await p.getByTestId('ask').waitFor(); await p.getByLabel('Ask the AI analyst').fill('range?'); await p.getByLabel('Send').click(); await p.locator('.msg.assistant').first().waitFor(); ok('the AI opens as a page with a back arrow and works', true);
   await p.screenshot({ path: `${OUT}/mt5-ai.png` }); await p.getByRole('button', { name: 'Back', exact: true }).click(); ok('back returns to Settings', await p.locator('.m5-settings').isVisible());
-  await p.getByRole('button', { name: /Style: MetaTrader/ }).click(); await p.waitForTimeout(500); ok('the Bwenge style can be switched back on', (await p.locator('.mnav').count()) === 1 && (await p.locator('[data-testid=mt5]').count()) === 0);
+  await p.getByRole('button', { name: /Style: MetaTrader/ }).click(); await p.waitForTimeout(500); ok('the Fidxtrade style can be switched back on', (await p.locator('.mnav').count()) === 1 && (await p.locator('[data-testid=mt5]').count()) === 0);
   ok('no page errors', errs.length === 0, errs.join()); await b.close(); process.exit(bad ? 1 : 0);
 })();
