@@ -24,7 +24,7 @@ export class Watches {
   static clean(x: unknown): WatchRequest | null {
     const r = x as Partial<WatchRequest> | null; if (!r || !KINDS.includes(r.kind as WatchKind)) return null; const price = Number(r.price); if (!Number.isFinite(price) || price <= 0) return null;
     const tf: WatchTf = r.tf === 'M5' || r.tf === 'H1' ? r.tf : 'M15', hours = Math.max(1, Math.min(MAX_HOURS, Number(r.hours) || 24));
-    return { kind: r.kind as WatchKind, price: Math.round(price * 100) / 100, tf, note: String(r.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 160), hours, recheck: r.recheck === true };
+    return { kind: r.kind as WatchKind, price: Number(price.toFixed(price >= 1000 ? 2 : price >= 20 ? 3 : 5)), tf, note: String(r.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 160), hours, recheck: r.recheck === true };
   }
   add(user: string, symbol: string, req: WatchRequest, email?: string): { ok: true; watch: Watch } | { ok: false; reason: string } {
     const t = this.now(); this.expire(t); const mine = this.list.filter((w) => w.user === user && w.status === 'active');

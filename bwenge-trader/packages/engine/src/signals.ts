@@ -20,7 +20,7 @@ export interface SignalContext {
 export interface Rejection { direction: Direction; reason: string }
 
 interface Poi { kind: 'demand' | 'supply' | 'orderBlock' | 'fvg'; high: number; low: number; strength: number; fresh: boolean; label: string }
-const fmt = (n: number) => n.toFixed(2);
+const formatter = (digits = 2) => (n: number) => n.toFixed(digits);
 
 /**
  * Evaluates the LAST closed candle for a long and for a short. A setup needs: higher-timeframe bias that agrees, a tap of a
@@ -38,6 +38,7 @@ export function generateSignals(x: SignalContext): { signals: Signal[]; rejectio
 }
 
 function evaluate(x: SignalContext, dir: Direction): { signal: Signal } | { reject: string } {
+  const fmt = formatter(x.cfg.digits);
   const { cfg, candles, atr } = x, last = candles[candles.length - 1]!, long = dir === 'long';
   const closeTime = last.time + TF_MS[cfg.entryTimeframe];
   if (!(atr > 0)) return { reject: 'not enough data for ATR' };
@@ -82,7 +83,7 @@ function evaluate(x: SignalContext, dir: Direction): { signal: Signal } | { reje
   const risk = Math.abs(entry - stop);
   if (risk < cfg.risk.minRiskAtr * atr) return { reject: 'stop would be too tight to survive normal noise' };
   if (risk > cfg.risk.maxRiskAtr * atr) return { reject: `stop would be ${(risk / atr).toFixed(1)} ATR away, too wide` };
-  const sp = spreadProblem(x.spread, risk, cfg.risk.maxSpreadPrice, cfg.risk.maxSpreadRiskFraction); if (sp) return { reject: sp };
+  const sp = spreadProblem(x.spread, risk, cfg.risk.maxSpreadPrice, cfg.risk.maxSpreadRiskFraction, cfg.digits); if (sp) return { reject: sp };
 
   type Target = { price: number; hard: boolean; label: string };
   const targets: Target[] = [];
@@ -127,14 +128,15 @@ function evaluate(x: SignalContext, dir: Direction): { signal: Signal } | { reje
   const confidence = Math.max(0, Math.min(100, Math.round(pts)));
   if (confidence < cfg.risk.minConfidence) return { reject: `confidence ${confidence} is below the minimum ${cfg.risk.minConfidence}` };
 
-  const round = (n: number) => Math.round(n * 100) / 100;
-  const base = { symbol: cfg.symbol, timeframe: cfg.entryTimeframe, time: closeTime, direction: dir, entryPrice: round(entry), stopLoss: round(stop), takeProfits: tps.map(round), riskReward: Math.round(riskReward * 100) / 100, confidence, reasons, tags: [...new Set(tags)], invalidationLevel: round(long ? main.low : main.high), expiresAt: closeTime + cfg.risk.validBars * TF_MS[cfg.entryTimeframe], status: 'pending' as const };
+  const round = (n: number) => Number(n.toFixed(cfg.digits ?? 2));
+  const base = { ...(cfg.digits !== undefined ? { digits: cfg.digits } : {}), symbol: cfg.symbol, timeframe: cfg.entryTimeframe, time: closeTime, direction: dir, entryPrice: round(entry), stopLoss: round(stop), takeProfits: tps.map(round), riskReward: Math.round(riskReward * 100) / 100, confidence, reasons, tags: [...new Set(tags)], invalidationLevel: round(long ? main.low : main.high), expiresAt: closeTime + cfg.risk.validBars * TF_MS[cfg.entryTimeframe], status: 'pending' as const };
   const id = `${cfg.symbol}-${cfg.entryTimeframe}-${closeTime}-${dir}-${hashId(`${base.entryPrice}|${base.stopLoss}|${base.takeProfits.join(',')}`)}`;
   return { signal: freezeSignal({ id, ...base }) };
 }
 
 /** The lines a chart should draw for a signal: entry, stop, each target and the invalidation level, each labelled. */
 export function signalDrawings(s: Signal): Drawing[] {
+  const fmt = formatter(s.digits);
   const d = (kind: 'entry' | 'stop' | 'target' | 'invalidation', price: number, label: string, suffix: string): Drawing => ({ type: 'line', id: `${s.id}:${suffix}`, kind, timeframe: s.timeframe, price, from: s.time, to: s.expiresAt, label });
   const risk = Math.abs(s.entryPrice - s.stopLoss);
   return [

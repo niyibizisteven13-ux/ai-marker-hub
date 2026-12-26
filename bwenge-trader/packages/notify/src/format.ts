@@ -3,21 +3,21 @@ import { resultR } from '@bwenge/engine';
 import type { AlertEvent } from './events.js';
 
 export interface Message { title: string; text: string; html: string; /** Same tag replaces the earlier notification for the same signal. */ tag: string }
-const f = (n: number) => n.toFixed(2);
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 /** The words of an alert, as a short title, a plain-text body and an HTML body for email. Text only comes from numbers and fixed phrases. */
 export function formatAlert(ev: AlertEvent, demo = false): Message {
+  const f = (n: number) => n.toFixed(ev.signal.digits ?? 2);
   const s = ev.signal, long = s.direction === 'long', arrow = long ? '▲' : '▼', side = long ? 'BUY' : 'SELL', risk = Math.abs(s.entryPrice - s.stopLoss);
   const tps = s.takeProfits.map(f).join(' / '), r = resultR(s), prefix = demo ? 'Demo · ' : '';
   let title: string, line: string;
   switch (ev.kind) {
-    case 'created': title = `${arrow} ${side} XAUUSD ${f(s.entryPrice)}`; line = `SL ${f(s.stopLoss)} · TP ${tps} · RR 1:${s.riskReward.toFixed(1)} · ${s.confidence}%`; break;
-    case 'triggered': title = `⚡ Entry reached: ${side} ${f(s.entryPrice)}`; line = `SL ${f(s.stopLoss)} · TP ${tps}`; break;
-    case 'hit_tp': title = `✔ Target hit: ${side} XAUUSD`; line = `+${s.riskReward.toFixed(1)}R · TP1 ${f(s.takeProfits[0]!)} reached. ${adviceAfterTarget(s)}`; break;
-    case 'hit_sl': title = `✖ Stop hit: ${side} XAUUSD`; line = `${r.toFixed(1)}R · entry ${f(s.entryPrice)} → SL ${f(s.stopLoss)}`; break;
-    default: title = `⌛ Expired: ${side} XAUUSD ${f(s.entryPrice)}`; line = 'The setup was not entered in time.'; break;
+    case 'created': title = `${arrow} ${side} ${s.symbol} ${f(s.entryPrice)}`; line = `SL ${f(s.stopLoss)} · TP ${tps} · RR 1:${s.riskReward.toFixed(1)} · ${s.confidence}%`; break;
+    case 'triggered': title = `⚡ Entry reached: ${side} ${s.symbol} ${f(s.entryPrice)}`; line = `SL ${f(s.stopLoss)} · TP ${tps}`; break;
+    case 'hit_tp': title = `✔ Target hit: ${side} ${s.symbol}`; line = `+${s.riskReward.toFixed(1)}R · TP1 ${f(s.takeProfits[0]!)} reached. ${adviceAfterTarget(s)}`; break;
+    case 'hit_sl': title = `✖ Stop hit: ${side} ${s.symbol}`; line = `${r.toFixed(1)}R · entry ${f(s.entryPrice)} → SL ${f(s.stopLoss)}`; break;
+    default: title = `⌛ Expired: ${side} ${s.symbol} ${f(s.entryPrice)}`; line = 'The setup was not entered in time.'; break;
   }
   const text = `${prefix}${line}\n${new Date(s.time).toISOString().slice(0, 16).replace('T', ' ')} UTC · AI analysis, not financial advice. Trading can lose money.`;
   const colour = long ? '#22c59a' : '#f05252';

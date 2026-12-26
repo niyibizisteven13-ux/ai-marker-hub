@@ -1,0 +1,58 @@
+import { useState } from 'react';
+import { Icon } from '@bwenge/ui';
+import { GROUPS, searchMarkets, specOf, SYMBOL_IDS, type MarketGroup, type SymbolId } from '@bwenge/data';
+import { ago, liveCalls, px, recordText, sidePct, toggleStar, useStars, type MarketRow } from '../lib/markets.js';
+
+export type MarketView = 'all' | 'signals' | 'stars' | MarketGroup;
+const VIEWS: Array<[MarketView, string]> = [['all', 'All'], ['signals', 'Signals'], ['stars', 'Starred'], ...GROUPS];
+
+/** The last day of closes as one quiet line. */
+export function Sparkline({ v, w = 56, h = 22 }: { v: number[]; w?: number; h?: number }) {
+  if (v.length < 2) return <svg width={w} height={h} aria-hidden />;
+  const lo = Math.min(...v), span = Math.max(...v) - lo || 1, d = v.map((n, i) => `${i ? 'L' : 'M'}${((i / (v.length - 1)) * (w - 2) + 1).toFixed(1)} ${(h - 2 - ((n - lo) / span) * (h - 4)).toFixed(1)}`).join('');
+  return <svg className="mk-spark" width={w} height={h} aria-hidden><path d={d} /></svg>;
+}
+export const Side = ({ dir }: { dir: 'long' | 'short' }) => <span className={`mk-side ${dir}`}>{dir === 'long' ? 'Buy' : 'Sell'}</span>;
+
+function Row({ id, row, on, starred, onPick }: { id: SymbolId; row?: MarketRow; on: boolean; starred: boolean; onPick: (id: SymbolId) => void }) {
+  const s = specOf(id), sig = row?.open ? row.signal : null;
+  return (
+    <li className={`mk-row${on ? ' on' : ''}`}>
+      <button className="mk-main" onClick={() => onPick(id)} aria-current={on || undefined} aria-label={`Open ${s.name}`}>
+        <span className="mk-name"><b>{s.name}{sig && <Side dir={sig.direction} />}</b><small>{id}{row && !row.open ? ', closed' : ''}</small></span>
+        <Sparkline v={row?.spark ?? []} />
+        <span className="mk-px"><b>{px(id, row?.price)}</b>{row?.change !== null && row?.change !== undefined && <small className={row.change >= 0 ? 'up' : 'down'}>{sidePct(row.change)}</small>}</span>
+      </button>
+      <button className={`mk-star${starred ? ' on' : ''}`} onClick={() => toggleStar(id)} aria-pressed={starred} aria-label={`Star ${s.name}`} title={starred ? 'Remove star' : 'Star'}><Icon name="star" size={15} /></button>
+    </li>
+  );
+}
+/** A live signal as a ticket: what to do, the three prices, and how this market's signals really did. */
+function Call({ row, on, onPick }: { row: MarketRow; on: boolean; onPick: (id: SymbolId, signalId?: string) => void }) {
+  const s = row.signal!, spec = specOf(row.id);
+  return (
+    <li><button className={`mk-call${on ? ' on' : ''}`} onClick={() => onPick(row.id, s.id)} aria-label={`${s.direction === 'long' ? 'Buy' : 'Sell'} ${spec.name}`}>
+      <span className="mk-chead"><Side dir={s.direction} /><b>{spec.name}</b><small>{ago(s.time)}</small></span>
+      <span className="mk-lv"><span><small>Entry</small>{px(row.id, s.entry)}</span><span><small>Stop</small>{px(row.id, s.stop)}</span><span><small>Target</small>{px(row.id, s.targets[0])}</span></span>
+      <span className={`mk-rec${row.record?.reliable && row.record.avgR > 0 ? ' good' : ''}`} title="How this market's own past signals did, costs included">{recordText(row.record)}</span>
+    </button></li>
+  );
+}
+
+/** Every market in one list: what it costs, how it moved, and where there is something to buy or sell. */
+export function MarketsPanel({ rows, live, symbol, onPick, view, setView, onAsk }: { rows: MarketRow[] | null; live: boolean; symbol: SymbolId; onPick: (id: SymbolId, signalId?: string) => void; view: MarketView; setView: (v: MarketView) => void; onAsk?: (q: string) => void }) {
+  const [q, setQ] = useState(''), stars = useStars(), by = new Map((rows ?? []).map((r) => [r.id, r])), calls = liveCalls(rows);
+  const found = q.trim() ? searchMarkets(q) : null, ids = found ?? (view === 'all' ? SYMBOL_IDS : view === 'stars' ? SYMBOL_IDS.filter((id) => stars.includes(id)) : SYMBOL_IDS.filter((id) => specOf(id).group === view));
+  const row = (id: SymbolId) => <Row key={id} id={id} row={by.get(id)} on={id === symbol} starred={stars.includes(id)} onPick={onPick} />;
+  return (
+    <div className="mk" data-testid="markets">
+      <label className="mk-find"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search markets" onKeyDown={(e) => { if (e.key === 'Enter' && ids[0]) onPick(ids[0]); if (e.key === 'Escape') setQ(''); }} /></label>
+      <div className="mk-views" role="group" aria-label="Show">{VIEWS.map(([k, label]) => <button key={k} className={!found && view === k ? 'on' : ''} aria-pressed={!found && view === k} aria-label={label} title={k === 'stars' ? label : undefined} onClick={() => { setQ(''); setView(k); }}>{k === 'stars' ? <Icon name="star" size={14} /> : label}{k === 'signals' && calls.length > 0 && <em>{calls.length}</em>}</button>)}</div>
+      {!live && <p className="mk-note">Live prices are off. Markets open with demo data.</p>}
+      {!found && view === 'signals' ? (calls.length ? <><ul className="mk-calls">{calls.map((r) => <Call key={r.id} row={r} on={r.id === symbol} onPick={onPick} />)}</ul>{onAsk && <button className="mk-ask" onClick={() => onAsk('Scan every market. Which signal is the best one to take now, buy or sell, and why? If none is worth taking, say so.')}>Ask AI for the best one</button>}</> : <p className="mk-note">{live ? 'Nothing to buy or sell right now. New signals show up here.' : 'Signals need live data.'}</p>)
+        : ids.length === 0 ? <p className="mk-note">{found ? `No market matches “${q.trim()}”.` : 'Star a market to keep it here.'}</p>
+        : !found && view === 'all' ? GROUPS.map(([g, label]) => <section key={g}><h3>{label}</h3><ul>{ids.filter((id) => specOf(id).group === g).map(row)}</ul></section>)
+        : <ul>{ids.map(row)}</ul>}
+    </div>
+  );
+}

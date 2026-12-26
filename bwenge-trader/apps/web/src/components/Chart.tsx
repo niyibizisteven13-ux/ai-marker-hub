@@ -15,7 +15,7 @@ import { useStudySeries } from './chart/useStudySeries.js';
 import { StudyLegend } from './chart/StudyLegend.js';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** The person's indicators (the main chart only). */ studies?: StudyCtl }
+export interface ChartProps { /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** The person's indicators (the main chart only). */ studies?: StudyCtl }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
 
@@ -50,9 +50,9 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick, draw, studies }: ChartProps) {
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick, draw, studies, digits = 2 }: ChartProps) {
   const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf };
-  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number } | null; liveBar: Candle | null; /** Time of the newest bar on the candle series. */ top: number } | null>(null);
+  const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number; open: number } | null; liveBar: Candle | null; /** Time of the newest bar on the candle series. */ top: number } | null>(null);
 
   useEffect(() => {
     const chart = createChart(host.current!, { autoSize: true, layout: { attributionLogo: false, background: { type: ColorType.Solid, color: '#000000' }, textColor: '#a3a3a3', fontFamily: "'Geist Variable', ui-sans-serif, system-ui, sans-serif" }, grid: mt5 ? { vertLines: { color: '#1d1d1d', style: LineStyle.Dotted }, horzLines: { color: '#1d1d1d', style: LineStyle.Dotted } } : { vertLines: { color: 'rgba(255,255,255,0.035)' }, horzLines: { color: 'rgba(255,255,255,0.035)' } }, crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)', scaleMargins: { top: 0.08, bottom: 0.08 } }, timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false, rightOffset: 10, tickMarkFormatter: (t: number, type: number) => axis(Number(t) * 1000, type < 3) }, localization: { timeFormatter: (t: number) => mdHm(Number(t) * 1000) } });
@@ -86,8 +86,10 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
   }, [onTick]);
 
   useEffect(() => {
-    const a = api.current; if (!a || candles.length === 0) return;
-    const bar = (c: { time: number; open: number; high: number; low: number; close: number }) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close }), prev = a.seen, n = candles.length;
+    const a = api.current; if (!a) return;
+    // Another market is loading: an empty chart, never the last market's candles under the new name.
+    if (candles.length === 0) { if (a.seen) { [a.series, ...a.emas, a.swift].forEach((s) => s.setData([])); a.markers.setMarkers([]); a.seen = null; a.liveBar = null; a.top = 0; a.lastKey = ''; a.prim.props = { candles, tf, drawings: [], signals: [], clean }; a.prim.requestUpdate(); } return; }
+    const bar = (c: { time: number; open: number; high: number; low: number; close: number }) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close }), n = candles.length, prev = a.seen && a.seen.open === candles[0]!.open ? a.seen : null;
     // A live tick or one new candle: move only the last bar(s), so the chart keeps the person's scroll and follows when they are at the right edge. Anything else: replace all.
     const withLive = (c: Candle): Candle => { const lb = a.liveBar; return lb && lb.time === c.time ? { ...c, high: Math.max(c.high, lb.high), low: Math.min(c.low, lb.low), close: lb.close } : c; };
     // put(): never move a bar older than the newest one on the chart (a live tick may already have opened the next candle; lightweight-charts throws on that).
@@ -95,7 +97,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     if (prev && a.lastKey === resetKey && n === prev.n && candles[n - 1]!.time === prev.t) put(withLive(candles[n - 1]!));
     else if (prev && a.lastKey === resetKey && n === prev.n + 1 && n > 1 && candles[n - 2]!.time === prev.t) { put(candles[n - 2]!); put(withLive(candles[n - 1]!)); }
     else { a.series.setData(candles.map(bar)); a.liveBar = null; a.top = candles[n - 1]!.time; }
-    a.seen = { n, t: candles[n - 1]!.time };
+    a.seen = { n, t: candles[n - 1]!.time, open: candles[0]!.open };
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
     if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
@@ -106,14 +108,16 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
   }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift]);
 
-  const ui = useDrawInteraction(host, api, latest, draw);
-  const st = useStudySeries(api, host, candles, studies?.list);
+  useEffect(() => { api.current?.series.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 1 / 10 ** digits } }); }, [digits]);
+
+  const ui = useDrawInteraction(host, api, latest, draw, digits);
+  const st = useStudySeries(api, host, candles, studies?.list, digits);
   const box = host.current ? { w: host.current.clientWidth, h: host.current.clientHeight } : { w: 600, h: 400 };
   return <div ref={host} className={`chart${draw && draw.tool !== 'cursor' ? ' drawing' : ''}`} data-testid="chart">
     {studies && <StudyLegend boxes={st.boxes} hover={st.hover} studies={studies} n={candles.length} />}
     {draw?.selected && !draw.hidden && <ObjectBar d={draw.selected} draw={draw} barMs={TF_MS[tf]} />}
     {draw && draw.tool !== 'cursor' && <div className="drawhint" role="status">{toolHint(draw.tool)}<button onClick={() => draw.setTool('cursor')}>Esc</button></div>}
-    {ui.radial && <RadialMenu x={ui.radial.x} y={ui.radial.y} price={ui.radial.pt.p.toFixed(2)} bounds={box} onPick={ui.pickFromRadial} onClose={ui.closeRadial} />}
+    {ui.radial && <RadialMenu x={ui.radial.x} y={ui.radial.y} price={ui.radial.pt.p.toFixed(digits)} bounds={box} onPick={ui.pickFromRadial} onClose={ui.closeRadial} />}
   </div>;
 }
 

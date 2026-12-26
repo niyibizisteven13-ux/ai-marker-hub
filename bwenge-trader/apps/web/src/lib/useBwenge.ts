@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, TF_MS, type Analysis, type Candle, type Timeframe } from '@bwenge/engine';
-import { parseCsv, specOf, type SymbolId } from '@bwenge/data';
+import { marketOf, parseCsv, specOf, type SymbolId } from '@bwenge/data';
 import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot, type StreamOpener } from './feed.js';
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
@@ -28,7 +28,7 @@ const openStream = (symbol: SymbolId): StreamOpener => (onCandle, onState) => {
 
 /** The whole app state: settings, the data feed, the analysis of the latest closed candle, and the signal log that follows it. */
 export function useBwenge(symbol: SymbolId = 'XAUUSD') {
-  const spec = specOf(symbol), market = useMemo(() => ({ symbol: spec.id, always: spec.hours === 'always', maxSpread: spec.maxSpread }), [spec.id, spec.hours, spec.maxSpread]);
+  const spec = specOf(symbol), market = useMemo(() => marketOf(spec.id), [spec.id]);
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   // The engine's costs follow the market: a bitcoin spread is not a gold spread.
   const eff = useMemo<Settings>(() => (spec.id === 'XAUUSD' ? settings : { ...settings, spread: spec.spread }), [settings, spec.id, spec.spread]);

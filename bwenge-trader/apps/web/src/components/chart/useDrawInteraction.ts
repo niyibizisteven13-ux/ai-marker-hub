@@ -20,7 +20,8 @@ export interface Radial { x: number; y: number; pt: Pt }
  * - long-press or right-click (a tap on a phone) opens the circle of tools at that point
  * - Delete removes the selection; Ctrl+Z / Ctrl+Y undo and redo; Alt+letter picks a tool
  */
-export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: RefObject<{ chart: IChartApi; series: ISeriesApi<'Candlestick'> } | null>, latest: RefObject<{ candles: Candle[]; tf: Timeframe }>, draw: DrawCtl | undefined) {
+export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: RefObject<{ chart: IChartApi; series: ISeriesApi<'Candlestick'> } | null>, latest: RefObject<{ candles: Candle[]; tf: Timeframe }>, draw: DrawCtl | undefined, digits = 2) {
+  const dec = useRef(digits); dec.current = digits;
   const [radial, setRadial] = useState<Radial | null>(null);
   const drawRef = useRef(draw); drawRef.current = draw;
   const mode = useRef<Mode>({ k: 'idle' });
@@ -30,7 +31,7 @@ export function useDrawInteraction(host: RefObject<HTMLDivElement | null>, api: 
   const view = (): View | null => {
     const a = api.current, h = host.current, l = latest.current; if (!a || !h || !l || l.candles.length < 2) return null;
     const ts = a.chart.timeScale(), times = l.candles.map((c) => c.time), barMs = TF_MS[l.tf];
-    return { toX: (t) => ts.logicalToCoordinate(timeToLogical(times, barMs, t) as never), toY: (p) => a.series.priceToCoordinate(p), width: ts.width(), height: a.chart.paneSize(0).height || h.clientHeight - ts.height(), barMs, digits: 2 };
+    return { toX: (t) => ts.logicalToCoordinate(timeToLogical(times, barMs, t) as never), toY: (p) => a.series.priceToCoordinate(p), width: ts.width(), height: a.chart.paneSize(0).height || h.clientHeight - ts.height(), barMs, digits: dec.current };
   };
   const toPt = (x: number, y: number, magnet = drawRef.current?.magnet ?? false): Pt | null => {
     const a = api.current, l = latest.current; if (!a || !l || !l.candles.length) return null;

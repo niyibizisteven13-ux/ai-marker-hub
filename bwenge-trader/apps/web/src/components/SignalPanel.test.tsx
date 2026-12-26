@@ -12,7 +12,7 @@ const text = (s: Signal, symbol: SymbolId, extra: object = {}) => renderToStatic
 describe('signal ticket', () => {
   it('sizes gold by 100 ounces a lot and bitcoin by one coin a lot', () => {
     expect(text(signal(), 'XAUUSD')).toMatch(/Size 0\.20? lot/);
-    expect(text(signal({ symbol: 'BTCUSD', entryPrice: 100_000, stopLoss: 99_500, takeProfits: [101_000] }), 'BTCUSD')).toMatch(/Size 0\.20? lot Risk \$100/);
+    expect(text(signal({ symbol: 'BTCUSD', entryPrice: 100_000, stopLoss: 99_500, takeProfits: [101_000] }), 'BTCUSD')).toMatch(/Size 0\.20? BTC Risk \$100/);
   });
   it('offers a paper trade only while the signal is active', () => {
     const onPaper = () => {};

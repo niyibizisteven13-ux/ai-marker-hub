@@ -1,4 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { BoardRow } from './board.js';
+import type { WireItem } from './wire.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
@@ -19,7 +21,7 @@ export type HistoryFn = (tf: Timeframe, limit: number, symbol?: SymbolId) => Pro
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
 export interface AlertsApi {
   publicKey?: string; email: boolean; kinds: string[];
-  subscribe(sub: PushSubscription, user?: string): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
+  subscribe(sub: PushSubscription, user?: string, markets?: string[]): 'ok' | 'full'; unsubscribe(endpoint: string): void; test(sub: PushSubscription): Promise<SendResult>;
   snapshot(token: string): Uint8Array | null;
 }
 /** Bwenge accounts pay for the AI with their own credits. The trader site never holds anyone's balance; the main site does. */
@@ -73,6 +75,8 @@ export interface AppOptions {
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
+  /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
+  /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
   billing?: Billing;
   /** Real-history backtests. Undefined = no data key. */
   backtest?: BacktestApi; /** Backtests of other markets (bitcoin), when this server keeps their history. */ backtests?: Partial<Record<SymbolId, BacktestApi>>;
@@ -303,7 +307,7 @@ export function createApp(opts: AppOptions) {
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
     if (path === '/api/push/unsubscribe') { if (typeof body?.endpoint === 'string') alerts.unsubscribe(body.endpoint); return json(res, 200, { ok: true }); }
     const sub = cleanSubscription(body?.subscription); if (!sub) return json(res, 400, { error: 'That is not a valid push subscription.' });
-    if (path === '/api/push/subscribe') return alerts.subscribe(sub, whoIs(req)?.u ?? 'local') === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
+    if (path === '/api/push/subscribe') return alerts.subscribe(sub, whoIs(req)?.u ?? 'local', Array.isArray(body?.markets) ? (body.markets as unknown[]).filter(isSymbolId).slice(0, 60) : undefined) === 'full' ? json(res, 409, { error: 'Too many devices are subscribed.' }) : json(res, 200, { ok: true });
     if (path === '/api/push/test') {
       const t = now(), recent = (testHits.get(ip) ?? []).filter((x) => t - x < 60_000); if (recent.length >= 3) return json(res, 429, { error: 'Wait a minute before another test.' });
       testHits.set(ip, [...recent, t]); const r = await alerts.test(sub); return json(res, r === 'ok' ? 200 : 502, { result: r });
@@ -375,6 +379,8 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/memory') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.memory ? { ...opts.memory.info(sym), check: opts.memory.evaluate(sym), moves: opts.memory.moves ? { ...opts.memory.moves.info(sym), check: opts.memory.moves.evaluate(sym) } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null }); }
         if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals', isSymbolId(url.searchParams.get('symbol')) ? (url.searchParams.get('symbol') as SymbolId) : 'XAUUSD'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
         if (path === '/api/gold-tokens') { if (!opts.goldTokens) return json(res, 404, { error: 'CoinGecko is turned off on this server.' }); try { return json(res, 200, await opts.goldTokens()); } catch (e) { return json(res, 502, { error: (e as Error).message }); } }
+        if (path === '/api/markets') return opts.board ? json(res, 200, { at: now(), markets: opts.board.rows() }) : json(res, 503, { error: 'Live markets are not set up on this server.' });
+        if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list(), events: opts.wire.events() }) : json(res, 503, { error: 'News is turned off on this server.' });
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.brain ? opts.brain.snapshot(sym) : { news: { state: 'off', upcoming: [], headlines: [] } }); }
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need the live data key on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }

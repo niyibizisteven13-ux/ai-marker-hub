@@ -9,16 +9,15 @@ export const STATUS: Record<Signal['status'], { icon: IconName; tone: string; ti
 };
 export const StatusIcon = ({ status }: { status: Signal['status'] }) => <span className={`chip ${STATUS[status].tone}`} title={STATUS[status].tip}><Icon name={STATUS[status].icon} size={14} title={STATUS[status].tip} /></span>;
 
-const f2 = (n: number) => n.toFixed(2);
-
 /** One line of the management plan: what kind of step it is and the words for it. */
 export interface PlanItem { kind: 'entry' | 'stop' | 'partial' | 'breakeven' | 'final'; text: string }
 const PLAN_ICON: Record<PlanItem['kind'], IconName> = { entry: 'flag', stop: 'stop', partial: 'target', breakeven: 'check', final: 'target' };
 
-export interface SignalCardProps { plan?: PlanItem[]; signal: Signal; lots?: { lots: number; riskAmount: number; riskPerLot: number; tooBig: boolean }; riskPercent?: number; explanation?: string; onCopy?: (text: string) => void; /** The main button under the levels. */ action?: React.ReactNode; extra?: React.ReactNode }
+export interface SignalCardProps { plan?: PlanItem[]; signal: Signal; lots?: { lots: number; riskAmount: number; riskPerLot: number; tooBig: boolean }; /** What a size is counted in: lot, BTC, shares. */ unit?: string; riskPercent?: number; explanation?: string; onCopy?: (text: string) => void; /** The main button under the levels. */ action?: React.ReactNode; extra?: React.ReactNode }
 
 /** One signal as an order ticket: the side, the levels, the size and the risk. The reasons, the plan and the confidence open behind "Why". */
-export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, action, extra, plan }: SignalCardProps) {
+export function SignalCard({ signal: s, lots, unit = 'lot', riskPercent, explanation, onCopy, action, extra, plan }: SignalCardProps) {
+  const f2 = (n: number) => n.toFixed(s.digits ?? 2);
   const [open, setOpen] = useState(false); const long = s.direction === 'long', risk = Math.abs(s.entryPrice - s.stopLoss), st = STATUS[s.status];
   const level = (label: string, v: number, tone = '', sub = '') => (
     <button key={label} type="button" className={`lv ${tone}`} title={`Copy ${label.toLowerCase()}`} onClick={() => onCopy?.(`${label} ${f2(v)}`)}><span>{label}</span>{sub && <em>{sub}</em>}<b>{f2(v)}</b></button>
@@ -31,10 +30,10 @@ export function SignalCard({ signal: s, lots, riskPercent, explanation, onCopy, 
         {level('Entry', s.entryPrice)}
         {level('Stop', s.stopLoss, 'red')}
         {s.takeProfits.map((tp, i) => level(s.takeProfits.length > 1 ? `Target ${i + 1}` : 'Target', tp, 'green', `${(Math.abs(tp - s.entryPrice) / risk).toFixed(1)}R`))}
-        {lots && fact('Size', `${lots.lots.toFixed(2)} lot`, lots.tooBig ? 'The smallest lot already risks more than your limit' : undefined)}
+        {lots && fact('Size', `${Number.isInteger(lots.lots) ? lots.lots : lots.lots.toFixed(lots.lots < 0.1 ? 3 : 2)} ${unit}`, lots.tooBig ? 'The smallest size already risks more than your limit' : undefined)}
         {lots && fact('Risk', `$${(lots.lots * lots.riskPerLot).toFixed(0)}`, riskPercent ? `Your limit is ${riskPercent}% per trade` : undefined)}
       </div>
-      {lots?.tooBig && <p className="tiny">Smallest lot risks more than your limit.</p>}
+      {lots?.tooBig && <p className="tiny">Smallest size risks more than your limit.</p>}
       {action}
       <button type="button" className="whybtn" aria-label="Why and how" aria-expanded={open} onClick={() => setOpen(!open)}>Why<Icon name="chevron" size={14} style={{ transform: open ? 'rotate(180deg)' : undefined }} /></button>
       {open && <div className="why-open">

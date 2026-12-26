@@ -11,12 +11,12 @@ const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
  * separator). Series are rebuilt only when the list or a setting changes; new candles just refresh their data.
  * Returns where each pane is, for the legends, and the candle under the crosshair, for their values.
  */
-export function useStudySeries(api: RefObject<{ chart: IChartApi } | null>, host: RefObject<HTMLDivElement | null>, candles: Candle[], studies: Study[] | undefined) {
+export function useStudySeries(api: RefObject<{ chart: IChartApi } | null>, host: RefObject<HTMLDivElement | null>, candles: Candle[], studies: Study[] | undefined, digits = 2) {
   const made = useRef<{ key: string; series: Array<{ uid: string; key: string; s: ISeriesApi<'Line'> | ISeriesApi<'Histogram'> }> }>({ key: '', series: [] });
   const [boxes, setBoxes] = useState<PaneBox[]>([]), [hover, setHover] = useState<number | null>(null);
   const visible = useMemo(() => (studies ?? []).filter((s) => !s.hidden), [studies]);
-  const outputs = useMemo(() => visible.map((s) => ({ s, out: compute(s, candles) })), [visible, candles]);
-  const structure = JSON.stringify(outputs.map(({ s, out }) => [s.uid, s.id, s.params, s.colors, out.plots.map((p) => p.key)]));
+  const outputs = useMemo(() => visible.map((s) => ({ s, out: compute(s, candles, digits) })), [visible, candles, digits]);
+  const structure = JSON.stringify(outputs.map(({ s, out }) => [s.uid, s.id, s.params, s.colors, out.digits, out.plots.map((p) => p.key)]));
 
   // Rebuild the series when the list or a setting changes.
   useEffect(() => {

@@ -177,7 +177,7 @@ describe('history for more than one market', () => {
     const calls: string[] = []; const b = await boot({ history: async (tf, _l, sym) => { calls.push(`${sym ?? 'XAUUSD'}:${tf}`); return rows(sym === 'BTCUSD' ? 5 : 3); } });
     const g = (await (await fetch(`${b}/api/history?tf=M15`)).json()) as { candles: unknown[] }, c = (await (await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`)).json()) as { candles: unknown[] };
     expect(g.candles).toHaveLength(3); expect(c.candles).toHaveLength(5); await fetch(`${b}/api/history?tf=M15&symbol=BTCUSD`); await fetch(`${b}/api/history?tf=M15`); expect(calls).toEqual(['XAUUSD:M15', 'BTCUSD:M15']);
-    expect((await fetch(`${b}/api/history?tf=M15&symbol=EURUSD`)).status).toBe(400);
+    expect((await fetch(`${b}/api/history?tf=M15&symbol=NOPEUSD`)).status).toBe(400);
   });
 });
 
@@ -212,7 +212,7 @@ describe('live tick route', () => {
     await get(); t += 2000; await get(); t += 2000; expect((await get()).capped).toBe(true); expect(calls).toBe(2);
     t = Date.UTC(2026, 11, 12, 12, 0); const closed = await get(); expect(closed.closed).toBe(true); expect(calls).toBe(2);
   });
-  it('refuses an unknown symbol', async () => { const b = await boot({ history: async () => [c(1)] } as never); expect((await fetch(`${b}/api/live?symbol=EURUSD`)).status).toBe(400); });
+  it('refuses an unknown symbol', async () => { const b = await boot({ history: async () => [c(1)] } as never); expect((await fetch(`${b}/api/live?symbol=NOPEUSD`)).status).toBe(400); });
 });
 
 describe('real-time ticks on the live route', () => {
@@ -312,7 +312,7 @@ describe('bitcoin ticks use the same live routes', () => {
   it('streams bitcoin on its own channel, and 404s a market with no feed', async () => {
     const btc = feed(48700.5); const b = await boot({ ticks: { BTCUSD: btc.feed }, history: async () => [{ time: T, open: 1, high: 2, low: 1, close: 1 }], now: () => T + 60_000 } as never);
     const ac = new AbortController(); const res = await fetch(`${b}/api/live/stream?symbol=BTCUSD`, { signal: ac.signal }); expect(res.status).toBe(200); const rd = res.body!.getReader(); let txt = ''; while (!txt.includes('data: ')) { const { value } = await rd.read(); txt += new TextDecoder().decode(value); } ac.abort(); expect(txt).toContain('48700.5');
-    expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); expect((await fetch(`${b}/api/live/stream?symbol=EURUSD`)).status).toBe(400);
+    expect((await fetch(`${b}/api/live/stream`)).status).toBe(404); expect((await fetch(`${b}/api/live/stream?symbol=NOPEUSD`)).status).toBe(400);
   });
 });
 
@@ -336,7 +336,7 @@ describe('memory and outlook per market', () => {
     const asked: string[] = [], warmed: string[] = []; const o = (s: string) => ({ buy: { chance: 0.5, expectedR: 0, base: 0.4 }, sell: { chance: 0.4, expectedR: 0, base: 0.4 }, lean: 'none' as const, quality: { buy: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' }, sell: { verdict: 'weak' as const, auc: 0.5, testSize: 1, spread: 0, brier: 0, baseBrier: 0, text: '' } }, asOf: 1, price: s === 'BTCUSD' ? 48000 : 2400, moves: 9 });
     const b = await boot({ outlook: (s: string) => { asked.push(s); return o(s); }, warm: async (s: string) => { warmed.push(s); }, history: async () => [] } as never);
     expect(((await (await fetch(`${b}/api/outlook`)).json()) as { outlook: { price: number } }).outlook.price).toBe(2400); expect(((await (await fetch(`${b}/api/outlook?symbol=BTCUSD`)).json()) as { outlook: { price: number } }).outlook.price).toBe(48000);
-    expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect(warmed).toEqual(['BTCUSD']); expect((await fetch(`${b}/api/outlook?symbol=EURUSD`)).status).toBe(400);
+    expect(asked).toEqual(['XAUUSD', 'BTCUSD']); expect(warmed).toEqual(['BTCUSD']); expect((await fetch(`${b}/api/outlook?symbol=NOPEUSD`)).status).toBe(400);
   });
   it('reports and exports each market\'s own book', async () => {
     const seen: string[] = []; const info = (s?: string) => { seen.push(`info:${s}`); return { size: s === 'BTCUSD' ? 700 : 9000, wins: 1, builtAt: 1, building: false }; }; const ev = (s?: string) => ({ verdict: 'weak' as const, trainSize: 1, testSize: 1, topHalfAvgR: 0, bottomHalfAvgR: 0, correlation: 0, text: s ?? '' });

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { px } from '../lib/markets.js';
 import { Icon, Mark, type IconName } from '@bwenge/ui';
 import { useAi, type AiMessage } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
 import { Spark } from './Spark.js';
 
-const AGENT_SUGGESTIONS: Array<[IconName, string]> = [['layers', 'Draw the key levels'], ['target', 'Plan a trade for me'], ['candle', 'Does Swift trend work?'], ['news', 'Is it safe to trade now?']];
+const AGENT_SUGGESTIONS: Array<[IconName, string]> = [['layers', 'Draw the key levels'], ['search', 'What should I buy or sell now?'], ['target', 'Plan a trade for me'], ['news', 'Is it safe to trade now?']];
 const SUGGESTIONS: Array<[IconName, string]> = [['target', 'Why this setup?'], ['stop', 'What would make it fail?'], ['scale', 'How do I manage it?'], ['clock', 'Why no signal now?']];
 
 /** A quiet line under the composer, what is left today. */
@@ -19,7 +20,7 @@ export function Typed({ text }: { text: string }) {
   useEffect(() => { if (n >= text.length) return; const step = Math.max(4, Math.ceil(text.length / 36)); const t = setTimeout(() => setN((v) => Math.min(text.length, v + step)), 16); return () => clearTimeout(t); }, [n, text]);
   return <RichText text={n >= text.length ? text : text.slice(0, n)} />;
 }
-export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: NonNullable<AiMessage['proposal']>) => Promise<string | null> }) {
+export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { symbol: string; ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: NonNullable<AiMessage['proposal']>) => Promise<string | null> }) {
   const [decided, setDecided] = useState<Record<number, string>>({}); const [working, setWorking] = useState<number | null>(null); const [gone, setGone] = useState<Record<string, boolean>>({});
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
@@ -45,10 +46,10 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
               {m.auto && <span className="autotag"><Icon name="bolt" size={11} />Auto · new signal</span>}
               {m.role === 'assistant' && !m.error ? (m.fresh ? <Typed text={m.text} /> : <RichText text={m.text} />) : <p>{m.text}</p>}
               {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
-              {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'Buy' : 'Sell'}</b><span><em>Entry</em>{m.plan.entry.toFixed(2)}</span><span><em>Stop</em>{m.plan.stop.toFixed(2)}</span><span><em>Target</em>{m.plan.targets[0]!.toFixed(2)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}
+              {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'Buy' : 'Sell'}</b><span><em>Entry</em>{px(symbol, m.plan.entry)}</span><span><em>Stop</em>{px(symbol, m.plan.stop)}</span><span><em>Target</em>{px(symbol, m.plan.targets[0]!)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}
               {m.proposal && <div className={`proposal ${m.proposal.direction}`}>
                 <div className="ph"><b>{m.proposal.direction === 'long' ? 'Buy' : 'Sell'}</b>Paper order at market</div>
-                <div className="pl"><span><em>Price</em>{m.proposal.entry.toFixed(2)}</span><span><em>Stop</em>{m.proposal.stop.toFixed(2)}</span><span><em>Target</em>{m.proposal.target.toFixed(2)}</span><span><em>RR</em>{m.proposal.rr}</span></div>
+                <div className="pl"><span><em>Price</em>{px(symbol, m.proposal.entry)}</span><span><em>Stop</em>{px(symbol, m.proposal.stop)}</span><span><em>Target</em>{px(symbol, m.proposal.target)}</span><span><em>RR</em>{m.proposal.rr}</span></div>
                 {decided[i] ? <small role="status">{decided[i]}</small> : <div className="pa"><button className="go" disabled={working === i || !onConfirmOrder} onClick={async () => { if (!onConfirmOrder) return; setWorking(i); const problem = await onConfirmOrder(m.proposal!); setWorking(null); setDecided((d) => ({ ...d, [i]: problem ? `Not opened: ${problem}` : 'Opened on your paper account.' })); }}>{working === i ? 'Opening' : 'Confirm'}</button><button disabled={working === i} onClick={() => setDecided((d) => ({ ...d, [i]: 'Dismissed. Nothing was opened.' }))}>Dismiss</button></div>}
                 {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
               </div>}

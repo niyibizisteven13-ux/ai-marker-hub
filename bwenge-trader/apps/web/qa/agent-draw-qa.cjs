@@ -10,7 +10,7 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
   const ag = p.getByRole('button', { name: /Agent/ }); if ((await ag.getAttribute('aria-pressed')) !== 'true') await ag.click(); ok('agent mode (on by default) has its own suggestions', (await p.getByText('Plan a trade for me').count()) === 1);
   await p.getByText('Plan a trade for me').click(); await p.locator('.planmini').waitFor();
   ok('the question went to the agent endpoint', sent && sent.question === 'Plan a trade for me');
-  ok('the steps and the plan card show in the chat', (await p.locator('.steps span').count()) === 3 && (await p.locator('.planmini').innerText()).includes('2400.00'));
+  ok('the steps and the plan card show in the chat', (await p.locator('.steps span').count()) === 3 && (await p.locator('.planmini').innerText()).includes('2,400.00'));
   ok('the AI layer chip appears on the chart', (await p.locator('.layerbar').count()) === 1);
   await p.waitForTimeout(600); await p.screenshot({ path: `${OUT}/agent-draw.png` });
   await p.locator('.layerbar button[aria-label="Clear AI layer"]').click(); ok('the layer can be cleared', (await p.locator('.layerbar').count()) === 0);

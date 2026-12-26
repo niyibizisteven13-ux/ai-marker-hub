@@ -7,8 +7,8 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
   await p.goto(BASE); await p.getByRole('tab', { name: 'Ask AI' }).click(); await p.getByLabel('Ask the AI analyst').fill('draw zones'); await p.keyboard.press('Enter'); await p.locator('.layerbar').waitFor();
   ok('the AI layer appears after it draws', true);
   await p.reload(); await p.locator('.layerbar').waitFor({ timeout: 8000 }).then(() => ok('the drawings are still there after a reload', true), () => ok('the drawings are still there after a reload', false));
-  await p.getByRole('button', { name: 'Bitcoin' }).click(); await p.waitForTimeout(800); ok('another market does not show them', (await p.locator('.layerbar').count()) === 0);
-  await p.getByRole('button', { name: 'Gold' }).first().click().catch(async () => { await p.getByRole('button', { name: /XAU/ }).first().click(); }); await p.waitForTimeout(800); ok('switching back shows them again', (await p.locator('.layerbar').count()) === 1);
+  await p.locator('.symbtn').click(); await p.getByRole('option', { name: 'Bitcoin' }).click(); await p.waitForTimeout(800); ok('another market does not show them', (await p.locator('.layerbar').count()) === 0);
+  await p.locator('.symbtn').click(); await p.getByRole('option', { name: 'Gold' }).click(); await p.waitForTimeout(800); ok('switching back shows them again', (await p.locator('.layerbar').count()) === 1);
   await p.getByRole('button', { name: 'Clear AI layer' }).click(); await p.reload(); await p.waitForTimeout(1500); ok('clearing removes them for good', (await p.locator('.layerbar').count()) === 0);
   ok('no page errors', errs.length === 0); if (errs.length) console.log(errs); await b.close(); process.exit(bad);
 })();

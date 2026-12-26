@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import { advanceSignal, resultR, type Candle, type Signal } from '@bwenge/engine';
 import { planToSignal, suggestedLots, type CheckedPlan } from '@bwenge/core';
-import { specOf } from '@bwenge/data';
+import { lotValue, specOf } from '@bwenge/data';
 import { explainOutcome, type TradeContext } from './lessons.js';
 
 export type PaperSource = 'ai' | 'engine' | 'manual' | 'bot';
@@ -19,6 +19,9 @@ export interface PaperSnapshot { balance: number; equity: number; floating: numb
 const MAX_OPEN = 6, MAX_KEEP = 500, MIN_TRADES = 30;
 const wilson = (w: number, n: number): [number, number] => { if (!n) return [0, 0]; const z = 1.96, p = w / n, d = 1 + (z * z) / n, c = p + (z * z) / (2 * n), m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n)); return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)]; };
 const r2 = (n: number) => Math.round(n * 100) / 100;
+/** A price rounded to its market's decimals. */
+const px = (n: number, symbol: string) => Number(n.toFixed(specOf(symbol).decimals));
+const digitsOf = (symbol: string) => (specOf(symbol).decimals === 2 ? {} : { digits: specOf(symbol).decimals });
 /** The market an order trades (older orders are gold). */
 export const symbolOf = (o: PaperOrder): string => o.signal.symbol || 'XAUUSD';
 export type Prices = number | null | ((symbol: string) => number | null);
@@ -55,7 +58,7 @@ export class PaperBook {
   /** Starts following a signal. Returns the order, or a reason it was not taken. */
   follow(user: string, source: PaperSource, signal: Signal, lastCandleTime: number, ctx?: TradeContext, tag?: string): PaperOrder | 'duplicate' | 'full' | 'too_big' {
     const a = this.account(user); if (a.orders.some((o) => o.signal.id === signal.id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full';
-    const contract = specOf(signal.symbol || 'XAUUSD').contract, lot = suggestedLots(this.balance(a), a.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: contract }); if (lot.tooBig) return 'too_big';
+    const sym = signal.symbol || 'XAUUSD', contract = lotValue(sym, signal.entryPrice), lot = suggestedLots(this.balance(a), a.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: contract, lotStep: specOf(sym).lotStep }); if (lot.tooBig) return 'too_big';
     const o: PaperOrder = { id: `${source}-${signal.id}`, source, signal, lots: lot.lots, riskAmount: r2(lot.lots * Math.abs(signal.entryPrice - signal.stopLoss) * contract), createdAt: this.now(), lastTime: lastCandleTime, status: 'pending', ...(ctx ? { ctx } : {}), ...(tag ? { tag } : {}) };
     a.orders.push(o); if (a.orders.length > MAX_KEEP) a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open').concat(a.orders.filter((x) => x.status !== 'pending' && x.status !== 'open').slice(-MAX_KEEP)); this.save(); this.opened(user, o); return o;
   }
@@ -76,7 +79,7 @@ export class PaperBook {
     const o = this.account(user).orders.find((x) => x.id === id); if (!o || (o.status !== 'pending' && o.status !== 'open')) return false; const price = prices === undefined ? undefined : priceFor(prices, symbolOf(o));
     if (o.status === 'open' && price !== undefined && price !== null && Number.isFinite(price)) {
       const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), gross = risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : 0, cost = risk > 0 ? this.cost(symbolOf(o)) / risk : 0, r = r2(gross - cost);
-      Object.assign(o, { status: 'closed', outcome: 'manual', closedAt: this.now(), rNet: r, pnl: r2(r * o.riskAmount), note: `Closed by you at ${r2(price)}` });
+      Object.assign(o, { status: 'closed', outcome: 'manual', closedAt: this.now(), rNet: r, pnl: r2(r * o.riskAmount), note: `Closed by you at ${px(price, symbolOf(o))}` });
     } else Object.assign(o, { status: o.status === 'pending' ? 'cancelled' : 'closed', outcome: 'cancelled', closedAt: this.now(), rNet: 0, pnl: 0, note: 'Cancelled by you' });
     this.save(); try { this.opts.onExit?.(user, o); } catch { /* remembering never breaks the book */ } return true;
   }
@@ -86,9 +89,9 @@ export class PaperBook {
    */
   openMarket(user: string, o: { source: 'manual' | 'ai' | 'bot'; direction: 'long' | 'short'; lots?: number; entry: number; stop: number; target: number; rr: number; symbol?: string; tag?: string; maxBars?: number; why?: string }, lastCandleTime: number, ctx?: TradeContext): PaperOrder | 'full' | 'too_big' {
     const a = this.account(user); if (this.openCount(a) >= MAX_OPEN) return 'full'; const bal = this.balance(a);
-    const symbol = o.symbol ?? 'XAUUSD', contract = specOf(symbol).contract, lots = o.lots ?? suggestedLots(bal, a.riskPercent, o.entry, o.stop, { contractSize: contract }).lots, riskAmount = r2(lots * Math.abs(o.entry - o.stop) * contract); if (riskAmount > bal * 0.05 + 1e-6) return 'too_big';
-    const id = `${o.source}-m${this.now()}-${Math.round(o.entry * 100)}-${a.orders.length}`;
-    const signal: Signal = Object.freeze({ id, symbol, timeframe: 'M15', time: lastCandleTime, direction: o.direction, entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: o.rr, confidence: 0, reasons: Object.freeze([o.source === 'bot' ? (o.why ?? 'Opened by the AI bot') : o.source === 'ai' ? 'Proposed by the AI, confirmed by you' : 'Opened by you']), tags: Object.freeze([o.source === 'bot' ? 'bot' : o.source === 'ai' ? 'ai' : 'manual']), invalidationLevel: o.stop, expiresAt: Number.MAX_SAFE_INTEGER, status: 'triggered' }) as Signal;
+    const symbol = o.symbol ?? 'XAUUSD', contract = lotValue(symbol, o.entry), lots = o.lots ?? suggestedLots(bal, a.riskPercent, o.entry, o.stop, { contractSize: contract, lotStep: specOf(symbol).lotStep }).lots, riskAmount = r2(lots * Math.abs(o.entry - o.stop) * contract); if (riskAmount > bal * 0.05 + 1e-6) return 'too_big';
+    const id = `${o.source}-m${this.now()}-${Math.round(o.entry * 10 ** specOf(symbol).decimals)}-${a.orders.length}`;
+    const signal: Signal = Object.freeze({ ...digitsOf(symbol), id, symbol, timeframe: 'M15', time: lastCandleTime, direction: o.direction, entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: o.rr, confidence: 0, reasons: Object.freeze([o.source === 'bot' ? (o.why ?? 'Opened by the AI bot') : o.source === 'ai' ? 'Proposed by the AI, confirmed by you' : 'Opened by you']), tags: Object.freeze([o.source === 'bot' ? 'bot' : o.source === 'ai' ? 'ai' : 'manual']), invalidationLevel: o.stop, expiresAt: Number.MAX_SAFE_INTEGER, status: 'triggered' }) as Signal;
     const order: PaperOrder = { id, source: o.source, signal, lots, riskAmount, createdAt: this.now(), lastTime: lastCandleTime, status: 'open', ...(ctx ? { ctx } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.maxBars ? { maxBars: o.maxBars, barsOpen: 0 } : {}) }; a.orders.push(order); this.save(); this.opened(user, order); return order;
   }
   /** Remembers why an order could not be opened, so the person and the agent can see it later. */
@@ -96,12 +99,12 @@ export class PaperBook {
   /** The account as plain text for the agent: what is open or waiting, what finished and how, and what was refused. */
   describe(user: string, prices: Prices): string {
     const a = this.account(user), s = this.snapshot(user, prices), ago = (t: number) => { const m = Math.max(0, Math.round((this.now() - t) / 60_000)); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
-    const line = (o: PaperOrder) => `${specOf(symbolOf(o)).short} ${o.source.toUpperCase()} ${o.signal.direction} ${o.lots} lots, entry ${o.signal.entryPrice}, stop ${o.signal.stopLoss}, target ${o.signal.takeProfits[0] ?? '-'}, made ${ago(o.createdAt)}`;
+    const line = (o: PaperOrder) => `${specOf(symbolOf(o)).short} ${o.source.toUpperCase()} ${o.signal.direction} ${o.lots} ${specOf(symbolOf(o)).unit === 'lot' ? 'lots' : specOf(symbolOf(o)).unit}, entry ${o.signal.entryPrice}, stop ${o.signal.stopLoss}, target ${o.signal.takeProfits[0] ?? '-'}, made ${ago(o.createdAt)}`;
     const how: Record<string, string> = { tp: 'hit the target', sl: 'hit the stop', expired: 'EXPIRED: the entry price was never reached, so it never filled', cancelled: 'cancelled', manual: 'closed by the person' };
     const open = s.open.map((o) => `- ${o.status === 'pending' ? 'WAITING for entry (not filled yet)' : `OPEN${o.floatingR !== null ? `, now ${o.floatingR}R (${o.floatingPnl})` : ''}`}: ${line(o)}`);
     const done = s.closed.slice(0, 6).map((o) => `- ${how[o.outcome ?? ''] ?? o.status}${o.rNet !== undefined && o.outcome !== 'expired' && o.outcome !== 'cancelled' ? `, ${o.rNet}R (${o.pnl})` : ''}, ${o.closedAt ? `finished ${ago(o.closedAt)}` : ''}: ${line(o)}${o.why ? `. Why: ${o.why}` : ''}`);
     const ref = (a.refusals ?? []).slice().reverse().map((r) => `- ${ago(r.at)}: ${r.text}`);
-    return [`PAPER ACCOUNT (simulated, gold and bitcoin): balance ${s.balance}, equity ${s.equity}, risk ${s.riskPercent}% per trade. Auto-follow: engine signals ${s.autoFollow.engine ? 'ON' : 'OFF'}, AI plans ${s.autoFollow.ai ? 'ON (every accepted AI plan becomes a waiting order)' : 'OFF'}.`,
+    return [`PAPER ACCOUNT (simulated, every market): balance ${s.balance}, equity ${s.equity}, risk ${s.riskPercent}% per trade. Auto-follow: engine signals ${s.autoFollow.engine ? 'ON' : 'OFF'}, AI plans ${s.autoFollow.ai ? 'ON (every accepted AI plan becomes a waiting order)' : 'OFF'}.`,
       `Open and waiting (${open.length}):`, ...(open.length ? open : ['- none']), 'Recently finished (newest first):', ...(done.length ? done : ['- none']), 'Could not be opened (newest first):', ...(ref.length ? ref : ['- none'])].join('\n');
   }
   setAuto(user: string, p: Partial<PaperAccount['autoFollow']>) { const a = this.account(user); a.autoFollow = { engine: p.engine ?? a.autoFollow.engine, ai: p.ai ?? a.autoFollow.ai }; this.save(); }
@@ -116,7 +119,7 @@ export class PaperBook {
       for (const c of candles) {
         if (c.time <= o.lastTime) continue; o.lastTime = c.time;
         if (o.status === 'open') o.best = o.best === undefined ? (long ? c.high : c.low) : long ? Math.max(o.best, c.high) : Math.min(o.best, c.low);
-        else { const near = c.low > e ? c.low : c.high < e ? c.high : e; if (o.nearest === undefined || Math.abs(near - e) < Math.abs(o.nearest - e)) o.nearest = r2(near); }
+        else { const near = c.low > e ? c.low : c.high < e ? c.high : e; if (o.nearest === undefined || Math.abs(near - e) < Math.abs(o.nearest - e)) o.nearest = px(near, symbol); }
         const wasOpen = o.status === 'open', next = advanceSignal(o.signal, c);
         if (next !== o.signal) {
           o.signal = next; changed++;
@@ -136,7 +139,7 @@ export class PaperBook {
     if (changed) this.save(); for (const [u, o] of finished) { try { this.opts.onClose?.(u, o); } catch { /* a failed alert never breaks the book */ } try { this.opts.onExit?.(u, o); } catch { /* ignore */ } } return changed;
   }
   /** Writes down why a finished order ended the way it did. */
-  private settle(o: PaperOrder) { o.why = explainOutcome({ symbol: symbolOf(o), direction: o.signal.direction, entry: o.signal.entryPrice, stop: o.signal.stopLoss, target: o.signal.takeProfits[0], outcome: o.outcome as 'tp' | 'sl' | 'expired' | 'timeout', r: o.rNet, bars: o.barsOpen, best: o.best === undefined ? undefined : r2(o.best), nearest: o.nearest, ctx: o.ctx }); }
+  private settle(o: PaperOrder) { o.why = explainOutcome({ symbol: symbolOf(o), direction: o.signal.direction, entry: o.signal.entryPrice, stop: o.signal.stopLoss, target: o.signal.takeProfits[0], outcome: o.outcome as 'tp' | 'sl' | 'expired' | 'timeout', r: o.rNet, bars: o.barsOpen, best: o.best === undefined ? undefined : px(o.best, symbolOf(o)), nearest: o.nearest, ctx: o.ctx }); }
   /** One account as the app shows it. `price` is the latest close, used for the floating result of open trades. */
   snapshot(user: string, prices: Prices): PaperSnapshot {
     const a = this.account(user), balance = this.balance(a);
@@ -146,7 +149,7 @@ export class PaperBook {
   }
 }
 /** An AI plan as a signal on its own market (the id carries the market so a gold and a bitcoin plan never collide). */
-function aiSignal(plan: CheckedPlan, time: number, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol: string): Signal { const s = planToSignal(plan, time, tf, barMs, symbol); return symbol === 'XAUUSD' ? s : { ...s, id: `${symbol}-${s.id}` }; }
+function aiSignal(plan: CheckedPlan, time: number, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol: string): Signal { const s = planToSignal(plan, time, tf, barMs, symbol, specOf(symbol).decimals); return symbol === 'XAUUSD' ? s : { ...s, id: `${symbol}-${s.id}` }; }
 /**
  * Settles an AI plan against real candles after the fact, with the same rules as a live paper order (the stop wins a tie, costs charged).
  * Used to rebuild plans that were never tracked, so the trade memory still learns from them.
@@ -156,10 +159,10 @@ export function replayPlan(plan: CheckedPlan, symbol: string, madeAt: number, ca
   let sig = aiSignal(plan, candles[start]!.time, tf, barMs, symbol), best: number | undefined, nearest: number | undefined, open = false; const long = plan.direction === 'long', e = plan.entry;
   for (const c of candles.slice(start + 1)) {
     if (open) best = best === undefined ? (long ? c.high : c.low) : long ? Math.max(best, c.high) : Math.min(best, c.low);
-    else { const near = c.low > e ? c.low : c.high < e ? c.high : e; if (nearest === undefined || Math.abs(near - e) < Math.abs(nearest - e)) nearest = r2(near); }
+    else { const near = c.low > e ? c.low : c.high < e ? c.high : e; if (nearest === undefined || Math.abs(near - e) < Math.abs(nearest - e)) nearest = px(near, symbol); }
     const next = advanceSignal(sig, c); if (next === sig) continue; sig = next;
     if (next.status === 'triggered') { open = true; nearest = e; }
-    else if (next.status === 'hit_tp' || next.status === 'hit_sl') { const risk = Math.abs(plan.entry - plan.stop); return { outcome: next.status === 'hit_tp' ? 'tp' : 'sl', r: r2(resultR(next) - (risk > 0 ? cost / risk : 0)), best: best === undefined ? undefined : r2(best), nearest, closedAt: c.time + barMs }; }
+    else if (next.status === 'hit_tp' || next.status === 'hit_sl') { const risk = Math.abs(plan.entry - plan.stop); return { outcome: next.status === 'hit_tp' ? 'tp' : 'sl', r: r2(resultR(next) - (risk > 0 ? cost / risk : 0)), best: best === undefined ? undefined : px(best, symbol), nearest, closedAt: c.time + barMs }; }
     else if (next.status === 'expired') return { outcome: 'expired', r: 0, nearest, closedAt: c.time + barMs };
   }
   return null; // still running

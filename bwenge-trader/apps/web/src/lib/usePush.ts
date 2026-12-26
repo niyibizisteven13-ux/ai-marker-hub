@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { loadStars, onStars } from './markets.js';
 
 export interface PushView { supported: boolean; serverPush: boolean; email: boolean; on: boolean; denied: boolean; busy: boolean; message: string | null }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
@@ -22,6 +23,9 @@ export function usePush() {
     return () => { alive = false; };
   }, [supported]);
 
+  // Alerts follow the starred markets.
+  useEffect(() => { if (!v.on) return; let t: ReturnType<typeof setTimeout>; const off = onStars(() => { clearTimeout(t); t = setTimeout(() => { void (async () => { try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) await fetch('/api/push/subscribe', { method: 'POST', headers: H, body: JSON.stringify({ subscription: sub.toJSON(), markets: loadStars() }) }); } catch { /* sent again with the next change */ } })(); }, 1200); }); return () => { clearTimeout(t); off(); }; }, [v.on]);
+
   const toggle = useCallback(async () => {
     if (!supported || v.busy) return; patch({ busy: true, message: null });
     try {
@@ -30,7 +34,7 @@ export function usePush() {
       const perm = await Notification.requestPermission(); if (perm !== 'granted') { patch({ busy: false, denied: perm === 'denied', message: 'Notifications are blocked in this browser.' }); return; }
       if (!v.key) throw new Error('Alerts are not set up on the server.');
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(v.key) });
-      const r = await fetch('/api/push/subscribe', { method: 'POST', headers: H, body: JSON.stringify({ subscription: sub.toJSON() }) });
+      const r = await fetch('/api/push/subscribe', { method: 'POST', headers: H, body: JSON.stringify({ subscription: sub.toJSON(), markets: loadStars() }) });
       if (!r.ok) { await sub.unsubscribe(); throw new Error(r.status === 409 ? 'Too many devices are subscribed.' : 'The server refused this device.'); }
       patch({ on: true, busy: false });
     } catch (e) { patch({ busy: false, message: e instanceof Error ? e.message : 'Could not turn alerts on.' }); }

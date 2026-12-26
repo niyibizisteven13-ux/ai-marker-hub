@@ -1,6 +1,6 @@
 /** The world's news for gold: the economic calendar (CPI, jobs, Fed) and the latest headlines. Free public feeds, cached, and the app keeps working if they fail. */
 export interface CalEvent { time: number; title: string; country: string; impact: 'high' | 'medium' | 'low'; forecast?: string; previous?: string }
-export interface Headline { title: string; source: string; time: number }
+export interface Headline { title: string; source: string; time: number; url?: string }
 
 const clean = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
 const cdata = (s: string) => s.replace(/^<!\[CDATA\[|\]\]>$/g, '');
@@ -18,16 +18,16 @@ export function parseCalendar(json: unknown): CalEvent[] {
 /** Headlines from an RSS feed. Text only: tags are removed and the length is capped, because headlines are untrusted. */
 export function parseRss(xml: string, max = 12): Headline[] {
   const out: Headline[] = [];
-  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
-    const item = m[1]!, title = /<title>([\s\S]*?)<\/title>/.exec(item)?.[1], date = /<pubDate>([\s\S]*?)<\/pubDate>/.exec(item)?.[1], src = /<source[^>]*>([\s\S]*?)<\/source>/.exec(item)?.[1];
+  for (const m of xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/g)) {
+    const item = m[1]!, title = /<title>([\s\S]*?)<\/title>/.exec(item)?.[1], date = /<pubDate>([\s\S]*?)<\/pubDate>/.exec(item)?.[1], src = /<source[^>]*>([\s\S]*?)<\/source>/.exec(item)?.[1], link = /<link>([\s\S]*?)<\/link>/.exec(item)?.[1];
     const time = Date.parse(date ?? ''); if (!title || !Number.isFinite(time)) continue;
     let t = clean(cdata(title)); const source = clean(cdata(src ?? '')); if (source && t.endsWith(` - ${source}`)) t = t.slice(0, -(source.length + 3));
-    out.push({ title: t.slice(0, 140), source: source.slice(0, 30), time });
+    out.push({ title: t.slice(0, 140), source: source.slice(0, 30), time, ...(link ? { url: clean(cdata(link.trim())) } : {}) });
   }
   return out.sort((a, b) => b.time - a.time).slice(0, max);
 }
 /** Events that move gold: US data and Fed (USD), high impact. */
-export const goldEvents = (events: CalEvent[]) => events.filter((e) => e.country === 'USD' && e.impact === 'high');
+export const goldEvents = (events: CalEvent[], currencies: string[] = ['USD']) => events.filter((e) => currencies.includes(e.country) && e.impact === 'high');
 
 export interface NewsOptions { fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void; calendarUrls?: string[]; rssUrl?: string; everyMs?: number }
 export function createNews(o: NewsOptions = {}) {
@@ -52,9 +52,9 @@ export function createNews(o: NewsOptions = {}) {
     touch() { if (!loading && now() - at > every) void refresh(); },
     status: () => ({ state, at, events: events.length, headlines: headlines.length }),
     /** Upcoming high-impact US events within `hours`, soonest first. */
-    upcoming(hours = 48, from = now()) { return goldEvents(events).filter((e) => e.time >= from - 15 * 60_000 && e.time <= from + hours * 3_600_000); },
+    upcoming(hours = 48, from = now(), currencies?: string[]) { return goldEvents(events, currencies).filter((e) => e.time >= from - 15 * 60_000 && e.time <= from + hours * 3_600_000); },
     /** The event happening within `minutes` of `t`, if any (used to block planning right before or after big news). */
-    near(t = now(), minutes = 30) { return goldEvents(events).find((e) => Math.abs(e.time - t) <= minutes * 60_000) ?? null; },
+    near(t = now(), minutes = 30, currencies?: string[]) { return goldEvents(events, currencies).find((e) => Math.abs(e.time - t) <= minutes * 60_000) ?? null; },
   };
 }
 export type News = ReturnType<typeof createNews>;

@@ -23,6 +23,7 @@ const P: Record<string, ReactNode> = {
   scale: <path d="M12 3v18M6 21h12M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z" />,
   layers: <path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" />, drop: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" />,
   candle: <path d="M7 3v3M7 18v3M5 6h4v12H5zM17 7v3M17 20v-1M15 10h4v9h-4z" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>, star: <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" />, calendar: <path d="M4 6h16v14H4zM4 10.5h16M8 3.5V8M16 3.5V8" />,
   wave: <path d="M3 15l4-6 4 5 4-9 6 10" />, gap: <path d="M4 8h16M4 16h16M12 8v8" />, flag: <path d="M5 21V4M5 4h13l-3 4.5 3 4.5H5" />,
   chevron: <path d="M6 9l6 6 6-6" />, plus: <path d="M12 5v14M5 12h14" />, trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,

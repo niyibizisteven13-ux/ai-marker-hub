@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
-import { dropClosedMarket, parseCsv, specOf, type MarketDataProvider } from '@bwenge/data';
+import { dropClosedMarket, lotValue, parseCsv, specOf, type MarketDataProvider } from '@bwenge/data';
 import { downloadHistory } from '@bwenge/backtest/src/history.js';
 import { TF_MS, type Candle } from '@bwenge/engine';
 import { computeBacktest, normalizeParams, type BtParams, type BtSummary } from './backtester.js';
@@ -9,6 +9,15 @@ import { computeBacktest, normalizeParams, type BtParams, type BtSummary } from 
 export interface BtStatus { state: 'off' | 'downloading' | 'ready' | 'error'; candles: number; from: number | null; to: number | null; days: number; error?: string }
 export type Bar = [number, number, number, number, number];
 export interface BacktestApi { status(): BtStatus; run(p: BtParams): Promise<BtSummary>; /** The last `days` of M15 candles as [seconds, open, high, low, close], for the live replay. */ candles(days: number): Bar[]; /** All stored M15 candles (for building the signal memory). */ all?(): Candle[] }
+
+export type BtMarket = NonNullable<Parameters<typeof computeBacktest>[3]>;
+/** What a backtest needs to know about a market. */
+export const btMarketOf = (symbol: string, price = 0): BtMarket => { const s = specOf(symbol); return { name: s.name.toLowerCase(), spread: s.spread, slippage: s.slippage, contract: lotValue(symbol, price), maxSpread: s.maxSpread, always: s.hours === 'always', digits: s.decimals }; };
+/** One backtest in its own thread (in this one when there is no worker file, as in tests). */
+export const runBacktestWorker = (workerFile: string | undefined, candles: Candle[], p: BtParams, market: BtMarket, now: () => number = Date.now): Promise<BtSummary> => !workerFile || !existsSync(workerFile) ? Promise.resolve().then(() => computeBacktest(candles, p, now, market)) : new Promise((ok, no) => {
+  const w = new Worker(workerFile, { workerData: { candles, params: p, market } }); const timer = setTimeout(() => { void w.terminate(); no(new Error('The backtest took too long.')); }, 120_000);
+  w.once('message', (m: { ok: boolean; result?: BtSummary; error?: string }) => { clearTimeout(timer); void w.terminate(); m.ok ? ok(m.result!) : no(new Error(m.error)); }); w.once('error', (e) => { clearTimeout(timer); no(e); });
+});
 
 /**
  * Real gold history for backtests: one year of M15 candles kept in a file on the server, downloaded once in the background (about six
@@ -25,10 +34,7 @@ export function createBacktestService(o: { provider?: MarketDataProvider; file: 
     loading = (async () => { try { await downloadHistory({ provider: o.provider!, symbol: sp.id, days: keep, out: o.file, timeframe: 'M15', pauseMs: o.pauseMs ?? 9000, ...(o.chunk ? { chunk: o.chunk } : {}), now, log }); load(); cache.clear(); lastRefresh = now(); state = candles.length >= 700 ? 'ready' : 'error'; if (state === 'error') error = 'The data vendor returned too little history.'; log(`backtest history ready (${market.name}): ${candles.length} M15 candles`); } catch (e) { error = (e as Error).message; state = candles.length >= 700 ? 'ready' : 'error'; log(`backtest history failed: ${error}`); } finally { loading = null; } })();
     return loading;
   };
-  const runInWorker = (p: BtParams): Promise<BtSummary> => !o.workerFile || !existsSync(o.workerFile) ? Promise.resolve().then(() => computeBacktest(candles, p, now, market)) : new Promise((ok, no) => {
-    const w = new Worker(o.workerFile!, { workerData: { candles, params: p, market } }); const timer = setTimeout(() => { void w.terminate(); no(new Error('The backtest took too long.')); }, 120_000);
-    w.once('message', (m: { ok: boolean; result?: BtSummary; error?: string }) => { clearTimeout(timer); void w.terminate(); m.ok ? ok(m.result!) : no(new Error(m.error)); }); w.once('error', (e) => { clearTimeout(timer); no(e); });
-  });
+  const runInWorker = (p: BtParams) => runBacktestWorker(o.workerFile, candles, p, market, now);
   return {
     refresh,
     status: () => { if (o.provider && !loading && state !== 'downloading' && now() - lastRefresh > 20 * 3_600_000) void refresh(); return { state, candles: candles.length, from: candles[0]?.time ?? null, to: candles.length ? candles[candles.length - 1]!.time + TF_MS.M15 : null, days: candles.length ? Math.round((candles[candles.length - 1]!.time - candles[0]!.time) / 86_400_000) : 0, ...(error ? { error } : {}) }; },

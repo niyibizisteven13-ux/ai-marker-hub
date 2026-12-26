@@ -69,10 +69,10 @@ export function donchian(c: Candle[], len: number) {
 }
 
 /** The lines and bars of one study over these candles. */
-export function compute(s: Study, c: Candle[]): Output {
+export function compute(s: Study, c: Candle[], priceDigits = 2): Output {
   const d = studyDef(s.id), p = (k: string) => s.params[k] ?? d.params.find((q) => q.key === k)!.def, col = (k: string) => s.colors[k] ?? d.plots.find((q) => q.key === k)!.color;
   const closes = c.map((x) => x.close), plot = (key: string, values: number[], extra: Partial<Plot> = {}): Plot => ({ key, label: d.plots.find((q) => q.key === key)!.label, color: col(key), kind: d.plots.find((q) => q.key === key)!.kind ?? 'line', values: nz(values), ...extra });
-  const out = (plots: Plot[], digits = 2, note?: string): Output => ({ plots, levels: d.levels ?? [], digits, ...(note ? { note } : {}) });
+  const out = (plots: Plot[], digits = 2, note?: string): Output => ({ plots, levels: d.levels ?? [], digits: !d.pane || s.id === 'macd' || s.id === 'atr' ? Math.max(digits, priceDigits) : digits, ...(note ? { note } : {}) });
   switch (s.id) {
     case 'ema': return out([plot('v', ema(closes, p('length')))]);
     case 'sma': return out([plot('v', sma(closes, p('length')))]);

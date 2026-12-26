@@ -36,6 +36,8 @@ export interface Signal {
   readonly invalidationLevel: number;
   readonly expiresAt: number;
   readonly status: SignalStatus;
+  /** Decimals in this market's prices (2 when left out). */
+  readonly digits?: number;
 }
 
 export type ZoneKind = 'demand' | 'supply' | 'orderBlock' | 'fvg';
@@ -57,6 +59,8 @@ export interface EngineConfig {
   /** Which signal sources run: the zone-based (smart money) rules and/or the Swift trend strategy. */
   strategies: { smc: boolean; swift: boolean }; swiftConfig: SwiftCfg;
   symbol: string;
+  /** Decimals in this market's prices (2 when left out). */
+  digits?: number;
   /** Timeframe signals are generated on. */
   entryTimeframe: Timeframe;
   /** Higher timeframe whose trend must agree with the signal. */

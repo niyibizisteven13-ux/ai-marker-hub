@@ -10,9 +10,9 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch { /* plain text push */ }
   const title = typeof d.title === 'string' ? d.title.slice(0, 120) : 'Fidxtrade';
-  e.waitUntil(self.registration.showNotification(title, { body: typeof d.body === 'string' ? d.body.slice(0, 300) : '', tag: typeof d.tag === 'string' ? d.tag : undefined, icon: '/icon-192.png', badge: '/icon-192.png', image: typeof d.image === 'string' && d.image.startsWith(self.location.origin) ? d.image : undefined, data: { url: '/' }, renotify: true }));
+  e.waitUntil(self.registration.showNotification(title, { body: typeof d.body === 'string' ? d.body.slice(0, 300) : '', tag: typeof d.tag === 'string' ? d.tag : undefined, icon: '/icon-192.png', badge: '/icon-192.png', image: typeof d.image === 'string' && d.image.startsWith(self.location.origin) ? d.image : undefined, data: { url: typeof d.url === 'string' && d.url.startsWith(self.location.origin) ? d.url : '/' }, renotify: true }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => { const w = list.find((c) => 'focus' in c); return w ? w.focus() : self.clients.openWindow('/'); }));
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => { const w = list.find((c) => 'focus' in c); const url = e.notification.data?.url || '/'; return w ? w.focus().then((c) => { if (url !== '/' && c && 'navigate' in c) return c.navigate(url).catch(() => {}); }) : self.clients.openWindow(url); }));
 });

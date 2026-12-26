@@ -6,4 +6,6 @@ export * from './twelvedata.js';
 export * from './coinbase.js';
 export * from './market.js';
 export * from './symbols.js';
+export * from './stockHours.js';
+export * from './newsTags.js';
 export * from './coingecko.js';

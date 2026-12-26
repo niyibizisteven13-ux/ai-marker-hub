@@ -1,9 +1,10 @@
 import { Icon, SignalCard } from '@bwenge/ui';
 import type { Analysis, Signal } from '@bwenge/engine';
 import { BIAS_FOR, explainSignal, isActive, planSteps, suggestedLots, type Settings } from '@bwenge/core';
-import { specOf, type SymbolId } from '@bwenge/data';
+import { recordText, type TrackRecord } from '../lib/markets.js';
+import { lotValue, specOf, type SymbolId } from '@bwenge/data';
 
-export function SignalPanel({ symbol, signal, analysis, settings, onCopy, onAsk, onPaper, followed }: { symbol: SymbolId; signal: Signal | null; analysis: Analysis | null; settings: Settings; onCopy: (t: string) => void; onAsk?: (q: string) => void; /** Opens this signal on the paper account. */ onPaper?: (id: string) => void; followed?: boolean }) {
+export function SignalPanel({ symbol, record, signal, analysis, settings, onCopy, onAsk, onPaper, followed }: { symbol: SymbolId; /** How this market's own past signals did; undefined hides it. */ record?: TrackRecord | null; signal: Signal | null; analysis: Analysis | null; settings: Settings; onCopy: (t: string) => void; onAsk?: (q: string) => void; /** Opens this signal on the paper account. */ onPaper?: (id: string) => void; followed?: boolean }) {
   if (!signal) {
     return (
       <div className="nosetup" data-testid="no-setup">
@@ -12,6 +13,6 @@ export function SignalPanel({ symbol, signal, analysis, settings, onCopy, onAsk,
       </div>
     );
   }
-  const lots = suggestedLots(settings.accountSize, settings.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: specOf(symbol).contract });
-  return <SignalCard signal={signal} lots={lots} riskPercent={settings.riskPercent} plan={planSteps(signal, lots.lots)} explanation={explainSignal(signal, BIAS_FOR[settings.entryTf])} onCopy={onCopy} action={onPaper && isActive(signal) ? <button type="button" className="cta" disabled={followed} onClick={() => onPaper(signal.id)}>{followed ? 'On paper' : 'Paper trade'}</button> : undefined} extra={onAsk ? <button type="button" className="askai" onClick={() => onAsk('Explain this signal and how to manage the position.')}>Ask about this signal</button> : undefined} />;
+  const lots = suggestedLots(settings.accountSize, settings.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: lotValue(symbol, signal.entryPrice), lotStep: specOf(symbol).lotStep });
+  return <SignalCard unit={specOf(symbol).unit} signal={signal} lots={lots} riskPercent={settings.riskPercent} plan={planSteps(signal, lots.lots)} explanation={explainSignal(signal, BIAS_FOR[settings.entryTf])} onCopy={onCopy} action={onPaper && isActive(signal) ? <button type="button" className="cta" disabled={followed} onClick={() => onPaper(signal.id)}>{followed ? 'On paper' : 'Paper trade'}</button> : undefined} extra={<>{record !== undefined && <p className="sig-rec">Past {specOf(symbol).name} signals: {recordText(record).replace(/^[NO]/, (c) => c.toLowerCase())}</p>}{onAsk && <button type="button" className="askai" onClick={() => onAsk('Explain this signal and how to manage the position.')}>Ask about this signal</button>}</>} />;
 }

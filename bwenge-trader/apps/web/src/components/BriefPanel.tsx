@@ -1,4 +1,5 @@
 import { Icon } from '@bwenge/ui';
+import { px } from '../lib/markets.js';
 import { EmptyState } from './EmptyState.js';
 import { useBrief, useMemory } from '../lib/useBrief.js';
 import { Skeleton } from './Skeleton.js';
@@ -6,10 +7,10 @@ import { dayHm } from '../lib/tz.js';
 
 const when = dayHm;
 const ago = (t: number) => { const m = Math.max(0, Math.round((Date.now() - t) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
-const r2 = (n: number) => n.toFixed(2); const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
+const R = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
 export function BriefPanel({ onAnalyse, symbol = 'XAUUSD' }: { onAnalyse?: () => void; symbol?: string }) {
-  const { data, error, retry } = useBrief(symbol); const mem = useMemory(symbol), q = symbol === 'XAUUSD' ? '' : `symbol=${symbol}`;
+  const r2 = (n: number) => px(symbol, n); const { data, error, retry } = useBrief(symbol); const mem = useMemory(symbol), q = symbol === 'XAUUSD' ? '' : `symbol=${symbol}`;
   if (!data) return <div className="stack" data-testid="brief">{error ? <EmptyState icon="news" title="The brief did not load" hint="The server may be busy or starting. Nothing is lost." action="Try again" onAction={retry} /> : <Skeleton cards={4} label="Loading the brief" />}</div>;
   const b = data.brief, e = data.edge, rv = data.review, ap = data.autopilot, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
   return (
@@ -19,7 +20,7 @@ export function BriefPanel({ onAnalyse, symbol = 'XAUUSD' }: { onAnalyse?: () =>
       {ap && ap.enabled && <div className="card"><h4><Icon name="bolt" size={14} />Autonomous agent</h4>
         <p className="tiny" style={{ margin: '0 0 6px' }}>{ap.score.trades === 0 ? 'No finished trades yet.' : `Its own paper trades: ${ap.score.trades}, win rate ${Math.round(ap.score.winRate * 100)}%, average ${ap.score.avgR >= 0 ? '+' : ''}${ap.score.avgR.toFixed(2)}R${ap.score.reliable ? '' : ' (too few to trust)'}`} · {ap.runsToday} of {ap.cap} runs today</p>
         {ap.notes.length === 0 && <p className="tiny">It wakes at session opens, after big US news and on new signals.</p>}
-        {ap.notes.slice(0, 3).map((n, i) => <div key={i} className="hrow"><span><b>{n.question}</b>{n.plan && <> · <span className={n.plan.direction === 'long' ? 'up' : 'down'}>{n.plan.direction === 'long' ? 'BUY' : 'SELL'} {n.plan.entry.toFixed(2)}</span></>}</span><span>{n.error ? `Failed: ${n.error}` : n.answer}</span><em>{new Date(n.at).toISOString().slice(5, 16).replace('T', ' ')} UTC</em></div>)}
+        {ap.notes.slice(0, 3).map((n, i) => <div key={i} className="hrow"><span><b>{n.question}</b>{n.plan && <> · <span className={n.plan.direction === 'long' ? 'up' : 'down'}>{n.plan.direction === 'long' ? 'BUY' : 'SELL'} {r2(n.plan.entry)}</span></>}</span><span>{n.error ? `Failed: ${n.error}` : n.answer}</span><em>{new Date(n.at).toISOString().slice(5, 16).replace('T', ' ')} UTC</em></div>)}
       </div>}
       <div className="card"><h4><Icon name="clock" size={14} />This week</h4>
         {b ? <>

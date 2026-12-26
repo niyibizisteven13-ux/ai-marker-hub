@@ -4,7 +4,6 @@ import { Spark } from './Spark.js';
 import type { Agent } from '../lib/useAi.js';
 
 const WORD = { buy: 'Buy', sell: 'Sell', wait: 'Wait' } as const;
-const px = (n: number) => n.toFixed(2);
 
 export interface AgentToolsProps { error: string | null; errorLink?: string | null; auto: boolean; onAuto: () => void; onRun: () => void; canRun: boolean; /** Hidden while the agent is working or its call is on the chart (that card has its own buttons). */ hidden?: boolean }
 /** Analyse now, and Auto. */
@@ -22,6 +21,7 @@ export function AgentTools({ error, errorLink, auto, onAuto, onRun, canRun, hidd
 
 /** The AI agent's call, on the chart. It can only take or skip the ONE signal the engine made, so the levels shown come from that signal, never from the AI's words. */
 export function AgentCard({ agent, busy, error, errorLink, signal, auto, onAuto, onRun, onClose, canRun, docked }: { agent: Agent | null; busy: boolean; error: string | null; errorLink?: string | null; signal: Signal | null; auto: boolean; onAuto: () => void; onRun: () => void; onClose: () => void; canRun: boolean; /** The buttons are shown elsewhere (the line under the chart). */ docked?: boolean }) {
+  const px = (n: number) => n.toFixed(signal?.digits ?? 2);
   const lv = agent && agent.verdict !== 'wait' && signal && signal.id === agent.signalId ? signal : null;
   if (!agent && !busy) return docked ? null : <AgentTools error={error} errorLink={errorLink} auto={auto} onAuto={onAuto} onRun={onRun} canRun={canRun} />;
   return (

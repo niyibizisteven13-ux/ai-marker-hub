@@ -23,7 +23,7 @@ const M = { M5: 300_000, M15: 900_000, H1: 3_600_000, H4: 14_400_000, D1: 86_400
   await p2.route('**/api/live/stream', (r) => { if (process.env.DBG) console.log('STREAM requested'); r.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: `retry: 60000\n\n${ev}` }); });
   p2.on('console', (m) => process.env.DBG && console.log('C', m.text().slice(0, 150))); await p2.goto(BASE); await p2.waitForFunction(() => /2,?433\.75/.test(document.body.innerText), null, { timeout: 8000 }).then(() => ok('pushed ticks reach the screen without polling', true), () => ok('pushed ticks reach the screen without polling', false));
   // Bitcoin uses the same stream, on its own channel.
-  if (process.env.DBG) p2.on('request', (r) => r.url().includes('/api/') && console.log('REQ', r.url().replace(BASE, ''))); const btcReq = p2.waitForRequest((r) => /\/api\/live\/stream\?symbol=BTCUSD/.test(r.url()), { timeout: 8000 }); await p2.getByRole('button', { name: 'Bitcoin' }).click();
+  if (process.env.DBG) p2.on('request', (r) => r.url().includes('/api/') && console.log('REQ', r.url().replace(BASE, ''))); const btcReq = p2.waitForRequest((r) => /\/api\/live\/stream\?symbol=BTCUSD/.test(r.url()), { timeout: 8000 }); await p2.locator('.symbtn').click(); await p2.getByRole('option', { name: 'Bitcoin' }).click();
   await btcReq.then(() => ok('bitcoin opens its own live stream', true), () => ok('bitcoin opens its own live stream', false));
   ok('no page errors', errs.length === 0 && errs2.length === 0); if (errs.length) console.log(errs); await b.close(); process.exit(bad);
 })();
