@@ -3,15 +3,20 @@
  * Overlays are drawn on the price chart; the others get their own pane under it.
  */
 import { adx, atr, ema, macd, rsi, sma, type Candle } from '@bwenge/engine';
+import { runScript, ScriptError } from './script.js';
+import { LIBRARY } from './studyLib.js';
 
-export type StudyId = 'sma' | 'ema' | 'bb' | 'donchian' | 'vwap' | 'volume' | 'rsi' | 'macd' | 'stoch' | 'atr' | 'adx' | 'cci';
-export type StudyGroup = 'Moving averages' | 'Bands and channels' | 'Volume' | 'Oscillators' | 'Volatility and trend';
+export type StudyId = string;
+export type PlotKind = 'line' | 'hist' | 'dots';
+export type StudyGroup = 'Moving averages' | 'Trend lines' | 'Bands and channels' | 'Volume' | 'Oscillators' | 'Volatility and trend';
 export interface ParamDef { key: string; label: string; def: number; min: number; max: number; step: number }
-export interface StudyDef { id: StudyId; name: string; short: string; group: StudyGroup; pane: boolean; about: string; params: ParamDef[]; plots: Array<{ key: string; label: string; color: string; kind?: 'line' | 'hist' }>; levels?: number[] }
-export interface Study { uid: string; id: StudyId; params: Record<string, number>; colors: Record<string, string>; hidden?: boolean }
-export interface Plot { key: string; label: string; color: string; kind: 'line' | 'hist'; values: Array<number | null>; /** Per-bar colours (histograms). */ barColors?: string[] }
+export interface StudyDef { id: StudyId; name: string; short: string; group: StudyGroup; pane: boolean; about: string; params: ParamDef[]; plots: Array<{ key: string; label: string; color: string; kind?: PlotKind }>; levels?: number[];
+  /** Library studies: the values of each plot. */ calc?: (c: Candle[], p: (k: string) => number) => Record<string, number[]>; /** Needs volume. */ vol?: boolean; /** Its line has breaks. */ gaps?: boolean; /** Needs candles shorter than a day. */ intraday?: boolean; /** Bars coloured by rising and falling. */ rise?: boolean; /** Its values are in the market's own price. */ price?: boolean; digits?: number }
+export interface Study { uid: string; id: StudyId; params: Record<string, number>; colors: Record<string, string>; hidden?: boolean; /** A person's own script. */ code?: string; name?: string; /** The script draws in its own pane. */ own?: boolean }
+export interface Plot { key: string; label: string; color: string; kind: PlotKind; /** The line breaks where values are missing. */ gaps?: boolean; values: Array<number | null>; /** Per-bar colours (histograms). */ barColors?: string[] }
 export interface Output { plots: Plot[]; levels: number[]; note?: string; digits: number }
 
+export const MAX_STUDIES = 25;
 const P = (key: string, label: string, def: number, min = 1, max = 500, step = 1): ParamDef => ({ key, label, def, min, max, step });
 export const STUDIES: StudyDef[] = [
   { id: 'ema', name: 'Exponential moving average', short: 'EMA', group: 'Moving averages', pane: false, about: 'Average price that reacts faster to new candles.', params: [P('length', 'Length', 20)], plots: [{ key: 'v', label: 'EMA', color: '#e6b84a' }] },
@@ -26,9 +31,17 @@ export const STUDIES: StudyDef[] = [
   { id: 'cci', name: 'Commodity channel index', short: 'CCI', group: 'Oscillators', pane: true, about: 'Distance from the average in units of normal deviation; ±100 are the usual extremes.', params: [P('length', 'Length', 20)], plots: [{ key: 'v', label: 'CCI', color: '#22d3ee' }], levels: [100, 0, -100] },
   { id: 'atr', name: 'Average true range', short: 'ATR', group: 'Volatility and trend', pane: true, about: 'How far price moves in a typical candle (useful for stop size).', params: [P('length', 'Length', 14)], plots: [{ key: 'v', label: 'ATR', color: '#f472b6' }] },
   { id: 'adx', name: 'Average directional index', short: 'ADX', group: 'Volatility and trend', pane: true, about: 'Trend strength, not direction: above 25 trending, below 20 ranging.', params: [P('length', 'Length', 14)], plots: [{ key: 'v', label: 'ADX', color: '#e6b84a' }], levels: [25, 20] },
+  ...LIBRARY,
 ];
-export const studyDef = (id: StudyId) => STUDIES.find((s) => s.id === id)!;
-export const STUDY_GROUPS: StudyGroup[] = ['Moving averages', 'Bands and channels', 'Volume', 'Oscillators', 'Volatility and trend'];
+/** The person's own scripts: not in the list, because each one names its own plots. */
+const SCRIPT: StudyDef = { id: 'script', name: 'Script', short: 'Script', group: 'Trend lines', pane: false, about: 'Your own script.', params: [], plots: [] };
+const BY_ID = new Map([...STUDIES, SCRIPT].map((s) => [s.id, s]));
+export const studyDef = (id: StudyId): StudyDef => BY_ID.get(id) ?? SCRIPT;
+export const nameOf = (s: Study) => s.name ?? studyDef(s.id).name;
+/** Does it get its own pane under the price? */
+export const paneOf = (s: Study) => (s.code !== undefined ? s.own === true : studyDef(s.id).pane);
+export function makeScript(code: string, sample: Candle[], uid?: string): Study { const o = runScript(code, sample); return { uid: uid ?? makeStudy('sma').uid, id: 'script', params: {}, colors: {}, code, name: o.name, own: !o.overlay }; }
+export const STUDY_GROUPS: StudyGroup[] = ['Moving averages', 'Trend lines', 'Bands and channels', 'Volume', 'Oscillators', 'Volatility and trend'];
 
 let n = 0;
 /** A new study with its default settings and colours. */
@@ -37,7 +50,7 @@ export function makeStudy(id: StudyId, params: Record<string, number> = {}): Stu
 }
 export const clampParam = (p: ParamDef, v: number) => { const x = Number.isFinite(v) ? v : p.def; return Math.min(p.max, Math.max(p.min, p.step < 1 ? Math.round(x / p.step) * p.step : Math.round(x))); };
 /** "RSI 14", "BB 20 2", "VWAP". */
-export const studyLabel = (s: Study) => { const d = studyDef(s.id); return [d.short, ...d.params.map((p) => s.params[p.key] ?? p.def)].join(' '); };
+export const studyLabel = (s: Study) => { if (s.code !== undefined) return s.name ?? 'Script'; const d = studyDef(s.id); return [d.short, ...d.params.map((p) => s.params[p.key] ?? p.def)].join(' '); };
 
 const nz = (a: number[]): Array<number | null> => a.map((v) => (Number.isFinite(v) ? v : null));
 const rolling = (n: number, len: number, f: (i0: number, i1: number) => number) => Array.from({ length: n }, (_, i) => (i >= len - 1 ? f(i - len + 1, i) : NaN));
@@ -70,9 +83,19 @@ export function donchian(c: Candle[], len: number) {
 
 /** The lines and bars of one study over these candles. */
 export function compute(s: Study, c: Candle[], priceDigits = 2): Output {
+  if (s.code !== undefined) {
+    try { const o = runScript(s.code, c); return { plots: o.plots.map((p, i) => ({ key: `p${i}`, label: p.label, color: s.colors[`p${i}`] ?? p.color, kind: p.kind, values: nz(p.values) })), levels: o.levels, digits: priceDigits, ...(o.test ? { note: `${o.test.trades} trades, ${o.test.trades ? Math.round((100 * o.test.wins) / o.test.trades) : 0}% won, ${o.test.pct >= 0 ? '+' : '−'}${Math.abs(o.test.pct).toFixed(1)}% before costs` } : {}) }; }
+    catch (e) { return { plots: [], levels: [], digits: 2, note: e instanceof ScriptError ? e.message : 'This script did not run' }; }
+  }
   const d = studyDef(s.id), p = (k: string) => s.params[k] ?? d.params.find((q) => q.key === k)!.def, col = (k: string) => s.colors[k] ?? d.plots.find((q) => q.key === k)!.color;
   const closes = c.map((x) => x.close), plot = (key: string, values: number[], extra: Partial<Plot> = {}): Plot => ({ key, label: d.plots.find((q) => q.key === key)!.label, color: col(key), kind: d.plots.find((q) => q.key === key)!.kind ?? 'line', values: nz(values), ...extra });
   const out = (plots: Plot[], digits = 2, note?: string): Output => ({ plots, levels: d.levels ?? [], digits: !d.pane || s.id === 'macd' || s.id === 'atr' ? Math.max(digits, priceDigits) : digits, ...(note ? { note } : {}) });
+  if (d.calc) {
+    if (d.vol && !c.some((x) => (x.volume ?? 0) > 0)) return { plots: [], levels: [], digits: 0, note: 'This market\'s feed has no volume' };
+    if (d.intraday && c.length > 1 && c[1]!.time - c[0]!.time >= 86_400_000) return { plots: [], levels: [], digits: 0, note: 'Works below 1 day' };
+    const v = d.calc(c, p), digits = d.digits ?? (!d.pane || d.price ? priceDigits : 2);
+    return { digits, levels: d.levels ?? [], plots: d.plots.map((q) => plot(q.key, v[q.key]!, { ...(d.gaps ? { gaps: true } : {}), ...(d.rise && q.kind === 'hist' ? { barColors: v[q.key]!.map((x, i, a) => `rgba(${x >= (a[i - 1] ?? 0) ? '62,207,142' : '255,107,107'},.7)`) } : {}) })) };
+  }
   switch (s.id) {
     case 'ema': return out([plot('v', ema(closes, p('length')))]);
     case 'sma': return out([plot('v', sma(closes, p('length')))]);
@@ -92,14 +115,15 @@ export function compute(s: Study, c: Candle[], priceDigits = 2): Output {
     case 'atr': return out([plot('v', atr(c, p('length')))]);
     case 'adx': return out([plot('v', adx(c, p('length')))]);
   }
+  return out([]);
 }
 
 /** Saved studies, read safely (unknown ones and bad settings dropped). */
 export function parseStudies(raw: unknown): Study[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((x): Study[] => {
-    if (!x || typeof x !== 'object') return []; const s = x as Study, d = STUDIES.find((q) => q.id === s.id); if (!d) return [];
+    if (!x || typeof x !== 'object') return []; const s = x as Study; if (s.id === 'script') return typeof s.code === 'string' && s.code.length <= 8000 ? [{ uid: String(s.uid ?? makeStudy('sma').uid).slice(0, 40), id: 'script', params: {}, colors: {}, code: s.code, name: String(s.name ?? 'Script').slice(0, 40), own: s.own === true, ...(s.hidden ? { hidden: true } : {}) }] : []; const d = STUDIES.find((q) => q.id === s.id); if (!d) return [];
     const colors = Object.fromEntries(d.plots.map((q) => [q.key, typeof s.colors?.[q.key] === 'string' && /^#[0-9a-f]{3,8}$/i.test(s.colors[q.key]!) ? s.colors[q.key]! : q.color]));
     return [{ uid: typeof s.uid === 'string' ? s.uid.slice(0, 40) : makeStudy(d.id).uid, id: d.id, params: Object.fromEntries(d.params.map((q) => [q.key, clampParam(q, Number(s.params?.[q.key] ?? q.def))])), colors, ...(s.hidden ? { hidden: true } : {}) }];
-  }).slice(0, 12);
+  }).slice(0, MAX_STUDIES);
 }

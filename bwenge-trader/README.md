@@ -231,6 +231,18 @@ The chart has its own drawing tools. Drawings are stored as time and price, not 
 
 Code: the pure model is `apps/web/src/lib/tools.ts` (geometry, hit-testing, editing, undo; tested). State lives in `lib/useUserDrawings.ts`, and the chart pieces are in `components/chart/` (layer, interaction, rail, circle, object bar).
 
+## Charting tools
+
+- **Chart types (18):** candles, hollow, Heikin Ashi, volume candles, bars, high-low, line, markers, step, area, HLC area, baseline, columns, Renko, line break, range, Kagi, point and figure. Volume, volume by price, percent and log scales.
+- **Indicators (90)** in `apps/web/src/lib/studies.ts` and `studyLib.ts`; the maths is `ta` in `packages/engine`. Up to 25 on a chart, saved as named sets.
+- **Drawing tools (67)** in `lib/tools.ts` and `lib/toolsMore.ts`.
+- **Scripts:** a small formula language (`lib/script.ts`): `x = ema(close, 9)`, `plot`, `hline`, `buy`, `sell`. It runs in its own interpreter, never as JavaScript, and tells how its buys and sells went before costs.
+- **Several charts** (up to 8, linked crosshair), **compare** (up to 5 markets), **replay** with practice trades, ranges and go to date, picture and CSV, object list, own market lists.
+- **Screener and map:** `GET /api/screener?tf=H1`, from candles the server already holds. The rating (`packages/engine/src/rating.ts`) sums up 24 indicators. It is not one of the platform's signals.
+- **Alerts:** `POST /api/watches/add`: price, candle close, RSI 14 and EMA, on 5m to 1d. The server checks them with the page closed.
+
+Browser check: `node apps/web/qa/pro-qa.cjs` against a server with live data (`BASE`).
+
 ## Live prices without a key
 
 Every market streams from Hyperliquid's public order books: gold, silver, platinum, oil, gas, copper, the S&P 500, the Nasdaq 100, EUR/USD, GBP/USD, USD/JPY, 15 coins and 18 US stocks. There is no account, no key and no bill.

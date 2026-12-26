@@ -6,13 +6,16 @@
  * timeframes, zoom, scrolling and new candles.
  */
 
-export type ToolId = 'cursor' | 'trend' | 'ray' | 'extended' | 'hline' | 'hray' | 'vline' | 'channel' | 'rect' | 'fib' | 'fibext' | 'long' | 'short' | 'measure' | 'text' | 'arrow';
+import type { Candle } from '@bwenge/engine';
+import { FREE, insidePoly, MAX_PTS, MORE_TOOLS, OPEN, renderMore, thin, WORDED, type MoreTool } from './toolsMore.js';
+
+export type ToolId = MoreTool | 'cursor' | 'trend' | 'ray' | 'extended' | 'hline' | 'hray' | 'vline' | 'channel' | 'rect' | 'fib' | 'fibext' | 'long' | 'short' | 'measure' | 'text' | 'arrow';
 export type DrawTool = Exclude<ToolId, 'cursor'>;
-export type ToolGroup = 'cursor' | 'lines' | 'fib' | 'shapes' | 'positions' | 'notes';
+export type ToolGroup = 'cursor' | 'lines' | 'forks' | 'fib' | 'shapes' | 'patterns' | 'positions' | 'notes';
 export interface Pt { t: number; p: number }
 export type Dash = 'solid' | 'dashed' | 'dotted';
 export interface DStyle { color: string; width: 1 | 2 | 3 | 4; dash: Dash }
-export interface UserDrawing { id: string; tool: DrawTool; pts: Pt[]; style: DStyle; text?: string; locked?: boolean }
+export interface UserDrawing { id: string; tool: DrawTool; pts: Pt[]; style: DStyle; text?: string; locked?: boolean; hidden?: boolean }
 export interface ToolDef { id: ToolId; name: string; group: ToolGroup; /** Clicks needed to place it. */ anchors: number; /** Alt + this key selects it. */ key?: string; hint: string }
 
 export const TOOLS: ToolDef[] = [
@@ -32,9 +35,10 @@ export const TOOLS: ToolDef[] = [
   { id: 'short', name: 'Short position', group: 'positions', anchors: 1, key: 's', hint: 'Click the entry; drag stop and target' },
   { id: 'measure', name: 'Measure', group: 'positions', anchors: 2, key: 'm', hint: 'Price change, percent, candles and time between two points' },
   { id: 'text', name: 'Text', group: 'notes', anchors: 1, key: 'x', hint: 'Click where the note goes' },
+  ...MORE_TOOLS,
 ];
 export const toolOf = (id: ToolId) => TOOLS.find((t) => t.id === id)!;
-export const GROUPS: Array<{ id: ToolGroup; name: string }> = [{ id: 'cursor', name: 'Cursor' }, { id: 'lines', name: 'Lines' }, { id: 'fib', name: 'Fibonacci' }, { id: 'shapes', name: 'Shapes' }, { id: 'positions', name: 'Positions and measure' }, { id: 'notes', name: 'Text' }];
+export const GROUPS: Array<{ id: ToolGroup; name: string }> = [{ id: 'cursor', name: 'Cursor' }, { id: 'lines', name: 'Lines' }, { id: 'fib', name: 'Fibonacci' }, { id: 'forks', name: 'Pitchforks and Gann' }, { id: 'shapes', name: 'Shapes' }, { id: 'patterns', name: 'Patterns and cycles' }, { id: 'positions', name: 'Positions and measure' }, { id: 'notes', name: 'Text' }];
 export const PALETTE = ['#ffffff', '#e6b84a', '#3ecf8e', '#ff6b6b', '#a78bfa', '#f472b6', '#3b82f6', '#94a3b8'];
 export const DEFAULT_STYLE: DStyle = { color: PALETTE[0]!, width: 2, dash: 'solid' };
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -60,11 +64,13 @@ export function logicalToTime(times: Times, barMs: number, l: number): number {
 }
 
 /** What the geometry needs from the chart: points to pixels and back, the pane size and the timeframe. */
-export interface View { toX(t: number): number | null; toY(p: number): number | null; width: number; height: number; barMs: number; /** Price decimals for labels. */ digits: number }
+export interface View { toX(t: number): number | null; toY(p: number): number | null; width: number; height: number; barMs: number; /** Price decimals for labels. */ digits: number; /** The candles, for tools that measure them. */ bars?: Candle[] }
 export type Prim =
   | { k: 'seg'; x1: number; y1: number; x2: number; y2: number; color: string; width: number; dash: Dash }
   | { k: 'rect'; x1: number; y1: number; x2: number; y2: number; fill: string; stroke?: string; width?: number; dash?: Dash }
   | { k: 'text'; x: number; y: number; text: string; color: string; bg?: string; align?: 'left' | 'center' | 'right'; size?: number; bold?: boolean }
+  | { k: 'poly'; pts: Array<{ x: number; y: number }>; stroke?: string; fill?: string; width?: number; dash?: Dash; close?: boolean }
+  | { k: 'oval'; cx: number; cy: number; rx: number; ry: number; stroke?: string; fill?: string; width?: number; dash?: Dash }
   | { k: 'head'; x: number; y: number; angle: number; color: string; size: number };
 
 export const alpha = (hex: string, a: number) => { const h = hex.replace('#', ''), n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
@@ -85,6 +91,7 @@ export function render(d: UserDrawing, v: View, selected = false): Prim[] {
   const xy = (pt: Pt) => { const x = v.toX(pt.t), y = v.toY(pt.p); return x === null || y === null ? null : { x, y }; };
   const P = d.pts.map(xy); if (P.some((q) => q === null)) return out; const pts = P as Array<{ x: number; y: number }>;
   const seg = (x1: number, y1: number, x2: number, y2: number, color = c, width = w, ds: Dash = dash) => out.push({ k: 'seg', x1, y1, x2, y2, color, width, dash: ds });
+  const more = renderMore(d, v, pts, w, alpha, duration); if (more) return more;
   const a = pts[0]!, b = pts[1];
   switch (d.tool) {
     case 'trend': seg(a.x, a.y, b!.x, b!.y); break;
@@ -134,7 +141,7 @@ const FIB_COLORS = ['#8f8f8f', '#a3a3a3', '#bdbdbd', '#ffffff', '#ffffff', '#bdb
 
 /** The grab points of a drawing on screen (in point order). Positions also get a right-edge handle for their length. */
 export function handles(d: UserDrawing, v: View): Array<{ i: number; x: number; y: number }> {
-  const hs: Array<{ i: number; x: number; y: number }> = [];
+  const hs: Array<{ i: number; x: number; y: number }> = []; if (FREE.has(d.tool)) return hs;
   d.pts.forEach((pt, i) => { const x = v.toX(pt.t), y = v.toY(pt.p); if (x === null || y === null) return; if (d.tool === 'hline') hs.push({ i, x: v.width / 2, y }); else if (d.tool === 'vline') hs.push({ i, x, y: v.height / 2 }); else if ((d.tool === 'long' || d.tool === 'short') && i > 0) { const ex = v.toX(d.pts[0]!.t); hs.push({ i, x: ex === null ? x : ex, y }); } else hs.push({ i, x, y }); });
   if (d.tool === 'long' || d.tool === 'short') { const x = v.toX(d.pts[1]!.t), y = v.toY(d.pts[0]!.p); if (x !== null && y !== null) hs.push({ i: 3, x, y }); }
   return hs;
@@ -145,13 +152,15 @@ const distSeg = (px: number, py: number, x1: number, y1: number, x2: number, y2:
 export function hits(d: UserDrawing, v: View, x: number, y: number, tol = 6): boolean {
   for (const q of render(d, v)) {
     if (q.k === 'seg' && distSeg(x, y, q.x1, q.y1, q.x2, q.y2) <= tol) return true;
-    if (q.k === 'rect' && (q.stroke || d.tool === 'measure' || d.tool === 'long' || d.tool === 'short') && x >= q.x1 - tol && x <= q.x2 + tol && y >= q.y1 - tol && y <= q.y2 + tol) return true;
-    if (q.k === 'text' && d.tool === 'text') { const w = (q.text.length * (q.size ?? 11) * 0.6) + 8; if (x >= q.x - 4 && x <= q.x + w && y >= q.y - (q.size ?? 11) - 4 && y <= q.y + 6) return true; }
+    if (q.k === 'rect' && (q.stroke || d.tool === 'measure' || d.tool === 'pricerange' || d.tool === 'daterange' || d.tool === 'long' || d.tool === 'short') && x >= q.x1 - tol && x <= q.x2 + tol && y >= q.y1 - tol && y <= q.y2 + tol) return true;
+    if (q.k === 'poly') { const n = q.pts.length; for (let i = 1; i < n; i++) if (q.stroke && distSeg(x, y, q.pts[i - 1]!.x, q.pts[i - 1]!.y, q.pts[i]!.x, q.pts[i]!.y) <= tol + (q.width ?? 1) / 2) return true; if (q.fill && insidePoly(q.pts, x, y)) return true; }
+    if (q.k === 'oval') { const r = Math.hypot((x - q.cx) / q.rx, (y - q.cy) / q.ry); if (q.fill ? r <= 1 + tol / Math.min(q.rx, q.ry) : Math.abs(r - 1) * Math.min(q.rx, q.ry) <= tol) return true; }
+    if (q.k === 'text' && (d.tool === 'text' || d.tool === 'callout' || d.tool === 'pricelabel')) { const w = (q.text.length * (q.size ?? 11) * 0.6) + 8; if (x >= q.x - 4 && x <= q.x + w && y >= q.y - (q.size ?? 11) - 4 && y <= q.y + 6) return true; }
   }
   return false;
 }
 /** The top-most drawing under the pointer (the newest wins). */
-export function pick(items: UserDrawing[], v: View, x: number, y: number): UserDrawing | null { for (let i = items.length - 1; i >= 0; i--) if (hits(items[i]!, v, x, y)) return items[i]!; return null; }
+export function pick(items: UserDrawing[], v: View, x: number, y: number): UserDrawing | null { for (let i = items.length - 1; i >= 0; i--) if (!items[i]!.hidden && hits(items[i]!, v, x, y)) return items[i]!; return null; }
 export function pickHandle(d: UserDrawing, v: View, x: number, y: number, tol = 9) { let best: { i: number; d: number } | null = null; for (const h of handles(d, v)) { const dd = Math.hypot(h.x - x, h.y - y); if (dd <= tol && (!best || dd < best.d)) best = { i: h.i, d: dd }; } return best?.i ?? null; }
 
 // ---------------- Creating and editing ----------------
@@ -165,7 +174,7 @@ export const newId = () => `d${Date.now().toString(36)}${(seq++).toString(36)}${
 export function start(tool: DrawTool, pt: Pt, style: DStyle, step: number, barMs: number): UserDrawing {
   const base = { id: newId(), tool, style: { ...style } };
   if (tool === 'long' || tool === 'short') { const s = tool === 'long' ? -1 : 1, end = pt.t + 20 * barMs; return { ...base, pts: [pt, { t: end, p: pt.p + s * step }, { t: end, p: pt.p - s * 2 * step }] }; }
-  const n = toolOf(tool).anchors; return { ...base, pts: Array.from({ length: Math.max(1, n === 1 ? 1 : 2) }, () => ({ ...pt })), ...(tool === 'text' ? { text: 'Text' } : {}) };
+  const n = toolOf(tool).anchors; return { ...base, pts: Array.from({ length: Math.max(1, n === 1 ? 1 : 2) }, () => ({ ...pt })), ...(WORDED.has(tool) ? { text: 'Text' } : {}) };
 }
 /** While placing: the last point follows the pointer. */
 export function follow(d: UserDrawing, pt: Pt): UserDrawing { const pts = [...d.pts]; pts[pts.length - 1] = pt; return { ...d, pts }; }
@@ -174,8 +183,13 @@ export function place(d: UserDrawing, pt: Pt): { d: UserDrawing; done: boolean }
   const need = toolOf(d.tool).anchors, pts = [...d.pts]; pts[pts.length - 1] = pt; if (pts.length >= need) return { d: { ...d, pts }, done: true };
   pts.push({ ...pt }); return { d: { ...d, pts }, done: false };
 }
+/** Ends a path or polygon where it stands: the point under the pointer goes, unless it is a new one. */
+export const endOpen = (d: UserDrawing): UserDrawing | null => { const pts = d.pts.filter((q, i, a) => !i || q.t !== a[i - 1]!.t || q.p !== a[i - 1]!.p); return pts.length < (d.tool === 'polygon' ? 3 : 2) ? null : { ...d, pts }; };
+/** One more point of a freehand line. */
+export const extend = (d: UserDrawing, pt: Pt): UserDrawing => ({ ...d, pts: [...d.pts, pt] });
+export const isOpen = (t: ToolId) => OPEN.has(t), isFree = (t: ToolId) => FREE.has(t), wantsText = (t: ToolId) => WORDED.has(t), slim = (d: UserDrawing): UserDrawing => ({ ...d, pts: thin(d.pts) });
 /** Too small to be meant (a click without a drag on a two-point tool). */
-export const degenerate = (d: UserDrawing, v: View) => { if (toolOf(d.tool).anchors < 2 || d.tool === 'channel') return false; const a = d.pts[0]!, b = d.pts[1]!; const xa = v.toX(a.t), xb = v.toX(b.t), ya = v.toY(a.p), yb = v.toY(b.p); return xa !== null && xb !== null && ya !== null && yb !== null && Math.hypot(xa - xb, ya - yb) < 4; };
+export const degenerate = (d: UserDrawing, v: View) => { if (toolOf(d.tool).anchors !== 2) return false; const a = d.pts[0]!, b = d.pts[1]!; const xa = v.toX(a.t), xb = v.toX(b.t), ya = v.toY(a.p), yb = v.toY(b.p); return xa !== null && xb !== null && ya !== null && yb !== null && Math.hypot(xa - xb, ya - yb) < 4; };
 
 /** Drags handle `i` to `pt`. Positions keep their three points consistent (stop and target end together; the entry moves the start). */
 export function moveHandle(d: UserDrawing, i: number, pt: Pt): UserDrawing {
@@ -217,8 +231,8 @@ export function parseDrawings(raw: unknown): UserDrawing[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((d): UserDrawing[] => {
     if (!d || typeof d !== 'object') return []; const x = d as UserDrawing; const def = TOOLS.find((t) => t.id === x.tool && t.anchors > 0); if (!def || !Array.isArray(x.pts) || !x.pts.every(isPt)) return [];
-    const need = x.tool === 'long' || x.tool === 'short' ? 3 : def.anchors; if (x.pts.length < Math.min(need, 2) && need > 1) return []; if (x.pts.length < 1) return [];
-    const st = x.style ?? DEFAULT_STYLE; return [{ id: String(x.id ?? newId()), tool: x.tool, pts: x.pts.slice(0, 3).map((q) => ({ t: q.t, p: q.p })), style: { color: typeof st.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(st.color) ? st.color : DEFAULT_STYLE.color, width: ([1, 2, 3, 4] as const).includes(st.width) ? st.width : 2, dash: (['solid', 'dashed', 'dotted'] as const).includes(st.dash) ? st.dash : 'solid' }, ...(typeof x.text === 'string' ? { text: x.text.slice(0, 200) } : {}), ...(x.locked ? { locked: true } : {}) }];
+    const need = x.tool === 'long' || x.tool === 'short' ? 3 : def.anchors; if (x.pts.length < (need > 3 && need < MAX_PTS ? need : Math.min(need, 2))) return []; if (x.pts.length < 1) return [];
+    const st = x.style ?? DEFAULT_STYLE; return [{ id: String(x.id ?? newId()), tool: x.tool, pts: x.pts.slice(0, need > 3 ? need : 3).map((q) => ({ t: q.t, p: q.p })), style: { color: typeof st.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(st.color) ? st.color : DEFAULT_STYLE.color, width: ([1, 2, 3, 4] as const).includes(st.width) ? st.width : 2, dash: (['solid', 'dashed', 'dotted'] as const).includes(st.dash) ? st.dash : 'solid' }, ...(typeof x.text === 'string' ? { text: x.text.slice(0, 200) } : {}), ...(x.locked ? { locked: true } : {}), ...(x.hidden ? { hidden: true } : {}) }];
   });
 }
 

@@ -18,7 +18,7 @@ import { saveChart } from './lib/useCharts.js';
 import { useUserDrawings } from './lib/useUserDrawings.js';
 import { useStudyList } from './lib/useStudyList.js';
 import { StudyDialogs } from './components/chart/StudyDialogs.js';
-import { ToolIcon } from './components/chart/ToolIcon.js';
+import { ToolIcon, type ToolIconName } from './components/chart/ToolIcon.js';
 import { toEngine } from './lib/tools.js';
 import { ToolRail } from './components/chart/ToolRail.js';
 import { useBot } from './lib/useBot.js';
@@ -41,6 +41,22 @@ import { isSymbolId, lotValue, priceText, statusFor, untilText, sourceOf, specOf
 import { loadSymbol, saveSymbol } from './lib/symbol.js';
 import { liveChange, newsSeen, oneTruth, sameRules, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
 import { AgentTools } from './components/AgentCard.js';
+import { Grid, GridMenu } from './components/pro/Grid.js';
+import { RangeBar, ReplayBar, type Span } from './components/pro/Bars.js';
+import { CompareChips, CompareDialog, COMPARE_INK } from './components/pro/Compare.js';
+import { AlertDialog } from './components/pro/Alerts.js';
+import { Objects } from './components/pro/Objects.js';
+import { Screener } from './components/pro/Screener.js';
+import { ToolSheet } from './components/pro/ToolSheet.js';
+import { useGrid, type Pane } from './lib/grid.js';
+import { useHistories } from './lib/useHistories.js';
+import { useReplay } from './lib/useReplay.js';
+import { useAlerts } from './lib/alerts.js';
+import { picture, saveCsv, savePicture } from './lib/kept.js';
+import { mainChart } from './lib/chartLink.js';
+import { full as when } from './lib/tz.js';
+import { TF_LABEL } from './lib/tfLabel.js';
+import './pro.css';
 import { ShortcutHelp, TypedTf } from './components/Shortcuts.js';
 import { useKeys } from './lib/keys.js';
 import { Spark } from './components/Spark.js';
@@ -59,6 +75,10 @@ import { isActive } from '@bwenge/core';
 
 type Tab = 'more' | 'markets' | 'news' | 'memory' | 'bot' | 'paper' | 'signal' | 'ask' | 'backtest' | 'brief' | 'log' | 'stats' | 'settings';
 const SESSION_NAME = { asia: 'Asia', london: 'London', newyork: 'New York' } as const;
+
+type Act = [ToolIconName, string, () => void];
+/** While replaying, nothing that knows the future is on the chart. */
+const PLAIN = { drawings: [], signals: [], showEma: false, markers: false, swift: [] };
 
 export function App() {
   const [symbol, setSymbolState] = useState<SymbolId>(() => loadSymbol()); const spec = specOf(symbol);
@@ -108,7 +128,26 @@ export function App() {
   const setChartMode = (m: ChartMode) => { saveChartMode(m); setChartModeState(m); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
-  const shown = useMemo(() => entry.slice(-900), [entry]), older = useOlder(symbol, settings.entryTf, shown, live);
+  const shown = useMemo(() => entry.slice(-900), [entry]), older = useOlder(symbol, settings.entryTf, shown, live), replay = useReplay(older.all, symbol);
+  const [box, setBox] = useState<{ k: 'alert' | 'compare' | 'screener' | 'objects' | 'tools'; at?: number } | null>(null), closeBox = () => setBox(null), alerts = useAlerts(live);
+  const say = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2500); };
+  const [cmp, setCmpState] = useState<SymbolId[]>(() => { try { const x = JSON.parse(localStorage.getItem('bwenge.compare.v1') ?? '[]') as unknown; return Array.isArray(x) ? x.filter(isSymbolId).slice(0, COMPARE_INK.length) : []; } catch { return []; } });
+  const flipCmp = (id: SymbolId) => setCmpState((l) => { const n = l.includes(id) ? l.filter((x) => x !== id) : [...l, id].slice(0, COMPARE_INK.length); try { localStorage.setItem('bwenge.compare.v1', JSON.stringify(n)); } catch { /* ignore */ } return n; });
+  const cmpIds = useMemo(() => (live ? cmp.filter((id) => id !== symbol) : []), [cmp, symbol, live]), cmpCandles = useHistories(cmpIds, settings.entryTf), cut = replay.on ? replay.shown[replay.shown.length - 1]?.time ?? 0 : null;
+  const compare = useMemo(() => cmpIds.map((id, i) => ({ id, color: COMPARE_INK[i]!, candles: (cmpCandles.get(id) ?? []).filter((c) => cut === null || c.time <= cut) })), [cmpIds, cmpCandles, cut]);
+  const goPane = (p: Pane) => { setSymbol(p.symbol); if (p.tf !== settings.entryTf) b.setSettings({ ...settings, entryTf: p.tf }); }, grid = useGrid(symbol, settings.entryTf, goPane);
+  // Far back: load older pages until the wanted moment is there, then show it.
+  const [span, setSpan] = useState<Span | null>(null), firstAt = older.all[0]?.time;
+  useEffect(() => {
+    if (!span || span.tf !== settings.entryTf || firstAt === undefined) return; const show = () => { const from = Math.max(span.from, firstAt); mainChart()?.show(from, Math.max(span.to, from + Math.min(span.to - span.from, 120 * TF_MS[span.tf]))); if (span.at !== undefined && firstAt > span.at) say(`Candles start ${when(firstAt).slice(0, 10)}`); setSpan(null); };
+    if (firstAt > span.from && !older.end && live) { older.more(); const t = setTimeout(show, 6000); return () => clearTimeout(t); } const t = setTimeout(show, 60); return () => clearTimeout(t);
+  }, [span, settings.entryTf, firstAt, older.end, older.more]); // eslint-disable-line react-hooks/exhaustive-deps
+  const goSpan = (s: Span) => { if (s.tf !== settings.entryTf && (live || !['M1', 'M2', 'M3'].includes(s.tf))) { b.setSettings({ ...settings, entryTf: s.tf }); setSpan(s); } else setSpan({ ...s, tf: settings.entryTf }); };
+  useEffect(() => { if (cut !== null && firstAt !== undefined && firstAt > cut && !older.end) older.more(); }, [cut, firstAt, older.end, older.more]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fileName = `${symbol}-${TF_LABEL[settings.entryTf]}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`, shoot = async () => { const s = mainChart()?.shot(), l = replay.shown[replay.shown.length - 1]; return s && l ? picture(s, `${spec.name}  ${TF_LABEL[settings.entryTf]}`, `${priceText(symbol, l.close)}   ${when(Date.now())}`) : null; };
+  const onShot = () => void shoot().then((x) => (x ? savePicture(x, fileName) : say('Open the Fidxtrade chart first.'))), onCopyShot = () => void shoot().then(async (x) => { if (!x) return say('Open the Fidxtrade chart first.'); try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': x })]); say('Image copied'); } catch { savePicture(x, fileName); } });
+  const chartAlerts = useMemo(() => alerts.active.filter((a) => a.symbol === symbol && /^(close_)?(above|below)$/.test(a.kind)).map((a) => ({ id: a.id, price: a.price })), [alerts.active, symbol]);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyA' && live && !(e.target as HTMLElement | null)?.closest?.('input, textarea, [role="dialog"]')) { e.preventDefault(); setBox({ k: 'alert' }); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [live]);
   const chartSignals = useMemo(() => log.slice(-14), [log]);
   const selected = (b.selectedId ? log.find((l) => l.signal.id === b.selectedId)?.signal : null) ?? [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
   const planSig = useMemo(() => (ai.layer.plan && last ? planToSignal(ai.layer.plan, last.time, settings.entryTf, TF_MS[settings.entryTf], symbol, spec.decimals) : null), [ai.layer.plan, last?.time, settings.entryTf, symbol]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,7 +178,7 @@ export function App() {
   const chatOpen = tab === 'ask' && layout.open && !focus, aiTools = { error: ai.agentError, errorLink: ai.agentLink, auto, onAuto: toggleAuto, onRun: () => { if (mt5) setM5sub(null); void ai.analyse(); }, canRun: true, hidden: ai.available !== true || ai.agentBusy || !!ai.agent };
   // The next market in the person's own list (the starred ones, when this one is starred), else in the whole list.
   const stepMarket = (by: 1 | -1) => { const all = offered(rows), mine = all.filter((id) => stars.includes(id)), ids = mine.length > 1 && mine.includes(symbol) ? mine : all, i = ids.indexOf(symbol); if (ids.length > 1) setSymbol(ids[(i + by + ids.length) % ids.length]!); };
-  const typed = useKeys({ on: !mt5 && !search && !help, tfs: b.mode === 'live' ? CHART_TIMEFRAMES : CHART_TIMEFRAMES.slice(3), tf: (t) => b.setSettings({ ...settings, entryTf: t }), step: stepMarket, help: () => setHelp(true), open: { a: ai.available ? () => openTab('ask') : undefined, m: () => openTab('markets'), s: () => openTab('signal'), n: () => openTab('news') } });
+  const typed = useKeys({ on: !mt5 && !search && !help && !box, tfs: b.mode === 'live' ? CHART_TIMEFRAMES : CHART_TIMEFRAMES.slice(3), tf: (t) => b.setSettings({ ...settings, entryTf: t }), step: stepMarket, help: () => setHelp(true), open: { a: ai.available ? () => openTab('ask') : undefined, m: () => openTab('markets'), s: () => openTab('signal'), n: () => openTab('news'), c: live ? () => setBox({ k: 'compare' }) : undefined, e: live ? () => setBox({ k: 'screener' }) : undefined, o: () => setBox({ k: 'objects' }), r: r ? undefined : () => (replay.on ? replay.stop() : replay.start()) } });
   // The app icon's own shortcuts (hold it on the home screen) open a page straight away.
   useEffect(() => { const to = new URLSearchParams(window.location.search).get('open'); if (!to || (to === 'ask' && ai.available !== true)) return; window.history.replaceState(null, '', window.location.pathname); if (to === 'signals') setView0('signals'); if (mt5) { if (to === 'ask') setM5sub('ai'); else setM5tab('quotes'); } else openTab(to === 'ask' ? 'ask' : 'markets'); }, [ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
   const chartCol = (
@@ -153,19 +192,23 @@ export function App() {
               <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
+          {replay.on && <ReplayBar r={replay} />}
           <div className={`chartwrap${rail ? ' withrail' : ''}`}>
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
-            : <div className="chartrow">{rail && <ToolRail draw={draw} full={!layout.open} onFull={() => setLayout({ ...layout, open: !layout.open })} />}<Chart digits={spec.decimals} mt5={mt5} onTick={onTick} candles={older.all} onMore={older.more} tf={settings.entryTf} {...view} clean={chartMode !== 'full'} resetKey={`${symbol}|${b.feed.label}|${settings.entryTf}`} draw={draw} studies={studies} /></div>}
+            : <div className="chartrow">{rail && <ToolRail draw={draw} full={!layout.open} onFull={() => setLayout({ ...layout, open: !layout.open })} />}{(() => { const main = <Chart digits={spec.decimals} mt5={mt5} onTick={replay.on ? undefined : onTick} candles={replay.shown} onMore={older.more} tf={settings.entryTf} {...(replay.on ? PLAIN : view)} clean={chartMode !== 'full'} resetKey={`${symbol}|${b.feed.label}|${settings.entryTf}${replay.on ? '|replay' : ''}`} draw={draw} studies={studies} compare={compare} alerts={chartAlerts} onAlert={live ? (at) => setBox({ k: 'alert', at }) : undefined} />; return rail && live ? <Grid grid={grid} rows={rows} tf={settings.entryTf} name={spec.name}>{main}</Grid> : main; })()}</div>}
+          {chartSrc === 'bwenge' && <CompareChips ids={cmpIds} toggle={flipCmp} />}
           {chartSrc === 'bwenge' && b.mode === 'live' && older.all.length === 0 && <div className="chartload" role="status" aria-label="Loading the chart"><Spark size={44} /></div>}
           {!mt5 && <TypedTf text={typed} />}
-          <StudyDialogs studies={studies} />
+          <StudyDialogs studies={studies} candles={replay.shown} onAsk={memAsk} />
+          {box?.k === 'compare' && <CompareDialog rows={rows} symbol={symbol} ids={cmpIds} toggle={flipCmp} onClose={closeBox} />}{box?.k === 'alert' && <AlertDialog symbol={symbol} price={last?.close ?? null} at={box.at} tf={settings.entryTf} alerts={alerts} onDone={say} onClose={closeBox} />}{box?.k === 'objects' && <Objects draw={draw} studies={studies} onClose={closeBox} />}{box?.k === 'screener' && <Screener symbol={symbol} onPick={(id) => { closeBox(); pick(id); }} onClose={closeBox} />}
+          {box?.k === 'tools' && <ToolSheet onTool={draw.setTool} onClose={closeBox} actions={[['fx', 'Indicators', () => studies.setPicker(true)], ...(live ? [['plus', 'Compare', () => setBox({ k: 'compare' })], ['bell', 'Alert', () => setBox({ k: 'alert' })], ['list', 'Screener', () => setBox({ k: 'screener' })]] as Act[] : []), ...(r ? [] : [['replay', 'Replay', () => (replay.on ? replay.stop() : replay.start())]] as Act[]), ['layers', 'Objects', () => setBox({ k: 'objects' })], ['undo', 'Undo', draw.undo], ['camera', 'Save image', onShot], ...(live ? [['save', 'Save chart', () => void saveNow()]] as Act[] : [])]} />}
           <div className="aidock">
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} errorLink={ai.agentLink} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} docked={rail || mt5} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="ai" size={13} /><span>AI layer</span>{chartSrc === 'tv' && <><em>TradingView cannot show outside drawings</em><button onClick={copyPine}>Copy Pine</button></>}<button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
           </div>
           </div>
-          <div className="status"><span>{b.mode === 'live' && snap.status.startsWith('Live') ? '' : snap.status}</span>{b.mode === 'live' && <span className="src" title={specOf(symbol).group === 'crypto' ? 'Live from Hyperliquid' : 'Live contracts on Hyperliquid that follow the real market. A broker can quote slightly differently.'}>{sourceOf(symbol) ? 'Hyperliquid' : 'Kraken'}</span>}{!rail && mt5 && chartSrc === 'bwenge' && <ChartTypeMenu />}{!rail && mt5 && chartSrc === 'bwenge' && <button className="pinebtn stbtn" onClick={() => studies.setPicker(true)} title="Indicators: RSI, MACD, Bollinger, VWAP, volume… ( / )" aria-label="Indicators"><ToolIcon name="fx" size={14} /><span className="stlbl">Indicators</span>{studies.list.length > 0 && <b>{studies.list.length}</b>}</button>}{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={14} /></button>}{b.mode === 'live' && <button className="pinebtn" onClick={() => void saveNow()} title="Keep this chart (candles, drawings and the AI plan) in your chart memory" aria-label="Save chart"><Icon name="folder" size={14} /></button>}{mt5 && <button className={`pinebtn${chartSrc === 'tv' ? ' on' : ''}`} onClick={() => setChartSrc(chartSrc === 'bwenge' ? 'tv' : 'bwenge')} aria-pressed={chartSrc === 'tv'} aria-label="TradingView chart">TV</button>}{rail && chatOpen && <AgentTools {...aiTools} />}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · {offsetLabel()}</span></div>
+          <div className="status">{rail && chartSrc === 'bwenge' && <RangeBar tf={settings.entryTf} go={goSpan} onShot={onShot} onCopyShot={onCopyShot} onCsv={() => saveCsv(older.all, fileName)} />}<span>{b.mode === 'live' && snap.status.startsWith('Live') ? '' : snap.status}</span>{b.mode === 'live' && <span className="src" title={specOf(symbol).group === 'crypto' ? 'Live from Hyperliquid' : 'Live contracts on Hyperliquid that follow the real market. A broker can quote slightly differently.'}>{sourceOf(symbol) ? 'Hyperliquid' : 'Kraken'}</span>}{!rail && chartSrc === 'bwenge' && <button className="pinebtn" onClick={() => setBox({ k: 'tools' })} aria-label="Tools"><ToolIcon name="trend" size={16} /></button>}{!rail && mt5 && chartSrc === 'bwenge' && <ChartTypeMenu />}{!rail && mt5 && chartSrc === 'bwenge' && <button className="pinebtn stbtn" onClick={() => studies.setPicker(true)} title="Indicators: RSI, MACD, Bollinger, VWAP, volume… ( / )" aria-label="Indicators"><ToolIcon name="fx" size={14} /><span className="stlbl">Indicators</span>{studies.list.length > 0 && <b>{studies.list.length}</b>}</button>}{chartSrc === 'bwenge' && <span className="seg mini" role="group" aria-label="Chart detail"><button className={chartMode === 'clean' ? 'on' : ''} onClick={() => setChartMode('clean')} aria-pressed={chartMode === 'clean'} title="Clean: only the zones and levels nearest to price and the signal">Clean</button><button className={chartMode === 'full' ? 'on' : ''} onClick={() => setChartMode('full')} aria-pressed={chartMode === 'full'} title="Full: everything the engine found">Full</button><button className={chartMode === 'bare' ? 'on' : ''} onClick={() => setChartMode('bare')} aria-pressed={chartMode === 'bare'} title="Bare: candles only">Bare</button></span>}{b.mode === 'live' && analysis && <button className="pinebtn" onClick={copyPine} title="Copy a TradingView Pine script that draws these zones, levels and the signal on your own TradingView chart" aria-label="Copy Pine script"><Icon name="pine" size={14} /></button>}{b.mode === 'live' && rail && <button className="pinebtn" onClick={() => void saveNow()} title="Keep this chart (candles, drawings and the AI plan) in your chart memory" aria-label="Save chart"><Icon name="folder" size={14} /></button>}{mt5 && <button className={`pinebtn${chartSrc === 'tv' ? ' on' : ''}`} onClick={() => setChartSrc(chartSrc === 'bwenge' ? 'tv' : 'bwenge')} aria-pressed={chartSrc === 'tv'} aria-label="TradingView chart">TV</button>}{rail && chatOpen && <AgentTools {...aiTools} />}<span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · {offsetLabel()}</span></div>
           {rail && !chatOpen && <AskBar ai={ai} chatOpen={false} onOpenChat={() => openTab('ask')} tools={aiTools} />}
         </section>
   );
@@ -210,7 +253,7 @@ export function App() {
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
       {toasts}{searchBox}{help && <ShortcutHelp onClose={() => setHelp(false)} />}
       <Header symbol={symbol} onSearch={() => setSearch(true)} price={last ? last.close : null} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} change={change} prevClose={prev ? prev.close : null} tfs={tfList} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
-        indicators={studies.list.length} onIndicators={() => studies.setPicker(true)} live={b.mode === 'live'} mk={mk} sessionTip={spec.hours === 'always' ? `${spec.name} trades all day, every day` : spec.hours === 'us' ? 'New York hours' : sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
+        tools={chartSrc === 'bwenge' && !phone && <span className="hd-tools">{live && <><button className="iconbtn" onClick={() => setBox({ k: 'compare' })} aria-label="Compare" title="Compare (C)"><ToolIcon name="plus" size={17} /></button><button className="iconbtn" onClick={() => setBox({ k: 'alert' })} aria-label="Price alerts" title="Alert (Alt A)"><ToolIcon name="bell" size={17} />{alerts.active.length > 0 && <em>{alerts.active.length}</em>}</button></>}{!r && <button className={`iconbtn${replay.on ? ' on' : ''}`} onClick={() => (replay.on ? replay.stop() : replay.start())} aria-pressed={replay.on} aria-label="Replay" title="Replay (R)"><ToolIcon name="replay" size={17} /></button>}<button className="iconbtn" onClick={() => setBox({ k: 'objects' })} aria-label="Objects" title="Objects (O)"><ToolIcon name="layers" size={17} /></button>{live && <button className="iconbtn" onClick={() => setBox({ k: 'screener' })} aria-label="Screener" title="Screener (E)"><ToolIcon name="list" size={17} /></button>}{live && <GridMenu grid={grid} />}</span>} indicators={studies.list.length} onIndicators={() => studies.setPicker(true)} live={b.mode === 'live'} mk={mk} sessionTip={spec.hours === 'always' ? `${spec.name} trades all day, every day` : spec.hours === 'us' ? 'New York hours' : sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)'}
         push={push} layout={layout} setLayout={setLayout} focus={focus} setFocus={setFocus} onKeys={() => setHelp(true)} mode={b.mode} setMode={b.setMode} liveAvailable={b.liveAvailable} onFile={(f) => void b.loadFile(f)} account={ai.account} authOn={ai.account !== null} />
 
       {(b.fileError || snap.error) && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {b.fileError ?? snap.error}</div>}

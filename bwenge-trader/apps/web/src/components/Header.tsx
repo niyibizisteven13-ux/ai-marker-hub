@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, Logo, Mark } from '@bwenge/ui';
 import { ToolIcon } from './chart/ToolIcon.js';
 import { ChartTypeMenu } from './ChartTypeMenu.js';
@@ -19,6 +19,7 @@ const Svg = ({ d, size = 16 }: { d: string; size?: number }) => <svg width={size
 
 const PRIMARY_TFS = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 export interface HeaderProps {
+  /** Compare, alerts, replay, screener, layout. */ tools?: ReactNode;
   symbol: SymbolId; /** Opens the symbol search. */ onSearch: () => void;
   price: number | null; /** Today's change in percent, as the markets list shows it. */ pct: number | null; change: number; prevClose: number | null;
   tfs: readonly string[]; tf: string; onTf: (tf: string) => void; chartSrc: ChartSource; onChartSrc: (c: ChartSource) => void;
@@ -44,6 +45,7 @@ export function Header(h: HeaderProps) {
         <nav className="tfs" aria-label="Timeframe">{[...h.tfs.filter((t) => PRIMARY_TFS.includes(t)), ...(!PRIMARY_TFS.includes(h.tf) ? [h.tf] : [])].map((t) => <button key={t} className={h.tf === t ? 'on' : ''} aria-label={t} aria-pressed={h.tf === t} onClick={() => h.onTf(t)}>{TF_LABEL[t] ?? t}</button>)}{h.tfs.some((t) => !PRIMARY_TFS.includes(t)) && <Menu label="More timeframes" trigger={<Icon name="chevron" size={14} />} align="left">{h.tfs.filter((t) => !PRIMARY_TFS.includes(t)).map((t) => <button key={t} data-close className={`mrow ${h.tf === t ? 'on' : ''}`} onClick={() => h.onTf(t)}><span>{t === 'W1' ? '1 week' : t[0] === 'M' ? `${t.slice(1)} minute${t === 'M1' ? '' : 's'}` : `${t.slice(1)} hours`}</span></button>)}</Menu>}</nav>
         {h.chartSrc === 'bwenge' && <ChartTypeMenu />}
         {h.chartSrc === 'bwenge' && <button className="hd-ind" onClick={h.onIndicators} aria-label="Indicators" title="Indicators ( / )"><ToolIcon name="fx" size={16} />Indicators{h.indicators > 0 && <b>{h.indicators}</b>}</button>}
+        {h.tools}
       </div>
       <div className="hd-right">
         {h.live && <span className={`hd-status ${h.mk.open ? 'live' : ''}`} aria-label="Market" title={h.mk.open ? h.sessionTip : `${specOf(h.symbol).name} is closed`}>{h.mk.open ? <><i />Live</> : `Opens in ${untilText(h.mk.changesAt - Date.now())}`}</span>}

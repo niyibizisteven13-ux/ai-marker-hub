@@ -5,7 +5,7 @@ const MINUTES: Record<number, Timeframe> = { 1: 'M1', 2: 'M2', 3: 'M3', 5: 'M5',
 /** What a person typed as a timeframe: 15, 4h, 1d, 1w. Null when there is no such chart. */
 export function typedTf(text: string): Timeframe | null { const m = /^(\d{1,4})([mhdw]?)$/i.exec(text.trim()); if (!m) return null; return MINUTES[Number(m[1]) * ({ m: 1, h: 60, d: 1440, w: 10080 }[m[2]!.toLowerCase()] ?? 1)] ?? null; }
 
-export const SHORTCUTS: Array<[keys: string[], what: string]> = [[['1', '5'], 'Type a timeframe: 15, 4h, 1d'], [['[', ']'], 'Previous, next market'], [['Ctrl', 'K'], 'Search markets'], [['/'], 'Indicators'], [['A'], 'Ask AI'], [['M'], 'Markets'], [['S'], 'Signal'], [['N'], 'News'], [['F'], 'Chart only'], [['?'], 'Shortcuts']];
+export const SHORTCUTS: Array<[keys: string[], what: string]> = [[['1', '5'], 'Type a timeframe: 15, 4h, 1d'], [['[', ']'], 'Previous, next market'], [['Ctrl', 'K'], 'Search markets'], [['/'], 'Indicators'], [['A'], 'Ask AI'], [['M'], 'Markets'], [['S'], 'Signal'], [['N'], 'News'], [['Alt', 'A'], 'New alert'], [['C'], 'Compare'], [['R'], 'Replay'], [['E'], 'Screener'], [['O'], 'Objects'], [['F'], 'Chart only'], [['?'], 'Shortcuts']];
 
 /** The keyboard, for people who never leave the chart. Returns what is being typed as a timeframe. */
 export function useKeys(o: { on: boolean; tfs: readonly string[]; tf: (t: Timeframe) => void; step: (by: 1 | -1) => void; open: Record<string, (() => void) | undefined>; help: () => void }): string {

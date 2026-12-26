@@ -7,13 +7,13 @@ export const tidy = (raw: Candle[] | undefined, before: number): Candle[] => [..
 
 /** Older candles, fetched when the person scrolls to the left edge. They are only shown: signals keep using the feed's own window. */
 export function useOlder(symbol: SymbolId, tf: Timeframe, candles: Candle[], on: boolean) {
-  const key = `${symbol}|${tf}`, [older, setOlder] = useState<{ key: string; c: Candle[] }>({ key, c: [] }), state = useRef({ key, busy: false, end: false, retryAt: 0 });
+  const key = `${symbol}|${tf}`, [older, setOlder] = useState<{ key: string; c: Candle[] }>({ key, c: [] }), state = useRef({ key, busy: false, end: false, retryAt: 0 }), [ended, setEnded] = useState('');
   useEffect(() => { state.current = { key, busy: false, end: false, retryAt: 0 }; setOlder({ key, c: [] }); }, [key, on]);
   const mine = older.key === key ? older.c : [], first = mine[0]?.time ?? candles[0]?.time;
   const more = useCallback(() => {
     const s = state.current; if (!on || !first || s.key !== key || s.busy || s.end || Date.now() < s.retryAt) return; s.busy = true;
-    void fetch(`/api/history?tf=${tf}&symbol=${symbol}&before=${bucketOf(first, TF_MS[tf])}`).then(async (r) => { if (!r.ok) throw new Error(); const c = tidy(((await r.json()) as { candles?: Candle[] }).candles, first); if (state.current !== s) return; if (c.length) setOlder((o) => ({ key, c: [...c, ...(o.key === key ? o.c : [])] })); else s.end = true; }).catch(() => { s.retryAt = Date.now() + 15_000; }).finally(() => { s.busy = false; });
+    void fetch(`/api/history?tf=${tf}&symbol=${symbol}&before=${bucketOf(first, TF_MS[tf])}`).then(async (r) => { if (!r.ok) throw new Error(); const c = tidy(((await r.json()) as { candles?: Candle[] }).candles, first); if (state.current !== s) return; if (c.length) setOlder((o) => ({ key, c: [...c, ...(o.key === key ? o.c : [])] })); else { s.end = true; setEnded(key); } }).catch(() => { s.retryAt = Date.now() + 15_000; }).finally(() => { s.busy = false; });
   }, [on, first, key, symbol, tf]);
   const all = useMemo(() => { const f = candles[0]?.time; return !on || !mine.length || f === undefined ? candles : [...mine.filter((c) => c.time < f), ...candles]; }, [on, mine, candles]);
-  return { all, more };
+  return { all, more, /** There is nothing older. */ end: ended === key };
 }
