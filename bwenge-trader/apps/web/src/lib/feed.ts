@@ -48,6 +48,12 @@ export type HistoryFetcher = (tf: Timeframe, limit: number) => Promise<Candle[]>
 export type StreamOpener = (onCandle: (c: Candle, m1?: Candle) => void, onState: (open: boolean) => void) => () => void;
 export type TickFetcher = () => Promise<{ candle: Candle; m1?: Candle; fast?: boolean } | null>;
 const TICK_TFS: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
+/** A candle that is still open, from its real start: the closed smaller candles inside it, then the newest tick. Without them an hour would begin at the moment the page was opened. */
+export function begun(small: Candle[] | undefined, bucket: number, ms: number, c: Candle): Candle {
+  const out: Candle = { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }; if (!small) return out;
+  for (let i = small.length - 1; i >= 0; i--) { const x = small[i]!; if (x.time < bucket) break; if (x.time >= c.time || x.time >= bucket + ms) continue; out.open = x.open; out.high = Math.max(out.high, x.high); out.low = Math.min(out.low, x.low); }
+  return out;
+}
 /**
  * Folds the forming M5 candle into every timeframe: the last candle of each one moves (high, low, close) and a new one starts when the clock
  * passes into a new bucket. Pure: returns new arrays only for the timeframes that changed, and `sets` itself when nothing did.
@@ -59,7 +65,7 @@ export function applyTick(sets: CandleSet, tick: Candle, m1?: Candle): CandleSet
     if (bucket < last.time) return; // an old candle: ignore
     let next: Candle[];
     if (bucket === last.time) { const merged = { ...last, high: Math.max(last.high, c.high), low: Math.min(last.low, c.low), close: c.close }; if (merged.high === last.high && merged.low === last.low && merged.close === last.close) return; next = [...list.slice(0, -1), merged]; }
-    else next = [...list.slice(-1999), { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }];
+    else next = [...list.slice(-1999), ms > TF_MS.M5 ? begun(sets.M5, bucket, ms, c) : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }];
     if (out === sets) out = { ...sets }; out[tf] = next;
   };
   for (const tf of TICK_TFS) fold(tf, tick);

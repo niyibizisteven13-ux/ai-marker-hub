@@ -50,7 +50,15 @@ describe('drawing layout', () => {
 });
 
 
-import { applyTick, LiveFeed } from './feed.js';
+import { applyTick, begun, LiveFeed } from './feed.js';
+describe('a candle that is still open starts where it really started', () => {
+  const T = Date.UTC(2026, 2, 11), F = 300_000, k = (time: number, open: number, high: number, low: number, close: number): Candle => ({ time, open, high, low, close });
+  const m5 = [k(T - F, 1, 99, 0.1, 5), k(T, 5, 8, 4, 6), k(T + F, 6, 9, 5, 7), k(T + 2 * F, 7, 7.5, 3, 7.2)], tick = k(T + 3 * F, 7.2, 7.4, 7.1, 7.3);
+  it('takes the open, high and low from the candles inside it, on every timeframe', () => {
+    const old = [k(T - 86_400_000, 1, 2, 1, 2)], out = applyTick({ M5: m5, H1: old, H4: old, D1: old }, tick); for (const tf of ['H1', 'H4', 'D1'] as const) expect(out[tf]!.at(-1)).toEqual(k(T, 5, 9, 3, 7.3)); expect(out.M5!.at(-1)).toEqual(tick);
+  });
+  it('without smaller candles it is the tick itself', () => { expect(begun(undefined, T, 3_600_000, tick)).toEqual({ ...tick, time: T }); });
+});
 describe('live tick', () => {
   const c = (time: number, o: number, h: number, l: number, cl: number) => ({ time, open: o, high: h, low: l, close: cl });
   const M5 = 300_000, H = 3_600_000, T0 = Date.UTC(2026, 11, 9, 10, 0);
