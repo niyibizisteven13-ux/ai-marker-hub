@@ -2,7 +2,7 @@ export type Dock = 'right' | 'left' | 'bottom';
 export interface Layout { dock: Dock; /** Panel width (side docks) or height (bottom dock), in pixels. */ size: number; open: boolean }
 /** Width of the icon rail at the right edge. */
 export const RAIL = 48;
-export const DEFAULT_LAYOUT: Layout = { dock: 'right', size: 360, open: true };
+export const DEFAULT_LAYOUT: Layout = { dock: 'right', size: 320, open: true };
 const KEY = 'bwenge.layout.v1';
 
 /** Keeps the panel usable: never thinner than 300 px (taller than 160 px) and never more than 60 % of the screen. */

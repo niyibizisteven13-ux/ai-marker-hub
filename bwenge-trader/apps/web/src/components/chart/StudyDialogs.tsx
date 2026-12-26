@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Candle } from '@bwenge/engine';
-import { ScriptDialog } from '../pro/ScriptDialog.js';
+import { ScriptSettings } from '../pine/ScriptSettings.js';
+import { dock } from '../../lib/dock.js';
 import { readTemplates, useKept } from '../../lib/kept.js';
 import { clampParam, makeStudy, MAX_STUDIES, nameOf, STUDIES, STUDY_GROUPS, studyDef, studyLabel, type Study } from '../../lib/studies.js';
 import { PALETTE } from '../../lib/tools.js';
@@ -19,7 +19,7 @@ export function StudyPicker({ studies, onScript }: { studies: StudyCtl; onScript
   return <div className="stscrim" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <div className="stdlg picker" role="dialog" aria-modal="true" aria-label="Indicators">
       <header><b>Indicators</b><span className="muted">{studies.list.length}/{MAX_STUDIES}</span><button className="stx" onClick={close} aria-label="Close"><ToolIcon name="close" size={16} /></button></header>
-      <label className="stsearch"><ToolIcon name="search" size={15} /><input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search indicators" /><button type="button" className="stscript" onClick={onScript}><ToolIcon name="code" size={15} />New script</button></label>
+      <label className="stsearch"><ToolIcon name="search" size={15} /><input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search indicators" /><button type="button" className="stscript" onClick={onScript}><ToolIcon name="code" size={15} />Pine editor</button></label>
       {!q.trim() && sets.length > 0 && <div className="stsets" aria-label="Saved sets">{sets.map((t) => <span key={t.name}><button onClick={() => { if (!studies.list.length || window.confirm(`Replace the indicators on the chart with “${t.name}”?`)) { studies.setList(t.studies); studies.setPicker(false); } }}>{t.name}</button><button onClick={() => { if (window.confirm(`Delete “${t.name}”?`)) keep((l) => l.filter((x) => x.name !== t.name)); }} aria-label={`Delete the set ${t.name}`}><ToolIcon name="close" size={11} /></button></span>)}</div>}
       {!q.trim() && studies.list.length > 0 && <div className="ston" data-testid="on-chart"><h4>On your chart</h4>
         {studies.list.map((s) => { const d = studyDef(s.id); return <div key={s.uid} className={`stonrow${s.hidden ? ' off' : ''}`}>
@@ -63,9 +63,8 @@ export function StudySettings({ s, studies }: { s: Study; studies: StudyCtl }) {
 }
 
 /** Whichever dialog is open. */
-export function StudyDialogs({ studies, candles, onAsk }: { studies: StudyCtl; candles: Candle[]; onAsk?: (q: string) => void }) {
-  const [fresh, setFresh] = useState(false);
+export function StudyDialogs({ studies }: { studies: StudyCtl }) {
   const editing = studies.editing ? studies.list.find((s) => s.uid === studies.editing) : undefined;
-  if (fresh || editing?.code !== undefined) return <ScriptDialog key={editing?.uid ?? 'new'} s={fresh ? null : editing!} studies={studies} candles={candles} onAsk={onAsk} onClose={() => { setFresh(false); studies.edit(null); }} />;
-  return <>{studies.picker && <StudyPicker studies={studies} onScript={() => { studies.setPicker(false); setFresh(true); }} />}{editing && <StudySettings key={editing.uid} s={editing} studies={studies} />}</>;
+  if (editing?.code !== undefined) return <ScriptSettings key={editing.uid} s={editing} studies={studies} />;
+  return <>{studies.picker && <StudyPicker studies={studies} onScript={() => { studies.setPicker(false); dock.open('pine'); }} />}{editing && <StudySettings key={editing.uid} s={editing} studies={studies} />}</>;
 }

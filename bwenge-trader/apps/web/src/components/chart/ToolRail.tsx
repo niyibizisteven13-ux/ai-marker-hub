@@ -5,9 +5,9 @@ import { ToolIcon } from './ToolIcon.js';
 
 /**
  * The drawing toolbar down the left of the chart (TradingView style): one button per tool group showing the last tool used in it,
- * with a flyout for the rest; then magnet, keep drawing, show/hide, undo, redo, remove all; and full width at the bottom.
+ * with a flyout for the rest; then magnet, keep drawing, show/hide, undo, redo and remove all.
  */
-export function ToolRail({ draw, full, onFull }: { draw: DrawCtl; full: boolean; onFull: () => void }) {
+export function ToolRail({ draw }: { draw: DrawCtl }) {
   const [last, setLast] = useState<Record<ToolGroup, ToolId>>({ cursor: 'cursor', lines: 'trend', fib: 'fib', forks: 'pitchfork', shapes: 'rect', patterns: 'xabcd', positions: 'long', notes: 'text' });
   const [open, setOpen] = useState<ToolGroup | null>(null); const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!open) return; const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(null); }; window.addEventListener('pointerdown', close); return () => window.removeEventListener('pointerdown', close); }, [open]);
@@ -25,10 +25,8 @@ export function ToolRail({ draw, full, onFull }: { draw: DrawCtl; full: boolean;
     <button className={`tr-btn ${draw.magnet ? 'on' : ''}`} onClick={() => draw.setMagnet(!draw.magnet)} title="Magnet: snap points to the candle's open, high, low or close" aria-label="Magnet" aria-pressed={draw.magnet}><ToolIcon name="magnet" /></button>
     <button className={`tr-btn ${draw.keep ? 'on' : ''}`} onClick={() => draw.setKeep(!draw.keep)} title="Keep drawing: the tool stays chosen after each drawing" aria-label="Keep drawing" aria-pressed={draw.keep}><ToolIcon name="keep" /></button>
     <button className={`tr-btn ${draw.hidden ? 'on' : ''}`} onClick={() => draw.setHidden(!draw.hidden)} title={draw.hidden ? 'Show my drawings' : 'Hide my drawings'} aria-label={draw.hidden ? 'Show my drawings' : 'Hide my drawings'} aria-pressed={draw.hidden}><ToolIcon name={draw.hidden ? 'eyeoff' : 'eye'} /></button>
-    <button className="tr-btn" onClick={draw.undo} disabled={!draw.canUndo} title="Undo · Ctrl+Z" aria-label="Undo"><ToolIcon name="undo" /></button>
-    <button className="tr-btn" onClick={draw.redo} disabled={!draw.canRedo} title="Redo · Ctrl+Y" aria-label="Redo"><ToolIcon name="redo" /></button>
-    <button className="tr-btn" onClick={() => { if (draw.items.length && window.confirm(`Remove all ${draw.items.length} drawing${draw.items.length > 1 ? 's' : ''} on this market? (Undo brings them back.)`)) draw.clear(); }} disabled={!draw.items.length} title="Remove all my drawings" aria-label="Remove all drawings"><ToolIcon name="trash" /></button>
-    <span className="tr-grow" />
-    <button className={`tr-btn ${full ? 'on' : ''}`} onClick={onFull} title={full ? 'Show the side panel' : 'Full width chart'} aria-label={full ? 'Show the side panel' : 'Full width chart'} aria-pressed={full}><ToolIcon name={full ? 'exitfull' : 'full'} /></button>
+    <button className="tr-btn tr-edit" onClick={draw.undo} disabled={!draw.canUndo} title="Undo · Ctrl+Z" aria-label="Undo"><ToolIcon name="undo" /></button>
+    <button className="tr-btn tr-edit" onClick={draw.redo} disabled={!draw.canRedo} title="Redo · Ctrl+Y" aria-label="Redo"><ToolIcon name="redo" /></button>
+    <button className="tr-btn tr-edit" onClick={() => { if (draw.items.length && window.confirm(`Remove all ${draw.items.length} drawing${draw.items.length > 1 ? 's' : ''} on this market? (Undo brings them back.)`)) draw.clear(); }} disabled={!draw.items.length} title="Remove all my drawings" aria-label="Remove all drawings"><ToolIcon name="trash" /></button>
   </div>;
 }

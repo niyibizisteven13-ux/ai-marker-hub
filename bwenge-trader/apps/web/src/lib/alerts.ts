@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export type AlertKind = 'above' | 'below' | 'close_above' | 'close_below' | 'rsi_above' | 'rsi_below' | 'ema_above' | 'ema_below';
+export type AlertKind = 'above' | 'below' | 'close_above' | 'close_below' | 'rsi_above' | 'rsi_below' | 'ema_above' | 'ema_below' | 'script';
 export interface AlertRow { id: string; symbol: string; kind: AlertKind; price: number; tf: string; text: string; note: string; expiresAt: number }
-export interface NewAlert { symbol: string; kind: AlertKind; price: number; tf: string; hours: number; note: string }
+export interface NewAlert { symbol: string; kind: AlertKind; price: number; tf: string; hours: number; note: string; /** A script's own alert. */ code?: string; inputs?: Record<string, string | number | boolean>; title?: string }
 const post = async (path: string, body: unknown) => { const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify(body) }).catch(() => null); if (!r) return 'No connection.'; if (r.ok) return null; const j = (await r.json().catch(() => null)) as { error?: string } | null; return j?.error ?? 'That did not work.'; };
 /** The alerts waiting on the server. They work with the page closed. */
 export function useAlerts(on: boolean) {

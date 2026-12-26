@@ -12,7 +12,7 @@ const list = (x: unknown): Array<Record<string, unknown>> => (Array.isArray(x) ?
 export interface WatchList { name: string; ids: SymbolId[] } export interface Template { name: string; studies: Study[] } export interface SavedScript { name: string; code: string }
 export const readLists = (x: unknown): WatchList[] => list(x).map((q) => ({ name: String(q.name).slice(0, 24), ids: Array.isArray(q.ids) ? q.ids.filter(isSymbolId) : [] }));
 export const readTemplates = (x: unknown): Template[] => list(x).map((q) => ({ name: String(q.name).slice(0, 30), studies: parseStudies(q.studies) }));
-export const readScripts = (x: unknown): SavedScript[] => list(x).filter((q) => typeof q.code === 'string').map((q) => ({ name: String(q.name).slice(0, 40), code: String(q.code).slice(0, 8000) }));
+export const readScripts = (x: unknown): SavedScript[] => list(x).filter((q) => typeof q.code === 'string').map((q) => ({ name: String(q.name).slice(0, 40), code: String(q.code).slice(0, 60_000) }));
 
 const download = (blob: Blob, name: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 export const csv = (c: Candle[]) => ['time,open,high,low,close,volume', ...c.map((x) => [new Date(x.time).toISOString(), x.open, x.high, x.low, x.close, x.volume ?? ''].join(','))].join('\n');

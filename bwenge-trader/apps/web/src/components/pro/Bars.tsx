@@ -13,13 +13,17 @@ export const RANGES: Array<[string, string, number, Timeframe]> = [['1D', 'One d
 export function around(t: number, tf: Timeframe, now: number): Span { const order: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1', 'W1'], use = (now - t) / TF_MS[tf] < 4000 ? tf : order.find((x) => TF_MS[x] > TF_MS[tf] && (now - t) / TF_MS[x] < 4000) ?? 'W1'; return { from: t - 60 * TF_MS[use], to: t + 60 * TF_MS[use], tf: use, at: t }; }
 
 /** How far back to look, and straight to a date. */
-export function RangeBar({ tf, go, onShot, onCopyShot, onCsv }: { tf: Timeframe; go: (s: Span) => void; onShot: () => void; onCopyShot: () => void; onCsv: () => void }) {
+export function RangeBar({ tf, go }: { tf: Timeframe; go: (s: Span) => void }) {
   const date = useRef<HTMLInputElement>(null);
   return <div className="ranges" role="group" aria-label="Range">
     {RANGES.map(([k, name, ms, t]) => <button key={k} aria-label={name} title={name} onClick={() => go({ from: Date.now() - ms, to: Date.now(), tf: t })}>{k}</button>)}
     <label className="godate" title="Go to a date"><ToolIcon name="daterange" size={16} /><input ref={date} type="date" aria-label="Go to a date" max={new Date().toISOString().slice(0, 10)} onClick={() => { try { date.current?.showPicker(); } catch { /* the field itself opens it */ } }} onChange={(e) => { const t = Date.parse(e.target.value); if (Number.isFinite(t) && t > Date.UTC(2005, 0, 1) && t < Date.now()) { go(around(t, tf, Date.now())); e.target.blur(); } }} /></label>
-    <Menu label="Save the chart" align="left" trigger={<ToolIcon name="camera" size={16} />}><button className="mrow" data-close onClick={onShot}><ToolIcon name="camera" size={16} /><span>Save image</span></button><button className="mrow" data-close onClick={onCopyShot}><ToolIcon name="clone" size={16} /><span>Copy image</span></button><button className="mrow" data-close onClick={onCsv}><ToolIcon name="save" size={16} /><span>Candles as CSV</span></button></Menu>
   </div>;
+}
+
+/** Everything that takes the chart somewhere else. */
+export function SaveMenu({ onShot, onCopyShot, onCsv, onKeep, onPine }: { onShot: () => void; onCopyShot: () => void; onCsv: () => void; onKeep?: () => void; onPine?: () => void }) {
+  return <Menu label="Save the chart" trigger={<ToolIcon name="camera" size={16} />}><button className="mrow" data-close onClick={onShot}><ToolIcon name="camera" size={16} /><span>Save image</span></button><button className="mrow" data-close onClick={onCopyShot}><ToolIcon name="clone" size={16} /><span>Copy image</span></button><button className="mrow" data-close onClick={onCsv}><ToolIcon name="save" size={16} /><span>Candles as CSV</span></button>{onKeep && <button className="mrow" data-close onClick={onKeep}><Icon name="folder" size={16} /><span>Keep in chart memory</span></button>}{onPine && <button className="mrow" data-close onClick={onPine}><ToolIcon name="code" size={16} /><span>Copy signals as Pine</span></button>}</Menu>;
 }
 
 /** Replay on real history, with practice trades. */

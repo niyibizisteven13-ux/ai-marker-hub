@@ -239,7 +239,7 @@ export function createApp(opts: AppOptions) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
     if (!opts.ai) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
     const ip = who(req); if (limited(ip)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
-    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    let body: any; try { body = await readJson(req, path === '/api/ai/pine' ? 260_000 : undefined); } catch { return json(res, 400, { error: 'Bad request.' }); }
     // A Bwenge account pays for each answer from its own plan and credits; the owner's password session uses the server's own key.
     const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
@@ -266,6 +266,10 @@ export function createApp(opts: AppOptions) {
         asked = String(body?.question ?? '');
         return await finish(await opts.ai.agent(asked, history, ip, symbol, wantsStream ? (step) => line({ step }) : undefined, user, live), 'agent');
       }
+      if (path === '/api/ai/pine') {
+        asked = `Script: ${String(body?.ask ?? '').slice(0, 480)}`; const { usage, ...r } = await opts.ai.pine({ ask: String(body?.ask ?? ''), code: String(body?.code ?? ''), ...(typeof body?.error === 'string' && body.error ? { error: body.error } : {}) }, ip, { signal: gone.signal });
+        const credits = paying ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record('chat', { answer: r.note, usage }, credits); return json(res, 200, { ...r, ...(credits !== null ? { credits } : {}) });
+      }
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
@@ -289,7 +293,7 @@ export function createApp(opts: AppOptions) {
   /** Alerts the agent set: cancel one of your own. */
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
-    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
+    let body: any; try { body = await readJson(req, 300_000); /* a script alert carries its code */ } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
     if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) });
     if (path === '/api/watches/add') {
       const symbol = body?.symbol; if (!isSymbolId(symbol)) return json(res, 400, { error: 'Unknown market.' }); const wanted = Watches.clean({ ...body, recheck: false }); if (!wanted) return json(res, 400, { error: 'That alert does not make sense.' });

@@ -21,17 +21,17 @@ const results = []; const ok = (name, pass, info = '') => { results.push(pass); 
   ok('chart-only hides the side panel and keeps the chart', !(await page.locator('.side').isVisible()) && (await page.getByTestId('chart').isVisible()));
   await page.keyboard.press('Escape'); await page.waitForTimeout(400); ok('Esc brings the panels back', await page.locator('.side').isVisible());
   await page.keyboard.press('f'); await page.waitForTimeout(300); ok('F toggles chart-only', !(await page.locator('.side').isVisible())); await page.keyboard.press('f'); await page.waitForTimeout(300);
-  await page.getByRole('button', { name: 'Bare', exact: true }).click(); await page.waitForTimeout(500);
-  ok('Bare shows candles only (no zone labels painted, no signal markers)', await page.getByRole('button', { name: 'Bare', exact: true }).getAttribute('aria-pressed') === 'true'); await page.getByRole('button', { name: 'Clean', exact: true }).click();
+  const zones = page.getByRole('button', { name: 'Zones on the chart' });
+  for (const n of ['All zones', 'No zones', 'Key zones']) { await zones.click(); await page.locator('.menupanel .mrow', { hasText: n }).click(); await page.waitForTimeout(150); ok(`the chart can show ${n.toLowerCase()}`, (await zones.innerText()).includes(n)); }
   // Replay moves the chart forward.
-  const status0 = await page.locator('.status span').first().innerText();
+  const status0 = await page.locator('.status').getByText(/replay/).innerText();
   await page.getByLabel('Forward one hour').click(); await page.getByLabel('Forward one hour').click(); await page.waitForTimeout(600);
-  ok('replay steps forward', (await page.locator('.status span').first().innerText()) !== status0);
+  ok('replay steps forward', (await page.locator('.status').getByText(/replay/).innerText()) !== status0);
   await page.getByRole('button', { name: 'Play' }).click(); await page.waitForTimeout(1500); await page.getByRole('button', { name: 'Pause' }).click();
 
   // Timeframe switch re-analyses.
   await page.getByRole('button', { name: 'H1', exact: true }).first().click(); await page.waitForTimeout(1500);
-  ok('timeframe switch changes the entry/bias line', /H1 · H4/.test(await page.locator('.status').innerText()));
+  ok('timeframe switch changes the chart', (await page.locator('.ch-tf').innerText()) === '1h');
   await page.getByRole('button', { name: 'M15', exact: true }).first().click(); await page.waitForTimeout(1500);
 
   // Signal log and panel.
