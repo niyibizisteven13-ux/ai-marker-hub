@@ -15,7 +15,7 @@ const SNAP = { balance: 10000, equity: 10000, floating: 0, start: 10000, riskPer
   ok('Confirm sends the order, marked as the AI’s, with the proposed stop and target', orders.length === 1 && orders[0].from === 'ai' && orders[0].stop === 2394 && orders[0].target === 2415 && orders[0].direction === 'long');
   orderReply = { status: 409, json: { result: 'invalid', error: 'The market is closed.' } };
   await d.getByLabel('Ask the AI analyst').fill('again'); await d.keyboard.press('Enter'); await d.locator('.proposal').nth(1).waitFor(); await d.locator('.proposal').nth(1).getByRole('button', { name: 'Confirm' }).click(); await d.getByText('Not opened: The market is closed.').waitFor(); ok('a refused order tells the person why', true);
-  await d.getByRole('tab', { name: 'Paper' }).click(); await d.getByTestId('ticket').waitFor(); orderReply = { status: 200, json: { result: 'ok' } };
+  await d.getByRole('button', { name: 'More panels' }).click(); await d.locator('.railmore .mrow', { hasText: 'Paper' }).click(); await d.getByTestId('ticket').waitFor(); orderReply = { status: 200, json: { result: 'ok' } };
   await d.getByLabel('Lots').fill('0.25'); await d.getByLabel('Stop loss').fill('2390'); await d.getByLabel('Take profit').fill('2420'); await d.locator('.buybtn').click(); await d.getByText(/Buy opened at/).waitFor();
   const o = orders[orders.length - 1]; ok('the ticket sends a Buy with the chosen lots, stop and target', o.direction === 'long' && o.lots === '0.25' && o.stop === '2390' && o.target === '2420' && !o.from);
   await d.locator('.sellbtn').click(); await d.waitForTimeout(300); ok('Sell sends a short', orders[orders.length - 1].direction === 'short');

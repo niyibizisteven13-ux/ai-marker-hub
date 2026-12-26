@@ -8,7 +8,7 @@ import { countdownText, msToClose } from '../lib/countdown.js';
 import { isActive, type LoggedSignal } from '@bwenge/core';
 import type { DrawCtl } from '../lib/useUserDrawings.js';
 import { useDrawInteraction } from './chart/useDrawInteraction.js';
-import { RadialMenu } from './chart/RadialMenu.js';
+import { RadialMenu, type RingTool } from './chart/RadialMenu.js';
 import { ObjectBar } from './chart/ObjectBar.js';
 import { onPoint, point, setMain } from '../lib/chartLink.js';
 import { ShapeSeries } from './chart/ShapeSeries.js';
@@ -20,7 +20,7 @@ import { PineTables } from './chart/PineTables.js';
 import { usePineRuns } from '../lib/pine.js';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** Asks for older candles when the person nears the left edge. */ onMore?: () => void; /** The person's indicators (the main chart only). */ studies?: StudyCtl; /** Other markets drawn as lines, all starting at the left edge. */ compare?: CompareLine[]; /** Lines of the alerts that are on. */ onAlert?: (price: number) => void; alerts?: Array<{ id: string; price: number }>; /** Charts with a name share their crosshair. */ link?: string; /** Market and timeframe, to match script results. */ head?: (c: Candle | null, prev: Candle | null) => ReactNode; chartId?: string }
+export interface ChartProps { /** The chart's own tools, for the circle that a press opens. */ ring?: RingTool[]; /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** Asks for older candles when the person nears the left edge. */ onMore?: () => void; /** The person's indicators (the main chart only). */ studies?: StudyCtl; /** Other markets drawn as lines, all starting at the left edge. */ compare?: CompareLine[]; /** Lines of the alerts that are on. */ onAlert?: (price: number) => void; alerts?: Array<{ id: string; price: number }>; /** Charts with a name share their crosshair. */ link?: string; /** Market and timeframe, to match script results. */ head?: (c: Candle | null, prev: Candle | null) => ReactNode; chartId?: string }
 export interface CompareLine { id: string; color: string; candles: Candle[] }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
@@ -64,12 +64,12 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 }
 
 const NO_DRAW: Drawing[] = [], NO_SIG: LoggedSignal[] = [];
-export function Chart({ candles: real, tf, drawings: drawn, signals: called, showEma, clean, markers, resetKey: key0, swift: swift0, mt5, onTick: tick0, draw, studies, onMore, compare, alerts, onAlert, link, chartId, head, digits = 2 }: ChartProps) {
+export function Chart({ candles: real, tf, drawings: drawn, signals: called, showEma, clean, markers, resetKey: key0, swift: swift0, mt5, onTick: tick0, draw, studies, onMore, compare, alerts, onAlert, link, chartId, head, ring, digits = 2 }: ChartProps) {
   const saved = useLook(), main = !!draw || !!link, type: ChartType = main ? saved.type : 'candles', brick = BRICKS.has(type), ink = useMemo<Ink>(() => (main && saved.tint ? { up: saved.up, down: saved.down } : WHITE), [main, saved.tint, saved.up, saved.down]);
   // Bricks are made from the candles, so everything that belongs to real time (signals, zones, live ticks) steps aside for them.
   const candles = useMemo<Candle[]>(() => (brick ? bricks(type, real, digits) : real), [brick, type, real, digits]), drawings = brick ? NO_DRAW : drawn, signals = brick ? NO_SIG : called, swift = brick ? undefined : swift0, onTick = brick ? undefined : tick0, resetKey = brick ? `${key0}|${type}` : key0;
-  const scale = compare?.length ? 'percent' : main ? saved.scale : 'normal', volume = main && saved.volume;
-  const over = useRef<{ type: ChartType; s: Overlay | null; /** The Heikin Ashi candle before the newest one. */ haPrev: Candle | null }>({ type: 'candles', s: null, haPrev: null }), vol = useRef<ISeriesApi<'Histogram'> | null>(null), base = useRef(0), [autoFit, setAutoFit] = useState(true), more = useRef(onMore); more.current = onMore;
+  const scale = compare?.length ? 'percent' : main ? saved.scale : 'normal';
+  const over = useRef<{ type: ChartType; s: Overlay | null; /** The Heikin Ashi candle before the newest one. */ haPrev: Candle | null }>({ type: 'candles', s: null, haPrev: null }), base = useRef(0), [autoFit, setAutoFit] = useState(true), more = useRef(onMore); more.current = onMore;
   const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf }; const past = useRef(false); past.current = key0.endsWith('|replay'); const brickRef = useRef(brick); brickRef.current = brick; const inkRef = useRef(ink); inkRef.current = ink; const retick = useRef<(() => void) | null>(null); useEffect(() => { const f = requestAnimationFrame(() => retick.current?.()); return () => cancelAnimationFrame(f); }, [tf]);
   const tintRef = useRef<Map<number, string> | null>(null), paint = (c: Candle) => { const k = tintRef.current?.get(c.time); return { time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close, ...(k ? { color: k, wickColor: k } : {}) }; };
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number; open: number } | null; liveBar: Candle | null; /** Time of the newest bar on the candle series. */ top: number } | null>(null);
@@ -82,7 +82,7 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
     const emas = [['#ffffff', 1], ['#a3a3a3', 1], ['#666666', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
     const swift = chart.addSeries(LineSeries, { lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null, liveBar: null, top: 0 };
-    over.current = { type: 'candles', s: null, haPrev: null }; vol.current = null;
+    over.current = { type: 'candles', s: null, haPrev: null };
     // The candle countdown, under the last-price tag on the price scale (like TradingView): 05:00 down to 00:00 on a 5-minute chart.
     const cd = document.createElement('div'); cd.className = 'cdown'; cd.setAttribute('data-testid', 'countdown'); cd.hidden = true; host.current!.appendChild(cd);
     const tick = () => {
@@ -109,7 +109,7 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
   useEffect(() => {
     const a = api.current; if (!a) return;
     // Another market is loading: an empty chart, never the last market's candles under the new name.
-    if (candles.length === 0) { if (a.seen) { [a.series, ...a.emas, a.swift].forEach((s) => s.setData([])); over.current.s?.setData([]); vol.current?.setData([]); a.markers.setMarkers([]); a.seen = null; a.liveBar = null; a.top = 0; a.lastKey = ''; a.prim.props = { candles, tf, drawings: [], signals: [], clean }; a.prim.requestUpdate(); } return; }
+    if (candles.length === 0) { if (a.seen) { [a.series, ...a.emas, a.swift].forEach((s) => s.setData([])); over.current.s?.setData([]); a.markers.setMarkers([]); a.seen = null; a.liveBar = null; a.top = 0; a.lastKey = ''; a.prim.props = { candles, tf, drawings: [], signals: [], clean }; a.prim.requestUpdate(); } return; }
     const bar = paint, n = candles.length, prev = a.seen && a.seen.open === candles[0]!.open ? a.seen : null;
     // A live tick or one new candle: move only the last bar(s), so the chart keeps the person's scroll and follows when they are at the right edge. Anything else: replace all.
     const withLive = (c: Candle): Candle => { const lb = a.liveBar; return lb && lb.time === c.time ? { ...c, high: Math.max(c.high, lb.high), low: Math.min(c.low, lb.low), close: lb.close } : c; };
@@ -129,19 +129,17 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
   }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift]);
 
-  // The chart type and the volume bars are drawn from the same candles, after them.
-  const structure = `${type}|${volume}|${ink.up}${ink.down}`;
+  // The chart type is drawn from the same candles, after them.
+  const structure = `${type}|${ink.up}${ink.down}`;
   useEffect(() => {
-    const a = api.current; if (!a) return; if (over.current.s) a.chart.removeSeries(over.current.s); if (vol.current) a.chart.removeSeries(vol.current);
-    over.current = { type, s: addOverlay(a.chart, type, ink), haPrev: null }; vol.current = null; const plain = !over.current.s, hollow = type === 'hollow';
+    const a = api.current; if (!a) return; if (over.current.s) a.chart.removeSeries(over.current.s);
+    over.current = { type, s: addOverlay(a.chart, type, ink), haPrev: null }; const plain = !over.current.s, hollow = type === 'hollow';
     a.series.applyOptions({ upColor: plain && !hollow ? ink.up : CLEAR, downColor: plain ? ink.down : CLEAR, wickUpColor: plain ? ink.up : CLEAR, wickDownColor: plain ? ink.down : CLEAR, borderVisible: hollow, borderUpColor: ink.up, borderDownColor: ink.down });
-    if (volume) { vol.current = a.chart.addSeries(HistogramSeries, { ...QUIET, priceScaleId: 'vol', priceFormat: { type: 'volume' } }); vol.current.setSeriesOrder(0); a.chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } }); }
     over.current.s?.applyOptions({ priceFormat: a.series.options().priceFormat });
   }, [structure]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const a = api.current; if (!a) return; const o = over.current, live = a.liveBar, cs = live && candles.length && live.time >= candles[candles.length - 1]!.time ? [...(live.time === candles[candles.length - 1]!.time ? candles.slice(0, -1) : candles), live] : candles;
     if (o.s) { const pts = o.type === 'heikin' ? heikinAll(cs) : cs; o.s.setData(pts.map((c) => pointOf(o.type, c, ink)) as never); o.haPrev = o.type === 'heikin' ? heikinAll(candles.slice(0, -1)).at(-1) ?? null : null; }
-    vol.current?.setData(candles.flatMap((c) => (c.volume ? [{ time: toTime(c.time), value: c.volume, color: c.close >= c.open ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.10)' }] : [])));
   }, [candles, structure]);
 
   // Log and percent scales. Percent only relabels the axis (change since the first candle in view), so every line stays where its price is.
@@ -189,13 +187,13 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
   useEffect(() => { const a = api.current; if (!a || (!st.tint && !tinted.current) || !candles.length || over.current.s) return; tinted.current = !!st.tint; const lb = a.liveBar, lastT = candles[candles.length - 1]!.time; a.series.setData(candles.map((c) => paint(lb?.time === c.time ? lb : c))); if (lb && lb.time > lastT) a.series.update(paint(lb)); a.top = Math.max(lastT, lb?.time ?? 0); }, [st.tint]); // eslint-disable-line react-hooks/exhaustive-deps
   const box = host.current ? { w: host.current.clientWidth, h: host.current.clientHeight } : { w: 600, h: 400 };
   return <div ref={host} className={`chart${draw && draw.tool !== 'cursor' ? ' drawing' : ''}`} data-testid="chart">
-    {!!draw && <div className="scalebar" role="group" aria-label="Price scale">{([['percent', '%', 'Percent scale'], ['log', 'log', 'Log scale']] as const).map(([k, t, name]) => <button key={k} className={scale === k ? 'on' : ''} aria-pressed={scale === k} aria-label={name} title={name} onClick={() => setLook({ scale: scale === k ? 'normal' : k })}>{t}</button>)}<button className={autoFit ? 'on' : ''} aria-pressed={autoFit} aria-label="Fit price" title="Fit the price to the screen" onClick={() => fit(!autoFit)}>auto</button></div>}
+    {!!draw && <div className="scalebar" role="group" aria-label="Price scale">{(mt5 ? [] : [['percent', '%', 'Percent scale'], ['log', 'log', 'Log scale']] as Array<['percent' | 'log', string, string]>).map(([k, t, name]) => <button key={k} className={scale === k ? 'on' : ''} aria-pressed={scale === k} aria-label={name} title={name} onClick={() => setLook({ scale: scale === k ? 'normal' : k })}>{t}</button>)}{!(mt5 && autoFit) && <button className={autoFit ? 'on' : ''} aria-pressed={autoFit} aria-label="Fit price" title="Fit the price to the screen" onClick={() => fit(!autoFit)}>auto</button>}</div>}
     {head?.(st.hover === null || brick ? candles[candles.length - 1] ?? null : candles[st.hover] ?? null, (st.hover === null || brick ? candles[candles.length - 2] : candles[st.hover - 1]) ?? null)}
     {studies && <StudyLegend boxes={st.boxes} hover={st.hover} studies={studies} n={candles.length} />}
     {st.tables.length > 0 && <PineTables list={st.tables} />}
     {draw?.selected && !draw.hidden && <ObjectBar d={draw.selected} draw={draw} barMs={TF_MS[tf]} onAlert={onAlert} />}
     {draw && draw.tool !== 'cursor' && <div className="drawhint" role="status">{toolHint(draw.tool)}<button onClick={() => draw.setTool('cursor')}>Esc</button></div>}
-    {ui.radial && <RadialMenu x={ui.radial.x} y={ui.radial.y} price={ui.radial.pt.p.toFixed(digits)} bounds={box} onPick={ui.pickFromRadial} onClose={ui.closeRadial} />}
+    {ui.radial && <RadialMenu x={ui.radial.x} y={ui.radial.y} price={ui.radial.pt.p} digits={digits} tools={ring} bounds={box} onPick={ui.pickFromRadial} onClose={ui.closeRadial} />}
   </div>;
 }
 

@@ -23,7 +23,7 @@ export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => v
         {field('Spread $', 'Assumed spread ($ per oz)', s.spread, (v) => set({ ...s, spread: v }), { min: 0, step: 0.05 })}
       </div>
       <div className="card"><Head icon="bolt" text="Strategies" /><div className="toggles"><Toggle on={s.strategies.smc} icon="layers" text="Zones (smart money)" tip="Supply and demand zones, order blocks, gaps and liquidity with a confirming candle" onClick={() => set({ ...s, strategies: { ...s.strategies, smc: !s.strategies.smc } })} /><Toggle on={s.strategies.swift} icon="wave" text="Swift trend" tip="Trend-following: the Swift trend line turning, confirmed on the close, with timeframe agreement" onClick={() => set({ ...s, strategies: { ...s.strategies, swift: !s.strategies.swift } })} /></div></div>
-      <div className="card"><Head icon="layers" text="Detectors" /><div className="toggles">{DET.map(([k, icon, text, tip]) => <Toggle key={k} on={s.detectors[k]} icon={icon} text={text} tip={tip} onClick={() => set({ ...s, detectors: { ...s.detectors, [k]: !s.detectors[k] } })} />)}<Toggle on={s.showEma} icon="wave" text="EMA" tip="Show EMA 21 / 50 / 200" onClick={() => set({ ...s, showEma: !s.showEma })} /></div></div>
+      <div className="card"><Head icon="layers" text="Detectors" /><div className="toggles">{DET.map(([k, icon, text, tip]) => <Toggle key={k} on={s.detectors[k]} icon={icon} text={text} tip={tip} onClick={() => set({ ...s, detectors: { ...s.detectors, [k]: !s.detectors[k] } })} />)}</div></div>
       <div className="card"><Head icon="globe" text="Sessions · UTC" /><div className="toggles">{([['asia', 'Asia', '00–07'], ['london', 'London', '07–16'], ['newyork', 'New York', '12–21']] as const).map(([k, text, h]) => <Toggle key={k} on={s.sessions[k]} icon="clock" text={`${text} ${h}`} tip={`Signals allowed during ${text}`} onClick={() => set({ ...s, sessions: { ...s.sessions, [k]: !s.sessions[k] } })} />)}</div></div>
       <div className="card"><Head icon="news" text="News" />
         <div className="toggles"><Toggle on={s.newsFilter} icon="news" text="Skip near news" tip="Skip setups near high-impact news" onClick={() => set({ ...s, newsFilter: !s.newsFilter })} /></div>
@@ -32,6 +32,8 @@ export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => v
         <ul className="newslist">{s.news.map((n, i) => <li key={i}><span>{mdHm(n.time)} · {n.title}</span><button type="button" onClick={() => set({ ...s, news: s.news.filter((_, j) => j !== i) })} aria-label={`Remove ${n.title}`}><Icon name="trash" size={14} /></button></li>)}</ul>
       </div>
       <button type="button" className="ghost" onClick={() => set(structuredClone(DEFAULT_SETTINGS))}>Reset</button>
+      {/* The licence of the open-source drawing library asks for this notice and link. */}
+      <a className="credit" href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Open-source licences: TradingView Lightweight Charts™</a>
     </div>
   );
 }

@@ -10,7 +10,7 @@
   .inks { justify-content: flex-start; } .inks label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); } .inks input { width: 30px; height: 22px; padding: 0; border: 1px solid var(--line2); border-radius: 5px; background: none; }
 
   /* The legend, on the chart */
-  .chead { position: absolute; z-index: 6; left: 10px; top: 6px; max-width: calc(100% - 96px); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 13px; line-height: 22px; font-variant-numeric: tabular-nums; pointer-events: none; } .chead > * { pointer-events: auto; }
+  .chead { position: absolute; z-index: 6; left: 10px; top: 6px; max-width: calc(100% - 96px); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 0 8px; margin-left: -8px; border-radius: 6px; background: rgba(0,0,0,.78); font-size: 13px; line-height: 22px; font-variant-numeric: tabular-nums; pointer-events: none; } .chead > * { pointer-events: auto; }
   .ch-name { padding: 0; border: 0; background: none; color: #fff; font: 600 14px/22px var(--font); } .ch-name:hover { text-decoration: underline; text-underline-offset: 3px; } .ch-tf { color: var(--muted); }
   .ch-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); } .ch-state i { width: 6px; height: 6px; border-radius: 50%; background: #6b6b6b; } .ch-state.on i { background: var(--green); }
   .ch-ohlc { display: inline-flex; gap: 8px; color: var(--muted); } .ch-ohlc b { margin-left: 3px; font-weight: 500; } .ch-ohlc > b { margin-left: 0; }
@@ -20,7 +20,7 @@
   .app:not(.phone) .chartwrap.withrail .aidock { top: auto; bottom: 40px; }
   .app:not(.phone) .lgrow { font-size: 12px; } .app:not(.phone) .cmpbar { top: 34px; }
   .app:not(.phone) .scalebar { right: 0; bottom: 3px; width: 72px; gap: 0; justify-content: center; } .app:not(.phone) .scalebar button { height: 22px; min-width: 0; padding: 0 4px; background: none; font-size: 11px; color: #8f8f8f; border-radius: 4px; } .app:not(.phone) .scalebar button.on { color: #fff; }
-  .app:not(.phone) .toolrail { width: 44px; } .app:not(.phone) :is(.chart, .chartwrap, .tvchart) { min-height: 140px; } .app:not(.phone) .dock:not(.big) { flex-shrink: 1; }
+  .app:not(.phone) .toolrail { width: 44px; } .app:not(.phone) :is(.chart, .chartwrap) { min-height: 140px; } .app:not(.phone) .dock:not(.big) { flex-shrink: 1; }
 
   .app:not(.phone) .toast { bottom: auto; top: 88px; border-radius: 8px; border-color: var(--line2); background: #141414; }
   .chartwrap.withrail { container-type: size; } @container (max-height: 520px) { .toolrail .tr-edit { display: none; } .toolrail .tr-btn { height: 30px; } } @container (max-height: 400px) { .toolrail > .tr-btn, .toolrail > .tr-sep { display: none; } }
@@ -34,7 +34,7 @@
   .ab-field { position: relative; flex: 0 1 380px; min-width: 150px; } .app:not(.phone) .ab-row form { min-width: 0; height: 28px; padding: 0 3px 0 11px; border-radius: 7px; } .app:not(.phone) .ab-row input { font-size: 13px; } .app:not(.phone) .ab-row form button { width: 22px; height: 22px; border-radius: 5px; } .app:not(.phone) .ab-row form button:disabled { background: none; color: #6b6b6b; }
   .app:not(.phone) .ab-quick { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); display: grid; gap: 0; padding: 5px; border: 1px solid var(--line2); border-radius: 9px; background: #0f0f0f; z-index: 40; } .app:not(.phone) .ab-quick button { display: block; height: 32px; padding: 0 9px; border: 0; border-radius: 6px; text-align: left; font-size: 13px; }
   .app:not(.phone) .askbar .aibar .agentbtn, .app:not(.phone) .askbar .aibar .agentauto { height: 28px; border-radius: 6px; font-size: 13px; } .app:not(.phone) .askbar .sep { display: none; }
-  .app:not(.phone) .disclaimer { padding: 0 12px; height: 20px; font-size: 11px; justify-content: flex-start; } .app:not(.phone) .disclaimer .credit { margin-left: auto; } .app:not(.phone) .disclaimer svg { display: none; }
+  .app:not(.phone) .disclaimer { padding: 0 12px; height: 20px; font-size: 11px; justify-content: flex-start; } .app:not(.phone) .disclaimer svg { display: none; }
 
   /* The column on the right */
   .app:not(.phone) .main { grid-template-columns: minmax(0, 1fr) var(--side, 320px) 44px; } .app:not(.phone).dock-left .main { grid-template-columns: var(--side, 320px) minmax(0, 1fr) 44px; } .app:not(.phone).dock-bottom .main, .app:not(.phone).shut .main { grid-template-columns: minmax(0, 1fr) 44px; } .app:not(.phone).focus .main { grid-template-columns: minmax(0, 1fr); }

@@ -58,7 +58,7 @@ const MORE: Record<MoreTool, string> = {
 };
 
 /** Small line icons for the drawing tools (24×24, drawn with the current colour). */
-const P: Record<Exclude<ToolId, MoreTool> | 'list' | 'bell' | 'plus' | 'layers' | 'camera' | 'replay' | 'code' | 'save' | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo' | 'lock' | 'unlock' | 'clone' | 'full' | 'exitfull' | 'keep' | 'close' | 'edit' | 'gear' | 'fx' | 'search', ReactElement> = {
+const P: Record<Exclude<ToolId, MoreTool> | 'list' | 'more' | 'bell' | 'plus' | 'layers' | 'camera' | 'replay' | 'code' | 'save' | 'magnet' | 'eye' | 'eyeoff' | 'trash' | 'undo' | 'redo' | 'lock' | 'unlock' | 'clone' | 'full' | 'exitfull' | 'keep' | 'close' | 'edit' | 'gear' | 'fx' | 'search', ReactElement> = {
   cursor: <path d="M6 3l12 9-5.5 1.2L15 19l-2.4 1-2.4-5.6L6 18z" />,
   trend: <><path d="M5 19L19 5" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="5" r="2" /></>,
   ray: <><path d="M5 19L21 3" /><circle cx="5" cy="19" r="2" /><circle cx="12" cy="12" r="2" /></>,
@@ -92,6 +92,7 @@ const P: Record<Exclude<ToolId, MoreTool> | 'list' | 'bell' | 'plus' | 'layers' 
   gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>,
   fx: <><path d="M3 17c3 0 4-10 7-10M5 11h5" /><path d="M13 9l7 8M20 9l-7 8" /></>,
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  more: <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></g>,
   bell: <><path d="M12 6.5a7 7 0 100 14 7 7 0 000-14z" /><path d="M12 10v3.8l2.5 1.5M3.5 6.5L6.5 4M20.5 6.5L17.5 4" /></>,
   plus: <><path d="M12 4a8 8 0 100 16 8 8 0 000-16z" /><path d="M12 8.5v7M8.5 12h7" /></>,
   layers: <path d="M12 4l9 5-9 5-9-5zM3.5 14l8.5 4.7 8.5-4.7" />,

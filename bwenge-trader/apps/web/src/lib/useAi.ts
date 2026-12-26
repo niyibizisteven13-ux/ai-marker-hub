@@ -27,7 +27,7 @@ export function useAi(symbol: string = 'XAUUSD') {
   const refresh = useCallback(() => { fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((j) => setAccount(j)).catch(() => {}); }, []);
   const log = useRef<AiMessage[]>([]); log.current = messages; const layerRef = useRef(layer); layerRef.current = layer;
   /** The page tells the hook the price and timeframe (so drawing commands work at once) and how to change the view (when the agent asks). */
-  const drawCtx = useRef<{ price: number | null; tf: Timeframe; barMs: number } | null>(null); const uiHandler = useRef<((ui: { symbol?: string; timeframe?: Timeframe; chartMode?: 'clean' | 'full' | 'bare' }) => void) | null>(null);
+  const drawCtx = useRef<{ price: number | null; tf: Timeframe; barMs: number } | null>(null); const uiHandler = useRef<((ui: { symbol?: string; timeframe?: Timeframe }) => void) | null>(null);
   useEffect(() => { fetch('/api/alerts/status').then((r) => r.json()).then((j) => { writeSaved('ai', !!j.ai); setAvailable(!!j.ai); }).catch(() => setAvailable(readSaved<boolean>('ai') === true)); refresh(); }, [refresh]);
   /** `auto` is Auto mode asking on the person's behalf: it uses the agent whatever the chat mode, adds no question to the chat, and marks the answer as Auto's. */
   const ask = useCallback(async (question: string, opts?: { auto?: boolean }) => {

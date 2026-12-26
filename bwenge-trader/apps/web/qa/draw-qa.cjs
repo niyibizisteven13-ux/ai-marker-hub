@@ -3,7 +3,7 @@ const { chromium } = require('playwright'); const BASE = process.env.BASE || 'ht
 (async () => {
   const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 1440, height: 860 } })).newPage(); const errs = []; let agentCalls = 0; p.on('pageerror', (e) => errs.push(e.message));
   await p.route('**/api/alerts/status', (r) => r.fulfill({ json: { ai: true } })); await p.route('**/api/agent/runs*', (r) => r.fulfill({ json: { runs: [] } }));
-  await p.route('**/api/ai/agent', (r) => { agentCalls++; const now = Date.now(); r.fulfill({ json: { answer: 'Drew a rising floor, a Fibonacci and switched to the hourly chart.', unverified: [], steps: ['Read the market', 'Drew 4 marks', 'Changed the view'], ui: { timeframe: 'H1', chartMode: 'full' }, drawings: [
+  await p.route('**/api/ai/agent', (r) => { agentCalls++; const now = Date.now(); r.fulfill({ json: { answer: 'Drew a rising floor, a Fibonacci and switched to the hourly chart.', unverified: [], steps: ['Read the market', 'Drew 4 marks', 'Changed the view'], ui: { timeframe: 'H1' }, drawings: [
     { type: 'trend', id: 'ai-x-t0', timeframe: 'M15', t1: now - 40 * 900000, p1: 2395, t2: now - 3 * 900000, p2: 2400, extend: true, label: 'Floor' }, { type: 'fib', id: 'ai-x-f1', timeframe: 'M15', t1: now - 60 * 900000, p1: 2390, t2: now - 5 * 900000, p2: 2410, label: '' },
     { type: 'vline', id: 'ai-x-v2', timeframe: 'M15', time: now - 12 * 900000, label: 'Open' }, { type: 'note', id: 'ai-x-n3', timeframe: 'M15', time: now - 2 * 900000, price: 2405, text: 'Wait for a close above' }] } }); });
   await p.goto(BASE); await p.getByRole('tab', { name: 'Ask AI' }).click(); await p.getByTestId('ask').waitFor(); await p.waitForTimeout(800);

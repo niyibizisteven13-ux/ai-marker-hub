@@ -47,7 +47,7 @@ Open **http://127.0.0.1:5174**. It starts in **Demo**: a synthetic gold chart re
 * **Signal tab:** entry, stop, targets, confidence, the reasons, a plain-language explanation, and a **suggested lot size** from your account size and risk percent (1 lot = 100 oz). When there is no setup it tells you why not, per direction.
 * **Log and Performance:** every signal with its status (waiting, entered, target hit, stop hit, expired), win rate, average R, drawdown and a result curve. Under 30 finished signals it says the numbers are unreliable.
 * **Settings:** risk, minimum reward:risk and confidence, spread assumption, which detectors run, which sessions are allowed, and a news filter where you list the events to avoid (times in UTC). Saved in your browser.
-* **Real chart:** the app opens on **Live** by itself (public feeds, no key). The **TV** switch in the top bar shows TradingView's own real-time XAUUSD chart (its free embeddable widget) next to the same signal panel; zones cannot be drawn on TradingView's widget, so the **Pine** button copies a script that draws them on your own TradingView chart.
+* **Real chart:** the app opens on **Live** by itself (public feeds, no key). The chart shows candles only, plus what the person adds: drawings, indicators, or what they ask the AI to draw.
 * **File:** load your own M1, M5 or M15 CSV (MT5 or Dukascopy export) and replay it.
 * **Live:** real prices for every market, no key needed (see "Live prices without a key").
 * **Phone and PWA:** the layout is responsive and the app can be installed from the browser menu. Push alerts arrive in Phase 4.
@@ -187,7 +187,7 @@ On the paper account you can open your own market order (Paper tab, **New order*
 
 ## More than one market (BTCUSD)
 
-A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). Bitcoin has everything gold has: its own weekly brief (its week starts Monday 00:00 UTC, so there is no weekend gap; the tile shows the week's change instead), the US news calendar, edge table, signal memory, backtests, paper trading, alerts, the AI bot and every agent tool. Its candles and year of history come from Coinbase's public data (no key). Add a market by adding one entry to `SYMBOLS`.
+A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). Bitcoin has everything gold has: its own weekly brief (its week starts Monday 00:00 UTC, so there is no weekend gap; the tile shows the week's change instead), the US news calendar, edge table, signal memory, backtests, paper trading, alerts, the AI bot and every agent tool. Its candles and year of history come from Coinbase's public data (no key). Add a market by adding one entry to `SYMBOLS`.
 
 ## AI bot (demo money, trades by itself)
 
@@ -301,7 +301,7 @@ Every signal from the year of real gold history, the winners **and** the losers,
 - **Every possible buy and sell** (`data/moves.json`): on every hour of the year of history, a hypothetical buy **and** sell (stop 1.5 ATR, target 1.5R, 48 candles to play out, spread charged) is stored with its 31-number market vector, the reason (bias, regime and the three strongest reasons the measured read gave) and what happened next. The numbers use closed candles only; a test cuts the history and checks that every earlier vector is unchanged. It tops up every 6 hours. `GET /api/memory/export.csv?book=moves` downloads it.
 - **Live outcomes**: every live engine signal that finishes (target or stop) is added to the signal memory with its reason, win or loss. A weekly rebuild keeps them.
 - The agent reads both books through `recall_similar`: the nearest past setups in the same direction, how they ended, and the base rate beside them.
-- **Time zones**: View menu → Time zone. Server data stays UTC. The chart axis, crosshair, lists, paper history and the TradingView widget follow the chosen zone (default: your device). Sessions are fixed UTC hours.
+- **Time zones**: View menu → Time zone. Server data stays UTC. The chart axis, crosshair, lists, and paper history follow the chosen zone (default: your device). Sessions are fixed UTC hours.
 
 ### Outlook (the learned model)
 
@@ -337,7 +337,7 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 - **Bitcoin answers were blind** because the agent fetched its own candles with a burst of four vendor calls, which the free plan's rate limit refused, and the failure was swallowed. It now reads the same cached candles the chart already loaded (no second burst). If there are none at all it says so plainly ("BTCUSD data is not loaded because the data provider is rate limiting…") without spending any credits.
 - **Ask it to draw** and it always draws: the nearest support and resistance, the measured zones, and the zone to wait in (labelled "Wait for entry"), even when it proposes no trade; with a clear setup it also plans the entry, stop and targets. It never invents levels when a tool returns no price.
 - **Drawings stay**: what the AI drew is kept on this device per market (up to a week) and survives reloads and switching between gold and Bitcoin, until you press × on the AI layer bar or it draws again.
-- **Countdown** is counted on the candles' own clock, so it keeps running when the data vendor is a candle or two behind; it hides only when the newest candle is old (market closed, replay, stale data). On the TradingView (TV) chart, use its own switch: Settings, Scales and lines, "Countdown to bar close".
+- **Countdown** is counted on the candles' own clock, so it keeps running when the data vendor is a candle or two behind; it hides only when the newest candle is old (market closed, replay, stale data).
 
 ### A chart assistant that does what you ask
 

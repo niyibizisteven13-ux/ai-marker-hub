@@ -8,7 +8,7 @@
 .m5-note { color: #666; font-size: 12px; text-align: center; padding: 14px 20px; margin: 0; } .m5-empty { color: var(--muted); text-align: center; padding: 26px 20px; margin: 0; font-size: 13px; }
 /* chart */
 .m5-chart { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; } 
-.m5-chartbody { flex: 1; min-height: 0; display: flex; flex-direction: column; } .m5-chartbody .chartcol { flex: 1; min-height: 0; } .m5-chartbody .chartwrap { flex: 1; min-height: 0; } .m5-chartbody .chart, .m5-chartbody .tvchart { height: auto; min-height: 0; flex: 1; } .m5-chartbody .status { padding: 3px 10px; font-size: 11px; border-top: 1px solid #181818; background: #000; } .m5-chartbody .status > span:last-child { display: none; } .m5-chartbody .replay { background: #0a0a0a; }
+.m5-chartbody { flex: 1; min-height: 0; display: flex; flex-direction: column; } .m5-chartbody .chartcol { flex: 1; min-height: 0; } .m5-chartbody .chartwrap { flex: 1; min-height: 0; } .m5-chartbody .chart { height: auto; min-height: 0; flex: 1; } .m5-chartbody .status { padding: 3px 10px; font-size: 11px; border-top: 1px solid #181818; background: #000; } .m5-chartbody .status > span:last-child { display: none; } .m5-chartbody .replay { background: #0a0a0a; }
 .mt5 .agent { bottom: 34px; top: auto; } .mt5 .agentbtn { background: #0e0e0e; border-color: #2a2a2a; color: var(--text); }
 /* trade + history */
 .m5-acct { margin: 0; padding: 6px 16px 10px; display: grid; gap: 6px; border-bottom: 1px solid var(--line); } .m5-acct > div { display: flex; align-items: baseline; gap: 6px; font-size: 14px; } .m5-acct dt { color: #cfcfcf; } .m5-acct dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; } .m5-acct i { flex: 1; border-bottom: 1px dotted #3a3a3a; transform: translateY(-3px); } .m5-acct dd.up { color: var(--green); } .m5-acct dd.down { color: var(--red); }
@@ -72,3 +72,5 @@
   .sheet-ph.half { height: calc(100dvh - 10px); }
 }
 @media (prefers-reduced-motion: reduce) { .sheet-ph, .m5-sym { animation: none; transition: none; } }
+
+.typesheet .ctypes { min-width: 0; max-height: none; } .typesheet { padding: 0 8px 12px; }
