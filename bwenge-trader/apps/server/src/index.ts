@@ -10,7 +10,7 @@ import type { Outlook } from './predict.js';
 import { DEFAULT_SETTINGS, parseSettings, isActive, setsAt, validateOrder, stepRun, type CheckedPlan, type RunState } from '@bwenge/core';
 import type { Candle, CandleSet, Timeframe } from '@bwenge/engine';
 import { DEFAULT_CONFIG, TF_MS, atr as atrOf, featureVector, lastClosedIndex, sessionsAt, technicalRead } from '@bwenge/engine';
-import { Watches, describe as describeWatch, type Watch, type WatchInput } from './watches.js';
+import { Watches, describe as describeWatch, type Watch, type WatchInput, type WatchTf } from './watches.js';
 import { Memory } from './memory.js';
 import { Predictor } from './predict.js';
 import { mailFromEnv, mailConfig } from './mail.js';
@@ -439,7 +439,7 @@ const autopilot = new Autopilot({
 // Levels the agent was asked to watch: checked here every 15 seconds while the market is open, with no one at the screen. Only symbols that have an active alert cost any data calls.
 const watches = new Watches(resolve(dataDir, 'watches.json'));
 const watchCache = new Map<string, { at: number; c: Candle[] }>(); let watchBusy = false, recheckDay = '', recheckUsed = 0;
-const watchCandles = async (symbol: SymbolId, tf: 'M5' | 'M15' | 'H1') => { const k = `${symbol}:${tf}`, hit = watchCache.get(k); if (hit && Date.now() - hit.at < 25_000) return hit.c; if (!history) return []; const c = await history(tf, 3, symbol); watchCache.set(k, { at: Date.now(), c }); return c; };
+const watchCandles = async (symbol: SymbolId, tf: WatchTf, run = false) => { const have = candleStore?.get(symbol, tf, 400); if (have?.length) return have; const k = `${symbol}:${tf}:${run}`, hit = watchCache.get(k); if (hit && Date.now() - hit.at < 25_000) return hit.c; if (!history) return []; const c = await history(tf, run ? 400 : 3, symbol); watchCache.set(k, { at: Date.now(), c }); return c; };
 /** An alert goes by email to the person who set it, and to nobody else (no push, no other address). The owner's own alerts use ALERT_EMAIL_TO. */
 const utc = (t: number) => `${new Date(t).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })}, ${new Date(t).toISOString().slice(11, 16)} UTC`;
 const emailWatcher = async (w: Watch, kind: 'alert' | 'recheck', headline: string, price: number | null, note?: string) => {
@@ -466,7 +466,7 @@ const checkWatches = async () => {
     for (const symbol of watches.symbols() as SymbolId[]) {
       const now = Date.now(); if (!statusFor(symbol, now).open) continue;
       try {
-        const closed: WatchInput['closed'] = {}; for (const tf of watches.tfsFor(symbol)) { const c = await watchCandles(symbol, tf), i = lastClosedIndex(c, tf, now); if (i >= 0) closed[tf] = { time: c[i]!.time + TF_MS[tf], close: c[i]!.close }; }
+        const closed: WatchInput['closed'] = {}; for (const tf of watches.tfsFor(symbol)) { const run = watches.needsRun(symbol, tf), c = await watchCandles(symbol, tf, run), i = lastClosedIndex(c, tf, now); if (i >= 0) closed[tf] = { time: c[i]!.time + TF_MS[tf], close: c[i]!.close, ...(run ? { closes: c.slice(0, i + 1).map((x) => x.close) } : {}) }; }
         let price: number | null = ticks?.[symbol]?.latest()?.price ?? null; if (price === null) price = (await watchCandles(symbol, 'M5')).at(-1)?.close ?? null;
         for (const w of watches.check(symbol, { price, closed })) await fireWatch(w, price);
       } catch (e) { log(`alert check ${symbol} failed: ${(e as Error).message}`); }

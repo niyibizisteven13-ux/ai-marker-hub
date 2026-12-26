@@ -261,10 +261,12 @@ describe('alerts the agent sets', () => {
     const l = (await (await fetch(`${b}/api/watches`)).json()) as { active: Array<{ id: string; text: string }> }; expect(l.active).toHaveLength(1); expect(w.active('local')).toHaveLength(1);
     expect((await post(b, '/api/watches/cancel', { id: 'nope' }).then((x) => x.json())) as { ok: boolean }).toEqual({ ok: false }); expect(((await (await post(b, '/api/watches/cancel', { id: r.alerts[0]!.id })).json()) as { ok: boolean }).ok).toBe(true); expect(((await (await fetch(`${b}/api/watches`)).json()) as { active: unknown[] }).active).toHaveLength(0);
     expect((await fetch(`${b}/api/watches/cancel`, { method: 'POST', body: '{}' })).status).toBe(403);
+    const made = (await (await post(b, '/api/watches/add', { symbol: 'BTCUSD', kind: 'below', price: 60000, tf: 'H4', hours: 24, note: 'x', recheck: true })).json()) as { id: string }; const row = ((await (await fetch(`${b}/api/watches`)).json()) as { active: Array<Record<string, unknown>> }).active.find((x) => x.id === made.id); expect(row).toMatchObject({ symbol: 'BTCUSD', kind: 'below', price: 60000, tf: 'H4', recheck: false });
+    expect((await post(b, '/api/watches/add', { symbol: 'NOPE', kind: 'below', price: 1 })).status).toBe(400); expect((await post(b, '/api/watches/add', { symbol: 'BTCUSD', kind: 'below', price: -1 })).status).toBe(400); expect((await fetch(`${b}/api/watches/add`, { method: 'POST', body: '{}' })).status).toBe(403); expect((await fetch(`${b}/api/screener?tf=M7`)).status).toBe(400); expect((await fetch(`${b}/api/screener`)).status).toBe(503);
   });
   it('reports a refusal (too many alerts) instead of pretending it worked', async () => {
     const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { Watches } = await import('./watches.js'); const w = new Watches(join(mkdtempSync(join(tmpdir(), 'wb-')), 'w.json'));
-    for (let i = 0; i < 10; i++) w.add('local', 'BTCUSD', { kind: 'above', price: 100 + i, tf: 'M15', note: '', hours: 24, recheck: false });
+    for (let i = 0; i < 50; i++) w.add('local', 'BTCUSD', { kind: 'above', price: 100 + i, tf: 'M15', note: '', hours: 24, recheck: false });
     const b = await boot({ ai: agentOk([{ kind: 'above', price: 999, tf: 'M15', note: '', hours: 24, recheck: false }]), watches: w } as never); const r = (await (await post(b, '/api/ai/agent', { question: 'alert me', symbol: 'BTCUSD' })).json()) as { alerts: Array<{ ok: boolean; text: string }> }; expect(r.alerts[0]).toMatchObject({ ok: false }); expect(r.alerts[0]!.text).toContain('Cancel one first');
   });
 });

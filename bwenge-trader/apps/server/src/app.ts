@@ -15,7 +15,8 @@ import { isSymbolId, marketStatus, statusFor, type SymbolId } from '@bwenge/data
 import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
-import { describe as describeWatch } from './watches.js';
+import { describe as describeWatch, Watches } from './watches.js';
+import { screen } from './screener.js';
 
 export type HistoryFn = (tf: Timeframe, limit: number, symbol?: SymbolId) => Promise<Candle[]>;
 /** What the server offers for alerts; the scanner and the subscription list sit behind it. */
@@ -276,7 +277,12 @@ export function createApp(opts: AppOptions) {
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
-    if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) }); return json(res, 404, { error: 'Not found.' });
+    if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) });
+    if (path === '/api/watches/add') {
+      const symbol = body?.symbol; if (!isSymbolId(symbol)) return json(res, 400, { error: 'Unknown market.' }); const wanted = Watches.clean({ ...body, recheck: false }); if (!wanted) return json(res, 400, { error: 'That alert does not make sense.' });
+      const r = opts.watches.add(user, symbol, wanted, whoIs(req)?.e); return r.ok ? json(res, 200, { ok: true, id: r.watch.id, text: describeWatch(r.watch) }) : json(res, 409, { error: r.reason });
+    }
+    return json(res, 404, { error: 'Not found.' });
   }
   /** The simulated account: follow a signal or the last AI plan, cancel, switch auto-follow, reset. Same sign-in and app header as everything else. */
   /** Who may switch, fund or retrain the bot: the owner, listed emails (BOT_ADMINS), or anyone when the site has no sign-in. */
@@ -382,7 +388,7 @@ export function createApp(opts: AppOptions) {
         const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
         if (ready ? limited(`chart ${who(req)}`, rate * 10) : limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
-        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
+        if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
         if (path === '/api/charts') {
           if (!opts.charts) return json(res, 200, { off: true, charts: [], notes: [], count: { charts: 0, failed: 0, wins: 0, notes: 0, talks: 0 } });
@@ -397,6 +403,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
         if (path === '/api/memory') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.memory ? { ...opts.memory.info(sym), check: opts.memory.evaluate(sym), moves: opts.memory.moves ? { ...opts.memory.moves.info(sym), check: opts.memory.moves.evaluate(sym) } : null } : { size: 0, wins: 0, builtAt: 0, building: false, check: null, moves: null }); }
         if (path === '/api/memory/export.csv') { if (!opts.memory) return json(res, 503, { error: 'The signal memory is not ready yet.' }); const won = url.searchParams.get('won') === '1'; return send(res, 200, opts.memory.csv(won, url.searchParams.get('book') === 'moves' ? 'moves' : 'signals', isSymbolId(url.searchParams.get('symbol')) ? (url.searchParams.get('symbol') as SymbolId) : 'XAUUSD'), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="bwenge-${url.searchParams.get('book') === 'moves' ? 'moves' : 'signals'}-${won ? 'winners' : 'all'}.csv"` }); }
+        if (path === '/api/screener') { const tf = url.searchParams.get('tf') ?? 'H1'; if (!TFS.has(tf)) return json(res, 400, { error: 'Unknown timeframe.' }); return opts.board && opts.held ? json(res, 200, screen(tf as Timeframe, opts.board.rows(), opts.held, now())) : json(res, 503, { error: 'Live markets are not set up on this server.' }); }
         if (path === '/api/markets') return opts.board ? json(res, 200, { at: now(), markets: opts.board.rows() }) : json(res, 503, { error: 'Live markets are not set up on this server.' });
         if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list(), events: opts.wire.events() }) : json(res, 503, { error: 'News is turned off on this server.' });
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.brain ? opts.brain.snapshot(sym) : { news: { state: 'off', upcoming: [], headlines: [] } }); }
