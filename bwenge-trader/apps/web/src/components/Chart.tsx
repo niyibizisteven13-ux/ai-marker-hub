@@ -70,7 +70,7 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
   const candles = useMemo<Candle[]>(() => (brick ? bricks(type, real, digits) : real), [brick, type, real, digits]), drawings = brick ? NO_DRAW : drawn, signals = brick ? NO_SIG : called, swift = brick ? undefined : swift0, onTick = brick ? undefined : tick0, resetKey = brick ? `${key0}|${type}` : key0;
   const scale = compare?.length ? 'percent' : main ? saved.scale : 'normal', volume = main && saved.volume;
   const over = useRef<{ type: ChartType; s: Overlay | null; /** The Heikin Ashi candle before the newest one. */ haPrev: Candle | null }>({ type: 'candles', s: null, haPrev: null }), vol = useRef<ISeriesApi<'Histogram'> | null>(null), base = useRef(0), [autoFit, setAutoFit] = useState(true), more = useRef(onMore); more.current = onMore;
-  const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf }; const brickRef = useRef(brick); brickRef.current = brick; const inkRef = useRef(ink); inkRef.current = ink; const retick = useRef<(() => void) | null>(null); useEffect(() => { const f = requestAnimationFrame(() => retick.current?.()); return () => cancelAnimationFrame(f); }, [tf]);
+  const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf }; const past = useRef(false); past.current = key0.endsWith('|replay'); const brickRef = useRef(brick); brickRef.current = brick; const inkRef = useRef(ink); inkRef.current = ink; const retick = useRef<(() => void) | null>(null); useEffect(() => { const f = requestAnimationFrame(() => retick.current?.()); return () => cancelAnimationFrame(f); }, [tf]);
   const tintRef = useRef<Map<number, string> | null>(null), paint = (c: Candle) => { const k = tintRef.current?.get(c.time); return { time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close, ...(k ? { color: k, wickColor: k } : {}) }; };
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number; open: number } | null; liveBar: Candle | null; /** Time of the newest bar on the candle series. */ top: number } | null>(null);
 
@@ -86,7 +86,7 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
     // The candle countdown, under the last-price tag on the price scale (like TradingView): 05:00 down to 00:00 on a 5-minute chart.
     const cd = document.createElement('div'); cd.className = 'cdown'; cd.setAttribute('data-testid', 'countdown'); cd.hidden = true; host.current!.appendChild(cd);
     const tick = () => {
-      const { candles: cs, tf: t } = latest.current, last = brickRef.current ? undefined : cs[cs.length - 1]; const left = last ? msToClose(last.time, t, Date.now()) : null; const y = last ? series.priceToCoordinate(last.close) : null;
+      const { candles: cs, tf: t } = latest.current, last = brickRef.current || past.current ? undefined : cs[cs.length - 1]; const left = last ? msToClose(last.time, t, Date.now()) : null; const y = last ? series.priceToCoordinate(last.close) : null;
       if (left === null || y === null) { cd.hidden = true; return; }
       cd.hidden = false; cd.textContent = countdownText(left); cd.style.top = `${Math.round(y) + 11}px`; cd.style.width = `${chart.priceScale('right').width()}px`; cd.className = `cdown ${last!.close >= last!.open ? 'up' : 'down'}`;
     };

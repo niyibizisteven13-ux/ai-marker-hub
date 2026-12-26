@@ -376,3 +376,15 @@ describe('the chart opens instantly', () => {
     expect(calls).toBeGreaterThan(startup); const r = await fetch(`${b}/api/history?tf=M15`); expect(r.headers.get('x-bwenge-stale')).toBeNull(); expect(calls - startup).toBeLessThanOrEqual(10);
   });
 });
+
+describe('compressed answers', () => {
+  it('packs text for a browser that can read it, sends it plain to one that cannot, and leaves small answers and pictures alone', async () => {
+    const { request } = await import('node:http'); const { brotliDecompressSync, gunzipSync } = await import('node:zlib'); const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+    const dir = mkdtempSync(join(tmpdir(), 'zip-')), code = 'let price = 1;\n'.repeat(500); mkdirSync(join(dir, 'assets')); writeFileSync(join(dir, 'index.html'), '<p>hi</p>'); writeFileSync(join(dir, 'assets', 'a.js'), code); writeFileSync(join(dir, 'p.png'), Buffer.alloc(5000));
+    const app = createApp({ webRoot: dir, history: async () => Array.from({ length: 200 }, (_, i) => ({ time: i * 900_000, open: 1, high: 2, low: 1, close: 1 })) }), s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); const port = (s.address() as { port: number }).port;
+    const get = (path: string, accept?: string) => new Promise<{ how?: string; body: Buffer; keep?: unknown }>((ok) => { request({ port, host: '127.0.0.1', path, headers: accept ? { 'Accept-Encoding': accept } : {} }, (r) => { const b: Buffer[] = []; r.on('data', (d) => b.push(d)); r.on('end', () => ok({ how: r.headers['content-encoding'], body: Buffer.concat(b), keep: r.headers['x-keep'] })); }).end(); });
+    const br = await get('/assets/a.js', 'gzip, deflate, br'), gz = await get('/assets/a.js', 'gzip'), plain = await get('/assets/a.js'), hist = await get('/api/history?tf=M15', 'gzip, br'), page = await get('/', 'gzip, br'), pic = await get('/p.png', 'gzip, br'); s.close();
+    expect(br.how).toBe('br'); expect(brotliDecompressSync(br.body).toString()).toBe(code); expect(gz.how).toBe('gzip'); expect(gunzipSync(gz.body).toString()).toBe(code); expect(plain.how).toBeUndefined(); expect(plain.body.toString()).toBe(code); expect(br.keep).toBeUndefined();
+    expect(hist.how).toBe('gzip'); expect(JSON.parse(gunzipSync(hist.body).toString()).candles).toHaveLength(200); expect(page.how).toBeUndefined(); expect(pic.how).toBeUndefined();
+  });
+});

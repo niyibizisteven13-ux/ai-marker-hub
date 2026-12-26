@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { Timeframe } from '@bwenge/engine';
+import { specOf, type SymbolId } from '@bwenge/data';
+import type { MarketRow } from '../lib/markets.js';
+import { TF_LABEL } from '../lib/tfLabel.js';
 import { Icon } from '@bwenge/ui';
 import { Spark } from './Spark.js';
 import { LiveBacktest } from './LiveBacktest.js';
 import { md } from '../lib/tz.js';
-import { DEFAULT_BT, useBacktest, type BtReport, type BtSettings, type Group } from '../lib/useBacktest.js';
+import { btDays, btTf, DEFAULT_BT, useBacktest, type BtReport, type BtSettings, type Group } from '../lib/useBacktest.js';
 
 const pct = (v: number, d = 0) => `${(v * 100).toFixed(d)}%`;
 const r2 = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
@@ -49,20 +53,29 @@ function Result({ r, onAsk, onWatch }: { r: BtReport; onAsk?: (q: string) => voi
   );
 }
 
-export function BacktestPanel({ onAsk, symbol = 'XAUUSD' }: { onAsk?: (q: string) => void; symbol?: string }) {
-  const bt = useBacktest(symbol); const [s, setS] = useState<BtSettings>(DEFAULT_BT); const [live, setLive] = useState(false); const st = bt.status;
-  const off = st?.state === 'off', loading = st?.state === 'downloading', ready = st?.state === 'ready';
+/** How this app's own signals did on each market. Measured on 15-minute candles, costs included. */
+function Every({ rows, symbol, onPick }: { rows: MarketRow[]; symbol: string; onPick?: (id: SymbolId) => void }) {
+  const l = rows.filter((r) => r.record && r.record.trades > 0).sort((a, b) => Number(b.record!.reliable) - Number(a.record!.reliable) || b.record!.avgR - a.record!.avgR); if (!l.length) return null;
+  return <details className="card trades" data-testid="bt-every"><summary><Icon name="list" size={14} /> Every market ({l.length})</summary><table className="btall"><thead><tr><th>Market</th><th>Trades</th><th>Won</th><th>Each</th></tr></thead><tbody>{l.map((r) => { const k = r.record!; return <tr key={r.id} className={r.id === symbol ? 'on' : ''}><td><button onClick={() => onPick?.(r.id)}>{specOf(r.id).name}</button></td><td>{k.trades}{!k.reliable && <small> few</small>}</td><td>{pct(k.winRate)}</td><td className={k.avgR >= 0 ? 'up' : 'down'}>{r2(k.avgR)}</td></tr>; })}</tbody></table><p className="tiny">15-minute signals, costs included. Under 30 trades proves nothing.</p></details>;
+}
+
+export function BacktestPanel({ onAsk, symbol = 'XAUUSD', tf = 'M15', rows = null, onPick }: { onAsk?: (q: string) => void; symbol?: string; /** The chart's timeframe: the test follows it. */ tf?: Timeframe; rows?: MarketRow[] | null; onPick?: (id: SymbolId) => void }) {
+  const bt = useBacktest(symbol); const [s, setS] = useState<BtSettings>(() => ({ ...DEFAULT_BT, tf: btTf(tf) })); useEffect(() => setS((o) => ({ ...o, tf: btTf(tf) })), [tf]); const [live, setLive] = useState(false); const st = bt.status;
+  const most = btDays(s.tf, specOf(symbol).group === 'crypto'); const off = st?.state === 'off', loading = st?.state === 'downloading', ready = st?.state === 'ready';
   return (
     <div className="stack" data-testid="backtest">
-      <div className="btHead"><div className={`btdata ${st?.state ?? ''}`}>{loading && <><Spark size={12} /> {st!.candles.toLocaleString()} candles…</>}{ready && <><i className="ok" /> XAUUSD · {st!.days}d</>}{off && 'Needs the data key'}{st?.state === 'error' && 'History unavailable'}{!st && <Spark size={12} />}</div></div>
+      <div className="btHead"><div className={`btdata ${st?.state ?? ''}`}>{loading && <><Spark size={12} /> {st!.candles.toLocaleString()} candles…</>}{ready && <><i className="ok" /> {specOf(symbol).name}{s.tf === 'M15' ? ` · ${st!.days}d` : ''}</>}{off && 'Needs the data key'}{st?.state === 'error' && 'History unavailable'}{!st && <Spark size={12} />}</div></div>
       <div className="card btctl">
-        <Seg label="Period" value={s.days} options={[[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y']]} onChange={(days) => setS({ ...s, days })} />
+        <Seg label="Candles" value={s.tf} options={(['M5', 'M15', 'H1', 'H4'] as const).map((t) => [t, TF_LABEL[t] ?? t])} onChange={(t) => setS({ ...s, tf: t })} />
+        <Seg label="Period" value={Math.min(s.days, most) as BtSettings['days']} options={([[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y'], [730, '2Y'], [1825, '5Y']] as Array<[BtSettings['days'], string]>).filter(([d]) => d <= most)} onChange={(days) => setS({ ...s, days })} />
         <Seg label="Strategy" value={s.strategies} options={[['both', 'Both'], ['smc', 'Zones'], ['swift', 'Swift']]} onChange={(strategies) => setS({ ...s, strategies })} />
         <Seg label="Exit" value={s.exit} options={[['tp1', 'TP1'], ['tp2', 'TP2'], ['managed', 'Managed']]} onChange={(exit) => setS({ ...s, exit })} />
-        <button className="runbtn" disabled={bt.busy || !ready} onClick={() => void bt.run(s)}>{bt.busy ? <><Spark size={16} /> Testing</> : <><Icon name="play" size={15} /> Run</>}</button>
+        <button className="runbtn" disabled={bt.busy || !ready} onClick={() => void bt.run({ ...s, days: Math.min(s.days, most) as BtSettings['days'] })}>{bt.busy ? <><Spark size={16} /> Testing</> : <><Icon name="play" size={15} /> Run</>}</button>
       </div>
       {bt.error && <div className="banner warn" role="alert"><Icon name="info" size={15} /> {bt.error}</div>}
+      {bt.report && <p className="tiny">{specOf(symbol).name}, {TF_LABEL[bt.report.params.tf ?? 'M15']} candles</p>}
       {bt.report && <Result r={bt.report} onAsk={onAsk} onWatch={() => setLive(true)} />}
+      {rows && <Every rows={rows} symbol={symbol} onPick={onPick} />}
       {live && bt.report && <LiveBacktest symbol={symbol} report={bt.report} onClose={() => setLive(false)} />}
     </div>
   );

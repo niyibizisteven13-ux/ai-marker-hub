@@ -18,7 +18,7 @@ export function LiveBacktest({ report, onClose, symbol = 'XAUUSD' }: { report: B
   const [playing, setPlaying] = useState(true); const [speed, setSpeed] = useState(1); const [, tick] = useState(0);
   const pos = useRef(START), playRef = useRef(true), speedRef = useRef(1), jump = useRef(false);
   playRef.current = playing; speedRef.current = speed;
-  useEffect(() => { const days = Math.min(90, report.params.days); fetch(`/api/backtest/candles?days=${days}&symbol=${symbol}`).then((r) => (r.ok ? r.json() : Promise.reject())).then((j: { bars: Bar[] }) => (j.bars?.length > START + 10 ? setBars(j.bars) : setError('Not enough candles to replay.'))).catch(() => setError('Could not load the candles.')); }, [report]);
+  useEffect(() => { const tf = report.params.tf ?? 'M15', days = Math.min({ M5: 30, M15: 90, H1: 365, H4: 365 }[tf], report.params.days); fetch(`/api/backtest/candles?days=${days}&symbol=${symbol}${tf === 'M15' ? '' : `&tf=${tf}`}`).then((r) => (r.ok ? r.json() : Promise.reject())).then((j: { bars: Bar[] }) => (j.bars?.length > START + 10 ? setBars(j.bars) : setError('Not enough candles to replay.'))).catch(() => setError('Could not load the candles.')); }, [report]);
   const placed = useMemo(() => (bars ? place(report.replay, bars) : []), [bars, report]);
   const first = placed[0]?.inPos;
   useEffect(() => { if (bars && first !== undefined) pos.current = Math.max(START, first - 40); jump.current = true; }, [bars, first]);

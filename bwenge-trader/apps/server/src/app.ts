@@ -1,3 +1,4 @@
+import { brotliCompressSync, constants as Z, gzipSync } from 'node:zlib';
 import type { BookFeed } from './book.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { BoardRow } from './board.js';
@@ -14,7 +15,7 @@ import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
 import { isSymbolId, marketStatus, specOf, statusFor, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
-import { normalizeParams } from './backtester.js';
+import { BT_TFS, normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
 import { describe as describeWatch, Watches } from './watches.js';
 import { screen } from './screener.js';
@@ -118,6 +119,11 @@ button,a.sso{display:grid;place-items:center;width:100%;height:48px;margin-top:1
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
+const packed = new Map<string, Buffer>();
+/** Brotli for the app's own files (packed once and kept), gzip for answers that change every time: it is quicker to make. */
+const packing = (accept: unknown, kept: boolean): 'br' | 'gzip' | null => { const a = String(accept ?? ''); return kept && /\bbr\b/.test(a) ? 'br' : /\bgzip\b/.test(a) ? 'gzip' : null; };
+const pack = (how: 'br' | 'gzip', body: string | Buffer, kept: boolean) => (how === 'br' ? brotliCompressSync(body, { params: { [Z.BROTLI_PARAM_QUALITY]: 9 } }) : gzipSync(body, { level: kept ? 9 : 4 }));
+
 /** The whole server as one request handler, so it can be run by Node's http server or called directly in tests. */
 export function createApp(opts: AppOptions) {
   /** One market's order book and trades, live. */
@@ -158,6 +164,10 @@ export function createApp(opts: AppOptions) {
   const send = (res: ServerResponse, code: number, body: string | Buffer, type: string, extra: Record<string, string> = {}) => {
     // A streamed answer has already sent its headers: the last line carries the result and its status.
     if (res.headersSent) { if (!res.writableEnded) res.end(`{"final":${body.toString()},"status":${code}}\n`); return; }
+    // Text travels compressed when the browser can take it: the app and its candles arrive several times smaller.
+    const q = res.req, how = q?.method === 'GET' && !('Content-Encoding' in extra) && /^(text|application\/(json|javascript|manifest)|image\/svg)/.test(type) && body.length > 1400 ? packing(q.headers['accept-encoding'], !!extra['X-Keep']) : null;
+    if (how) { const k = extra['X-Keep']; let z = k ? packed.get(`${how}|${k}`) : undefined; if (!z) { z = pack(how, body, !!k); if (k) { if (packed.size > 80) packed.clear(); packed.set(`${how}|${k}`, z); } } body = z; extra = { ...extra, 'Content-Encoding': how, Vary: 'Accept-Encoding' }; }
+    delete extra['X-Keep'];
     res.writeHead(code, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP, 'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', ...extra }); res.end(body);
   };
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
@@ -409,7 +419,7 @@ export function createApp(opts: AppOptions) {
       if (path.startsWith('/api/')) {
         // A chart that is already in memory costs nothing, and many phones on one mobile network share an address: it has its own, wider limit.
         const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
-        if (ready ? busy(req, 10, 'chart') : busy(req)) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        if (ready ? busy(req, 10, 'chart') : path === '/api/history' && sp.has('before') ? false /* counted below, by itself */ : busy(req)) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
@@ -430,7 +440,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/markets') return opts.board ? json(res, 200, { at: now(), markets: opts.board.rows() }) : json(res, 503, { error: 'Live markets are not set up on this server.' });
         if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list(), events: opts.wire.events() }) : json(res, 503, { error: 'News is turned off on this server.' });
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return json(res, 200, opts.brain ? opts.brain.snapshot(sym) : { news: { state: 'off', upcoming: [], headlines: [] } }); }
-        if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); return json(res, 200, { bars: bt.candles(Number(url.searchParams.get('days')) || 30) }, { 'Cache-Control': 'private, max-age=300' }); }
+        if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); const btf = url.searchParams.get('tf'); try { return json(res, 200, { bars: await bt.candles(Number(url.searchParams.get('days')) || 30, BT_TFS.find((t) => t === btf)) }, { 'Cache-Control': 'private, max-age=300' }); } catch { return json(res, 502, { error: 'The data provider is not answering.' }); } }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
         if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
@@ -453,7 +463,7 @@ export function createApp(opts: AppOptions) {
           const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
           const before = Number(url.searchParams.get('before'));
           if (url.searchParams.has('before')) { // scrolling back: closed candles never change, so each stretch is asked once
-            const ms = TF_MS[tf as Timeframe]; if (!opts.older || !Number.isFinite(before) || before <= 0 || before > now() || bucketOf(before, ms) !== before) return json(res, 400, { error: 'Bad date.' }); if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+            const ms = TF_MS[tf as Timeframe]; if (!opts.older || !Number.isFinite(before) || before <= 0 || before > now() || bucketOf(before, ms) !== before) return json(res, 400, { error: 'Bad date.' }); if (busy(req, 3, 'past')) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
             const k = `${sym}|${tf}|${before}`; let p = olderCache.get(k); if (!p) { if (olderCache.size > 200) olderCache.delete(olderCache.keys().next().value!); p = opts.older(tf as Timeframe, sym, before); olderCache.set(k, p); p.catch(() => olderCache.delete(k)); }
             try { return json(res, 200, { candles: await p }); } catch { return json(res, 502, { error: 'Older candles are not available right now.' }); }
           }
@@ -469,7 +479,7 @@ export function createApp(opts: AppOptions) {
       if (!existsSync(file)) return send(res, 503, 'The web app has not been built. Run the build first.', 'text/plain; charset=utf-8');
       const rel = file.slice(root.length + 1).split(sep).join('/'); const immutable = rel.startsWith('assets/');
       const body = req.method === 'HEAD' ? '' : readFileSync(file);
-      return send(res, 200, body, MIME[extname(file)] ?? 'application/octet-stream', { 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache' });
+      return send(res, 200, body, MIME[extname(file)] ?? 'application/octet-stream', { 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Keep': `${rel}|${statSync(file).mtimeMs}` });
     } catch { return json(res, 500, { error: 'Server error.' }); }
   };
 }
