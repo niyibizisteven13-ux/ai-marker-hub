@@ -114,6 +114,11 @@ describe('sign in with the main Bwenge account', () => {
     const b = await boot({ sso }); const r = await go(b, ticket('Me@X.com')); expect(r.status).toBe(303); const c = (r.headers.get('set-cookie') ?? '').split(';')[0]!; expect(c).toContain('bw_session=');
     expect((await fetch(`${b}/api/status`, { headers: { Cookie: c } })).status).toBe(200);
   });
+  it('counts each account by itself on a shared address, and still stops one that asks too often', async () => {
+    const b = await boot({ sso: { ...sso, allowed: '*' }, ratePerMinute: 4 }), as = (u: string) => { const body = Buffer.from(JSON.stringify({ u, e: `${u}@x.com`, n: '', x: Date.now() + 60_000, j: u })).toString('base64url'); return `${body}.${createHmac('sha256', SECRET).update(body).digest('base64url')}`; };
+    const cookie = async (u: string) => ((await go(b, as(u))).headers.get('set-cookie') ?? '').split(';')[0]!, ask = async (c: string, n: number) => { let last = 0; for (let i = 0; i < n; i++) last = (await fetch(`${b}/api/status`, { headers: { Cookie: c } })).status; return last; };
+    const one = await cookie('ann'), two = await cookie('ben'); expect(await ask(one, 12)).toBe(200); expect(await ask(one, 1)).toBe(429); expect(await ask(two, 12)).toBe(200); expect(await ask(two, 1)).toBe(429);
+  });
   it('rejects other emails, wrong signatures, expired and reused tickets', async () => {
     const b = await boot({ sso });
     expect((await go(b, ticket('other@x.com'))).status).toBe(403);

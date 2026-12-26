@@ -19,7 +19,7 @@ const Svg = ({ d, size = 16 }: { d: string; size?: number }) => <svg width={size
 
 const PRIMARY_TFS = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 export interface HeaderProps {
-  /** Compare, alerts, replay, screener, layout. */ tools?: ReactNode;
+  /** The older phone layout. */ phone?: boolean; /** After the market's name. */ compare?: ReactNode; /** Alert, replay. */ tools?: ReactNode; /** Layout, picture, full screen. */ right?: ReactNode;
   symbol: SymbolId; /** Opens the symbol search. */ onSearch: () => void;
   price: number | null; /** Today's change in percent, as the markets list shows it. */ pct: number | null; change: number; prevClose: number | null;
   tfs: readonly string[]; tf: string; onTf: (tf: string) => void; chartSrc: ChartSource; onChartSrc: (c: ChartSource) => void;
@@ -37,18 +37,20 @@ export function Header(h: HeaderProps) {
   return (
     <header className="top">
       <div className="hd-left">
-        <Logo height={22} /><Mark size={22} />
-        <button className="symbtn" onClick={h.onSearch} aria-label={`Market: ${specOf(h.symbol).name}`} aria-haspopup="dialog" title="Search markets (Ctrl K)">{specOf(h.symbol).name}<Icon name="chevron" size={14} /></button>
-        <div className="hd-price" data-testid="price"><b className={flash ? `flash-${flash}` : ''}>{h.price !== null ? px(h.symbol, h.price) : '—'}</b><small className={day ? (up ? 'up' : 'down') : ''} title={day ? 'Today' : `${up ? '+' : '−'}${px(h.symbol, Math.abs(h.change))} on this candle`}>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</small></div>
+        {h.phone && <Logo height={22} />}<Mark size={20} />
+        <button className="symbtn" onClick={h.onSearch} aria-label={`Market: ${specOf(h.symbol).name}`} aria-haspopup="dialog" title="Search markets (Ctrl K)">{!h.phone && <ToolIcon name="search" size={15} />}{specOf(h.symbol).name}{h.phone && <Icon name="chevron" size={14} />}</button>
+        {h.phone && <div className="hd-price" data-testid="price"><b className={flash ? `flash-${flash}` : ''}>{h.price !== null ? px(h.symbol, h.price) : '—'}</b><small className={day ? (up ? 'up' : 'down') : ''} title={day ? 'Today' : `${up ? '+' : '−'}${px(h.symbol, Math.abs(h.change))} on this candle`}>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</small></div>}
+        {h.compare}
       </div>
       <div className="hd-mid">
         <nav className="tfs" aria-label="Timeframe">{[...h.tfs.filter((t) => PRIMARY_TFS.includes(t)), ...(!PRIMARY_TFS.includes(h.tf) ? [h.tf] : [])].map((t) => <button key={t} className={h.tf === t ? 'on' : ''} aria-label={t} aria-pressed={h.tf === t} onClick={() => h.onTf(t)}>{TF_LABEL[t] ?? t}</button>)}{h.tfs.some((t) => !PRIMARY_TFS.includes(t)) && <Menu label="More timeframes" trigger={<Icon name="chevron" size={14} />} align="left">{h.tfs.filter((t) => !PRIMARY_TFS.includes(t)).map((t) => <button key={t} data-close className={`mrow ${h.tf === t ? 'on' : ''}`} onClick={() => h.onTf(t)}><span>{t === 'W1' ? '1 week' : t[0] === 'M' ? `${t.slice(1)} minute${t === 'M1' ? '' : 's'}` : `${t.slice(1)} hours`}</span></button>)}</Menu>}</nav>
         {h.chartSrc === 'bwenge' && <ChartTypeMenu />}
-        {h.chartSrc === 'bwenge' && <button className="hd-ind" onClick={h.onIndicators} aria-label="Indicators" title="Indicators ( / )"><ToolIcon name="fx" size={16} />Indicators{h.indicators > 0 && <b>{h.indicators}</b>}</button>}
+        {h.chartSrc === 'bwenge' && <button className="hd-ind" onClick={h.onIndicators} aria-label="Indicators" title="Indicators ( / )"><ToolIcon name="fx" size={16} /><span>Indicators</span>{h.indicators > 0 && <b>{h.indicators}</b>}</button>}
         {h.tools}
       </div>
       <div className="hd-right">
-        {h.live && <span className={`hd-status ${h.mk.open ? 'live' : ''}`} aria-label="Market" title={h.mk.open ? h.sessionTip : `${specOf(h.symbol).name} is closed`}>{h.mk.open ? <><i />Live</> : `Opens in ${untilText(h.mk.changesAt - Date.now())}`}</span>}
+        {h.right}
+        {h.phone && h.live && <span className={`hd-status ${h.mk.open ? 'live' : ''}`} aria-label="Market" title={h.mk.open ? h.sessionTip : `${specOf(h.symbol).name} is closed`}>{h.mk.open ? <><i />Live</> : `Opens in ${untilText(h.mk.changesAt - Date.now())}`}</span>}
         {h.push.supported && h.push.serverPush && <button className="iconbtn bell" onClick={() => { void h.push.toggle(); }} disabled={h.push.busy || h.push.denied} aria-pressed={h.push.on} aria-label={h.push.on ? 'Alerts on' : 'Alerts off'} title={h.push.denied ? 'Notifications are blocked for this site in your browser' : h.push.on ? 'Alerts on for this device' : 'Turn alerts on'}><Icon name="bell" size={18} /></button>}
         <Menu label="View" trigger={<Svg d={DOCK_ICON[h.layout.dock]} size={18} />}>
           <div className="mgroup" role="group" aria-label="Chart"><span>Chart</span><div className="seg">

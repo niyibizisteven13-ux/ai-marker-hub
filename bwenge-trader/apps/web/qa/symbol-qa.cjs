@@ -12,8 +12,8 @@ const candles = (tf, base) => { const n = 400, end = Math.floor(Date.now() / 100
   ok('starts on gold', (await d.locator('.symbtn').innerText()) === 'Gold' && /^2,[45]\d\d/.test(await d.getByTestId('price').innerText()));
   await d.locator('.symbtn').click(); await d.getByRole('option', { name: 'Bitcoin' }).click(); await d.waitForTimeout(2000);
   ok('switching to bitcoin loads bitcoin history and shows its price', urls.some((u) => u.includes('symbol=BTCUSD')) && /^(9|10)\d,?\d{3}/.test((await d.getByTestId('price').innerText()).replace(/\s/g, '')) && (await d.locator('.symbtn').innerText()) === 'Bitcoin');
-  ok('bitcoin is always open: Live, no closing time', (await d.locator('.hd-status.live').count()) === 1 && /all day/.test(await d.locator('.hd-status').getAttribute('title')));
-  const live = await d.locator('.hd-status.live').boundingBox(); ok('the Live mark is small and in the header, not an overlay', live && live.width < 120 && live.height < 40);
+  ok('bitcoin is always open: Live, no closing time', (await d.locator('.ch-state.on').count()) === 1 && /all day/.test(await d.locator('.ch-state').getAttribute('title')));
+  const live = await d.locator('.ch-state.on').boundingBox(); ok('the Live mark is small and in the chart head, not an overlay', live && live.width < 120 && live.height < 40);
   await d.getByRole('tab', { name: 'Brief' }).click(); await d.getByTestId('brief').waitFor(); ok('bitcoin has its own weekly brief (nothing is gold-only)', (await d.getByTestId('gold-only').count()) === 0);
   await d.getByRole('tab', { name: 'Backtest' }).click(); await d.waitForTimeout(500); ok('backtest is now offered for bitcoin too (no gold-only notice)', (await d.getByTestId('gold-only').count()) === 0);
   await d.getByRole('tab', { name: 'Paper' }).click(); await d.waitForTimeout(500); ok('paper trading is offered for bitcoin too', (await d.getByTestId('gold-only').count()) === 0 && (await d.getByTestId('paper').count()) === 1);

@@ -69,7 +69,8 @@ export function layoutDrawings(drawings: Drawing[], c: Conv, signalIds: Set<stri
       const r = xRange(d.from, d.to, c), y1 = c.priceToY(d.high), y2 = c.priceToY(d.low); if (!r || y1 === null || y2 === null) continue;
       const col = isAi ? COLORS.ai : ZONE_COLOR[d.kind][d.side]; const strong = d.kind === 'demand' || d.kind === 'supply'; const top = Math.min(y1, y2);
       out.push({ kind: 'rect', x1: r[0], y1: top, x2: r[1], y2: Math.max(y1, y2), fill: rgba(col, isAi ? 0.16 : strong ? 0.13 : 0.09), stroke: rgba(col, isAi ? 0.8 : strong ? 0.55 : 0.4), dashed: !strong && !isAi });
-      if (fits(r[0] + 4, top + 11, d.label, 10, false)) out.push({ kind: 'text', x: r[0] + 4, y: top + 11, text: d.label, color: rgba(col, 0.95), size: 10 });
+      // The name sits at the right end, after the newest candle, so it never prints over the prices; without room there (a phone), the box speaks for itself.
+      const tall = Math.abs(y1 - y2), lx = Math.min(r[1], c.width) - 5, ly = tall >= 13 ? top + tall / 2 + 4 : top - 3; const newest = c.timeToX(c.lastTime), room = newest === null || lx - d.label.length * 5.6 > newest + 4 || r[1] < newest; if ((room || isAi) && fits(lx, ly, d.label, 10, true)) out.push({ kind: 'text', x: lx, y: ly, text: d.label, color: rgba(col, 0.95), align: 'right', size: 10 });
     } else if (d.type === 'line') {
       const r = xRange(d.from, d.to, c), y = c.priceToY(d.price); if (!r || y === null) continue;
       const col = isAi ? COLORS.ai : d.kind === 'support' ? COLORS.bull : d.kind === 'resistance' ? COLORS.bear : d.kind === 'liquidity' ? COLORS.gold : d.kind === 'bos' || d.kind === 'choch' ? COLORS.blue : COLORS.grey;

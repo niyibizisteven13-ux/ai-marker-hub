@@ -163,6 +163,12 @@ export function createApp(opts: AppOptions) {
   const json = (res: ServerResponse, code: number, o: unknown, extra: Record<string, string> = {}) => send(res, code, JSON.stringify(o), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store', ...extra });
   const who = (req: IncomingMessage) => { const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''); const xf = loop ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() : ''; return xf || req.socket.remoteAddress || 'unknown'; };
   const limited = (ip: string, max = rate) => { const t = now(); const h = hits.get(ip); if (!h || t > h.reset) { hits.set(ip, { n: 1, reset: t + 60_000 }); if (hits.size > 5000) hits.clear(); return false; } h.n++; return h.n > max; };
+  /**
+   * Has this person asked too often? Each account has its own count, with room for a phone and a few tabs, because many people on one mobile
+   * network share an address. Without an account, or with the shared owner password, the address is counted.
+   */
+  const caller = (req: IncomingMessage) => { const w = whoIs(req); return w && w.u !== 'owner' ? `account ${w.u}` : who(req); };
+  const busy = (req: IncomingMessage, times = 1, kind = 'read') => { const id = caller(req); return limited(`${kind} ${id}`, rate * times * (id.startsWith('account ') && kind !== 'work' ? 3 : 1)); };
 
   // The forming candle, shared by everyone watching: one vendor call per interval no matter how many people have the chart open.
   const liveCache = new Map<SymbolId, { at: number; candle: Candle | null }>(), liveInflight = new Map<SymbolId, Promise<void>>(); let liveDay = '', liveUsed = 0;
@@ -238,8 +244,8 @@ export function createApp(opts: AppOptions) {
   async function aiRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
     if (!opts.ai) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
-    const ip = who(req); if (limited(ip)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
-    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    const ip = caller(req); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+    let body: any; try { body = await readJson(req, path === '/api/ai/pine' ? 260_000 : undefined); } catch { return json(res, 400, { error: 'Bad request.' }); }
     // A Bwenge account pays for each answer from its own plan and credits; the owner's password session uses the server's own key.
     const me = whoIs(req), paying = !!opts.billing && !!me && me.u !== 'owner';
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
@@ -266,6 +272,10 @@ export function createApp(opts: AppOptions) {
         asked = String(body?.question ?? '');
         return await finish(await opts.ai.agent(asked, history, ip, symbol, wantsStream ? (step) => line({ step }) : undefined, user, live), 'agent');
       }
+      if (path === '/api/ai/pine') {
+        asked = `Script: ${String(body?.ask ?? '').slice(0, 480)}`; const { usage, ...r } = await opts.ai.pine({ ask: String(body?.ask ?? ''), code: String(body?.code ?? ''), ...(typeof body?.error === 'string' && body.error ? { error: body.error } : {}) }, ip, { signal: gone.signal });
+        const credits = paying ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record('chat', { answer: r.note, usage }, credits); return json(res, 200, { ...r, ...(credits !== null ? { credits } : {}) });
+      }
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await opts.ai.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await opts.ai.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
@@ -289,7 +299,7 @@ export function createApp(opts: AppOptions) {
   /** Alerts the agent set: cancel one of your own. */
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
-    let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
+    let body: any; try { body = await readJson(req, 300_000); /* a script alert carries its code */ } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local';
     if (path === '/api/watches/cancel') return json(res, 200, { ok: opts.watches.cancel(user, String(body?.id ?? '').slice(0, 40)) });
     if (path === '/api/watches/add') {
       const symbol = body?.symbol; if (!isSymbolId(symbol)) return json(res, 400, { error: 'Unknown market.' }); const wanted = Watches.clean({ ...body, recheck: false }); if (!wanted) return json(res, 400, { error: 'That alert does not make sense.' });
@@ -339,7 +349,7 @@ export function createApp(opts: AppOptions) {
   async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
     // A custom header cannot be sent by another website without the browser asking first, which blocks cross-site form posts.
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
-    const ip = who(req); if (limited(ip)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+    const ip = caller(req); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
     if (path === '/api/push/unsubscribe') { if (typeof body?.endpoint === 'string') alerts.unsubscribe(body.endpoint); return json(res, 200, { ok: true }); }
     const sub = cleanSubscription(body?.subscription); if (!sub) return json(res, 400, { error: 'That is not a valid push subscription.' });
@@ -358,7 +368,7 @@ export function createApp(opts: AppOptions) {
       // Chart pictures for alerts. The address itself is the credential (an HMAC), so notifications and email clients can load it without a login.
       const snap = /^\/snap\/([A-Za-z0-9_.-]{10,400})\.png$/.exec(path);
       if (snap && opts.alerts) {
-        if (limited(who(req))) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+        if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
         const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       }
       if (opts.login || opts.sso) {
@@ -399,7 +409,7 @@ export function createApp(opts: AppOptions) {
       if (path.startsWith('/api/')) {
         // A chart that is already in memory costs nothing, and many phones on one mobile network share an address: it has its own, wider limit.
         const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
-        if (ready ? limited(`chart ${who(req)}`, rate * 10) : limited(who(req))) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        if (ready ? busy(req, 10, 'chart') : busy(req)) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') return json(res, 200, opts.bot ? { ...opts.bot.status(), canControl: canControlBot(req) } : { off: true });
@@ -443,7 +453,7 @@ export function createApp(opts: AppOptions) {
           const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
           const before = Number(url.searchParams.get('before'));
           if (url.searchParams.has('before')) { // scrolling back: closed candles never change, so each stretch is asked once
-            const ms = TF_MS[tf as Timeframe]; if (!opts.older || !Number.isFinite(before) || before <= 0 || before > now() || bucketOf(before, ms) !== before) return json(res, 400, { error: 'Bad date.' }); if (limited(who(req))) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
+            const ms = TF_MS[tf as Timeframe]; if (!opts.older || !Number.isFinite(before) || before <= 0 || before > now() || bucketOf(before, ms) !== before) return json(res, 400, { error: 'Bad date.' }); if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
             const k = `${sym}|${tf}|${before}`; let p = olderCache.get(k); if (!p) { if (olderCache.size > 200) olderCache.delete(olderCache.keys().next().value!); p = opts.older(tf as Timeframe, sym, before); olderCache.set(k, p); p.catch(() => olderCache.delete(k)); }
             try { return json(res, 200, { candles: await p }); } catch { return json(res, 502, { error: 'Older candles are not available right now.' }); }
           }

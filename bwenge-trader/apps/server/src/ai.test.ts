@@ -183,3 +183,17 @@ describe('the live connection', () => {
     const m = turns([[use('market_snapshot', {})], [text('Gold may reach 2467.35 soon.')]]); expect((await mk(m.f, { now: () => WED }).agent('where next?', [], '31.1.1.5')).unverified).toEqual(['2467.35']);
   });
 });
+
+describe('writing chart scripts', () => {
+  const good = '```pine\n//@version=6\nindicator("Fast")\nplot(ta.ema(close, input.int(9, "Length")))\n```\nOne average.', bad = '```pine\n//@version=6\nindicator("Fast")\nplot(ta.nothing(close))\n```';
+  const said = (...texts: string[]) => { const bodies: any[] = []; return { bodies, f: (async (_u: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return reply(texts[Math.min(bodies.length, texts.length) - 1]!)(); }) as unknown as typeof fetch }; };
+  it('sends the whole script, not its first 500 characters, and gives back code that runs', async () => {
+    const s = said(good), long = `//@version=6\nindicator("X")\n${'// a note\n'.repeat(400)}plot(close)`, r = await mk(s.f).pine({ ask: 'Make it faster', code: long }, 'ip');
+    expect(r.code).toContain('ta.ema(close'); expect(r.note).toBe('One average.'); expect(r.error).toBeUndefined(); expect(JSON.stringify(s.bodies[0].messages)).toContain('plot(close)'); expect(s.bodies).toHaveLength(1);
+  });
+  it('sends a script that does not run back once, and is honest when it still does not', async () => {
+    const s = said(bad, good), r = await mk(s.f).pine({ ask: 'One average', code: '' }, 'ip'); expect(s.bodies).toHaveLength(2); expect(JSON.stringify(s.bodies[1].messages)).toContain('Line 3'); expect(r.error).toBeUndefined(); expect(r.code).toContain('ta.ema');
+    const t = await mk(said(bad).f).pine({ ask: 'One average', code: '' }, 'ip'); expect(t.error).toContain('Line 3');
+  });
+  it('answers without code when nothing was written', async () => { const r = await mk(said('I can only write scripts here.').f).pine({ ask: 'Tell me a joke', code: '' }, 'ip'); expect(r.code).toBe(''); expect(r.note).toContain('only write scripts'); await expect(mk(said(good).f).pine({ ask: ' ', code: '' }, 'ip')).rejects.toBeInstanceOf(AiError); });
+});

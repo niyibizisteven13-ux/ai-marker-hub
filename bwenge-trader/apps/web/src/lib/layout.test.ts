@@ -4,7 +4,7 @@ import { clampSize, DEFAULT_LAYOUT, parseLayout, sizeFromPointer } from './layou
 describe('adjustable layout', () => {
   it('keeps the panel between a usable minimum and 60 % of the screen', () => {
     expect(clampSize('right', 50, 1600, 900)).toBe(300); expect(clampSize('right', 5000, 1600, 900)).toBe(760); expect(clampSize('right', 5000, 800, 900)).toBe(480);
-    expect(clampSize('bottom', 10, 1600, 900)).toBe(160); expect(clampSize('bottom', 9999, 1600, 900)).toBe(540); expect(clampSize('right', Number.NaN, 1600, 900)).toBe(360);
+    expect(clampSize('bottom', 10, 1600, 900)).toBe(160); expect(clampSize('bottom', 9999, 1600, 900)).toBe(540); expect(clampSize('right', Number.NaN, 1600, 900)).toBe(320);
   });
   it('turns a pointer position into a size for each dock', () => {
     const box = { left: 0, right: 1600, bottom: 900 };

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AiMark, Icon } from '@bwenge/ui';
 import type { useAi } from '../lib/useAi.js';
 import { AgentTools, type AgentToolsProps } from './AgentCard.js';
@@ -11,12 +11,13 @@ const QUICK: Array<[label: string, question: string]> = [
 ];
 
 /** The AI, one line under the chart. The answer opens above the line, so the chart never leaves the screen; the full chat is one click away. */
-export function AskBar({ ai, chatOpen, onOpenChat, tools }: { ai: ReturnType<typeof useAi>; chatOpen: boolean; onOpenChat: () => void; tools: AgentToolsProps }) {
+export function AskBar({ ai, chatOpen, onOpenChat, tools, left, quiet }: { /** Another line to ask the AI is open. */ quiet?: boolean; /** What stands before the question, on the same line. */ left?: ReactNode; ai: ReturnType<typeof useAi>; chatOpen: boolean; onOpenChat: () => void; tools: AgentToolsProps }) {
   const [text, setText] = useState(''); const [open, setOpen] = useState(false); const input = useRef<HTMLInputElement>(null);
   // Only an answer to a question asked from this line opens here.
   const from = useRef(0); const last = ai.messages[ai.messages.length - 1], answer = open && !ai.busy && ai.messages.length > from.current && last?.role === 'assistant' ? last : null;
   useEffect(() => { if (chatOpen || ai.messages.length === 0) setOpen(false); }, [chatOpen, ai.messages.length]);
-  if (ai.available !== true) return null;
+  const [near, setNear] = useState(false);
+  if (ai.available !== true) return left ? <section className="askbar"><div className="ab-row">{left}</div></section> : null;
   const send = (q: string) => { if (q.trim().length < 2 || ai.busy) return; from.current = ai.messages.length; setOpen(true); setText(''); void ai.ask(q); };
   const step = ai.liveSteps[ai.liveSteps.length - 1];
   return (
@@ -33,13 +34,14 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools }: { ai: ReturnType<typ
         </div>
       )}
       <div className="ab-row">
-        {!chatOpen && <>
+        {left}<span className="grow" />
+        {!chatOpen && !quiet && <div className="ab-field" onFocus={() => setNear(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setNear(false); }}>
           <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
             <input ref={input} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Ask about this chart" aria-label="Ask about this chart" />
             {ai.busy ? <button type="button" onClick={ai.stop} aria-label="Stop" title="Stop"><i className="stopdot" aria-hidden /></button> : <button type="submit" disabled={text.trim().length < 2} aria-label="Ask" title="Ask"><Icon name="up" size={15} /></button>}
           </form>
-          <div className="ab-quick">{QUICK.map(([label, q]) => <button key={label} onClick={() => send(q)} disabled={ai.busy}>{label}</button>)}</div>
-        </>}
+          {near && !ai.busy && !text && <div className="ab-quick">{QUICK.map(([label, q]) => <button key={label} onMouseDown={(e) => e.preventDefault()} onClick={() => { send(q); setNear(false); }} disabled={ai.busy}>{label}</button>)}</div>}
+        </div>}
         <AgentTools {...tools} />
       </div>
     </section>

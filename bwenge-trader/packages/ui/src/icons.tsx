@@ -29,6 +29,7 @@ const P: Record<string, ReactNode> = {
   chevron: <path d="M6 9l6 6 6-6" />, plus: <path d="M12 5v14M5 12h14" />, trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,
   moon: <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />, sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19" /></>,
+  book: <path d="M4 5h9M4 9h13M4 15h16M4 19h7" />,
   news: <path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM9 8h6M9 12h6M9 16h3" />, dollar: <path d="M12 3v18M16 7.5C15 6 13.7 5.5 12 5.5c-2 0-3.5 1-3.5 2.7S10 10.5 12 11s3.8 1 3.8 2.8S14 17 12 17c-1.8 0-3.2-.6-4.2-2" />,
   expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />, shrink: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
   ai: <g fill="currentColor" stroke="none"><path d={AI_LEFT} /><path d={AI_RIGHT} /></g>, send: <path d="M4 12l16-8-6 16-2-6zM14 14l-3.5-2" />, eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,

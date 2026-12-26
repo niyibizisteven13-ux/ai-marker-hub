@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { TF_MS, type Candle, type PineOut, type Timeframe } from '@bwenge/engine';
+import { bucketOf, TF_MS, type Candle, type PineOut, type Timeframe } from '@bwenge/engine';
 import { isSymbolId, specOf, type SymbolId } from '@bwenge/data';
 import type { PineJob } from './pine.worker.js';
 import type { Study } from './studies.js';
@@ -21,8 +21,9 @@ const send = (job: PineJob) => new Promise<PineResult>((done) => { line.push({ j
 const TF_OF: Record<string, Timeframe> = { '1': 'M1', '2': 'M2', '3': 'M3', '5': 'M5', '15': 'M15', '30': 'M30', '60': 'H1', '120': 'H2', '240': 'H4', '720': 'H12', D: 'D1', '1D': 'D1', W: 'W1', '1W': 'W1' } as Record<string, Timeframe>;
 /** "BINANCE:ETHUSDT" is our ETHUSD. */
 export function marketOf(s: string, here: SymbolId): SymbolId | null { if (!s) return here; const n = s.split(':').pop()!.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(USDT|USDC)(PERP|P)?$/, 'USD'); return isSymbolId(n) ? n : isSymbolId(`${n}USD`) ? (`${n}USD` as SymbolId) : null; }
+/** Timeframes the server keeps ready; the others are asked for as a page of history. */ const BASE = new Set<Timeframe>(['M1', 'M5', 'M15', 'H1', 'H4', 'D1']);
 const kept = new Map<string, { at: number; c: Promise<Candle[] | null> }>();
-function candlesFor(symbol: SymbolId, tf: Timeframe) { const k = `${symbol}|${tf}`, h = kept.get(k); if (h && Date.now() - h.at < 60_000) return h.c; const c = fetch(`/api/history?symbol=${symbol}&tf=${tf}&limit=1000`).then(async (r) => (r.ok ? ((await r.json()) as { candles?: Candle[] }).candles ?? null : null)).catch(() => null); kept.set(k, { at: Date.now(), c }); return c; }
+function candlesFor(symbol: SymbolId, tf: Timeframe) { const k = `${symbol}|${tf}`, h = kept.get(k); if (h && Date.now() - h.at < 60_000) return h.c; const c = fetch(`/api/history?symbol=${symbol}&tf=${tf}${BASE.has(tf) ? '&limit=500' : `&before=${bucketOf(Date.now(), TF_MS[tf])}`}`).then(async (r) => (r.ok ? ((await r.json()) as { candles?: Candle[] }).candles ?? null : null)).catch(() => null); kept.set(k, { at: Date.now(), c }); return c; }
 
 export interface RunFor { symbol: SymbolId; tf: Timeframe; live: boolean; inputs?: Study['inputs'] }
 /** Runs a script over the chart's candles, fetching the other markets it names. */

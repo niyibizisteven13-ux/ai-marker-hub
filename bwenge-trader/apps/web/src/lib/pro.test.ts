@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { Candle } from '@bwenge/engine';
+import type { Candle, PineInput } from '@bwenge/engine';
 import { DEFAULT_STYLE, handles, hits, parseDrawings, render, toolOf, TOOLS, type DrawTool, type UserDrawing, type View } from './tools.js';
 import { profile } from './toolsMore.js';
 import { brickSize, kagi, lineBreak, pointFigure, rangeBars, renko } from './bricks.js';
-import { EXAMPLE, runScript, ScriptError } from './script.js';
+import { EXAMPLES, NEW_INDICATOR, NEW_STRATEGY } from './pineExamples.js';
+import { runJob } from './pine.worker.js';
+import { marketOf } from './pine.js';
+import { titleOf } from './dock.js';
+import { fromPine } from './studies.js';
+import { thin } from '../components/pine/Tester.js';
+import { joinLevels } from './book.js';
+import { layDesk, readWorkspaces, takeDesk } from './workspaces.js';
+import { scriptAlerts } from '../components/pro/Alerts.js';
+import { fit } from '../components/pine/ScriptSettings.js';
 import { parseGrid } from './grid.js';
 import { trade } from './useReplay.js';
 import { csv, readLists, readTemplates } from './kept.js';
@@ -29,11 +38,22 @@ describe('charts without time', () => {
   it('range bars never grow past their range, and every kind keeps time in order', () => { const s = brickSize(cs); expect(s).toBeGreaterThan(0); for (const r of rangeBars(cs, 5)) expect(r.high - r.low).toBeLessThanOrEqual(5.0001); for (const b of [renko(cs, 5), lineBreak(cs), rangeBars(cs, 5), kagi(cs, 5), pointFigure(cs, 2)]) { expect(b.length).toBeGreaterThan(2); for (let i = 1; i < b.length; i++) expect(b[i]!.time).toBeGreaterThan(b[i - 1]!.time); } });
 });
 describe('scripts', () => {
-  const line = (code: string) => { try { runScript(code, cs); return null; } catch (e) { return e instanceof ScriptError ? e.line : -1; } };
-  it('runs the example, with its trades', () => { const o = runScript(EXAMPLE, cs); expect(o.plots.length).toBeGreaterThanOrEqual(2); expect(o.test!.trades).toBeGreaterThan(2); expect(o.plots[0]!.values).toHaveLength(300); });
-  it('does the arithmetic', () => { const o = runScript('x = (close - close[1]) * 2\nplot(x > 0 ? 1 : -1)\nplot(sma(close, 2))', cs); expect(o.plots[0]!.values[50]).toBe(cs[50]!.close > cs[49]!.close ? 1 : -1); expect(o.plots[1]!.values[50]).toBeCloseTo((cs[50]!.close + cs[49]!.close) / 2); });
-  it('says which line is wrong, and reaches nothing outside', () => { expect(line('a = 1\nplot(b)')).toBe(2); expect(line('plot(close')).toBe(1); for (const bad of ['constructor', 'window.alert(1)', 'plot(constructor)', 'plot(__proto__)', 'fetch("x")', 'plot(toString(1))', 'plot(sma(close, close))']) expect(line(bad), bad).toBeGreaterThan(0); });
-  it('stops a script that asks for too much', () => { const t = performance.now(); line(Array.from({ length: 400 }, (_, i) => `a${i} = sma(close, 500)`).join('\n')); line(`plot(${'('.repeat(5000)}1`); expect(performance.now() - t).toBeLessThan(3000); });
+  const job = (code: string, inputs?: Record<string, string | number | boolean>) => runJob({ id: 1, code, candles: cs, opts: { barMs: M, symbol: 'XAUUSD', mintick: 0.01, ...(inputs ? { inputs } : {}) }, data: {} });
+  it.each([...EXAMPLES, { name: 'New indicator', code: NEW_INDICATOR }, { name: 'New strategy', code: NEW_STRATEGY }].map((e) => [e.name, e.code]))('the script "%s" runs', (name, code) => { const r = job(code); expect(r.error).toBeUndefined(); expect(r.out!.plots.length + r.out!.lines.length).toBeGreaterThan(0); expect(titleOf(code).length).toBeGreaterThan(3); if (name.startsWith('Trend') || name === 'New strategy') { expect(r.out!.report!.all.trades).toBeGreaterThan(0); expect(r.out!.report!.fees).toBeGreaterThan(0); expect(r.out!.report!.equity).toHaveLength(300); } });
+  it('says which line is wrong and never throws', () => { expect(job('//@version=6\nindicator("A")\nplot(b)').error).toMatchObject({ line: 3 }); expect(job('').out ?? job('').error).toBeTruthy(); });
+  it('puts its lines under the right candles when older ones were loaded since', () => { const r = runJob({ id: 1, code: NEW_INDICATOR, candles: cs.slice(100), opts: { barMs: M }, data: {} }), o = fromPine({ out: r.out!, candles: cs.slice(100) }, cs, 2, false); expect(o.plots[0]!.values).toHaveLength(300); expect(o.plots[0]!.values[50]).toBeNull(); expect(o.plots[0]!.values[299]).toBeCloseTo(r.out!.plots[0]!.values[199]!); expect(fromPine({ error: { line: 3, text: 'no' }, candles: cs }, cs, 2, false)).toMatchObject({ bad: true, note: 'Line 3: no' }); });
+  it('knows the market a script names', () => { expect(marketOf('BINANCE:ETHUSDT', 'XAUUSD')).toBe('ETHUSD'); expect(marketOf('', 'XAUUSD')).toBe('XAUUSD'); expect(marketOf('FOO:BAR', 'XAUUSD')).toBeNull(); });
+  it('settings stay inside what the script allows', () => { const i = { key: 'a', title: 'A', type: 'int', def: 20, value: 20, min: 1, max: 50 } as PineInput; expect(fit(i, '0')).toBe(1); expect(fit(i, '900')).toBe(50); expect(fit(i, '7.9')).toBe(7); expect(fit(i, '')).toBe(20); const code = NEW_INDICATOR, key = job(code).out!.inputs[0]!.key; expect(job(code, { [key]: 5 }).out!.plots[0]!.values[299]).not.toBe(job(code).out!.plots[0]!.values[299]); });
+  it('a long equity line keeps its highest and lowest', () => { const v = Array.from({ length: 5000 }, (_, i) => Math.sin(i / 40)); v[2345] = 9; v[3456] = -9; const k = thin(v, 400); expect(k.length).toBeLessThan(420); expect(k).toContain(2345); expect(k).toContain(3456); expect(k[0]).toBe(0); expect(k.at(-1)).toBe(4999); expect([...k].sort((a, b) => a - b)).toEqual(k); });
+});
+describe('the desk', () => {
+  it('keeps a workspace and puts it back, without touching money settings', () => {
+    const m = new Map([['bwenge.symbol.v1', 'BTCUSD'], ['bwenge.settings.v1', '{"accountSize":5000,"entryTf":"H1"}'], ['bwenge.stars.v1', '[]']]), st = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+    const w = readWorkspaces([{ name: 'A', tf: 'H4', keys: { ...takeDesk(st), 'bwenge.settings.v1': '{}', evil: 'x' } }, { name: '' }, 5]); expect(w).toHaveLength(1); expect(Object.keys(w[0]!.keys)).toEqual(['bwenge.symbol.v1']);
+    m.set('bwenge.symbol.v1', 'XAUUSD'); m.set('bwenge.look.v1', '{}'); layDesk(w[0]!, st); expect(m.get('bwenge.symbol.v1')).toBe('BTCUSD'); expect(m.has('bwenge.look.v1')).toBe(false); expect(JSON.parse(m.get('bwenge.settings.v1')!)).toEqual({ accountSize: 5000, entryTf: 'H4' }); expect(m.has('bwenge.stars.v1')).toBe(true);
+  });
+  it('joins order book prices without making them look better', () => { expect(joinLevels([[100.4, 1], [100.1, 2], [99.9, 3]], 1, false)).toEqual([[100, 3], [99, 3]]); expect(joinLevels([[100.1, 1], [100.9, 2], [101, 1]], 1, true)).toEqual([[101, 4]]); expect(joinLevels([[1.07071, 5]], 0.0001, true)).toEqual([[1.0708, 5]]); expect(joinLevels([[5, 1]], 0, true)).toEqual([[5, 1]]); });
+  it('offers the alerts of scripts on the chart', () => { const l = scriptAlerts([{ uid: 'a', id: 'script', code: 'x', name: 'S' }, { uid: 'b', id: 'rsi' }] as never, new Map([['a', { out: { alerts: [{ title: 'Up' }, { title: 'Up' }], report: {} } }]])); expect(l.map((x) => x.title)).toEqual(['Strategy orders', 'Up']); });
 });
 describe('the rest', () => {
   it('reads any saved layout', () => { expect(parseGrid('{bad').id).toBe('1'); expect(parseGrid('{"id":"4","active":9,"panes":[{"symbol":"NOPE","tf":"H1"},{"symbol":"BTCUSD","tf":"D1"}]}')).toMatchObject({ id: '4', active: 0 }); expect(parseGrid('{"id":"4","panes":[{"symbol":"BTCUSD","tf":"D1"}]}').panes[0]).toEqual({ symbol: 'BTCUSD', tf: 'D1' }); expect(parseGrid('{"id":"constructor"}').panes).toHaveLength(8); });
