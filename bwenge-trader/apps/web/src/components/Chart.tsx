@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, LineSeries, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
-import { ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
+import { useEffect, useRef, useState } from 'react';
+import { AreaSeries, BarSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineStyle, LineSeries, PriceScaleMode, createChart, createSeriesMarkers, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type ISeriesPrimitive, type SeriesAttachedParameter, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { bucketOf, ema, TF_MS, type Candle, type Drawing, type Timeframe } from '@bwenge/engine';
 import { toolOf, type ToolId } from '../lib/tools.js';
 import { layoutDrawings, layoutSignal, type Conv, type Item } from '../lib/drawings.js';
 import { axis, mdHm } from '../lib/tz.js';
@@ -10,14 +10,21 @@ import type { DrawCtl } from '../lib/useUserDrawings.js';
 import { useDrawInteraction } from './chart/useDrawInteraction.js';
 import { RadialMenu } from './chart/RadialMenu.js';
 import { ObjectBar } from './chart/ObjectBar.js';
+import { heikin, heikinAll, setLook, useLook, type ChartType } from '../lib/look.js';
 import type { StudyCtl } from '../lib/useStudyList.js';
 import { useStudySeries } from './chart/useStudySeries.js';
 import { StudyLegend } from './chart/StudyLegend.js';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** The person's indicators (the main chart only). */ studies?: StudyCtl }
+export interface ChartProps { /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** Asks for older candles when the person nears the left edge. */ onMore?: () => void; /** The person's indicators (the main chart only). */ studies?: StudyCtl }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
+
+type Overlay = ISeriesApi<'Bar'> | ISeriesApi<'Line'> | ISeriesApi<'Area'> | ISeriesApi<'Candlestick'>;
+const UP = '#ffffff', DOWN = '#777777', CLEAR = 'rgba(0,0,0,0)', QUIET = { priceLineVisible: false, lastValueVisible: false };
+/** Every type but plain and hollow candles is its own series over the real candles, which then turn invisible: levels, drawings and the last price always sit on real prices. */
+const addOverlay = (chart: IChartApi, t: ChartType): Overlay | null => t === 'bars' ? chart.addSeries(BarSeries, { ...QUIET, upColor: UP, downColor: DOWN, thinBars: false }) : t === 'line' ? chart.addSeries(LineSeries, { ...QUIET, color: UP, lineWidth: 2 }) : t === 'area' ? chart.addSeries(AreaSeries, { ...QUIET, lineColor: UP, lineWidth: 2, topColor: 'rgba(255,255,255,.18)', bottomColor: 'rgba(255,255,255,0)' }) : t === 'heikin' ? chart.addSeries(CandlestickSeries, { ...QUIET, upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false }) : null;
+const pointOf = (t: ChartType, c: Candle) => (t === 'line' || t === 'area' ? { time: toTime(c.time), value: c.close } : { time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close });
 
 /** Paints the zones, levels and position boxes on the chart's own canvas, under the candles, in step with scrolling and zooming. */
 class DrawingsPrimitive implements ISeriesPrimitive<Time> {
@@ -34,7 +41,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     const p = this.param, { candles, tf, drawings, signals, clean } = this.props; if (!p || candles.length < 2) return;
     const barMs = TF_MS[tf], ts = p.chart.timeScale();
     const conv: Conv = { mode: clean ? 'clean' : 'full', lastPrice: candles[candles.length - 1]!.close, width, height, barMs, firstTime: candles[0]!.time, lastTime: candles[candles.length - 1]!.time,
-      timeToX: (ms) => ts.timeToCoordinate(toTime(Math.floor(ms / barMs) * barMs)), priceToY: (price) => p.series.priceToCoordinate(price) };
+      timeToX: (ms) => ts.timeToCoordinate(toTime(bucketOf(ms, barMs))), priceToY: (price) => p.series.priceToCoordinate(price) };
     const now = conv.lastTime + barMs;
     const ids = new Set(signals.map((s) => s.signal.id));
     const items: Item[] = layer === 'bottom' ? layoutDrawings(drawings, conv, ids) : signals.flatMap((l) => layoutSignal(l.signal, conv, now));
@@ -50,8 +57,10 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
-export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick, draw, studies, digits = 2 }: ChartProps) {
-  const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf };
+export function Chart({ candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift, mt5, onTick, draw, studies, onMore, digits = 2 }: ChartProps) {
+  const saved = useLook(), main = !!draw, type: ChartType = main ? saved.type : 'candles', scale = main ? saved.scale : 'normal', volume = main && saved.volume;
+  const over = useRef<{ type: ChartType; s: Overlay | null; /** The Heikin Ashi candle before the newest one. */ haPrev: Candle | null }>({ type: 'candles', s: null, haPrev: null }), vol = useRef<ISeriesApi<'Histogram'> | null>(null), base = useRef(0), [autoFit, setAutoFit] = useState(true), more = useRef(onMore); more.current = onMore;
+  const host = useRef<HTMLDivElement>(null); const latest = useRef({ candles, tf }); latest.current = { candles, tf }; const retick = useRef<(() => void) | null>(null); useEffect(() => { const f = requestAnimationFrame(() => retick.current?.()); return () => cancelAnimationFrame(f); }, [tf]);
   const api = useRef<{ chart: IChartApi; series: ISeriesApi<'Candlestick'>; prim: DrawingsPrimitive; markers: ISeriesMarkersPluginApi<Time>; emas: ISeriesApi<'Line'>[]; swift: ISeriesApi<'Line'>; lastKey: string; seen: { n: number; t: number; open: number } | null; liveBar: Candle | null; /** Time of the newest bar on the candle series. */ top: number } | null>(null);
 
   useEffect(() => {
@@ -62,6 +71,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     const emas = [['#ffffff', 1], ['#a3a3a3', 1], ['#666666', 1]].map(([color, w]) => chart.addSeries(LineSeries, { color: color as string, lineWidth: w as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
     const swift = chart.addSeries(LineSeries, { lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     api.current = { chart, series, prim, markers, emas, swift, lastKey: '', seen: null, liveBar: null, top: 0 };
+    over.current = { type: 'candles', s: null, haPrev: null }; vol.current = null;
     // The candle countdown, under the last-price tag on the price scale (like TradingView): 05:00 down to 00:00 on a 5-minute chart.
     const cd = document.createElement('div'); cd.className = 'cdown'; cd.setAttribute('data-testid', 'countdown'); cd.hidden = true; host.current!.appendChild(cd);
     const tick = () => {
@@ -69,7 +79,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
       if (left === null || y === null) { cd.hidden = true; return; }
       cd.hidden = false; cd.textContent = countdownText(left); cd.style.top = `${Math.round(y) + 11}px`; cd.style.width = `${chart.priceScale('right').width()}px`; cd.className = `cdown ${last!.close >= last!.open ? 'up' : 'down'}`;
     };
-    tick(); const cdTimer = setInterval(tick, 500);
+    retick.current = tick; tick(); const cdTimer = setInterval(tick, 500);
     return () => { clearInterval(cdTimer); cd.remove(); api.current = null; try { chart.applyOptions({ autoSize: false }); } catch { /* already gone */ } try { chart.remove(); } catch { /* already gone */ } };
   }, []);
 
@@ -77,18 +87,18 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
   useEffect(() => {
     if (!onTick) return;
     return onTick((tick, m1) => {
-      const c = latest.current.tf === 'M1' || latest.current.tf === 'M3' ? m1 : tick; if (!c) return; // the 1- and 3-minute charts follow the 1-minute candle
-      const a = api.current, cs = latest.current.candles, last = cs[cs.length - 1]; if (!a || !last) return; const ms = TF_MS[latest.current.tf], bucket = Math.floor(c.time / ms) * ms;
+      const c = ['M1', 'M2', 'M3'].includes(latest.current.tf) ? m1 : tick; if (!c) return; // the 1- and 3-minute charts follow the 1-minute candle
+      const a = api.current, cs = latest.current.candles, last = cs[cs.length - 1]; if (!a || !last) return; const ms = TF_MS[latest.current.tf], bucket = bucketOf(c.time, ms);
       const base = a.liveBar && a.liveBar.time === bucket ? a.liveBar : bucket === last.time ? last : bucket > last.time ? null : undefined; if (base === undefined) return;
       const next: Candle = base ? { ...base, high: Math.max(base.high, c.high), low: Math.min(base.low, c.low), close: c.close } : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close };
-      if (next.time < a.top) return; a.series.update({ time: toTime(next.time), open: next.open, high: next.high, low: next.low, close: next.close }); a.liveBar = next; a.top = next.time;
+      if (next.time < a.top) return; a.series.update({ time: toTime(next.time), open: next.open, high: next.high, low: next.low, close: next.close }); const o = over.current; if (o.s) o.s.update(pointOf(o.type, o.type === 'heikin' ? heikin(next, next.time === last.time ? o.haPrev : heikin(last, o.haPrev)) : next) as never); a.liveBar = next; a.top = next.time;
     });
   }, [onTick]);
 
   useEffect(() => {
     const a = api.current; if (!a) return;
     // Another market is loading: an empty chart, never the last market's candles under the new name.
-    if (candles.length === 0) { if (a.seen) { [a.series, ...a.emas, a.swift].forEach((s) => s.setData([])); a.markers.setMarkers([]); a.seen = null; a.liveBar = null; a.top = 0; a.lastKey = ''; a.prim.props = { candles, tf, drawings: [], signals: [], clean }; a.prim.requestUpdate(); } return; }
+    if (candles.length === 0) { if (a.seen) { [a.series, ...a.emas, a.swift].forEach((s) => s.setData([])); over.current.s?.setData([]); vol.current?.setData([]); a.markers.setMarkers([]); a.seen = null; a.liveBar = null; a.top = 0; a.lastKey = ''; a.prim.props = { candles, tf, drawings: [], signals: [], clean }; a.prim.requestUpdate(); } return; }
     const bar = (c: { time: number; open: number; high: number; low: number; close: number }) => ({ time: toTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close }), n = candles.length, prev = a.seen && a.seen.open === candles[0]!.open ? a.seen : null;
     // A live tick or one new candle: move only the last bar(s), so the chart keeps the person's scroll and follows when they are at the right edge. Anything else: replace all.
     const withLive = (c: Candle): Candle => { const lb = a.liveBar; return lb && lb.time === c.time ? { ...c, high: Math.max(c.high, lb.high), low: Math.min(c.low, lb.low), close: lb.close } : c; };
@@ -100,7 +110,7 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     a.seen = { n, t: candles[n - 1]!.time, open: candles[0]!.open };
     const closes = candles.map((c) => c.close);
     [21, 50, 200].forEach((p, i) => { const e = ema(closes, p); a.emas[i]!.setData(showEma && (!clean || p === 50) ? candles.flatMap((c, j) => (Number.isFinite(e[j]) ? [{ time: toTime(c.time), value: e[j]! }] : [])) : []); });
-    if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 130), to: n + 14 }); }
+    if (a.lastKey !== resetKey) { a.lastKey = resetKey; const n = candles.length; const w = host.current!.clientWidth, show = w < 700 ? Math.max(40, Math.round(w / 6.5)) : 130; /* a phone shows fewer candles, wide enough to read */ a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + (w < 700 ? 6 : 14) }); }
     const barMs = TF_MS[tf]; const ms: SeriesMarker<Time>[] = signals.map((l) => ({ time: toTime(l.signal.time - barMs), position: l.signal.direction === 'long' ? 'belowBar' : 'aboveBar', shape: l.signal.direction === 'long' ? 'arrowUp' : 'arrowDown', color: l.signal.direction === 'long' ? '#3ecf8e' : '#ff6b6b', size: 1 } as SeriesMarker<Time>)).sort((x, y) => (x.time as number) - (y.time as number));
     a.markers.setMarkers(markers ? ms : []);
     // The Swift trend line: green in an uptrend, red in a downtrend, grey while a reversal is waiting to be confirmed.
@@ -108,12 +118,39 @@ export function Chart({ candles, tf, drawings, signals, showEma, clean, markers,
     a.prim.props = { candles, tf, drawings, signals, clean }; a.prim.requestUpdate();
   }, [candles, tf, drawings, signals, showEma, clean, markers, resetKey, swift]);
 
-  useEffect(() => { api.current?.series.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 1 / 10 ** digits } }); }, [digits]);
+  // The chart type and the volume bars are drawn from the same candles, after them.
+  const structure = `${type}|${volume}`;
+  useEffect(() => {
+    const a = api.current; if (!a) return; if (over.current.s) a.chart.removeSeries(over.current.s); if (vol.current) a.chart.removeSeries(vol.current);
+    over.current = { type, s: addOverlay(a.chart, type), haPrev: null }; vol.current = null; const plain = !over.current.s, hollow = type === 'hollow';
+    a.series.applyOptions({ upColor: plain && !hollow ? UP : CLEAR, downColor: plain ? DOWN : CLEAR, wickUpColor: plain ? UP : CLEAR, wickDownColor: plain ? DOWN : CLEAR, borderVisible: hollow, borderUpColor: UP, borderDownColor: DOWN });
+    if (volume) { vol.current = a.chart.addSeries(HistogramSeries, { ...QUIET, priceScaleId: 'vol', priceFormat: { type: 'volume' } }); vol.current.setSeriesOrder(0); a.chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } }); }
+    over.current.s?.applyOptions({ priceFormat: a.series.options().priceFormat });
+  }, [structure]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const a = api.current; if (!a) return; const o = over.current, live = a.liveBar, cs = live && candles.length && live.time >= candles[candles.length - 1]!.time ? [...(live.time === candles[candles.length - 1]!.time ? candles.slice(0, -1) : candles), live] : candles;
+    if (o.s) { const pts = o.type === 'heikin' ? heikinAll(cs) : cs; o.s.setData(pts.map((c) => pointOf(o.type, c)) as never); o.haPrev = o.type === 'heikin' ? heikinAll(candles.slice(0, -1)).at(-1) ?? null : null; }
+    vol.current?.setData(candles.flatMap((c) => (c.volume ? [{ time: toTime(c.time), value: c.volume, color: c.close >= c.open ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.10)' }] : [])));
+  }, [candles, structure]);
+
+  // Log and percent scales. Percent only relabels the axis (change since the first candle in view), so every line stays where its price is.
+  useEffect(() => {
+    const a = api.current; if (!a) return; a.chart.priceScale('right').applyOptions({ mode: scale === 'log' ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal });
+    const label = () => a.series.applyOptions({ priceFormat: scale === 'percent' && base.current ? { type: 'custom', minMove: 1 / 10 ** digits, formatter: (p: number) => { const v = (p / base.current - 1) * 100; return `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}%`; } } : { type: 'price', precision: digits, minMove: 1 / 10 ** digits } });
+    const seen = () => { const r = a.chart.timeScale().getVisibleLogicalRange(), cs = latest.current.candles; if (!r || !cs.length) return; if (r.from < 40) more.current?.(); if (scale === 'percent') { const c = cs[Math.max(0, Math.min(cs.length - 1, Math.ceil(r.from)))]!; if (c.close !== base.current) { base.current = c.close; label(); } } };
+    base.current = 0; seen(); label(); a.chart.timeScale().subscribeVisibleLogicalRangeChange(seen); return () => { try { a.chart.timeScale().unsubscribeVisibleLogicalRangeChange(seen); } catch { /* the chart is gone */ } };
+  }, [scale, digits, resetKey, candles.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Dragging the price axis turns auto fit off, as on any trading chart; the button shows it and turns it back on.
+  useEffect(() => { const el = host.current, a = api.current; if (!el || !a || !main) return; const read = () => setTimeout(() => { if (api.current) setAutoFit(a.chart.priceScale('right').options().autoScale); }, 0); el.addEventListener('pointerup', read); el.addEventListener('dblclick', read); el.addEventListener('wheel', read, { passive: true }); return () => { el.removeEventListener('pointerup', read); el.removeEventListener('dblclick', read); el.removeEventListener('wheel', read); }; }, [main]);
+  const fit = (on: boolean) => { api.current?.chart.priceScale('right').applyOptions({ autoScale: on }); setAutoFit(on); };
+  useEffect(() => { fit(true); }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
 
   const ui = useDrawInteraction(host, api, latest, draw, digits);
   const st = useStudySeries(api, host, candles, studies?.list, digits);
   const box = host.current ? { w: host.current.clientWidth, h: host.current.clientHeight } : { w: 600, h: 400 };
   return <div ref={host} className={`chart${draw && draw.tool !== 'cursor' ? ' drawing' : ''}`} data-testid="chart">
+    {main && <div className="scalebar" role="group" aria-label="Price scale">{([['percent', '%', 'Percent scale'], ['log', 'log', 'Log scale']] as const).map(([k, t, name]) => <button key={k} className={scale === k ? 'on' : ''} aria-pressed={scale === k} aria-label={name} title={name} onClick={() => setLook({ scale: scale === k ? 'normal' : k })}>{t}</button>)}<button className={autoFit ? 'on' : ''} aria-pressed={autoFit} aria-label="Fit price" title="Fit the price to the screen" onClick={() => fit(!autoFit)}>auto</button></div>}
     {studies && <StudyLegend boxes={st.boxes} hover={st.hover} studies={studies} n={candles.length} />}
     {draw?.selected && !draw.hidden && <ObjectBar d={draw.selected} draw={draw} barMs={TF_MS[tf]} />}
     {draw && draw.tool !== 'cursor' && <div className="drawhint" role="status">{toolHint(draw.tool)}<button onClick={() => draw.setTool('cursor')}>Esc</button></div>}

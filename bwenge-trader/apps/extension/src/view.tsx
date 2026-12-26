@@ -20,7 +20,7 @@ export function Header({ v, onRefresh }: { v: ExtView; onRefresh: () => void }) 
       <Mark size={22} />
       <div className="px"><b>{r?.price ? r.price.toFixed(2) : '—'}</b><small className={(r?.change ?? 0) >= 0 ? 'up' : 'down'}>{(r?.change ?? 0) >= 0 ? '▲' : '▼'} {Math.abs(r?.change ?? 0).toFixed(2)}</small></div>
       <BiasChips v={v} />
-      <span className={`chip ${demo ? 'blue' : 'green'}`} title={demo ? 'Demo data. Add a Twelve Data key in settings for live prices.' : 'Live XAUUSD'}><Icon name={demo ? 'flask' : 'live'} size={13} /></span>
+      <span className={`chip ${demo ? 'blue' : 'green'}`} title={demo ? 'Demo prices. Turn them off in settings.' : 'Live XAUUSD'}><Icon name={demo ? 'flask' : 'live'} size={13} /></span>
       <button className="ib" onClick={onRefresh} title="Refresh" aria-label="Refresh"><Icon name="bolt" size={16} /></button>
     </header>
   );

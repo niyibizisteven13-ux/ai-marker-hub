@@ -1,15 +1,16 @@
 import { parseSettings, type RunState, type Settings } from '@bwenge/core';
 import type { CandleSet, Timeframe } from '@bwenge/engine';
 
-/** Everything the extension remembers lives in chrome.storage.local, on this computer only. The data key is stored here and nowhere else. */
-export interface Stored { settings: Settings; apiKey: string; run: RunState | undefined; sets: CandleSet; fetchedAt: Partial<Record<Timeframe, number>>; notified: string[]; demoCursor: number }
+/** Everything the extension remembers lives in chrome.storage.local, on this computer only. */
+export interface Stored { settings: Settings; demo: boolean; run: RunState | undefined; sets: CandleSet; fetchedAt: Partial<Record<Timeframe, number>>; notified: string[]; demoCursor: number }
 const get = <T,>(key: string): Promise<T | undefined> => chrome.storage.local.get(key).then((r) => r[key] as T | undefined);
 const set = (key: string, value: unknown) => chrome.storage.local.set({ [key]: value });
 
 export const loadSettings = async (): Promise<Settings> => parseSettings(await get<Partial<Settings>>('settings'));
 export const saveSettings = (s: Settings) => set('settings', s);
-export const loadApiKey = async () => (await get<string>('apiKey')) ?? '';
-export const saveApiKey = (k: string) => set('apiKey', k.trim());
+/** Demo prices instead of live ones. */
+export const loadDemo = async () => (await get<boolean>('demo')) === true;
+export const saveDemo = (on: boolean) => set('demo', on);
 export const loadRun = () => get<RunState>('run');
 export const saveRun = (r: RunState) => set('run', r);
 export const loadSets = async (): Promise<CandleSet> => (await get<CandleSet>('sets')) ?? {};

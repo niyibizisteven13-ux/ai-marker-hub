@@ -5,7 +5,7 @@
   "description": "XAUUSD analysis signals beside your chart: zones, entry, stop loss and targets. Analysis only.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "sidePanel", "alarms", "notifications", "clipboardWrite"],
-  "host_permissions": ["https://api.twelvedata.com/*"],
+  "host_permissions": ["https://api.hyperliquid.xyz/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "sidepanel.html" },
   "options_page": "options.html",

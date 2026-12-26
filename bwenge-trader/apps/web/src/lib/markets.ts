@@ -1,5 +1,5 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { isSymbolId, priceText, specOf, type SymbolId } from '@bwenge/data';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { isSymbolId, priceText, sourceOf, specOf, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
 import type { Signal } from '@bwenge/engine';
 import { DEFAULT_SETTINGS, isActive, type LoggedSignal, type Settings } from '@bwenge/core';
 
@@ -38,9 +38,21 @@ function poller<T>(url: string, everyMs: number) {
   return { subscribe, get: () => data };
 }
 const none = () => () => {}, nil = () => null;
-const board = poller<{ markets?: MarketRow[] }>('/api/markets', 5_000), wire = poller<News>('/api/news', 15_000);
+const board = poller<{ markets?: MarketRow[] }>('/api/markets', 5_000), wire = poller<News>('/api/news', 5_000);
 export const useMarkets = (on: boolean): MarketRow[] | null => { const d = useSyncExternalStore(on ? board.subscribe : none, on ? board.get : nil); return Array.isArray(d?.markets) ? d.markets : null; };
 export const useNews = (on: boolean): News | null => { const d = useSyncExternalStore(on ? wire.subscribe : none, on ? wire.get : nil); return Array.isArray(d?.items) ? { ...d, events: d.events ?? [] } : null; };
+
+/** Every market's live price from one stream, open while something shows it and the tab is visible. Each row listens to its own market only. */
+const prices = (() => {
+  const last = new Map<string, number>(), subs = new Map<string, Set<() => void>>(); let es: EventSource | null = null, n = 0;
+  const sync = () => { const want = n > 0 && !document.hidden && typeof EventSource !== 'undefined'; if (want && !es) { es = new EventSource('/api/prices/stream'); es.onmessage = (e) => { try { for (const [id, p] of Object.entries(JSON.parse(e.data as string) as Record<string, number>)) if (p > 0 && last.get(id) !== p) { last.set(id, p); subs.get(id)?.forEach((f) => f()); } } catch { /* a broken line */ } }; } else if (!want && es) { es.close(); es = null; last.clear(); } };
+  return { get: (id: string) => last.get(id) ?? null, subscribe: (id: string, f: () => void) => { const s = subs.get(id) ?? new Set(); subs.set(id, s); s.add(f); if (n++ === 0) document.addEventListener('visibilitychange', sync); sync(); return () => { s.delete(f); if (--n === 0) { document.removeEventListener('visibilitychange', sync); setTimeout(sync, 1000); } }; } };
+})();
+export const useLivePrice = (id: SymbolId, on: boolean): number | null => { const sub = useCallback((f: () => void) => (on ? prices.subscribe(id, f) : () => {}), [id, on]); return useSyncExternalStore(sub, () => (on ? prices.get(id) : null), nil); };
+/** Today's change at the price of this moment (the board measures it every few seconds). */
+export const liveChange = (r: Pick<MarketRow, 'price' | 'change'> | undefined, p: number | null): number | null => (!r || r.change === null || r.price === null ? null : p === null ? r.change : (p / (r.price / (1 + r.change / 100)) - 1) * 100);
+/** The markets this server really has a feed for; without a server, the ones that need no switch. */
+export const offered = (rows: MarketRow[] | null): SymbolId[] => { const have = rows ? new Set(rows.map((r) => r.id)) : null; return SYMBOL_IDS.filter((id) => (have ? have.has(id) : !!sourceOf(id))); };
 
 const KEY = 'bwenge.stars.v1'; let stars: SymbolId[] = (() => { try { const a = JSON.parse(localStorage.getItem(KEY) ?? 'null') as unknown; return Array.isArray(a) ? a.filter(isSymbolId) : ['XAUUSD', 'BTCUSD', 'EURUSD']; } catch { return ['XAUUSD', 'BTCUSD', 'EURUSD']; } })();
 const starSubs = new Set<() => void>();

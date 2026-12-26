@@ -1,4 +1,4 @@
-import type { Drawing, Signal, ZoneKind } from '@bwenge/engine';
+import { bucketOf, type Drawing, type Signal, type ZoneKind } from '@bwenge/engine';
 import { isActive } from '@bwenge/core';
 
 export interface Conv { /** 'clean' draws only what matters for the trade; 'full' draws everything the engine found. */ mode?: 'clean' | 'full'; lastPrice?: number; timeToX(ms: number): number | null; priceToY(p: number): number | null; width: number; height: number; firstTime: number; lastTime: number; barMs: number }
@@ -21,8 +21,8 @@ function xRange(from: number, to: number | null, c: Conv): [number, number] | nu
 
 /** Where a moment is on the screen, even when it is off the loaded candles: measured from the newest candle at the chart's own pixels-per-candle. */
 function xAt(t: number, c: Conv): number | null {
-  const direct = c.timeToX(Math.floor(t / c.barMs) * c.barMs); if (direct !== null) return direct;
-  const a = c.timeToX(Math.floor(c.lastTime / c.barMs) * c.barMs), b = c.timeToX(Math.floor(c.firstTime / c.barMs) * c.barMs); const bars = (c.lastTime - c.firstTime) / c.barMs; if (a === null || b === null || bars <= 0) return null;
+  const direct = c.timeToX(bucketOf(t, c.barMs)); if (direct !== null) return direct;
+  const a = c.timeToX(bucketOf(c.lastTime, c.barMs)), b = c.timeToX(bucketOf(c.firstTime, c.barMs)); const bars = (c.lastTime - c.firstTime) / c.barMs; if (a === null || b === null || bars <= 0) return null;
   return a - ((c.lastTime - t) / c.barMs) * ((a - b) / bars);
 }
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];

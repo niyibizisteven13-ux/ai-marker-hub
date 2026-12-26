@@ -3,10 +3,10 @@ import { isOpenFor, isSymbolId, lotValue, marketOf, newsMatters, priceText, sear
 
 const at = (s: string) => Date.parse(`${s}Z`);
 describe('markets', () => {
-  it('names every market at Twelve Data and has sane costs', () => {
+  it('names every market at a public feed and has sane costs', () => {
     expect(SYMBOL_IDS.length).toBeGreaterThanOrEqual(25);
-    for (const s of Object.values(SYMBOLS)) { expect(vendorSymbol('twelvedata', s.id)).toBeTruthy(); expect(s.spread).toBeGreaterThan(0); expect(s.maxSpread).toBeGreaterThan(s.spread); expect(s.label).not.toMatch(/undefined/); }
-    expect(vendorSymbol('twelvedata', 'USDJPY')).toBe('USD/JPY'); expect(vendorSymbol('coinbase', 'ETHUSD')).toBe('ETH-USD'); expect(() => vendorSymbol('coinbase', 'AAPL')).toThrow();
+    for (const s of Object.values(SYMBOLS)) { expect(s.vendor.hyperliquid ?? s.vendor.kraken).toBeTruthy(); expect(s.spread).toBeGreaterThan(0); expect(s.maxSpread).toBeGreaterThan(s.spread); expect(s.label).not.toMatch(/undefined/); }
+    expect(vendorSymbol('hyperliquid', 'USDJPY')).toBe('xyz:JPY'); expect(vendorSymbol('hyperliquid', 'ETHUSD')).toBe('ETH'); expect(() => vendorSymbol('kraken', 'AAPL')).toThrow();
     expect(isSymbolId('constructor')).toBe(false);
   });
   it('turns a price move into dollars, also when the dollar comes first', () => {

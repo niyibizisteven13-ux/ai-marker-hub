@@ -47,16 +47,16 @@ Open **http://127.0.0.1:5174**. It starts in **Demo**: a synthetic gold chart re
 * **Signal tab:** entry, stop, targets, confidence, the reasons, a plain-language explanation, and a **suggested lot size** from your account size and risk percent (1 lot = 100 oz). When there is no setup it tells you why not, per direction.
 * **Log and Performance:** every signal with its status (waiting, entered, target hit, stop hit, expired), win rate, average R, drawdown and a result curve. Under 30 finished signals it says the numbers are unreliable.
 * **Settings:** risk, minimum reward:risk and confidence, spread assumption, which detectors run, which sessions are allowed, and a news filter where you list the events to avoid (times in UTC). Saved in your browser.
-* **Real chart:** when the server has a data key the app opens on **Live** by itself (Twelve Data, updated once per candle close). The **TV** switch in the top bar shows TradingView's own real-time XAUUSD chart (its free embeddable widget) next to the same signal panel; zones cannot be drawn on TradingView's widget, so the **Pine** button copies a script that draws them on your own TradingView chart.
+* **Real chart:** the app opens on **Live** by itself (public feeds, no key). The **TV** switch in the top bar shows TradingView's own real-time XAUUSD chart (its free embeddable widget) next to the same signal panel; zones cannot be drawn on TradingView's widget, so the **Pine** button copies a script that draws them on your own TradingView chart.
 * **File:** load your own M1, M5 or M15 CSV (MT5 or Dukascopy export) and replay it.
-* **Live:** real XAUUSD from Twelve Data (free key). Create `bwenge-trader\.env` from `.env.example`, set `TWELVEDATA_API_KEY=...`, restart `pnpm web`. The key stays on the server side of the dev server; the browser never sees it. Candles are refreshed once per candle close, which fits the free plan's daily limit.
+* **Live:** real prices for every market, no key needed (see "Live prices without a key").
 * **Phone and PWA:** the layout is responsive and the app can be installed from the browser menu. Push alerts arrive in Phase 4.
 
 Browser check: with `pnpm web` running, `node apps\web\qa\web-qa.cjs`.
 
 ## Put it online (trader.bwenge.space)
 
-Run on your own VPS next to the main app: see `deploy/README.md`. In short: DNS record, `.env` with the Twelve Data key and a password, the nginx file, then GitHub Actions, **Deploy trader**. Locally you can try the production server with `pnpm build` then `pnpm start` (http://127.0.0.1:5180).
+Run on your own VPS next to the main app: see `deploy/README.md`. In short: DNS record, `.env` with a password, the nginx file, then GitHub Actions, **Deploy trader**. Locally you can try the production server with `pnpm build` then `pnpm start` (http://127.0.0.1:5180).
 
 ## Alerts (Phase 4)
 
@@ -78,7 +78,7 @@ In Chrome open `chrome://extensions`, switch on **Developer mode**, press **Load
 * **On TradingView:** open a gold chart (XAUUSD, GOLD) and a small glass card appears in the corner (drag it, collapse it). It reads only the page's symbol and timeframe, and stays invisible on any other chart or if TradingView changes its page.
 * **Pine export:** the Pine button copies a TradingView script that draws the zones, levels and the signal's entry, stop and targets **natively on your chart**. Paste it in *Pine Editor, Add to chart*. It is a snapshot: copy again to refresh.
 * **Alerts:** a desktop notification and a BUY/SELL badge on the icon when a new signal appears, once per signal.
-* **Data:** with no key it runs on the demo chart. Open the extension's settings and paste a free Twelve Data key for live XAUUSD. The key is stored only in the extension on your computer and sent only to Twelve Data. Candles are refreshed once per candle close.
+* **Data:** live gold with no key. A switch in the settings shows demo prices instead. Candles are refreshed once per candle close.
 * Check it in a browser: `pnpm extension`, then `node apps\extension\qa\ext-qa.cjs`.
 
 Not built yet: drawing the Long/Short Position box on TradingView itself, and the MT5 web terminal. Those need testing against your logged-in account, so they come as separate, clearly marked steps.
@@ -86,7 +86,7 @@ Not built yet: drawing the Long/Short Position box on TradingView itself, and th
 ## Prove the edge on real data
 
 ```powershell
-pnpm history --days 365                 # downloads real XAUUSD M5 candles to data\xauusd-m5.csv (needs TWELVEDATA_API_KEY in .env)
+pnpm history                            # downloads real XAUUSD M15 candles to data\xauusd-m15.csv (no key)
 pnpm backtest data\xauusd-m5.csv --compare --split 0.7
 ```
 
@@ -187,7 +187,7 @@ On the paper account you can open your own market order (Paper tab, **New order*
 
 ## More than one market (BTCUSD)
 
-A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history from the same data key (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). Bitcoin has everything gold has: its own weekly brief (its week starts Monday 00:00 UTC, so there is no weekend gap; the tile shows the week's change instead), the US news calendar, edge table, signal memory, backtests, paper trading, alerts, the AI bot and every agent tool. Its candles and year of history come from Coinbase's public data (no key). Add a market by adding one entry to `SYMBOLS`.
+A switch next to the price in the header (XAU | BTC; on the phone, the Quotes list) moves the whole app to bitcoin: live history (`/api/history?symbol=BTCUSD`, cached per symbol), the chart, the signals, the technical read, the TradingView chart (`COINBASE:BTCUSD`) and the AI chat and agent (they are told which market they are analysing and read it from a small server cache). Bitcoin trades all day every day, so it is never "closed" and has no gold trading-session or news filter; its costs are a bitcoin spread, not a gold spread (`packages/data/src/symbols.ts`). Bitcoin has everything gold has: its own weekly brief (its week starts Monday 00:00 UTC, so there is no weekend gap; the tile shows the week's change instead), the US news calendar, edge table, signal memory, backtests, paper trading, alerts, the AI bot and every agent tool. Its candles and year of history come from Coinbase's public data (no key). Add a market by adding one entry to `SYMBOLS`.
 
 ## AI bot (demo money, trades by itself)
 
@@ -231,31 +231,22 @@ The chart has its own drawing tools. Drawings are stored as time and price, not 
 
 Code: the pure model is `apps/web/src/lib/tools.ts` (geometry, hit-testing, editing, undo; tested). State lives in `lib/useUserDrawings.ts`, and the chart pieces are in `components/chart/` (layer, interaction, rail, circle, object bar).
 
-## Gold from CoinGecko
+## Live prices without a key
 
-CoinGecko has no spot XAU/USD. It does price the gold-backed tokens PAX Gold (PAXG) and Tether Gold (XAUT): each one is a troy ounce held in a vault. They follow spot gold to within a few dollars and trade every day, weekends included. No key is needed.
+Every market streams from Hyperliquid's public order books: gold, silver, platinum, oil, gas, copper, the S&P 500, the Nasdaq 100, EUR/USD, GBP/USD, USD/JPY, 15 coins and 18 US stocks. There is no account, no key and no bill.
 
-- **Backup source for gold:** if a Twelve Data request for gold fails (a rate limit, an outage or a bad key), the chart, the scanner and the agent get PAX Gold candles instead. The server logs it, and the agent is told the levels can differ from spot by a few dollars. A person waiting never sits out a Twelve Data rate limit when CoinGecko can answer. Without `TWELVEDATA_API_KEY`, gold comes from CoinGecko on its own; `GOLD_SOURCE=coingecko` forces it.
-- **Limits:** CoinGecko gives price samples, not candles, so candles are built from them (each one opens where the last closed). Samples are 5 minutes apart for the last day, hourly up to 90 days and daily for a year. So there are no 1- or 3-minute gold candles from it, and 5- to 30-minute history covers only about a day. Requests are spaced out and cached for a minute so the keyless plan holds; `COINGECKO_API_KEY` raises the limit.
-- **Gold on CoinGecko card** (Signal tab, gold only): both tokens' price, last move (▲/▼ with a green or red flash when the price changes), 24-hour change, a 24-hour PAX Gold line, and the gap to the chart. The card asks every 10 seconds and the server asks CoinGecko at most every 20 (CoinGecko itself updates about once a minute; it has no live stream on the free plan), with "updated Xs ago" shown. The gap follows the chart's live ticks, so it moves instantly. While spot gold is closed, it says where the tokens trade against the last spot price: a hint of the gap at the open.
-- **The agent** has a `gold_tokens` tool: price, 24-hour change, range, volume and the gap to spot. When gold is closed it can say where the tokens point.
+- **Stream:** one socket carries every market. The server sends a chart its ticks within about 40 ms (`GET /api/live/stream`) and every list the changed prices four times a second (`GET /api/prices/stream`). It pings the line and reconnects by itself.
+- **Candles:** the last 5,000 of each size (about 52 days of M15). Scrolling left on the chart loads older ones (`/api/history?before=`). Requests stay inside the public limit, and a person waiting goes before background work.
+- **What the prices are:** contracts that follow the real price, not the exchange's own tape. They trade day and night, so candles and ticks from hours when the real market is closed are left out. A broker can quote slightly differently.
+- **Thin markets:** a market whose recent candles are mostly flat is shown but never called a buy or a sell.
+- **More currency pairs:** `KRAKEN_DATA=on` adds AUD/USD, USD/CAD and USD/CHF, and uses spot EUR/USD and GBP/USD. Kraken's terms ask for its written permission first (marketdata@kraken.com), so it is off by default.
+- **`LIVE_DATA=off`** runs the demo only.
 
-Code: `packages/data/src/coingecko.ts` (tested), wired up in `apps/server/src/index.ts`; `GET /api/gold-tokens`; `apps/web/src/components/GoldTokensCard.tsx`.
+Code: `packages/data/src/{hyperliquid,kraken,symbols}.ts`, `apps/server/src/{marketData,ticks,board}.ts`, `apps/web/src/lib/markets.ts` (all tested).
 
-## Gold that moves live (XAUUSD)
+## Chart types and scales
 
-Bitcoin moves on every trade because Coinbase streams it for free. Spot gold has no free live stream, so gold moves live in one of two ways:
-
-- **`FINNHUB_API_KEY` set:** real spot ticks from Finnhub (`OANDA:XAU_USD`).
-- **No key (the default):** PAX Gold, a token worth one troy ounce of vaulted gold, streamed from Binance's public market-data feed (`paxgusdt@bookTicker`: the best bid and ask on every change, usually several times a second). The token sits a few dollars from spot, so the server measures that gap against real XAU/USD closes and takes it off every price:
-  - It measures on each closed 15-minute candle the scanner already has, so this costs no extra calls.
-  - When it has no recent measurement, it uses the 5-minute candle that just closed.
-  - The gap is smoothed, so a new measurement never makes the price jump.
-  - The chart's candle, the price, the countdown and level watches then move on every tick, at spot levels.
-- **When there are no ticks:** nothing is sent while spot gold is closed, before the first measurement (up to about 5 minutes after a restart), or when the last measurement is over 45 minutes old. Gold then updates from the data vendor as before, about every 30 seconds.
-- **Turn it off:** `GOLD_TICKS=off`.
-
-Code: `apps/server/src/goldAnchor.ts` (tested) and `binanceBookProtocol` in `apps/server/src/ticks.ts`.
+The button next to the timeframes switches between candles, hollow candles, Heikin Ashi, bars, line and area, and turns volume on or off. The corner of the chart has percent, log and auto scale. The choice is remembered on the device. Levels, drawings and signals always sit on real prices, whatever the type. Code: `apps/web/src/lib/look.ts`.
 
 ## Indicators
 
@@ -306,16 +297,11 @@ Every signal from the year of real gold history, the winners **and** the losers,
 
 ### Live chart that moves
 
-Before, the live chart refreshed only when a 5-minute candle closed, so the forming candle sat still. Now the browser asks `GET /api/live` every 5 seconds. The server shares **one** vendor call between everyone watching (default every 30 s; `LIVE_TTL_SECONDS`), stops calling when the market is closed, and caps itself at `LIVE_DAILY_BUDGET` calls a day (default 400) so the free plan (800/day) keeps room for history, BTC and alerts. The forming M5 candle is folded into M15, H1, H4 and D1, the last bar moves (and a new one starts at the bucket change), and the chart follows when you are at the right edge. A paid Twelve Data plan lets you set `LIVE_TTL_SECONDS=5` for near-tick movement.
-
-### Real-time gold with Finnhub (optional)
-
-Set `FINNHUB_API_KEY` in `bwenge-trader/.env` (never in the repo) and restart. The server opens one WebSocket to Finnhub for `OANDA:XAU_USD` (change with `FINNHUB_SYMBOL`), builds the forming 5-minute candle from the ticks, and the browser then polls `/api/live` every second (the server answers from memory, no vendor call). Twelve Data still supplies history and the true candle opens (one call per 5-minute candle). If Finnhub sends nothing for 20 s (market closed, or the symbol is not on your plan) the chart quietly returns to the 30-second Twelve Data path. `GET /api/status` shows `ticks: off | connecting | live | silent | error`, and the journal logs `ticks: subscribed…` or the vendor's error.
+Before, the live chart refreshed only when a 5-minute candle closed, so the forming candle sat still. Now the browser asks `GET /api/live` every 5 seconds. The server shares **one** call between everyone watching (default every 10 s; `LIVE_TTL_SECONDS`), stops calling when the market is closed, and caps itself at `LIVE_DAILY_BUDGET` calls a day (default 400) so the free plan (800/day) keeps room for history, BTC and alerts. The forming M5 candle is folded into M15, H1, H4 and D1, the last bar moves (and a new one starts at the bucket change), and the chart follows when you are at the right edge. A paid Twelve Data plan lets you set `LIVE_TTL_SECONDS=5` for near-tick movement.
 
 ### Instant: live stream and the free price-endpoint fallback
 
 - **Push, not poll**: `GET /api/live/stream` (Server-Sent Events). Every tick is pushed to open charts (batched to about 8 a second, one shared subscription, a ping every 15 s, at most 300 viewers). The browser folds each push into every timeframe and tells the rest of the app at most 4 times a second. Polling `/api/live` stays as the fallback and pauses while pushes arrive. If the server has no feed, the stream route answers 404 and the page just polls.
-- **Free fallback when the socket carries no gold**: with `FINNHUB_API_KEY` set, the server also polls Finnhub's price endpoint every 2 s (about 30 of the free 60 calls a minute) while the socket is silent and gold is open. A reading counts only when its own timestamp moved; if the plan refuses gold it backs off to once every 5 minutes. Nothing here needs a paid plan.
 
 ### The agent can watch the market and alert you
 
@@ -328,7 +314,6 @@ The agent used to say "I can't watch the market or send alerts". Now it has a `s
 
 ### Bitcoin ticks, and a chat that never looks stuck
 
-- **BTC is live too.** One Finnhub socket carries both markets (`OANDA:XAU_USD` and `BINANCE:BTCUSDT`; change with `FINNHUB_SYMBOL` and `FINNHUB_BTC_SYMBOL`). Each market has its own live stream (`/api/live/stream?symbol=BTCUSD`), forming candle and fallback. Bitcoin trades 24/7, so unlike gold it can be checked on a Sunday. Alerts on BTC use its ticks too. `/api/status` lists each feed's state under `feeds`. The journal prints `ticks: BTCUSD live, socket gave …` when it starts flowing.
 - **The chat shows progress at once.** The agent now streams each step as it happens ("Read the market…", "Read the technicals…") on the thinking line, and the answer is revealed in about half a second instead of dropping in (instantly with reduced motion). The page asks for the stream with `Accept: application/x-ndjson`; plain JSON still works.
 
 ### Candle countdown
@@ -342,18 +327,12 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 - **Drawings stay**: what the AI drew is kept on this device per market (up to a week) and survives reloads and switching between gold and Bitcoin, until you press × on the AI layer bar or it draws again.
 - **Countdown** is counted on the candles' own clock, so it keeps running when the data vendor is a candle or two behind; it hides only when the newest candle is old (market closed, replay, stale data). On the TradingView (TV) chart, use its own switch: Settings, Scales and lines, "Countdown to bar close".
 
-### Bitcoin from Coinbase (no key) and ticks drawn the instant they arrive
-
-- **Bitcoin data now comes from Coinbase's public market data**: REST candles (`packages/data/src/coinbase.ts`; 4-hour candles built from hourly ones, since Coinbase has none) and the public WebSocket ticker for `BTC-USD`. No account, no key, about 10 requests a second, so the chart, the agent and alerts on Bitcoin no longer fight the Twelve Data free plan. `BTC_SOURCE=twelvedata` switches back. Gold is unchanged (Twelve Data history, Finnhub ticks if `FINNHUB_API_KEY` is set).
-- **Alpaca was not used**: it has no spot gold, and its data needs broker account keys, which the safety check (`scripts/no-orders.mjs`) rightly forbids in this code.
-- **TradingView feel**: every live tick is handed straight to the chart (`series.update`) the moment it arrives, without waiting for React to re-render or the analysis to run; the page catches up at four updates a second. The server pushes ticks within 40 ms. While ticks flow the server makes no vendor calls for the live candle at all (its open is the first trade it saw in that 5 minutes).
-
 ### A chart assistant that does what you ask
 
 - **Instant drawing, no model, no credits.** Typed commands are handled in the browser the moment you press Enter: `draw a line at 48,000`, `support at 47,000 and resistance at 49,000`, `draw a zone from 47,500 to 47,800`, `draw a trend line from 47,000 to 48,000 over 50 bars`, `draw fib from 46,000 to 48,500`, `clear all drawings`. A price more than 30% from the market is refused politely, and questions or analysis requests still go to the agent (`apps/web/src/lib/drawcmd.ts`).
 - **More to draw.** Sloped trend lines (optionally running on to the right edge), Fibonacci retracements, vertical markers and text notes join levels and zones. The agent gives positions as "bars ago", never timestamps; every mark is checked in code (near the price, within the last 400 candles, at most 12) and drawn in violet. New drawings join the old ones (deduplicated, at most 40) and stay on the chart across reloads until you clear them.
 - **More the agent can do.** `clear_drawings`, `position_size` (lots, or coins on Bitcoin, for a dollar risk), `set_view` (switches timeframe and chart detail on your behalf) next to drawing, alerts, trade plans, paper orders, backtests, news and memory. The prompt lists them all and tells it to do the request, or say in one sentence what it cannot (a real order, your screen).
-- **Memory for Bitcoin too.** Bitcoin gets its own book of every possible buy and sell (`data/moves-btc.json`, built from a year of Coinbase M15 candles kept in `data/btcusd-m15.csv`), its own learned Outlook model and its own recall, each judged on newer data and charged Bitcoin's own spread (12) instead of gold's (0.3). The agent's `recall_similar` and the Outlook card now work on both markets; `GET /api/outlook?symbol=BTCUSD`, `/api/memory?symbol=BTCUSD`, `/api/memory/export.csv?book=moves&symbol=BTCUSD`. The first build takes a few minutes in the background; the journal prints `bitcoin move book built: N possible entries`.
+- **Memory for Bitcoin too.** Bitcoin gets its own book of every possible buy and sell (`data/moves-btc.json`, built from the M15 candles kept in `data/btcusd-m15.csv`), its own learned Outlook model and its own recall, each judged on newer data and charged Bitcoin's own spread (12) instead of gold's (0.3). The agent's `recall_similar` and the Outlook card now work on both markets; `GET /api/outlook?symbol=BTCUSD`, `/api/memory?symbol=BTCUSD`, `/api/memory/export.csv?book=moves&symbol=BTCUSD`. The first build takes a few minutes in the background; the journal prints `bitcoin move book built: N possible entries`.
 
 ### Email, set up properly
 

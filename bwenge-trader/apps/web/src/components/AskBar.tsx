@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Icon, Mark } from '@bwenge/ui';
+import { AiMark, Icon } from '@bwenge/ui';
 import type { useAi } from '../lib/useAi.js';
 import { AgentTools, type AgentToolsProps } from './AgentCard.js';
-import { Typed } from './AskPanel.js';
+import { RichText } from '../lib/richtext.js';
 
 const QUICK: Array<[label: string, question: string]> = [
   ['Why this move?', 'Why did price move like this? Name the key prices.'],
@@ -23,8 +23,8 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools }: { ai: ReturnType<typ
     <section className="askbar" aria-label="Ask AI">
       {!chatOpen && open && (ai.busy || answer) && (
         <div className={`ab-answer${answer?.error ? ' err' : ''}`} role="status" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
-          <Mark size={16} busy={ai.busy} />
-          <div className="ab-text">{answer ? (answer.error ? answer.text : <Typed key={ai.messages.length} text={answer.text} />) : step ?? 'Thinking'}
+          <AiMark size={18} busy={ai.busy} />
+          <div className="ab-text">{answer ? (answer.error ? answer.text : <RichText text={answer.text} />) : ai.liveText ? <RichText text={ai.liveText} /> : step ?? 'Thinking'}
             {answer?.link && <a className="upgrade" href={answer.link} target="_blank" rel="noopener noreferrer">Renew credits</a>}
             {answer?.unverified && answer.unverified.length > 0 && <span className="flag" title={`Not levels from the engine: ${answer.unverified.join(', ')}`}><Icon name="info" size={12} /> check prices</span>}
           </div>
@@ -36,7 +36,7 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools }: { ai: ReturnType<typ
         {!chatOpen && <>
           <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
             <input ref={input} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Ask about this chart" aria-label="Ask about this chart" />
-            <button type="submit" disabled={ai.busy || text.trim().length < 2} aria-label="Ask" title="Ask"><Icon name="up" size={15} /></button>
+            {ai.busy ? <button type="button" onClick={ai.stop} aria-label="Stop" title="Stop"><i className="stopdot" aria-hidden /></button> : <button type="submit" disabled={text.trim().length < 2} aria-label="Ask" title="Ask"><Icon name="up" size={15} /></button>}
           </form>
           <div className="ab-quick">{QUICK.map(([label, q]) => <button key={label} onClick={() => send(q)} disabled={ai.busy}>{label}</button>)}</div>
         </>}

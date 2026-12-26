@@ -34,5 +34,5 @@ describe('symbols', () => {
     for (const s of ['XAUUSD', 'xauusd', 'XAU/USD', 'XAU_USD', 'XAUUSDm', 'XAUUSD.pro', 'GOLD']) expect(isGoldSymbol(s), s).toBe(true);
     for (const s of ['EURUSD', 'XAGUSD', 'BTCUSD']) expect(isGoldSymbol(s), s).toBe(false);
   });
-  it('maps to the vendor name', () => { expect(vendorSymbol('twelvedata')).toBe('XAU/USD'); expect(vendorSymbol('Yahoo')).toBe('GC=F'); expect(() => vendorSymbol('nobody')).toThrow(); });
+  it('maps to the vendor name', () => { expect(vendorSymbol('hyperliquid')).toBe('xyz:GOLD'); expect(vendorSymbol('Yahoo')).toBe('GC=F'); expect(() => vendorSymbol('nobody')).toThrow(); });
 });

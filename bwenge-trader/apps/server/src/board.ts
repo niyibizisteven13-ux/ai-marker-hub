@@ -10,19 +10,17 @@ export interface TrackRecord { trades: number; wins: number; winRate: number; av
 export interface BoardSignal { id: string; direction: 'long' | 'short'; status: Signal['status']; time: number; entry: number; stop: number; targets: number[]; rr: number; confidence: number; reason: string; /** The whole signal, so the chart draws exactly what the list says. */ full: Signal }
 export interface BoardRow { id: SymbolId; price: number | null; /** Percent since the last trading day's close (24 hours for crypto). */ change: number | null; spark: number[]; bias: 'up' | 'down' | 'range' | null; signal: BoardSignal | null; record: TrackRecord | null; /** When the candles were last checked. */ at: number | null; open: boolean }
 
-interface Slot { candles: Candle[]; sets: CandleSet; run?: RunState; record?: TrackRecord; at: number; failedAt: number; error?: string }
+interface Slot { /** The full history is in, so the rules can run. */ deep?: boolean; candles: Candle[]; sets: CandleSet; run?: RunState; record?: TrackRecord; at: number; failedAt: number; error?: string }
 export interface BoardOptions {
   history: (tf: Timeframe, limit: number, symbol: SymbolId) => Promise<Candle[]>;
   settings: Settings; symbols?: SymbolId[];
-  /** Markets whose vendor is free to ask are checked on every candle; the others this often, to stay inside the data plan. */
-  isFree: (symbol: SymbolId) => boolean; everyMs: number;
   /** A market another part of the server already scans (gold). */ external?: (symbol: SymbolId) => { run?: RunState; sets?: CandleSet } | null;
   /** Big scheduled events that keep signals away, for one market. */ events?: (symbol: SymbolId) => Array<{ time: number; title: string }>;
   /** Tests the market's signals on its stored candles, off the main thread. */ measure?: (symbol: SymbolId, candles: Candle[]) => Promise<BtSummary>;
   livePrice?: (symbol: SymbolId) => number | null; onSignal?: (symbol: SymbolId, s: Signal) => void; onCandles?: (symbol: SymbolId, c: Candle[]) => void;
   file?: string; now?: () => number; log?: (m: string) => void;
 }
-const KEEP = 5000, BAR = TF_MS.M15, DAY = 86_400_000;
+const KEEP = 5000, /** The quick first look: enough for a price, today's change and the small line. */ FIRST = 100, BAR = TF_MS.M15, DAY = 86_400_000;
 
 /** Percent change since the previous trading day's close; crypto has no close, so there it is 24 hours. */
 export function dayChange(c: Candle[], price: number, always: boolean): number | null {
@@ -34,6 +32,8 @@ export function dayChange(c: Candle[], price: number, always: boolean): number |
 export function sparkOf(c: Candle[], points = 32): number[] {
   const day = c.slice(-96), step = Math.max(1, Math.floor(day.length / points)); return day.filter((_, i) => (day.length - 1 - i) % step === 0).map((x) => x.close);
 }
+/** A market whose price hardly moves (most recent candles are flat) has nothing to read: it is shown, but never called a buy or a sell. */
+export const isThin = (c: Candle[]) => { const d = c.slice(-200); return d.length >= 50 && d.filter((x) => x.high === x.low).length > d.length * 0.3; };
 const signalOf = (log: LoggedSignal[], now: number): BoardSignal | null => {
   const s = [...log].reverse().find((l) => isActive(l.signal) && (l.signal.status === 'triggered' || l.signal.expiresAt > now))?.signal; if (!s) return null;
   return { id: s.id, direction: s.direction, status: s.status, time: s.time, entry: s.entryPrice, stop: s.stopLoss, targets: [...s.takeProfits], rr: s.riskReward, confidence: s.confidence, reason: s.reasons[0] ?? '', full: s };
@@ -46,29 +46,33 @@ const signalOf = (log: LoggedSignal[], now: number): BoardSignal | null => {
 export function createBoard(o: BoardOptions) {
   const now = o.now ?? Date.now, log = o.log ?? (() => {}), ids = o.symbols ?? SYMBOL_IDS, slots = new Map<SymbolId, Slot>();
   try { if (o.file && existsSync(o.file)) { const j = JSON.parse(readFileSync(o.file, 'utf8')) as { runs?: Record<string, { run?: RunState; record?: TrackRecord }> }; for (const [id, v] of Object.entries(j.runs ?? {})) if (ids.includes(id)) slots.set(id, { candles: [], sets: {}, at: 0, failedAt: 0, ...(v.run ? { run: v.run } : {}), ...(v.record ? { record: v.record } : {}) }); } } catch { /* starts empty */ }
+  // The candles are kept on disk too, so a restart starts with full charts and asks only for what is new.
+  const barsFile = o.file ? `${o.file}.candles` : null; let barsAt = now();
+  try { if (barsFile && existsSync(barsFile)) for (const [id, v] of Object.entries(JSON.parse(readFileSync(barsFile, 'utf8')) as Record<string, { at: number; c: Array<[number, number, number, number, number, number?]> }>)) if (ids.includes(id) && v.c.length) { const s = slots.get(id) ?? { candles: [], sets: {}, at: 0, failedAt: 0 }; s.candles = v.c.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, ...(volume ? { volume } : {}) })); s.sets = buildAllTimeframes(s.candles, 'M15'); s.at = v.at; s.deep = true; slots.set(id, s); } } catch { /* loaded again from the feed */ }
+  const saveBars = () => { if (!barsFile) return; barsAt = now(); try { mkdirSync(dirname(barsFile), { recursive: true }); const tmp = `${barsFile}.tmp`; writeFileSync(tmp, JSON.stringify(Object.fromEntries([...slots].filter(([, s]) => s.deep).map(([id, s]) => [id, { at: s.at, c: s.candles.map((c) => [c.time, c.open, c.high, c.low, c.close, c.volume ?? 0]) }])))); renameSync(tmp, barsFile); } catch { /* kept in memory */ } };
   const save = () => { if (!o.file) return; try { mkdirSync(dirname(o.file), { recursive: true }); const tmp = `${o.file}.tmp`; writeFileSync(tmp, JSON.stringify({ runs: Object.fromEntries([...slots].map(([k, s]) => [k, { run: s.run ? { ...s.run, drawings: [] } : undefined, record: s.record }])) }), { mode: 0o600 }); renameSync(tmp, o.file); } catch { /* kept in memory */ } };
   const slot = (id: SymbolId) => { let s = slots.get(id); if (!s) { s = { candles: [], sets: {}, at: 0, failedAt: 0 }; slots.set(id, s); } return s; };
   const settingsOf = (id: SymbolId): Settings => ({ ...o.settings, spread: specOf(id).spread, news: [...o.settings.news, ...(o.events?.(id) ?? [])] });
 
   /** Is there a candle worth asking for? A closed market is loaded once, and once more after its last candle. */
   function due(id: SymbolId, t = now()): boolean {
-    if (o.external?.(id)) return false; const s = slots.get(id); if (s && t - s.failedAt < 5 * 60_000) return false; if (!s?.candles.length) return true;
+    if (o.external?.(id)) return false; const s = slots.get(id); if (s && t - s.failedAt < 5 * 60_000) return false; if (!s?.candles.length || !s.deep) return true;
     const closed = Math.floor((t - 15_000) / BAR) * BAR, seen = s.candles[s.candles.length - 1]!.time + BAR; if (closed <= seen) return false;
     if (!isOpenFor(id, t)) return s.at < t - 30 * 60_000 && isOpenFor(id, s.at);
-    return o.isFree(id) ? Math.floor((s.at - 15_000) / BAR) * BAR < closed : t - s.at >= o.everyMs;
+    return Math.floor((s.at - 15_000) / BAR) * BAR < closed;
   }
   async function refresh(id: SymbolId): Promise<void> {
     const s = slot(id), t = now(), sp = specOf(id), last = s.candles[s.candles.length - 1];
     try {
-      const want = last ? Math.min(KEEP, Math.ceil((t - last.time) / BAR) + 4) : KEEP, got = await o.history('M15', want, id);
-      const from = got[0]?.time ?? Infinity; s.candles = [...s.candles.filter((c) => c.time < from), ...got].slice(-KEEP); s.sets = buildAllTimeframes(s.candles, 'M15'); s.at = now(); s.failedAt = 0; s.error = undefined;
+      const quick = !last, want = quick ? FIRST : s.deep ? Math.min(KEEP, Math.ceil((t - last.time) / BAR) + 4) : KEEP, got = await o.history('M15', want, id);
+      const from = got[0]?.time ?? Infinity; s.candles = [...s.candles.filter((c) => c.time < from), ...got].slice(-KEEP); s.sets = buildAllTimeframes(s.candles, 'M15'); s.at = now(); s.failedAt = 0; s.error = undefined; if (quick) return; s.deep = true;
     } catch (e) { s.failedAt = now(); s.error = (e as Error).message; log(`board: ${id} failed (${s.error})`); return; }
-    if (s.candles.length < 80) return;
+    if (s.candles.length < 80) return; if (now() - barsAt > 10 * 60_000) saveBars();
     const cfg = settingsOf(id), market = marketOf(id), fresh: Signal[] = [], missed = s.run?.processedTo ? s.candles.filter((c) => c.time > s.run!.processedTo) : [];
     if (missed.length > 1 && missed.length <= 100) for (const c of missed.slice(0, -1)) { const r = stepRun(s.run, setsAt(s.sets, c.time + BAR), cfg, c.time + BAR, market); s.run = r.state; fresh.push(...r.fresh); }
     const r = stepRun(s.run, s.sets, cfg, t, market); s.run = r.state; fresh.push(...r.fresh); save(); o.onCandles?.(id, s.candles);
     // Only signals that can still be acted on are announced, however many candles were caught up.
-    for (const f of fresh) { const live = s.run.log.find((l) => l.signal.id === f.id)?.signal; if (live && isActive(live) && t - live.time < 90 * 60_000) { log(`board: ${sp.id} ${live.direction === 'long' ? 'buy' : 'sell'} ${priceText(id, live.entryPrice)}`); try { o.onSignal?.(id, live); } catch { /* an alert never stops the board */ } } }
+    if (!isThin(s.candles)) for (const f of fresh) { const live = s.run.log.find((l) => l.signal.id === f.id)?.signal; if (live && isActive(live) && t - live.time < 90 * 60_000) { log(`board: ${sp.id} ${live.direction === 'long' ? 'buy' : 'sell'} ${priceText(id, live.entryPrice)}`); try { o.onSignal?.(id, live); } catch { /* an alert never stops the board */ } } }
   }
   const measuring = { busy: false };
   /** Measures one market whose record is missing or a day old. */
@@ -77,18 +81,17 @@ export function createBoard(o: BoardOptions) {
     measuring.busy = true; const s = slot(id);
     try { const r = await o.measure(id, s.candles); s.record = recordOf(r, now()); save(); } catch (e) { s.record = s.record ? { ...s.record, at: now() } : undefined; log(`board: ${id} record failed (${(e as Error).message})`); } finally { measuring.busy = false; }
   }
-  const lanes = { free: false, paid: false };
-  async function lane(k: 'free' | 'paid') {
-    if (lanes[k]) return; lanes[k] = true;
-    try { for (;;) { const id = ids.filter((x) => o.isFree(x) === (k === 'free') && due(x)).sort((a, b) => (slots.get(a)?.at ?? 0) - (slots.get(b)?.at ?? 0))[0]; if (!id) break; await refresh(id); } } finally { lanes[k] = false; }
-  }
+  let working = false;
+  /** Never seen first, then the ones still missing their history, open markets before closed ones, then the oldest. */
+  const rank = (id: SymbolId) => { const s = slots.get(id); return (!s?.candles.length ? 0 : !s.deep ? 2 : 4) + (isOpenFor(id, now()) ? 0 : 1); };
+  async function work() { if (working) return; working = true; let filled = false; try { for (;;) { const id = ids.filter((x) => due(x)).sort((a, b) => rank(a) - rank(b) || (slots.get(a)?.at ?? 0) - (slots.get(b)?.at ?? 0))[0]; if (!id) break; const had = slots.get(id)?.deep; await refresh(id); if (!had && slots.get(id)?.deep) filled = true; } if (filled) saveBars(); } finally { working = false; } }
   const board = {
-    /** Refreshes whatever is due. Safe to call often: each lane works through its markets one at a time. */
-    async tick() { await Promise.all([lane('free'), lane('paid')]); await measureNext(); },
+    /** Refreshes whatever is due. Safe to call often: markets are worked through one at a time. */
+    async tick() { await work(); await measureNext(); },
     refresh, due,
     run: (id: SymbolId): RunState | undefined => slots.get(id)?.run,
-    sets: (id: SymbolId): CandleSet | undefined => { const s = slots.get(id); return s?.candles.length ? s.sets : undefined; },
-    candles: (id: SymbolId): Candle[] => slots.get(id)?.candles ?? [],
+    sets: (id: SymbolId): CandleSet | undefined => { const s = slots.get(id); return s?.deep ? s.sets : undefined; },
+    candles: (id: SymbolId): Candle[] => { const s = slots.get(id); return s?.deep ? s.candles : []; },
     setRecord(id: SymbolId, r: TrackRecord) { slot(id).record = r; save(); },
     hasRecord: (id: SymbolId) => !!slots.get(id)?.record,
     /** The live signal with this id, on any market. */
@@ -97,7 +100,7 @@ export function createBoard(o: BoardOptions) {
       const t = now();
       return ids.map((id) => {
         const ext = o.external?.(id), s = slots.get(id), run = ext?.run ?? s?.run, c = ext ? ext.sets?.M15 ?? [] : s?.candles ?? [], price = o.livePrice?.(id) ?? c[c.length - 1]?.close ?? null;
-        return { id, price, change: price === null ? null : dayChange(c, price, specOf(id).hours === 'always'), spark: sparkOf(c), bias: run?.updatedAt ? run.bias : null, signal: run ? signalOf(run.log, t) : null, record: s?.record ?? null, at: ext ? run?.updatedAt ?? null : s?.at || null, open: isOpenFor(id, t) };
+        return { id, price, change: price === null ? null : dayChange(c, price, specOf(id).hours === 'always'), spark: sparkOf(c), bias: run?.updatedAt ? run.bias : null, signal: run && !isThin(c) ? signalOf(run.log, t) : null, record: s?.record ?? null, at: ext ? run?.updatedAt ?? null : s?.at || null, open: isOpenFor(id, t) };
       });
     },
     /** Every live signal as text for the AI, strongest measured record first. */

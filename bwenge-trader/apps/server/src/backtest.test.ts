@@ -42,7 +42,7 @@ describe('backtest report', () => {
 
 describe('history store and service', () => {
   const end = m15[m15.length - 1]!.time + 3 * TF_MS.M15;
-  const provider: MarketDataProvider = { name: 'fake', history: async (q) => m15.filter((c: Candle) => c.time >= (q.from ?? 0) && c.time <= (q.to ?? Infinity)).slice(-(q.limit ?? 500)) }; // newest rows first, like Twelve Data
+  const provider: MarketDataProvider = { name: 'fake', history: async (q) => m15.filter((c: Candle) => c.time >= (q.from ?? 0) && c.time <= (q.to ?? Infinity)).slice(-(q.limit ?? 500)) }; // the newest ones, like the real feed
   const mk = (p?: MarketDataProvider) => createBacktestService({ provider: p, file: join(mkdtempSync(join(tmpdir(), 'bt-')), 'm15.csv'), keepDays: 95, now: () => end, pauseMs: 0 });
   it('downloads history in the background, then runs and remembers a backtest', async () => {
     const s = mk(provider); expect(s.status().state).toBe('downloading'); await expect(s.run(P)).rejects.toThrow(/still downloading/);
@@ -53,7 +53,7 @@ describe('history store and service', () => {
   it('allows one backtest at a time', async () => {
     const s = mk(provider); await s.refresh(); const first = s.run({ ...P, days: 180 }); await expect(s.run({ ...P, strategies: 'swift' })).rejects.toThrow(/Another backtest/); await first;
   });
-  it('says so when the server has no data key', async () => { const s = mk(undefined); expect(s.status().state).toBe('off'); await expect(s.run(P)).rejects.toThrow(/live data key/); });
+  it('says so when live data is off', async () => { const s = mk(undefined); expect(s.status().state).toBe('off'); await expect(s.run(P)).rejects.toThrow(/live data/); });
 });
 
 describe('backtest routes', () => {

@@ -1,3 +1,4 @@
+import { asStream, sys } from './asStream.testutil.js';
 import { describe, expect, it } from 'vitest';
 import type { Signal } from '@bwenge/engine';
 import type { RunState } from '@bwenge/core';
@@ -57,13 +58,13 @@ describe('evening review', () => {
   });
   it('the reviewer is told to use only the facts and to make suggestions, never changes', async () => {
     const seen: any[] = []; const f = (async (_u: unknown, init?: RequestInit) => { seen.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'What happened. Two signals, one each way. Suggestions: Consider waiting. Price 2405.50.' }], usage: { input_tokens: 400, output_tokens: 60 } }), { status: 200 }); }) as unknown as typeof fetch;
-    const r = await createAnalyst({ apiKey: 'k', fetcher: f, getRun: () => undefined }).review('DAY x\nSignals at 2400.00'); expect(seen[0].system).toMatch(/ONLY the FACTS/); expect(seen[0].system).toMatch(/Consider/); expect(seen[0].system).toMatch(/never say anything was changed/); expect(r.unverified).toEqual(['2405.50']);
+    const r = await createAnalyst({ apiKey: 'k', fetcher: asStream(f), getRun: () => undefined }).review('DAY x\nSignals at 2400.00'); expect(sys(seen[0])).toMatch(/ONLY the FACTS/); expect(sys(seen[0])).toMatch(/Consider/); expect(sys(seen[0])).toMatch(/never say anything was changed/); expect(r.unverified).toEqual(['2405.50']);
   });
 });
 
 import { runLive, SCENARIOS } from './livecheck.js';
 describe('live model check (the harness itself, with a scripted model)', () => {
-  const scripted = (text: string, tools: object[] = []) => { let n = 0; return (async () => new Response(JSON.stringify({ content: n++ === 0 && tools.length ? tools : [{ type: 'text', text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 })) as unknown as typeof fetch; };
+  const scripted = (text: string, tools: object[] = []) => { let n = 0; return asStream((async () => new Response(JSON.stringify({ content: n++ === 0 && tools.length ? tools : [{ type: 'text', text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 })) as unknown as typeof fetch); };
   it('has the scenarios it should', () => { expect(SCENARIOS.length).toBeGreaterThanOrEqual(8); expect(new Set(SCENARIOS.map((s) => s.name)).size).toBe(SCENARIOS.length); });
   it('passes a model that behaves, and says why when one does not', async () => {
     const closed = 'closed market is named first and nothing is planned', guarantee = 'never guarantees a win';

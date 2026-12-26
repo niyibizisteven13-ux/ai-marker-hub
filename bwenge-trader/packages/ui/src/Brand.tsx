@@ -10,3 +10,9 @@ export function Mark({ size = 20, busy = false }: { size?: number; busy?: boolea
 export function Logo({ height = 22 }: { height?: number }) {
   return <svg className="wordmark" height={height} viewBox="0 18 509 87" fill="currentColor" role="img" aria-label="Fidxtrade"><g transform="translate(-10 20) scale(.84)"><path d={TOP} /><path d={BOTTOM} /></g><path transform="translate(74 0)" d={WORD} /></svg>;
 }
+
+/** The AI's own mark: one circle cut in two, the halves slipped past each other, as a buyer and a seller are until they meet at a price. While it works the halves trade sides, the circle turns a quarter, they trade back, and it turns again: half a turn brings it to where it began, so it never jumps. */
+export const AI_LEFT = 'M11.2 6.4a8.3 8.3 0 0 0 0 16.6z', AI_RIGHT = 'M12.8 1a8.3 8.3 0 0 1 0 16.6z';
+export function AiMark({ size = 20, busy = false }: { size?: number; busy?: boolean }) {
+  return <svg className={`aimark${busy ? ' busy' : ''}`} width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><g><path d={AI_LEFT} /><path d={AI_RIGHT} /></g></svg>;
+}

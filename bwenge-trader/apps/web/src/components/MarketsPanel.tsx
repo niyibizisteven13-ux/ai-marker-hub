@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icon } from '@bwenge/ui';
-import { GROUPS, searchMarkets, specOf, SYMBOL_IDS, type MarketGroup, type SymbolId } from '@bwenge/data';
-import { ago, liveCalls, px, recordText, sidePct, toggleStar, useStars, type MarketRow } from '../lib/markets.js';
+import { GROUPS, searchMarkets, specOf, type MarketGroup, type SymbolId } from '@bwenge/data';
+import { ago, liveCalls, liveChange, offered, px, recordText, sidePct, toggleStar, useLivePrice, useStars, type MarketRow } from '../lib/markets.js';
 
 export type MarketView = 'all' | 'signals' | 'stars' | MarketGroup;
 const VIEWS: Array<[MarketView, string]> = [['all', 'All'], ['signals', 'Signals'], ['stars', 'Starred'], ...GROUPS];
@@ -14,6 +14,9 @@ export function Sparkline({ v, w = 56, h = 22 }: { v: number[]; w?: number; h?: 
 }
 export const Side = ({ dir }: { dir: 'long' | 'short' }) => <span className={`mk-side ${dir}`}>{dir === 'long' ? 'Buy' : 'Sell'}</span>;
 
+/** The price now and today's change, straight from the live stream. */
+export function Quote({ id, row }: { id: SymbolId; row?: MarketRow }) { const p = useLivePrice(id, !!row?.open), ch = liveChange(row, p); return <><b>{px(id, p ?? row?.price)}</b>{ch !== null && <small className={ch >= 0 ? 'up' : 'down'}>{sidePct(ch)}</small>}</>; }
+
 function Row({ id, row, on, starred, onPick }: { id: SymbolId; row?: MarketRow; on: boolean; starred: boolean; onPick: (id: SymbolId) => void }) {
   const s = specOf(id), sig = row?.open ? row.signal : null;
   return (
@@ -21,7 +24,7 @@ function Row({ id, row, on, starred, onPick }: { id: SymbolId; row?: MarketRow; 
       <button className="mk-main" onClick={() => onPick(id)} aria-current={on || undefined} aria-label={`Open ${s.name}`}>
         <span className="mk-name"><b>{s.name}{sig && <Side dir={sig.direction} />}</b><small>{id}{row && !row.open ? ', closed' : ''}</small></span>
         <Sparkline v={row?.spark ?? []} />
-        <span className="mk-px"><b>{px(id, row?.price)}</b>{row?.change !== null && row?.change !== undefined && <small className={row.change >= 0 ? 'up' : 'down'}>{sidePct(row.change)}</small>}</span>
+        <span className="mk-px"><Quote id={id} row={row} /></span>
       </button>
       <button className={`mk-star${starred ? ' on' : ''}`} onClick={() => toggleStar(id)} aria-pressed={starred} aria-label={`Star ${s.name}`} title={starred ? 'Remove star' : 'Star'}><Icon name="star" size={15} /></button>
     </li>
@@ -42,7 +45,7 @@ function Call({ row, on, onPick }: { row: MarketRow; on: boolean; onPick: (id: S
 /** Every market in one list: what it costs, how it moved, and where there is something to buy or sell. */
 export function MarketsPanel({ rows, live, symbol, onPick, view, setView, onAsk }: { rows: MarketRow[] | null; live: boolean; symbol: SymbolId; onPick: (id: SymbolId, signalId?: string) => void; view: MarketView; setView: (v: MarketView) => void; onAsk?: (q: string) => void }) {
   const [q, setQ] = useState(''), stars = useStars(), by = new Map((rows ?? []).map((r) => [r.id, r])), calls = liveCalls(rows);
-  const found = q.trim() ? searchMarkets(q) : null, ids = found ?? (view === 'all' ? SYMBOL_IDS : view === 'stars' ? SYMBOL_IDS.filter((id) => stars.includes(id)) : SYMBOL_IDS.filter((id) => specOf(id).group === view));
+  const have = offered(rows), found = q.trim() ? searchMarkets(q).filter((id) => have.includes(id)) : null, ids = found ?? (view === 'all' ? have : view === 'stars' ? have.filter((id) => stars.includes(id)) : have.filter((id) => specOf(id).group === view));
   const row = (id: SymbolId) => <Row key={id} id={id} row={by.get(id)} on={id === symbol} starred={stars.includes(id)} onPick={onPick} />;
   return (
     <div className="mk" data-testid="markets">

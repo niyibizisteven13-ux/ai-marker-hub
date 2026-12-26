@@ -44,7 +44,7 @@
 .ab-row form button { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: #fff; color: #000; } .ab-row form button:disabled { background: #2a2a2a; color: #8f8f8f; cursor: default; }
 .ab-quick { display: flex; gap: 8px; } .ab-quick button { height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line2); background: none; font-size: 13px; font-weight: 500; white-space: nowrap; } .ab-quick button:hover:not(:disabled) { background: var(--hover); } .ab-quick button:disabled { opacity: .45; }
 .askbar .agent.mini { position: static; max-width: none; flex: none; border: 0; background: none; padding: 0; } .askbar .aibar .agentbtn, .askbar .aibar .agentauto { height: 40px; }
-.ab-answer { display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 4px 18px; font-size: 14px; line-height: 1.55; } .ab-answer > .mark { margin-top: 3px; flex: none; } .ab-text { flex: 1; min-width: 0; max-height: 30vh; overflow-y: auto; } .ab-text p { margin: 0 0 6px; } .ab-text ul { margin: 0 0 6px; padding-left: 18px; } .ab-answer .ib { border: 0; background: none; } .ab-answer.err .ab-text { color: var(--red); }
+.ab-answer { display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 4px 18px; font-size: 14px; line-height: 1.55; } .ab-answer > .aimark { margin-top: 3px; flex: none; } .ab-text { flex: 1; min-width: 0; max-height: 30vh; overflow-y: auto; } .ab-text p { margin: 0 0 6px; } .ab-text ul { margin: 0 0 6px; padding-left: 18px; } .ab-answer .ib { border: 0; background: none; } .ab-answer.err .ab-text { color: var(--red); }
 @media (max-width: 1340px) { .ab-quick button:nth-child(n+2) { display: none; } } @media (max-width: 1120px) { .ab-quick { display: none; } .hd-price small { display: none; } }
 
 /* The mark, alive while the AI works */
@@ -59,3 +59,38 @@
   .menupanel { position: fixed; left: 12px; right: 12px; top: 64px; min-width: 0; } .mgroup[aria-label="Panel position"] { display: none; } .rail { display: none; } .app.phone .top { min-height: 0; } .ptitle { font-size: 20px; margin-bottom: 12px; }
 }
 @media (min-width: 901px) { .hd-left > .mark { display: none; } }
+
+/* Chart: scale buttons over the time axis, data source, chart type menu */
+.scalebar { position: absolute; right: 72px; bottom: 32px; z-index: 6; display: flex; gap: 2px; } .scalebar button { height: 24px; min-width: 26px; padding: 0 7px; border: 0; border-radius: 6px; background: rgba(0,0,0,.6); color: var(--faint, #6b6b6b); font: 500 12px/1 inherit; font-family: inherit; cursor: pointer; }
+.scalebar button:hover { color: var(--text); background: var(--hover); } .scalebar button.on { color: var(--text); } .scalebar button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.status .src { color: var(--muted); white-space: nowrap; } .mrow.vol { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; border-radius: 0 0 8px 8px; }
+@media (max-width: 900px) { .scalebar { right: 64px; bottom: 30px; } .status .src { display: none; } }
+
+.stopdot { width: 10px; height: 10px; border-radius: 2px; background: currentColor; display: block; }
+
+/* The AI. Its answers are text on the page, like a note from a colleague: no bubbles, no avatars, no chips. */
+.aimark { flex: none; overflow: visible; } .aimark path { transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
+/* Trade sides, a quarter turn, trade back, a quarter turn. */
+.aimark g { transform-origin: 12px 12px; } .aimark.busy g { animation: aiTurn 2.6s infinite; } .aimark.busy path { animation: aiL 2.6s infinite; } .aimark.busy path + path { animation-name: aiR; }
+@keyframes aiL { 0%, 4% { transform: none; animation-timing-function: cubic-bezier(.7, 0, .2, 1); } 30%, 54% { transform: translateY(-5.4px); animation-timing-function: cubic-bezier(.7, 0, .2, 1); } 80%, 100% { transform: none; } }
+@keyframes aiR { 0%, 4% { transform: none; animation-timing-function: cubic-bezier(.7, 0, .2, 1); } 30%, 54% { transform: translateY(5.4px); animation-timing-function: cubic-bezier(.7, 0, .2, 1); } 80%, 100% { transform: none; } }
+@keyframes aiTurn { 0%, 22% { transform: none; animation-timing-function: cubic-bezier(.6, 0, .15, 1); } 52%, 72% { transform: rotate(90deg); animation-timing-function: cubic-bezier(.6, 0, .15, 1); } 100% { transform: rotate(180deg); } }
+@media (prefers-reduced-motion: reduce) { .aimark.busy path, .aimark.busy g { animation: none; } .aimark.busy { animation: blink 1.6s infinite; } }
+/* Only a wait long enough to notice shows it. */
+.chartload { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; pointer-events: none; opacity: 0; animation: fadeIn .2s .22s forwards; }
+.status > span:first-child:empty { display: none; } .status .aibar { position: static; display: flex; border: 0; background: none; padding: 0; } .status { align-items: center; min-height: 36px; }
+.typed { position: absolute; z-index: 9; left: 50%; top: 42%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 2px; min-width: 150px; padding: 18px 28px; border-radius: 18px; background: rgba(28,28,28,.92); pointer-events: none; } .typed b { font-size: 40px; font-weight: 600; line-height: 1.1; } .typed span { font-size: 14px; color: var(--muted); }
+.keys { width: min(420px, calc(100vw - 32px)); margin: 12vh auto 0; background: #0d0d0d; border: 1px solid var(--line2); border-radius: 14px; } .keys header { display: flex; align-items: center; padding: 14px 12px 10px 20px; } .keys header b { flex: 1; font-size: 16px; font-weight: 600; } .keys dl { margin: 0; padding: 0 20px 12px; } .keys dl div { display: flex; align-items: center; min-height: 40px; border-top: 1px solid var(--line); font-size: 14px; } .keys dt { flex: 1; } .keys dd { margin: 0; display: flex; gap: 5px; } .keys kbd { min-width: 26px; padding: 4px 7px; border-radius: 6px; background: #222; font: 500 12px var(--font); text-align: center; }
+.ask .askhead { gap: 10px; padding-bottom: 10px; } .ask .askhead b { font-size: 16px; font-weight: 600; }
+.ask .modechip, .ask .modechip.on { border: 0; background: none; padding: 6px 4px; font-size: 13px; font-weight: 500; gap: 8px; color: var(--muted); } .ask .modechip.on { color: #fff; }
+.ask .modechip::before { content: ''; width: 26px; height: 16px; border-radius: 8px; background: radial-gradient(circle at 8px 8px, #8f8f8f 5px, transparent 5.6px) #262626; } .ask .modechip.on::before { background: radial-gradient(circle at 18px 8px, #000 5px, transparent 5.6px) #fff; }
+.ask .askhead .ib { border: 0; background: none; color: var(--muted); } .ask .askhead .ib:hover { color: #fff; }
+.ask .msgs { gap: 22px; padding: 6px 0 18px; } .ask .row { display: block; } .ask .row.user { display: flex; }
+.ask .msg.assistant { max-width: none; padding: 0; border: 0; background: none; font-size: 15px; line-height: 1.6; color: #ededed; } .ask .msg.assistant p { margin-bottom: 10px; }
+.ask .msg.user { max-width: 85%; padding: 9px 15px; border: 0; border-radius: 18px; background: #1c1c1c; font-size: 15px; line-height: 1.45; } .ask .msg.err { color: #ff9b9b; }
+.ask .thinking { font-size: 14px; gap: 12px; padding: 0; }
+.ask .steps { display: block; margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); } .ask .steps span { display: inline; padding: 0; border: 0; background: none; color: inherit; font-size: inherit; } .ask .steps span + span::before { content: ', '; } .ask .steps svg { display: none; }
+.ask .askempty { margin: auto 0 0; justify-items: start; gap: 26px; padding: 0; text-align: left; } .ask .sugg { display: block; border-top: 1px solid var(--line); }
+.ask .suggpill { width: 100%; display: flex; justify-content: space-between; padding: 15px 2px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font-size: 15px; font-weight: 500; text-align: left; } .ask .suggpill svg { color: var(--muted); transform: rotate(45deg); } .ask .suggpill:hover:not(:disabled) svg { color: #fff; } .ask .suggpill:active:not(:disabled) { transform: none; }
+.ask .composer { border: 1px solid transparent; border-radius: 22px; background: #161616; padding: 6px 6px 6px 18px; } .ask .composer:focus-within { border-color: #4a4a4a; } .ask .composer textarea { font-size: 15px; }
+.agent.card { border-left: 1px solid var(--line2) !important; border-color: var(--line2); padding: 14px 16px; } .agent .agenthead .verdict-chip { padding: 0; background: none; font-size: 15px; } .agent.buy .agenthead .verdict-chip { color: var(--green); } .agent.sell .agenthead .verdict-chip { color: var(--red); } .agent.wait .agenthead .verdict-chip, .agent.closed .agenthead .verdict-chip { color: #fff; } .agent .agenthead b { font-weight: 500; color: var(--muted); }

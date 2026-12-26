@@ -14,7 +14,7 @@ export function LearningCard({ l }: { l: LearningStatus }) {
   const skill = control && twin && control.stat.n >= 30 && twin.stat.n >= 30 ? twin.stat.avgR - control.stat.avgR : null;
   return (
     <section className="learn" data-testid="learning" aria-label="What the bot has learned">
-      <h4><Icon name="sparkle" size={13} /> What it has learned</h4>
+      <h4><Icon name="ai" size={13} /> What it has learned</h4>
       <p className="tiny">{l.lessons.toLocaleString('en-US')} lessons so far, {l.taught.toLocaleString('en-US')} of them teach the model. Real demo trades use the <b>champion</b>: {l.champion.stopAtr} ATR stop, {l.champion.rr}R target, out after {l.champion.maxBars} candles{l.championStat.n ? ` (${l.championStat.n} trades, ${R(l.championStat.avgR)} each)` : ''}. {l.on ? '' : 'Learning is switched off on this server: the champion and the rules stay fixed.'}</p>
       {l.diary.length > 0 && <div className="diary">{l.diary.slice(0, 3).map((d) => <div key={d.day} className="diaryday"><b>{d.day}</b><span>{d.headline}</span><ul>{d.lines.map((x, i) => <li key={i}>{x}</li>)}</ul></div>)}</div>}
       {!l.diary.length && <p className="tiny">The first diary entry is written when the day ends (UTC).</p>}

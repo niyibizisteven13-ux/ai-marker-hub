@@ -23,7 +23,7 @@ const candles = (tf, base) => { const n = 400, end = Math.floor(Date.now() / 100
   await d.locator('.symbtn').click(); await d.getByRole('option', { name: 'Gold' }).click(); await d.waitForTimeout(1500); ok('and gold comes back', (await d.locator('.symbtn').innerText()) === 'Gold' && /^2,[45]\d\d/.test(await d.getByTestId('price').innerText()));
   const m = await (await b.newContext({ ...devices['iPhone 14'] })).newPage(); await setup(m); await m.goto(BASE); await m.getByTestId('mt5').waitFor(); await m.getByRole('button', { name: 'Markets', exact: true }).click(); await m.locator('.mk-row:has-text("BTCUSD")').waitFor(); await m.waitForTimeout(1200);
   ok('Markets lists every market on the phone', (await m.locator('.mk-row').count()) >= 25);
-  await m.screenshot({ path: `${OUT}/mt5-quotes2.png` }); await m.locator('.mk-row:has-text("BTCUSD") .mk-main').click(); await m.waitForTimeout(1800); ok('tapping it opens the bitcoin chart', (await m.locator('.m5-sym b').innerText()).startsWith('BTCUSD, M15'));
+  await m.screenshot({ path: `${OUT}/mt5-quotes2.png` }); await m.locator('.mk-row:has-text("BTCUSD") .mk-main').click(); await m.waitForTimeout(1800); ok('tapping it opens the bitcoin chart', (await m.locator('.m5-sym b').innerText()).startsWith('Bitcoin'));
   await m.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Trade' }).click(); await m.waitForTimeout(400); ok('Trade opens (paper trading now covers bitcoin, so no gold-only notice)', (await m.locator('.m5-trade').count()) === 1 && !(await m.locator('.m5-trade').innerText()).includes('Paper trading is for gold'));
   ok('no page errors', errs.length === 0, errs.join()); await b.close(); process.exit(bad ? 1 : 0);
 })();

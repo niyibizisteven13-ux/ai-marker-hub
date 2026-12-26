@@ -15,7 +15,7 @@ export function BriefPanel({ onAnalyse, symbol = 'XAUUSD' }: { onAnalyse?: () =>
   const b = data.brief, e = data.edge, rv = data.review, ap = data.autopilot, n = data.news, good = e?.items.filter((i) => i.verdict === 'good').slice(0, 3) ?? [], weak = [...(e?.items.filter((i) => i.verdict === 'weak') ?? [])].reverse().slice(0, 3);
   return (
     <div className="stack" data-testid="brief">
-      {onAnalyse && <button className="btwatch" onClick={onAnalyse}><Icon name="sparkle" size={16} /> Analyse the week</button>}
+      {onAnalyse && <button className="btwatch" onClick={onAnalyse}><Icon name="ai" size={16} /> Analyse the week</button>}
       {rv && <div className="card"><h4><Icon name="list" size={14} />Evening review · {rv.day}</h4><div className="reviewtext">{rv.text.split(/\n+/).map((l, i) => <p key={i}>{l}</p>)}</div><p className="tiny">Written from the day's facts. Suggestions only; nothing is changed for you.</p></div>}
       {ap && ap.enabled && <div className="card"><h4><Icon name="bolt" size={14} />Autonomous agent</h4>
         <p className="tiny" style={{ margin: '0 0 6px' }}>{ap.score.trades === 0 ? 'No finished trades yet.' : `Its own paper trades: ${ap.score.trades}, win rate ${Math.round(ap.score.winRate * 100)}%, average ${ap.score.avgR >= 0 ? '+' : ''}${ap.score.avgR.toFixed(2)}R${ap.score.reliable ? '' : ' (too few to trust)'}`} · {ap.runsToday} of {ap.cap} runs today</p>

@@ -39,7 +39,7 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const [file, setFile] = useState<LoadedFile | null>(null);
   const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { setLiveAvailable(!!j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
+  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { if (typeof j.live !== 'boolean') return; setLiveAvailable(j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
 
   const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id), undefined, openStream(spec.id)) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());

@@ -1,28 +1,27 @@
 import { neededTimeframes, dueForRefresh, stepRun, BIAS_FOR, type Settings } from '@bwenge/core';
-import { TwelveDataProvider, buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
+import { HyperliquidProvider, buildAllTimeframes, generateSyntheticGold } from '@bwenge/data';
 import { TF_MS, type CandleSet, type Signal, type Timeframe } from '@bwenge/engine';
 import * as store from './storage.js';
 
 const WINDOW_DAYS = 45;
 let busy = false;
 
-/** One refresh: get candles (live with the person's data key, or the built-in demo), run the engine, store the result, alert on new signals. */
+/** One refresh: get candles (live from the public feed, or the built-in demo), run the engine, store the result, alert on new signals. */
 export async function refresh(): Promise<void> {
   if (busy) return; busy = true;
   try {
-    const settings = await store.loadSettings(), key = await store.loadApiKey(), now = Date.now();
-    const live = key !== '';
-    const sets = live ? await liveSets(settings, key, now) : await demoSets(settings);
+    const settings = await store.loadSettings(), live = !(await store.loadDemo()), now = Date.now();
+    const sets = live ? await liveSets(settings, now) : await demoSets(settings);
     const { state, fresh } = stepRun(await store.loadRun(), sets, settings, now);
     await store.saveRun(state); await store.setStatus({ mode: live ? 'live' : 'demo', error: null, at: now });
     await alertFor(fresh, live); await updateBadge(state.log.map((l) => l.signal));
   } catch (e) {
-    await store.setStatus({ mode: (await store.loadApiKey()) ? 'live' : 'demo', error: e instanceof Error ? e.message : 'Refresh failed', at: Date.now() });
+    await store.setStatus({ mode: (await store.loadDemo()) ? 'demo' : 'live', error: e instanceof Error ? e.message : 'Refresh failed', at: Date.now() });
   } finally { busy = false; }
 }
 
-async function liveSets(settings: Settings, key: string, now: number): Promise<CandleSet> {
-  const provider = new TwelveDataProvider(key); const sets = await store.loadSets(); const fetchedAt = await store.loadFetchedAt();
+async function liveSets(settings: Settings, now: number): Promise<CandleSet> {
+  const provider = new HyperliquidProvider(); const sets = await store.loadSets(); const fetchedAt = await store.loadFetchedAt();
   for (const tf of neededTimeframes(settings.entryTf, BIAS_FOR[settings.entryTf])) {
     if (!dueForRefresh(tf, fetchedAt[tf], now) && sets[tf]?.length) continue;
     sets[tf] = await provider.history({ symbol: 'XAUUSD', timeframe: tf, limit: 450 }); fetchedAt[tf] = now;
@@ -31,7 +30,7 @@ async function liveSets(settings: Settings, key: string, now: number): Promise<C
   return sets;
 }
 
-/** Without a key the extension runs on a synthetic gold chart that advances one 15-minute candle per refresh, so every part can be tried. */
+/** With demo on, the extension runs on a synthetic gold chart that advances one 15-minute candle per refresh, so every part can be tried. */
 async function demoSets(settings: Settings): Promise<CandleSet> {
   const base = generateSyntheticGold({ days: 120, seed: 21 }); let cursor = await store.loadDemoCursor();
   cursor = cursor < 100 || cursor >= base.length ? Math.floor(base.length * 0.75) : cursor + 3; await store.saveDemoCursor(cursor);
@@ -61,5 +60,5 @@ chrome.runtime.onMessage.addListener((msg: { type?: string }, sender, reply) => 
   if (msg?.type === 'open-panel' && sender.tab?.id !== undefined) { chrome.sidePanel.open({ tabId: sender.tab.id }).then(() => reply({ ok: true })).catch(() => reply({ ok: false })); return true; }
   return false;
 });
-chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && (changes.settings || changes.apiKey)) void refresh(); });
+chrome.storage.onChanged.addListener((changes, area) => { if (area !== 'local') return; if (changes.demo) void chrome.storage.local.remove(['sets', 'fetchedAt', 'run']).then(() => refresh()); else if (changes.settings) void refresh(); });
 export type { Timeframe };

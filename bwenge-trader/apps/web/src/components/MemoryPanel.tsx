@@ -34,7 +34,7 @@ function Viewer({ c, onClose, onDelete, onAsk }: { c: ChartSnap; onClose: () => 
     {c.question && <p className="tiny">You asked: "{c.question}"</p>}
     {c.why && <p className="memwhy">{c.why}</p>}
     {c.note && <p className="memwhy">Your note: {c.note}</p>}
-    <div className="memact">{onAsk && <button onClick={() => onAsk(ask)}><Icon name="sparkle" size={13} /> Ask AI about this chart</button>}<button className="ghost" onClick={() => { if (window.confirm('Delete this chart from your memory?')) onDelete(); }}>Delete</button></div>
+    <div className="memact">{onAsk && <button onClick={() => onAsk(ask)}><Icon name="ai" size={13} /> Ask AI about this chart</button>}<button className="ghost" onClick={() => { if (window.confirm('Delete this chart from your memory?')) onDelete(); }}>Delete</button></div>
   </div>;
 }
 

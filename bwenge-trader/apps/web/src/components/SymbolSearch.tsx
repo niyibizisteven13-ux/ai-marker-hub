@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@bwenge/ui';
-import { GROUPS, searchMarkets, specOf, SYMBOL_IDS, type MarketGroup, type SymbolId } from '@bwenge/data';
-import { px, sidePct, useStars, type MarketRow } from '../lib/markets.js';
-import { Side } from './MarketsPanel.js';
+import { GROUPS, searchMarkets, specOf, type MarketGroup, type SymbolId } from '@bwenge/data';
+import { offered, useStars, type MarketRow } from '../lib/markets.js';
+import { Quote, Side } from './MarketsPanel.js';
 
 /** Symbol search: type, arrow keys, Enter. Opens from the market's name or with Ctrl/Cmd+K. */
 export function SymbolSearch({ rows, symbol, onPick, onClose }: { rows: MarketRow[] | null; symbol: SymbolId; onPick: (id: SymbolId) => void; onClose: () => void }) {
   const [q, setQ] = useState(''), [g, setG] = useState<MarketGroup | null>(null), [at, setAt] = useState(0), stars = useStars(), list = useRef<HTMLUListElement>(null), box = useRef<HTMLDivElement>(null), by = new Map((rows ?? []).map((r) => [r.id, r]));
-  const all = q.trim() ? searchMarkets(q) : [...SYMBOL_IDS].sort((a, b) => Number(stars.includes(b)) - Number(stars.includes(a))), ids = g ? all.filter((id) => specOf(id).group === g) : all, cur = Math.min(at, Math.max(0, ids.length - 1));
+  const have = offered(rows), all = q.trim() ? searchMarkets(q).filter((id) => have.includes(id)) : [...have].sort((a, b) => Number(stars.includes(b)) - Number(stars.includes(a))), ids = g ? all.filter((id) => specOf(id).group === g) : all, cur = Math.min(at, Math.max(0, ids.length - 1));
   useEffect(() => { const back = document.activeElement as HTMLElement | null; return () => back?.focus?.(); }, []);
   useEffect(() => { list.current?.children[cur]?.scrollIntoView({ block: 'nearest' }); }, [cur]);
   const key = (e: React.KeyboardEvent) => {
@@ -23,7 +23,7 @@ export function SymbolSearch({ rows, symbol, onPick, onClose }: { rows: MarketRo
         <ul id="ss-list" role="listbox" aria-label="Markets" ref={list}>{ids.map((id, i) => { const s = specOf(id), r = by.get(id); return (
           <li key={id} id={`ss-${id}`} role="option" aria-selected={i === cur} className={i === cur ? 'on' : ''} onMouseMove={() => { if (i !== cur) setAt(i); }} onClick={() => onPick(id)}>
             <span className="ss-id">{id}</span><span className="ss-name">{s.name}{r?.open && r.signal && <Side dir={r.signal.direction} />}</span>
-            <span className="ss-px">{r?.price != null && <>{px(id, r.price)}{r.change !== null && <small className={r.change >= 0 ? 'up' : 'down'}>{sidePct(r.change)}</small>}</>}</span>{id === symbol ? <Icon name="check" size={15} title="On the chart" /> : <i />}
+            <span className="ss-px">{r?.price != null && <Quote id={id} row={r} />}</span>{id === symbol ? <Icon name="check" size={15} title="On the chart" /> : <i />}
           </li>); })}</ul>
         {ids.length === 0 && <p className="mk-note">No market matches “{q.trim()}”.</p>}
       </div>

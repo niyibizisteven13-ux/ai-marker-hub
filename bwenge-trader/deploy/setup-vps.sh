@@ -32,13 +32,11 @@ say "Settings file (.env)"
 if [ -f .env ]; then
   echo ".env already exists: leaving it as it is."
 else
-  read -rsp "Twelve Data API key (Enter to skip, demo data only): " TD; echo
   read -rsp "Password to protect the site (Enter for none): " PW; echo
   read -rp  "Email for alerts (Enter to skip): " EM
   KEYS="$(node scripts/vapid.mjs)"
   umask 077
   {
-    echo "TWELVEDATA_API_KEY=$TD"
     [ -n "$PW" ] && echo "TRADER_PASSWORD=$PW"
     echo "PUBLIC_URL=https://$DOMAIN"
     echo "$KEYS" | grep -v '^VAPID_SUBJECT'

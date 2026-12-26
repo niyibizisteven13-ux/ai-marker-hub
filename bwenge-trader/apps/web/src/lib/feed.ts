@@ -1,5 +1,5 @@
 import { buildAllTimeframes, generateSyntheticGold, resample } from '@bwenge/data';
-import { DERIVED_FROM, TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
+import { bucketOf, DERIVED_FROM, TF_MS, type Candle, type CandleSet, type Timeframe } from '@bwenge/engine';
 
 export type FeedMode = 'demo' | 'file' | 'live';
 export interface ReplayState { index: number; total: number; playing: boolean; speed: number }
@@ -55,7 +55,7 @@ const TICK_TFS: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
 export function applyTick(sets: CandleSet, tick: Candle, m1?: Candle): CandleSet {
   let out = sets;
   const fold = (tf: Timeframe, c: Candle) => {
-    const list = sets[tf]; if (!list?.length) return; const ms = TF_MS[tf], bucket = Math.floor(c.time / ms) * ms, last = list[list.length - 1]!;
+    const list = sets[tf]; if (!list?.length) return; const ms = TF_MS[tf], bucket = bucketOf(c.time, ms), last = list[list.length - 1]!;
     if (bucket < last.time) return; // an old candle: ignore
     let next: Candle[];
     if (bucket === last.time) { const merged = { ...last, high: Math.max(last.high, c.high), low: Math.min(last.low, c.low), close: c.close }; if (merged.high === last.high && merged.low === last.low && merged.close === last.close) return; next = [...list.slice(0, -1), merged]; }
@@ -70,7 +70,7 @@ export function applyTick(sets: CandleSet, tick: Candle, m1?: Candle): CandleSet
 export class LiveFeed extends Base implements Feed {
   readonly mode = 'live' as const; readonly label: string;
   private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
-  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol} (Twelve Data)`; }
+  constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1', 'M1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol}`; }
   snapshot(): Snapshot {
     if (this.derived.size === 0) return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null };
     if (this.dcache?.v !== this.version) { const out: CandleSet = { ...this.sets }; for (const tf of this.derived) { const base = DERIVED_FROM[tf]!, c = this.sets[base]; if (c?.length) out[tf] = resample(c, base, tf, true); } this.dcache = { v: this.version, sets: out }; }

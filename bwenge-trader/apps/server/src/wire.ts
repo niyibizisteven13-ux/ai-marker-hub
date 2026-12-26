@@ -19,8 +19,8 @@ const key = (title: string) => createHash('sha1').update(title.toLowerCase().rep
 const web = (u: unknown): string | null => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; } };
 export const levelOf = (title: string): WireItem['level'] => (/\b(breaking|emergency|surprise|unexpected(?:ly)?|halts? trading|rate decision)\b/i.test(title) ? 3 : (Math.max(1, ...THEMES.filter((t) => t.re.test(title)).map((t) => t.impact)) as WireItem['level']));
 
-export interface WireOptions { feeds?: WireFeed[]; finnhubKey?: string; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void; everyMs?: number }
-/** The news wire: many public feeds read about once a minute (Finnhub's too, with a key), merged, tied to the markets they name, newest first. */
+export interface WireOptions { feeds?: WireFeed[]; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void; everyMs?: number }
+/** The news wire: many public feeds read about once a minute, merged, tied to the markets they name, newest first. */
 export function createWire(o: WireOptions = {}) {
   const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), every = o.everyMs ?? 60_000, feeds = o.feeds ?? WIRE_FEEDS, items = new Map<string, WireItem>();
   const etag = new Map<string, string>(), rest = new Map<string, number>(); let at = 0, loading: Promise<void> | null = null, working = 0;
@@ -36,13 +36,8 @@ export function createWire(o: WireOptions = {}) {
       for (const h of parseRss(await r.text(), 40)) add(h.title, h.source || feed.name, h.time, h.url); return true;
     } catch (e) { rest.set(feed.url, now() + 10 * 60_000); log(`wire: ${feed.name || new URL(feed.url).hostname} failed (${(e as Error).message}); trying again in 10 minutes`); return false; }
   };
-  const finnhub = async () => {
-    if (!o.finnhubKey) return false; let ok = false;
-    for (const cat of ['general', 'forex', 'crypto']) try { const r = await f(`https://finnhub.io/api/v1/news?category=${cat}&token=${encodeURIComponent(o.finnhubKey)}`, { signal: AbortSignal.timeout(10_000) }); const j = r.ok ? ((await r.json()) as unknown) : null; if (Array.isArray(j)) { ok = true; for (const x of j as Array<Record<string, unknown>>) add(String(x.headline ?? ''), String(x.source ?? ''), Number(x.datetime) * 1000, x.url); } } catch { /* the other feeds go on */ }
-    return ok;
-  };
   const refresh = () => loading ?? (loading = (async () => {
-    working = (await Promise.all([...feeds.map(one), finnhub()])).filter(Boolean).length; at = now();
+    working = (await Promise.all([...feeds.map(one)])).filter(Boolean).length; at = now();
     for (const [id, x] of items) if (x.time < now() - KEEP_MS) items.delete(id); if (items.size > MAX) for (const x of [...items.values()].sort((a, b) => b.time - a.time).slice(MAX)) items.delete(x.id);
   })().finally(() => { loading = null; }));
   return {

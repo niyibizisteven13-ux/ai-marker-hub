@@ -1,5 +1,5 @@
 import type { Candle, Timeframe } from '@bwenge/engine';
-import { TF_MS } from '@bwenge/engine';
+import { bucketOf, TF_MS } from '@bwenge/engine';
 
 /**
  * Builds higher-timeframe candles from lower ones (for example M5 to M15, H1, H4, D1). Buckets are aligned to UTC (H4 at 00, 04, 08…;
@@ -14,7 +14,7 @@ export function resample(c: Candle[], from: Timeframe, to: Timeframe, keepFormin
   if (b % a !== 0) throw new Error(`${to} is not a multiple of ${from}`);
   const out: Candle[] = [];
   const groups = new Map<number, Candle[]>();
-  for (const x of c) { const s = Math.floor(x.time / b) * b; const g = groups.get(s); if (g) g.push(x); else groups.set(s, [x]); }
+  for (const x of c) { const s = bucketOf(x.time, b); const g = groups.get(s); if (g) g.push(x); else groups.set(s, [x]); }
   const starts = [...groups.keys()].sort((p, q) => p - q);
   starts.forEach((s, k) => {
     const g = groups.get(s)!; if (k === 0 && g[0]!.time > s) return; if (!keepForming && k === starts.length - 1 && g[g.length - 1]!.time + a < s + b) return;
@@ -25,9 +25,11 @@ export function resample(c: Candle[], from: Timeframe, to: Timeframe, keepFormin
   return out;
 }
 
+/** The sizes the rules read. The other chart sizes are combined from these when someone opens them. */
+const ENGINE_TFS: Timeframe[] = ['M1', 'M3', 'M5', 'M10', 'M15', 'M30', 'H1', 'H4', 'D1'];
 /** Every timeframe the engine can use that can be built from `base` (the base itself included). */
 export function buildAllTimeframes(base: Candle[], baseTf: Timeframe): Partial<Record<Timeframe, Candle[]>> {
   const out: Partial<Record<Timeframe, Candle[]>> = {};
-  for (const tf of Object.keys(TF_MS) as Timeframe[]) if (TF_MS[tf] >= TF_MS[baseTf] && TF_MS[tf] % TF_MS[baseTf] === 0) out[tf] = resample(base, baseTf, tf);
+  for (const tf of ENGINE_TFS) if (TF_MS[tf] >= TF_MS[baseTf] && TF_MS[tf] % TF_MS[baseTf] === 0) out[tf] = resample(base, baseTf, tf);
   return out;
 }

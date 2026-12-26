@@ -22,7 +22,7 @@ describe('settings', () => {
   it('round-trips through storage and clamps nonsense', () => {
     const mem: Record<string, string> = {}; const store = { getItem: (k: string) => mem[k] ?? null, setItem: (k: string, v: string) => { mem[k] = v; } };
     saveSettings({ ...DEFAULT_SETTINGS, riskPercent: 2, news: [{ time: 5, title: 'NFP' }] }, store); expect(loadSettings(store).riskPercent).toBe(2); expect(loadSettings(store).news).toEqual([{ time: 5, title: 'NFP' }]);
-    mem['bwenge.settings.v1'] = JSON.stringify({ riskPercent: 999, accountSize: -5, entryTf: 'W1', detectors: { zones: false } });
+    mem['bwenge.settings.v1'] = JSON.stringify({ riskPercent: 999, accountSize: -5, entryTf: 'M7', detectors: { zones: false } });
     const s = loadSettings(store); expect(s.riskPercent).toBe(10); expect(s.accountSize).toBe(100); expect(s.entryTf).toBe('M15'); expect(s.detectors.zones).toBe(false); expect(s.detectors.fvg).toBe(true);
     mem['bwenge.settings.v1'] = '{not json'; expect(loadSettings(store)).toEqual(DEFAULT_SETTINGS);
   });

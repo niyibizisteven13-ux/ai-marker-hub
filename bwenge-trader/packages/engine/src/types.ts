@@ -1,7 +1,9 @@
-export type Timeframe = 'M1' | 'M3' | 'M5' | 'M10' | 'M15' | 'M30' | 'H1' | 'H4' | 'D1';
-export const TF_MS: Record<Timeframe, number> = { M1: 60_000, M3: 180_000, M5: 300_000, M10: 600_000, M15: 900_000, M30: 1_800_000, H1: 3_600_000, H4: 14_400_000, D1: 86_400_000 };
+export type Timeframe = 'M1' | 'M2' | 'M3' | 'M5' | 'M10' | 'M15' | 'M30' | 'M45' | 'H1' | 'H2' | 'H3' | 'H4' | 'H6' | 'H12' | 'D1' | 'W1';
+export const TF_MS: Record<Timeframe, number> = { M1: 60_000, M2: 120_000, M3: 180_000, M5: 300_000, M10: 600_000, M15: 900_000, M30: 1_800_000, M45: 2_700_000, H1: 3_600_000, H2: 7_200_000, H3: 10_800_000, H4: 14_400_000, H6: 21_600_000, H12: 43_200_000, D1: 86_400_000, W1: 604_800_000 };
+/** When the candle holding this moment opened (UTC; weeks open on Monday). */
+export const bucketOf = (t: number, ms: number) => { const o = ms === 604_800_000 ? 345_600_000 : 0; return Math.floor((t - o) / ms) * ms + o; };
 /** Timeframes no data vendor serves: built here by combining the candles of a smaller one (3 minutes from 1, 10 from 5, 30 from 15). */
-export const DERIVED_FROM: Partial<Record<Timeframe, Timeframe>> = { M3: 'M1', M10: 'M5', M30: 'M15' };
+export const DERIVED_FROM: Partial<Record<Timeframe, Timeframe>> = { M2: 'M1', M3: 'M1', M10: 'M5', M30: 'M15', M45: 'M15', H2: 'H1', H3: 'H1', H6: 'H1', H12: 'H4', W1: 'D1' };
 
 /** One candle. `time` is the OPEN time in milliseconds since the Unix epoch (UTC). */
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }

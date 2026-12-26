@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, Logo, Mark } from '@bwenge/ui';
 import { ToolIcon } from './chart/ToolIcon.js';
+import { ChartTypeMenu } from './ChartTypeMenu.js';
+import { Menu } from './Menu.js';
+import { TF_LABEL } from '../lib/tfLabel.js';
 import { untilText, type MarketStatus } from '@bwenge/data';
 import type { Dock, Layout } from '../lib/layout.js';
 import type { FeedMode } from '../lib/feed.js';
@@ -14,22 +17,13 @@ import type { usePush } from '../lib/usePush.js';
 const DOCK_ICON: Record<Dock, string> = { right: 'M3 4h18v16H3zM15 4v16', left: 'M3 4h18v16H3zM9 4v16', bottom: 'M3 4h18v16H3zM3 14h18' };
 const Svg = ({ d, size = 16 }: { d: string; size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={d} /></svg>;
 
-/** The names traders use: 5m, 1h, 1D. */
-const TF_LABEL: Record<string, string> = { M1: '1m', M3: '3m', M5: '5m', M10: '10m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1D' };
-const PRIMARY_TFS = ['M5', 'M15', 'H1', 'H4', 'D1'];
-/** A small popover: closes on outside click or Esc. */
-function Menu({ label, trigger, children, align = 'right' }: { label: string; trigger: ReactNode; children: ReactNode; align?: 'left' | 'right' }) {
-  const [open, setOpen] = useState(false); const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!open) return; const down = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); }; document.addEventListener('mousedown', down); document.addEventListener('keydown', key); return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); }; }, [open]);
-  return <div className="menu" ref={box}><button className={`iconbtn ${open ? 'on' : ''}`} aria-label={label} aria-expanded={open} title={label} onClick={() => setOpen(!open)}>{trigger}</button>{open && <div className={`menupanel ${align}`} role="menu" onClick={(e) => { if ((e.target as HTMLElement).closest('[data-close]')) setOpen(false); }}>{children}</div>}</div>;
-}
-
+const PRIMARY_TFS = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 export interface HeaderProps {
   symbol: SymbolId; /** Opens the symbol search. */ onSearch: () => void;
   price: number | null; /** Today's change in percent, as the markets list shows it. */ pct: number | null; change: number; prevClose: number | null;
   tfs: readonly string[]; tf: string; onTf: (tf: string) => void; chartSrc: ChartSource; onChartSrc: (c: ChartSource) => void;
   indicators: number; onIndicators: () => void; live: boolean; mk: MarketStatus; sessionTip: string;
-  push: ReturnType<typeof usePush>; layout: Layout; setLayout: (l: Layout) => void; focus: boolean; setFocus: (on: boolean) => void;
+  push: ReturnType<typeof usePush>; layout: Layout; setLayout: (l: Layout) => void; focus: boolean; setFocus: (on: boolean) => void; onKeys: () => void;
   mode: FeedMode; setMode: (m: FeedMode) => void; liveAvailable: boolean | null; onFile: (f: File) => void; account: Account | null; authOn: boolean;
 }
 
@@ -47,7 +41,8 @@ export function Header(h: HeaderProps) {
         <div className="hd-price" data-testid="price"><b className={flash ? `flash-${flash}` : ''}>{h.price !== null ? px(h.symbol, h.price) : '—'}</b><small className={day ? (up ? 'up' : 'down') : ''} title={day ? 'Today' : `${up ? '+' : '−'}${px(h.symbol, Math.abs(h.change))} on this candle`}>{up ? '+' : '−'}{Math.abs(pct).toFixed(2)}%</small></div>
       </div>
       <div className="hd-mid">
-        <nav className="tfs" aria-label="Timeframe">{[...h.tfs.filter((t) => PRIMARY_TFS.includes(t)), ...(!PRIMARY_TFS.includes(h.tf) ? [h.tf] : [])].map((t) => <button key={t} className={h.tf === t ? 'on' : ''} aria-label={t} aria-pressed={h.tf === t} onClick={() => h.onTf(t)}>{TF_LABEL[t] ?? t}</button>)}{h.tfs.some((t) => !PRIMARY_TFS.includes(t)) && <Menu label="More timeframes" trigger={<Icon name="chevron" size={14} />} align="left">{h.tfs.filter((t) => !PRIMARY_TFS.includes(t)).map((t) => <button key={t} data-close className={`mrow ${h.tf === t ? 'on' : ''}`} onClick={() => h.onTf(t)}><span>{t === 'M1' ? '1 minute' : t === 'M3' ? '3 minutes' : t === 'M10' ? '10 minutes' : t === 'M30' ? '30 minutes' : t}</span></button>)}</Menu>}</nav>
+        <nav className="tfs" aria-label="Timeframe">{[...h.tfs.filter((t) => PRIMARY_TFS.includes(t)), ...(!PRIMARY_TFS.includes(h.tf) ? [h.tf] : [])].map((t) => <button key={t} className={h.tf === t ? 'on' : ''} aria-label={t} aria-pressed={h.tf === t} onClick={() => h.onTf(t)}>{TF_LABEL[t] ?? t}</button>)}{h.tfs.some((t) => !PRIMARY_TFS.includes(t)) && <Menu label="More timeframes" trigger={<Icon name="chevron" size={14} />} align="left">{h.tfs.filter((t) => !PRIMARY_TFS.includes(t)).map((t) => <button key={t} data-close className={`mrow ${h.tf === t ? 'on' : ''}`} onClick={() => h.onTf(t)}><span>{t === 'W1' ? '1 week' : t[0] === 'M' ? `${t.slice(1)} minute${t === 'M1' ? '' : 's'}` : `${t.slice(1)} hours`}</span></button>)}</Menu>}</nav>
+        {h.chartSrc === 'bwenge' && <ChartTypeMenu />}
         {h.chartSrc === 'bwenge' && <button className="hd-ind" onClick={h.onIndicators} aria-label="Indicators" title="Indicators ( / )"><ToolIcon name="fx" size={16} />Indicators{h.indicators > 0 && <b>{h.indicators}</b>}</button>}
       </div>
       <div className="hd-right">
@@ -60,10 +55,11 @@ export function Header(h: HeaderProps) {
           </div></div>
           <div className="mgroup" role="group" aria-label="Panel position"><span>Panel</span><div className="seg">{(['left', 'bottom', 'right'] as Dock[]).map((d) => <button key={d} data-close className={h.layout.open && h.layout.dock === d ? 'on' : ''} aria-pressed={h.layout.open && h.layout.dock === d} aria-label={`Panel ${d}`} title={`Panel ${d}`} onClick={() => h.setLayout({ ...h.layout, dock: d, open: true, size: d === 'bottom' ? Math.min(h.layout.size, 320) : Math.max(h.layout.size, 340) })}><Svg d={DOCK_ICON[d]} /></button>)}<button data-close className={!h.layout.open ? 'on' : ''} aria-pressed={!h.layout.open} aria-label={h.layout.open ? 'Hide panel' : 'Show panel'} title={h.layout.open ? 'Hide the panel' : 'Show the panel'} onClick={() => h.setLayout({ ...h.layout, open: !h.layout.open })}><Icon name="chevron" size={16} /></button></div></div>
           <button className="mrow" onClick={() => h.setFocus(!h.focus)} aria-pressed={h.focus} aria-label={h.focus ? 'Show panels' : 'Chart only'} data-close><Icon name={h.focus ? 'shrink' : 'expand'} size={16} /><span>{h.focus ? 'Show panels' : 'Chart only'}</span><kbd>F</kbd></button>
+          <button className="mrow" onClick={h.onKeys} data-close><Icon name="list" size={16} /><span>Shortcuts</span><kbd>?</kbd></button>
           <div className="mgroup" role="group" aria-label="Data source"><span>Data</span><div className="seg">
-            <button data-close className={h.mode === 'demo' ? 'on' : ''} onClick={() => h.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>
+            {h.liveAvailable === false && <button data-close className={h.mode === 'demo' ? 'on' : ''} onClick={() => h.setMode('demo')} title="Demo (synthetic data)" aria-label="Demo"><Icon name="flask" size={16} /></button>}
             <label className={`filebtn ${h.mode === 'file' ? 'on' : ''}`} title="Load a CSV file" aria-label="File"><Icon name="folder" size={16} /><input type="file" accept=".csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) h.onFile(f); e.target.value = ''; }} /></label>
-            <button data-close className={h.mode === 'live' ? 'on' : ''} disabled={h.liveAvailable === false} title={h.liveAvailable === false ? 'Live needs the data key on the server' : 'Live'} aria-label="Live" onClick={() => h.setMode('live')}><Icon name="live" size={16} /></button>
+            <button data-close className={h.mode === 'live' ? 'on' : ''} disabled={h.liveAvailable === false} title={h.liveAvailable === false ? 'Live prices are turned off on this server' : 'Live'} aria-label="Live" onClick={() => h.setMode('live')}><Icon name="live" size={16} /></button>
           </div></div>
           {h.push.on && <button className="mrow" data-close onClick={() => { void h.push.test(); }} aria-label="Send a test alert"><Icon name="bell" size={16} /><span>Send a test alert</span></button>}
           <label className="mgroup tzpick"><span>Time zone <small>{offsetLabel()}</small></span><select aria-label="Time zone" value={getZone()} onChange={(e) => setZone(e.target.value)}>{ZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select></label>

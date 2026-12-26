@@ -11,14 +11,15 @@
     "eval:live": "node dist/eval.mjs"
   },
   "dependencies": {
-    "@bwenge/data": "workspace:*",
-    "@bwenge/engine": "workspace:*",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@bwenge/backtest": "workspace:*",
     "@bwenge/core": "workspace:*",
+    "@bwenge/data": "workspace:*",
+    "@bwenge/engine": "workspace:*",
     "@bwenge/notify": "workspace:*",
-    "web-push": "^3.6.7",
+    "@resvg/resvg-js": "^2.6.2",
     "nodemailer": "^6.9.16",
-    "@resvg/resvg-js": "^2.6.2"
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
