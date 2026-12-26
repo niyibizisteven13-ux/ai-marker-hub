@@ -1,3 +1,4 @@
+import type { BookFeed } from './book.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { BoardRow } from './board.js';
 import type { WireItem } from './wire.js';
@@ -11,7 +12,7 @@ import type { RunLog } from './runlog.js';
 import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
-import { isSymbolId, marketStatus, statusFor, type SymbolId } from '@bwenge/data';
+import { isSymbolId, marketStatus, specOf, statusFor, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
 import { normalizeParams } from './backtester.js';
 import { AiError, type Analyst, type AiTurn } from './ai.js';
@@ -84,7 +85,7 @@ export interface AppOptions {
   backtest?: BacktestApi; /** Backtests of other markets (bitcoin), when this server keeps their history. */ backtests?: Partial<Record<SymbolId, BacktestApi>>;
   /** The AI analyst. Undefined when no Anthropic key is set. */
   ai?: Analyst;
-  alerts?: AlertsApi;
+  alerts?: AlertsApi; /** The order book of the market someone is looking at. */ book?: BookFeed;
   webRoot: string;
   /** Fetches candles from the data vendor. Undefined = no key configured (live data off). */
   history?: HistoryFn;
@@ -119,6 +120,13 @@ const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /** The whole server as one request handler, so it can be run by Node's http server or called directly in tests. */
 export function createApp(opts: AppOptions) {
+  /** One market's order book and trades, live. */
+  function bookOpen(req: IncomingMessage, res: ServerResponse, sym: string) {
+    if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown market.' }); const coin = specOf(sym).vendor.hyperliquid; if (!opts.book || !coin) return json(res, 404, { error: 'No order book for this market.' }); if (books.size >= 1000) return json(res, 503, { error: 'Too many live viewers.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write('retry: 3000\n\n'); books.add(res);
+    const off = opts.book.watch(coin, (b) => { res.write(`data: ${JSON.stringify(b)}\n\n`); }), beat = setInterval(() => res.write(': ping\n\n'), 15_000); beat.unref?.(); req.on('close', () => { books.delete(res); clearInterval(beat); off(); });
+  }
+  const books = new Set<ServerResponse>();
   const now = opts.now ?? Date.now, rate = opts.ratePerMinute ?? 120; const root = resolve(opts.webRoot);
   const cache = new Map<string, { at: number; candles: Candle[] }>(); const inflight = new Map<string, Promise<Candle[]>>();
   const hits = new Map<string, { n: number; reset: number }>(); const tries = new Map<string, { n: number; reset: number }>();
@@ -171,7 +179,12 @@ export function createApp(opts: AppOptions) {
   // Live stream (Server-Sent Events): every tick is pushed to the open charts about 8 times a second at most, with one shared subscription per market.
   type Sse = { clients: Set<ServerResponse>; off: (() => void) | null; pending: import('./ticks.js').TickInfo | null; timer: ReturnType<typeof setTimeout> | null; beat: ReturnType<typeof setInterval> | null };
   const sseBy = new Map<SymbolId, Sse>(); const sseOf = (s: SymbolId): Sse => { let x = sseBy.get(s); if (!x) { x = { clients: new Set(), off: null, pending: null, timer: null, beat: null }; sseBy.set(s, x); } return x; };
-  const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => { const v = liveCache.get(sym)?.candle; return v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle; };
+  const mergeTick = (sym: SymbolId, tk: import('./ticks.js').TickInfo): Candle => {
+    const v = liveCache.get(sym)?.candle, c = v && v.time === tk.candle.time ? { time: v.time, open: v.open, high: Math.max(v.high, tk.candle.high), low: Math.min(v.low, tk.candle.low), close: tk.price } : tk.candle;
+    // Just after a start the ticks have not seen the whole five minutes; the finished minutes have.
+    const m = opts.held?.(sym, 'M1', 6)?.filter((x) => x.time >= c.time && x.time < c.time + TF_MS.M5); if (!m?.length || m[0]!.time !== c.time) return c;
+    return { ...c, open: m[0]!.open, high: Math.max(c.high, ...m.map((x) => x.high)), low: Math.min(c.low, ...m.map((x) => x.low)) };
+  };
   const sseFlush = (sym: SymbolId) => { const x = sseOf(sym); x.timer = null; const tk = x.pending; x.pending = null; if (!tk || x.clients.size === 0) return; const data = `data: ${JSON.stringify({ candle: mergeTick(sym, tk), ...(tk.candle1 ? { m1: tk.candle1 } : {}), at: tk.at })}\n\n`; for (const r of x.clients) r.write(data); };
   const sseStop = (sym: SymbolId) => { const x = sseOf(sym); if (x.clients.size > 0) return; x.off?.(); x.off = null; if (x.beat) clearInterval(x.beat); x.beat = null; if (x.timer) clearTimeout(x.timer); x.timer = null; };
   function sseOpen(req: IncomingMessage, res: ServerResponse, sym: SymbolId) {
@@ -412,6 +425,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai });
         if (path === '/api/live/stream') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return sseOpen(req, res, sym); }
+        if (path === '/api/book/stream') return bookOpen(req, res, url.searchParams.get('symbol') ?? '');
         if (path === '/api/prices/stream') return pricesOpen(req, res);
         if (path === '/api/live') {
           if (!opts.history) return json(res, 503, { error: 'Live data is not configured on this server.' }); const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });

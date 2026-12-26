@@ -6,6 +6,18 @@ import { MAX_ACTIVE, Watches, describe as say } from './watches.js';
 
 const T = 1_800_000_000_000; const mk = (over = {}) => Watches.clean({ kind: 'above', price: 48795.26, note: 'break of resistance', ...over })!;
 function rig() { const d = mkdtempSync(join(tmpdir(), 'w-')); let t = T; const w = new Watches(join(d, 'w.json'), () => t); return { w, d, at: (x: number) => { t = x; }, file: join(d, 'w.json') }; }
+const PINE = '//@version=6\nindicator("Up")\nalertcondition(close > close[1], "Higher close", "up")\nplot(close)';
+describe('script alerts', () => {
+  const bars = (closes: number[]) => closes.map((c, i) => ({ time: T + (i - closes.length + 1) * 900_000, open: c, high: c + 1, low: c - 1, close: c, volume: 1 })), at = (closes: number[]) => { const candles = bars(closes); return { price: 1, closed: { M15: { time: candles[candles.length - 1]!.time + 900_000, close: closes[closes.length - 1]!, candles } } }; };
+  it('fires on the candle where the condition is true, once, and keeps the code out of the text', () => {
+    const { w, at: set } = rig(), a = w.add('u', 'BTCUSD', Watches.clean({ kind: 'script', code: PINE, title: 'Higher close', tf: 'M15' })!); expect(a.ok).toBe(true); expect(w.needsRun('BTCUSD', 'M15')).toBe(true); expect(say(w.active('u')[0]!)).toBe('BTCUSD Higher close (M15 candle)'); set(T + 900_000);
+    expect(w.check('BTCUSD', at([5, 4, 3]))).toEqual([]); set(T + 1_800_000); const next = at([5, 4, 3, 6]); next.closed.M15.time += 900_000; expect(w.check('BTCUSD', next)).toHaveLength(1); expect(w.active('u')).toHaveLength(0);
+  });
+  it('refuses junk and too many, and a broken or endless script stays quiet', () => {
+    expect(Watches.clean({ kind: 'script', code: '', title: 'x' })).toBeNull(); expect(Watches.clean({ kind: 'script', code: 'x'.repeat(60_001), title: 'x' })).toBeNull(); const { w } = rig(); for (let i = 0; i < 5; i++) expect(w.add('u', 'BTCUSD', Watches.clean({ kind: 'script', code: `${PINE}\n// ${i}`, title: 'Higher close' })!).ok).toBe(true); expect(w.add('u', 'BTCUSD', Watches.clean({ kind: 'script', code: `${PINE}//z`, title: 'Higher close' })!).ok).toBe(false);
+    const r = rig(); r.w.add('u', 'BTCUSD', Watches.clean({ kind: 'script', code: '//@version=6\nindicator("x")\nwhile true\n    a = 1', title: 'Higher close' })!); const t0 = performance.now(); expect(r.w.check('BTCUSD', at([1, 2, 3]))).toEqual([]); expect(performance.now() - t0).toBeLessThan(5000);
+  });
+});
 describe('watches', () => {
   it('cleans what the agent sends: kind, price, timeframe and hours are bounded; junk is refused', () => {
     expect(Watches.clean({ kind: 'above', price: '48795.2649', hours: 9999, tf: 'M1', note: '  a   b ' })).toEqual({ kind: 'above', price: 48795.26, tf: 'M15', note: 'a b', hours: 720, recheck: false });
