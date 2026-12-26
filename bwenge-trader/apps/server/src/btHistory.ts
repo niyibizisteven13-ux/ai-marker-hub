@@ -4,15 +4,31 @@ import { createHash } from 'node:crypto';
 import { dropClosedMarket, lotValue, parseCsv, specOf, type MarketDataProvider } from '@bwenge/data';
 import { downloadHistory } from '@bwenge/backtest/src/history.js';
 import { TF_MS, type Candle } from '@bwenge/engine';
-import { computeBacktest, normalizeParams, type BtParams, type BtSummary } from './backtester.js';
+import { computeBacktest, normalizeParams, type BtTf, type BtParams, type BtSummary } from './backtester.js';
 
 export interface BtStatus { state: 'off' | 'downloading' | 'ready' | 'error'; candles: number; from: number | null; to: number | null; days: number; error?: string }
 export type Bar = [number, number, number, number, number];
-export interface BacktestApi { status(): BtStatus; run(p: BtParams): Promise<BtSummary>; /** The last `days` of M15 candles as [seconds, open, high, low, close], for the live replay. */ candles(days: number): Bar[]; /** All stored M15 candles (for building the signal memory). */ all?(): Candle[] }
+export interface BacktestApi { status(): BtStatus; run(p: BtParams): Promise<BtSummary>; /** The last `days` of M15 candles as [seconds, open, high, low, close], for the live replay. */ candles(days: number, tf?: BtTf): Bar[] | Promise<Bar[]>; /** All stored M15 candles (for building the signal memory). */ all?(): Candle[] }
 
 export type BtMarket = NonNullable<Parameters<typeof computeBacktest>[3]>;
 /** What a backtest needs to know about a market. */
 export const btMarketOf = (symbol: string, price = 0): BtMarket => { const s = specOf(symbol); return { name: s.name.toLowerCase(), spread: s.spread, slippage: s.slippage, contract: lotValue(symbol, price), maxSpread: s.maxSpread, always: s.hours === 'always', digits: s.decimals }; };
+/**
+ * Tests on other candles than 15 minutes: the longest history the market's source gives in that timeframe, asked for when someone tests it and kept
+ * for ten minutes. One test at a time, like the 15-minute ones.
+ */
+export function anyTimeframe(base: BacktestApi, symbol: string, load: (tf: BtTf) => Promise<Candle[]>, workerFile?: string, now: () => number = Date.now, /** Days of 15-minute candles the source has, when that is more than the stored ones. */ deep = 0): BacktestApi {
+  const held = new Map<BtTf, { at: number; c: Promise<Candle[]> }>(); let busy = false;
+  const get = (tf: BtTf) => { const h = held.get(tf); if (h && now() - h.at < 600_000) return h.c; const c = load(tf).then((x) => x.filter((k) => k.time + TF_MS[tf] <= now())); held.set(tf, { at: now(), c }); c.catch(() => held.delete(tf)); return c; };
+  return {
+    ...base, status: () => { const s = base.status(); return deep > s.days ? { ...s, state: 'ready', days: deep } : s; },
+    candles: async (days, tf) => { if ((!tf || tf === 'M15') && !deep) return base.candles(days); const c = await get(tf ?? 'M15'), from = (c[c.length - 1]?.time ?? 0) - Math.min(365, Math.max(1, days)) * 86_400_000; return c.filter((x) => x.time >= from).map((x): Bar => [x.time / 1000, x.open, x.high, x.low, x.close]); },
+    run: async (p) => {
+      const q = normalizeParams(p); if (!q) throw new Error('Bad settings.'); if (!q.tf && !deep) return base.run(q); if (busy) throw new Error('Another backtest is running. Try again in a few seconds.'); busy = true;
+      try { const c = await get(q.tf ?? 'M15'); return await runBacktestWorker(workerFile, c, q, btMarketOf(symbol, c[c.length - 1]?.close), now); } finally { busy = false; }
+    },
+  };
+}
 /** One backtest in its own thread (in this one when there is no worker file, as in tests). */
 export const runBacktestWorker = (workerFile: string | undefined, candles: Candle[], p: BtParams, market: BtMarket, now: () => number = Date.now): Promise<BtSummary> => !workerFile || !existsSync(workerFile) ? Promise.resolve().then(() => computeBacktest(candles, p, now, market)) : new Promise((ok, no) => {
   const w = new Worker(workerFile, { workerData: { candles, params: p, market } }); const timer = setTimeout(() => { void w.terminate(); no(new Error('The backtest took too long.')); }, 120_000);

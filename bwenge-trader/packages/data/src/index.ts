@@ -9,3 +9,4 @@ export * from './stockHours.js';
 export * from './newsTags.js';
 export * from './hyperliquid.js';
 export * from './kraken.js';
+export * from './binance.js';

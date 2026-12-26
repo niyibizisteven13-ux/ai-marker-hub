@@ -2,6 +2,8 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { isSymbolId, priceText, sourceOf, specOf, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
 import type { Signal } from '@bwenge/engine';
 import { DEFAULT_SETTINGS, isActive, type LoggedSignal, type Settings } from '@bwenge/core';
+import { readSaved, writeSaved } from './saved.js';
+import { signedOut } from './net.js';
 
 export interface TrackRecord { trades: number; wins: number; winRate: number; avgR: number; days: number; reliable: boolean }
 export interface MarketSignal { id: string; direction: 'long' | 'short'; status: string; time: number; entry: number; stop: number; targets: number[]; rr: number; full: Signal }
@@ -30,15 +32,16 @@ export function oneTruth(log: LoggedSignal[], called: Signal | null, same: boole
 }
 
 /** One shared poll per route, only while something shows it and the tab is visible. */
-function poller<T>(url: string, everyMs: number) {
-  let data: T | null = null, timer: ReturnType<typeof setInterval> | undefined, off = false; const subs = new Set<() => void>();
-  const load = async () => { if (off || document.hidden) return; try { const r = await fetch(url); if (r.status === 404 || r.status === 503) { off = true; clearInterval(timer); return; } if (!r.ok) return; data = await r.json() as T; subs.forEach((f) => f()); } catch { /* keep the last answer */ } };
+function poller<T>(url: string, everyMs: number, name: string, asSaved: (x: T) => T) {
+  // The last answer of the previous visit is there before the first frame.
+  let data: T | null = (() => { const x = readSaved<T>(name); return x && typeof x === 'object' ? asSaved(x) : null; })(), savedAt = 0, timer: ReturnType<typeof setInterval> | undefined, off = false; const subs = new Set<() => void>();
+  const load = async () => { if (off || document.hidden) return; try { const r = await fetch(url); signedOut(r); if (r.status === 404 || r.status === 503) { off = true; clearInterval(timer); return; } if (!r.ok) return; data = await r.json() as T; subs.forEach((f) => f()); if (Date.now() - savedAt > 30_000) { savedAt = Date.now(); writeSaved(name, data); } } catch { /* keep the last answer */ } };
   const wake = () => { if (!document.hidden) void load(); };
   const subscribe = (f: () => void) => { subs.add(f); if (subs.size === 1) { off = false; void load(); timer = setInterval(() => void load(), everyMs); document.addEventListener('visibilitychange', wake); } return () => { subs.delete(f); if (!subs.size) { clearInterval(timer); document.removeEventListener('visibilitychange', wake); } }; };
   return { subscribe, get: () => data };
 }
 const none = () => () => {}, nil = () => null;
-const board = poller<{ markets?: MarketRow[] }>('/api/markets', 5_000), wire = poller<News>('/api/news', 5_000);
+const board = poller<{ markets?: MarketRow[] }>('/api/markets', 5_000, 'markets', (x) => ({ ...x, markets: Array.isArray(x.markets) ? x.markets.map((r) => ({ ...r, signal: null })) : undefined })) /* a saved signal is never offered as a live one */, wire = poller<News>('/api/news', 5_000, 'news', (x) => x);
 export const useMarkets = (on: boolean): MarketRow[] | null => { const d = useSyncExternalStore(on ? board.subscribe : none, on ? board.get : nil); return Array.isArray(d?.markets) ? d.markets : null; };
 export const useNews = (on: boolean): News | null => { const d = useSyncExternalStore(on ? wire.subscribe : none, on ? wire.get : nil); return Array.isArray(d?.items) ? { ...d, events: d.events ?? [] } : null; };
 

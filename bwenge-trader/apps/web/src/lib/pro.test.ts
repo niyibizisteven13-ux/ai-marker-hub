@@ -15,6 +15,8 @@ import { scriptAlerts } from '../components/pro/Alerts.js';
 import { fit } from '../components/pine/ScriptSettings.js';
 import { parseGrid } from './grid.js';
 import { trade } from './useReplay.js';
+import { closedBy, join, pageAt, startAt } from './tape.js';
+import { btTf } from './useBacktest.js';
 import { csv, readLists, readTemplates } from './kept.js';
 import { around } from '../components/pro/Bars.js';
 import { heat, sortRows } from '../components/pro/Screener.js';
@@ -61,4 +63,25 @@ describe('the rest', () => {
   it('exports candles and reads saved lists', () => { expect(csv(cs.slice(0, 1)).split('\n')).toHaveLength(2); expect(readLists([{ name: 'A', ids: ['BTCUSD', 'NOPE'] }, 5])).toEqual([{ name: 'A', ids: ['BTCUSD'] }]); expect(readTemplates('x')).toEqual([]); });
   it('goes to a far date with candles large enough to get there', () => { const now = Date.UTC(2026, 11, 20); expect(around(now - 3_600_000 * 5, 'M5', now).tf).toBe('M5'); expect(around(Date.UTC(2024, 0, 1), 'M5', now).tf).toBe('D1'); });
   it('sorts with missing values last and colours by size', () => { const r = (id: string, change: number | null) => ({ id, change, price: 1, tech: null }) as never; expect(sortRows([r('BTCUSD', null), r('XAUUSD', 1), r('ETHUSD', 3)], 'change', true).map((x) => x.id)).toEqual(['ETHUSD', 'XAUUSD', 'BTCUSD']); expect(heat(null, 3)).toBe('#111'); expect(heat(3, 3)).not.toBe(heat(1, 3)); });
+});
+
+describe('one replay moment for every chart', () => {
+  const H = 3_600_000, bar = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1 });
+  it('counts only candles that had closed, so a bigger candle never gives away what came next', () => {
+    const h1 = Array.from({ length: 24 }, (_, i) => bar(i * H)), h4 = Array.from({ length: 6 }, (_, i) => bar(i * 4 * H)), at = 10 * H;
+    expect(closedBy(h1, at, H)).toBe(10); expect(closedBy(h4, at, 4 * H)).toBe(2); expect(closedBy(h4, 12 * H, 4 * H)).toBe(3); expect(closedBy([], at, H)).toBe(0); expect(closedBy(h1, -1, H)).toBe(0);
+  });
+  it('asks for a page that reaches past the moment, never past now, and keeps it while replay walks on', () => {
+    const now = 100_000 * H, at = 50_000 * H, p = pageAt(at, H, now); expect(p).toBeGreaterThan(at + 299 * H); expect(p).toBeLessThanOrEqual(at + 600 * H); expect(pageAt(at + 5 * H, H, now)).toBe(p); expect(pageAt(now - H, H, now + 5)).toBe(now); expect(p % H).toBe(0);
+  });
+  it('starts on bigger candles when the small ones do not go back that far, and says where a young market begins', async () => {
+    const now = Date.UTC(2026, 11, 26), DAY = 24 * H, first: Record<string, number> = { M15: now - 50 * DAY, H1: now - 200 * DAY, H4: Date.UTC(2025, 11, 22), D1: Date.UTC(2025, 11, 22) }, size: Record<string, number> = { M15: H / 4, H1: H, H4: 4 * H, D1: DAY }, real = globalThis.fetch;
+    globalThis.fetch = (async (u: string) => { const q = new URL(u, 'http://x').searchParams, tf = q.get('tf')!, ms = size[tf]!, to = Number(q.get('before')), c: ReturnType<typeof bar>[] = []; for (let t = to - ms; t >= first[tf]! && c.length < 1000; t -= ms) c.unshift(bar(t)); return { ok: true, json: async () => ({ candles: c }) }; }) as never;
+    try {
+      const jan = Date.UTC(2026, 0, 1), r = await startAt('XAUUSD', 'M15', jan, now); expect(r).toMatchObject({ tf: 'H4', at: jan }); expect(await startAt('XAUUSD', 'M15', now - 10 * DAY, now)).toMatchObject({ tf: 'M15' });
+      const old = await startAt('XAUUSD', 'H4', Date.UTC(2021, 0, 1), now); expect(old!.at).toBeGreaterThan(first.D1!);
+    } finally { globalThis.fetch = real; }
+  });
+  it('joins pages without a double or a gap', () => { expect(join([bar(0), bar(H)], [bar(H), bar(2 * H)]).map((c) => c.time)).toEqual([0, H, 2 * H]); const a = [bar(0)]; expect(join(a, [bar(0)])).toBe(a); });
+  it('tests on the candles of the chart', () => { expect((['M1', 'M5', 'M30', 'H1', 'H2', 'H4', 'D1'] as const).map(btTf)).toEqual(['M5', 'M5', 'M15', 'H1', 'H1', 'H4', 'H4']); });
 });

@@ -3,7 +3,7 @@ import { bucketOf, DERIVED_FROM, TF_MS, type Candle, type CandleSet, type Timefr
 
 export type FeedMode = 'demo' | 'file' | 'live';
 export interface ReplayState { index: number; total: number; playing: boolean; speed: number }
-export interface Snapshot { sets: CandleSet; /** Changes whenever new candles arrive. */ version: number; status: string; error: string | null; replay: ReplayState | null }
+export interface Snapshot { sets: CandleSet; /** The candles that came from the server in this visit: the only ones signals may use. `sets` can also hold the ones saved on this device. */ fresh?: CandleSet; /** Changes whenever new candles arrive. */ version: number; status: string; error: string | null; replay: ReplayState | null }
 export interface Feed {
   readonly mode: FeedMode; readonly label: string;
   snapshot(): Snapshot; subscribe(cb: () => void): () => void; start(): void; stop(): void;
@@ -76,18 +76,26 @@ export function applyTick(sets: CandleSet, tick: Candle, m1?: Candle): CandleSet
 export class LiveFeed extends Base implements Feed {
   readonly mode = 'live' as const; readonly label: string;
   private sets: CandleSet = {}; private timer: ReturnType<typeof setTimeout> | null = null; private error: string | null = null; private status = 'Loading…'; private stopped = false;
+  /** Candles saved on this device: drawn at once, each timeframe until its real answer arrives. No tick is ever put on them. */
+  private old: CandleSet = {}; private refreshedAt = 0;
+  seed(saved: CandleSet) { const add = Object.entries(saved).filter(([tf, c]) => c?.length && !this.sets[tf as Timeframe]?.length && !this.old[tf as Timeframe]); if (!add.length) return; this.old = { ...this.old, ...Object.fromEntries(add) }; this.emit(); }
+  /** Back from a sleep or a lost connection: asks for everything now instead of at the next close. */
+  wake() { if (this.stopped || (!this.error && this.now() - this.refreshedAt < 30_000)) return; if (this.timer) clearTimeout(this.timer); this.timer = null; void this.refresh(this.tfs); }
+  private take(tf: Timeframe, c: Candle[]) { this.sets = { ...this.sets, [tf]: c }; if (this.old[tf]) { const { [tf]: _, ...rest } = this.old; this.old = rest; } }
   constructor(private fetchHistory: HistoryFetcher, private tfs: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1', 'M1'], private limit = 500, private now: () => number = Date.now, symbol = 'XAUUSD', private fetchTick?: TickFetcher, private tickEveryMs = 5000, private openStream?: StreamOpener) { super(); this.label = `Live ${symbol}`; }
   snapshot(): Snapshot {
-    if (this.derived.size === 0) return { sets: this.sets, version: this.version, status: this.status, error: this.error, replay: null };
-    if (this.dcache?.v !== this.version) { const out: CandleSet = { ...this.sets }; for (const tf of this.derived) { const base = DERIVED_FROM[tf]!, c = this.sets[base]; if (c?.length) out[tf] = resample(c, base, tf, true); } this.dcache = { v: this.version, sets: out }; }
-    return { sets: this.dcache.sets, version: this.version, status: this.status, error: this.error, replay: null };
+    if (this.dcache?.v !== this.version) {
+      const build = (from: CandleSet) => { if (!this.derived.size) return from; const out: CandleSet = { ...from }; for (const tf of this.derived) { const base = DERIVED_FROM[tf]!, c = from[base]; if (c?.length) out[tf] = resample(c, base, tf, true); } return out; };
+      const fresh = build(this.sets); this.dcache = { v: this.version, fresh, sets: Object.keys(this.old).length ? { ...build(this.old), ...fresh } : fresh };
+    }
+    return { sets: this.dcache.sets, fresh: this.dcache.fresh, version: this.version, status: this.status, error: this.error, replay: null };
   }
   private ticker: ReturnType<typeof setTimeout> | null = null; private ticking = false; private fast = false; tickedAt = 0;
   /** Timeframes built by combining a smaller one's candles (3, 10 and 30 minutes), recomputed whenever the candles change. */
-  private derived = new Set<Timeframe>(); private dcache: { v: number; sets: CandleSet } | null = null;
+  private derived = new Set<Timeframe>(); private dcache: { v: number; sets: CandleSet; fresh: CandleSet } | null = null;
   private raw = new Set<(c: Candle, m1?: Candle) => void>(); onTick(cb: (c: Candle, m1?: Candle) => void) { this.raw.add(cb); return () => { this.raw.delete(cb); }; }
   /** Loads a timeframe on request (1 minute) and keeps it in the refresh schedule from then on. */
-  want(tf: Timeframe) { const base = DERIVED_FROM[tf]; if (base) { this.derived.add(tf); this.want(base); this.emit(); return; } if (this.tfs.includes(tf) || this.stopped) return; this.tfs = [...this.tfs, tf]; void this.fetchHistory(tf, this.limit).then((c) => { if (c.length && !this.stopped) { this.sets = { ...this.sets, [tf]: c }; this.emit(); } }).catch(() => { this.tfs = this.tfs.filter((x) => x !== tf); }); }
+  want(tf: Timeframe) { const base = DERIVED_FROM[tf]; if (base) { this.derived.add(tf); this.want(base); this.emit(); return; } if (this.tfs.includes(tf) || this.stopped) return; this.tfs = [...this.tfs, tf]; void this.fetchHistory(tf, this.limit).then((c) => { if (c.length && !this.stopped) { this.take(tf, c); this.emit(); } }).catch(() => { this.tfs = this.tfs.filter((x) => x !== tf); }); }
   private settleTimer: ReturnType<typeof setTimeout> | null = null; private unstream: (() => void) | null = null; private streamAt = 0; private lastTick: Candle | null = null; private lastM1: Candle | undefined = undefined; private lastEmit = 0; private emitTimer: ReturnType<typeof setTimeout> | null = null;
   start() {
     this.stopped = false; void this.refresh(this.tfs).then(() => { if (!this.stopped) this.settleTimer = setTimeout(() => void this.refresh(this.tfs, false), 4000); }); if (this.fetchTick && !this.ticker) this.loop(); // the second look picks up what the server was still fetching when the first answer came from its saved copy
@@ -109,9 +117,10 @@ export class LiveFeed extends Base implements Feed {
   /** Loads the timeframes all at once and shows each the moment it arrives, so the chart appears with the first answer instead of after the slowest one. */
   private async refresh(tfs: Timeframe[], reschedule = true) {
     if (tfs.length === 0) { if (!this.stopped && reschedule) this.schedule(); return; }
+    if (tfs === this.tfs) this.refreshedAt = this.now();
     const results = await Promise.allSettled(tfs.map(async (tf) => {
       const c = await this.fetchHistory(tf, this.limit); if (this.stopped || !c.length) return;
-      this.sets = { ...this.sets, [tf]: c }; if (this.lastTick && this.sets.M5?.length) this.sets = applyTick(this.sets, this.lastTick, this.lastM1); // the newest tick goes back on each timeframe as it arrives (a tick that came before the candles, or a vendor list that has no forming candle)
+      this.take(tf, c); if (this.lastTick && this.sets.M5?.length) this.sets = applyTick(this.sets, this.lastTick, this.lastM1); // the newest tick goes back on each timeframe as it arrives (a tick that came before the candles, or a vendor list that has no forming candle)
       const last = this.sets.M15?.at(-1); this.status = last ? `Live · last M15 candle ${new Date(last.time).toISOString().slice(11, 16)} UTC` : 'Live'; this.emit();
     }));
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');

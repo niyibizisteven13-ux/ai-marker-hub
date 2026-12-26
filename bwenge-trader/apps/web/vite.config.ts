@@ -21,4 +21,10 @@ function dataApi(): Plugin {
   return { name: 'bwenge-data-api', configureServer: (s) => { s.middlewares.use(makeHandler(() => s.ssrLoadModule('@bwenge/data'))); }, configurePreviewServer: (s) => { s.middlewares.use(makeHandler(async () => { throw new Error('Live data runs in the dev server or the Bwenge server (Phase 4), not in preview.'); })); } };
 }
 
-export default defineConfig({ plugins: [react(), dataApi()], server: { host: '127.0.0.1', port: 5174 }, preview: { host: '127.0.0.1', port: 5174 }, build: { chunkSizeWarningLimit: 900 } });
+/** The list of files that make the app, so the service worker can keep all of them on the device (`public/sw.js`). Alphabets the app does not use are left out. */
+const shellList = (): Plugin => ({ name: 'bwenge-shell-list', apply: 'build', generateBundle(_, bundle) {
+  const all = Object.values(bundle), entry = all.find((x) => x.type === 'chunk' && x.isEntry)!.fileName, files = all.map((x) => x.fileName).filter((f) => /\.(js|css)$/.test(f) || /geist(-mono)?-latin-wght.*\.woff2$/.test(f)).sort();
+  this.emitFile({ type: 'asset', fileName: 'shell.json', source: JSON.stringify({ entry: `/${entry}`, files: [...files.map((f) => `/${f}`), '/icon.svg', '/icon-192.png', '/manifest.webmanifest'] }) });
+} });
+
+export default defineConfig({ plugins: [react(), dataApi(), shellList()], server: { host: '127.0.0.1', port: 5174 }, preview: { host: '127.0.0.1', port: 5174 }, build: { chunkSizeWarningLimit: 900 } });

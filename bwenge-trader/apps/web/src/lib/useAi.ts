@@ -1,3 +1,4 @@
+import { readSaved, writeSaved } from './saved.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
@@ -20,14 +21,14 @@ const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
 /** The AI analyst chat: asks the server (which holds the key and the engine's current view) and keeps the conversation. */
 export function useAi(symbol: string = 'XAUUSD') {
-  const [available, setAvailable] = useState<boolean | null>(null); const [messages, setMessages] = useState<AiMessage[]>([]); const [busy, setBusy] = useState(false); const [liveSteps, setLiveSteps] = useState<string[]>([]); /** The answer as it is being written. */ const [liveText, setLiveText] = useState(''); const running = useRef<AbortController | null>(null); const [account, setAccount] = useState<Account | null>(null);
+  const [available, setAvailable] = useState<boolean | null>(() => (readSaved<boolean>('ai') === true ? true : null)); const [messages, setMessages] = useState<AiMessage[]>([]); const [busy, setBusy] = useState(false); const [liveSteps, setLiveSteps] = useState<string[]>([]); /** The answer as it is being written. */ const [liveText, setLiveText] = useState(''); const running = useRef<AbortController | null>(null); const [account, setAccount] = useState<Account | null>(null);
   const [layerStore, setLayerStore] = useState<{ sym: string; layer: AiLayer }>(() => ({ sym: symbol, layer: loadLayer(symbol) })); const layer = useMemo(() => (layerStore.sym === symbol ? layerStore.layer : loadLayer(symbol)), [layerStore, symbol]); const setLayer = useCallback((l: AiLayer) => { saveLayer(symbol, l); setLayerStore({ sym: symbol, layer: l }); }, [symbol]); const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agentmode') !== '0'; } catch { return true; } }); const setAgentMode = (on: boolean) => { setAgentModeState(on); try { localStorage.setItem('bwenge.agentmode', on ? '1' : '0'); } catch { /* ignore */ } };
   const [agent, setAgent] = useState<Agent | null>(null); const [agentBusy, setAgentBusy] = useState(false); const [agentError, setAgentError] = useState<string | null>(null); const [agentLink, setAgentLink] = useState<string | null>(null);
   const refresh = useCallback(() => { fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((j) => setAccount(j)).catch(() => {}); }, []);
   const log = useRef<AiMessage[]>([]); log.current = messages; const layerRef = useRef(layer); layerRef.current = layer;
   /** The page tells the hook the price and timeframe (so drawing commands work at once) and how to change the view (when the agent asks). */
   const drawCtx = useRef<{ price: number | null; tf: Timeframe; barMs: number } | null>(null); const uiHandler = useRef<((ui: { symbol?: string; timeframe?: Timeframe; chartMode?: 'clean' | 'full' | 'bare' }) => void) | null>(null);
-  useEffect(() => { fetch('/api/alerts/status').then((r) => r.json()).then((j) => setAvailable(!!j.ai)).catch(() => setAvailable(false)); refresh(); }, [refresh]);
+  useEffect(() => { fetch('/api/alerts/status').then((r) => r.json()).then((j) => { writeSaved('ai', !!j.ai); setAvailable(!!j.ai); }).catch(() => setAvailable(readSaved<boolean>('ai') === true)); refresh(); }, [refresh]);
   /** `auto` is Auto mode asking on the person's behalf: it uses the agent whatever the chat mode, adds no question to the chat, and marks the answer as Auto's. */
   const ask = useCallback(async (question: string, opts?: { auto?: boolean }) => {
     const q = question.trim(); if (q.length < 2 || busy) return; const auto = !!opts?.auto, viaAgent = agentMode || auto;

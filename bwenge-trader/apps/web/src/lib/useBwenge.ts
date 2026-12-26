@@ -5,13 +5,15 @@ import { demoFeed, LiveFeed, ReplayFeed, type Feed, type FeedMode, type Snapshot
 import { addSignals, advanceAll, type LoggedSignal } from '@bwenge/core';
 import { scanHistory } from '@bwenge/core';
 import { loadSettings, saveSettings, toEngine, type Settings } from '@bwenge/core';
+import { readSaved, recall, recallNow, remember, writeSaved } from './device.js';
+import { NO_NET, signedOut, useOnline } from './net.js';
 import { loadStoredMode, pickInitialMode, saveMode, startingMode } from './mode.js';
 
 export interface LoadedFile { name: string; candles: Candle[]; tf: Timeframe }
 
 async function fetchHistory(tf: Timeframe, limit: number, symbol: SymbolId = 'XAUUSD'): Promise<Candle[]> {
-  const r = await fetch(`/api/history?tf=${tf}&limit=${limit}${symbol === 'XAUUSD' ? '' : `&symbol=${symbol}`}`); const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `Live data failed (${r.status})`); return j.candles as Candle[];
+  const r = await fetch(`/api/history?tf=${tf}&limit=${limit}${symbol === 'XAUUSD' ? '' : `&symbol=${symbol}`}`).catch(() => { throw new Error(NO_NET); }); const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Live data failed (${r.status})`); remember(symbol, tf, j.candles as Candle[]); return j.candles as Candle[];
 }
 
 /** The forming M5 candle, shared by the server between everyone watching. Null when the market is closed or the day's live budget is spent. */
@@ -37,32 +39,36 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   const chosen = useRef(loadStoredMode() !== null);
   const setMode = (m: FeedMode) => { chosen.current = true; saveMode(m); setModeState(m); };
   const [file, setFile] = useState<LoadedFile | null>(null);
-  const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
+  const [liveAvailable, setLiveAvailable] = useState<boolean | null>(() => (readSaved<boolean>('live') === true ? true : null)); const online = useOnline();
   const [fileError, setFileError] = useState<string | null>(null);
-  useEffect(() => { fetch('/api/status').then((r) => r.json()).then((j) => { if (typeof j.live !== 'boolean') return; setLiveAvailable(j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(false)); }, []);
+  // Without a connection a server that had live prices still has them: the saved chart stays, and it asks again when the connection is back.
+  useEffect(() => { fetch('/api/status').then((r) => { signedOut(r); return r.json(); }).then((j) => { if (typeof j.live !== 'boolean') return; writeSaved('live', j.live); setLiveAvailable(j.live); setModeState((cur) => (cur === 'demo' || cur === 'live' ? pickInitialMode(loadStoredMode(), !!j.live) : cur)); }).catch(() => setLiveAvailable(readSaved<boolean>('live') === true)); }, [online]);
 
   const feed: Feed = useMemo(() => (mode === 'live' ? new LiveFeed((tf, limit) => fetchHistory(tf, limit, spec.id), undefined, undefined, undefined, spec.id, () => fetchTick(spec.id), undefined, openStream(spec.id)) : mode === 'file' && file ? new ReplayFeed('file', file.name, file.candles, file.tf, 0.6) : demoFeed(spec.demoScale, spec.name.toLowerCase())), [mode, file, spec.id]);
   const [snap, setSnap] = useState<Snapshot>(() => feed.snapshot());
   useEffect(() => { feed.want?.(settings.entryTf); }, [feed, settings.entryTf]);
-  useEffect(() => { setSnap(feed.snapshot()); const off = feed.subscribe(() => setSnap(feed.snapshot())); feed.start(); return () => { off(); feed.stop(); }; }, [feed]);
+  useEffect(() => { setSnap(feed.snapshot()); const off = feed.subscribe(() => setSnap(feed.snapshot())); if (feed instanceof LiveFeed) { feed.seed(recallNow(spec.id)); void recall(spec.id).then((k) => feed.seed(k)); } feed.start(); return () => { off(); feed.stop(); }; }, [feed]);
+  useEffect(() => { if (!(feed instanceof LiveFeed)) return; const wake = () => { if (!document.hidden) feed.wake(); }; if (online) wake(); document.addEventListener('visibilitychange', wake); return () => document.removeEventListener('visibilitychange', wake); }, [feed, online]);
 
   const { config, news } = useMemo(() => toEngine(eff, market), [eff, market]);
   const cfgKey = useMemo(() => JSON.stringify({ config, news, spread: eff.spread }), [config, news, eff.spread]);
-  const entry = snap.sets[settings.entryTf] ?? [];
+  const entry = snap.sets[settings.entryTf] ?? [], fresh = snap.fresh ?? snap.sets, sure = fresh[settings.entryTf] ?? [];
+  /** The chart shows candles saved on this device; the real ones are on their way. They are only drawn: no zone and no signal comes from them. */
+  const old = entry.length > 0 && !sure.length;
 
-  const analysis: Analysis | null = useMemo(() => (entry.length >= 80 ? analyze({ candles: snap.sets, config, news, spread: eff.spread }) : null),
+  const analysis: Analysis | null = useMemo(() => (sure.length >= 80 ? analyze({ candles: fresh, config, news, spread: eff.spread }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snap.version, snap.sets, cfgKey]);
+    [snap.version, fresh, cfgKey]);
 
   const [log, setLog] = useState<LoggedSignal[]>([]);
   const proc = useRef<{ key: string; last: number }>({ key: '', last: 0 });
   useEffect(() => {
-    if (entry.length < 80) { setLog([]); proc.current = { key: '', last: 0 }; return; }
-    const key = `${feed.label}|${cfgKey}`; const lastTime = entry[entry.length - 1]!.time;
-    if (proc.current.key !== key || lastTime < proc.current.last) { setLog(scanHistory(snap.sets, config, settings.entryTf, news, eff.spread, 400, Date.now())); proc.current = { key, last: lastTime }; return; }
+    if (sure.length < 80) { setLog([]); proc.current = { key: '', last: 0 }; return; }
+    const key = `${feed.label}|${cfgKey}`; const lastTime = sure[sure.length - 1]!.time;
+    if (proc.current.key !== key || lastTime < proc.current.last) { setLog(scanHistory(fresh, config, settings.entryTf, news, eff.spread, 400, Date.now())); proc.current = { key, last: lastTime }; return; }
     if (lastTime === proc.current.last) return;
-    const fresh = entry.filter((c) => c.time > proc.current.last); proc.current.last = lastTime;
-    setLog((prev) => { let l = prev; for (const c of fresh) l = advanceAll(l, c); return addSignals(l, analysis?.signals ?? [], 'live', Date.now()); });
+    const closed = sure.filter((c) => c.time > proc.current.last); proc.current.last = lastTime;
+    setLog((prev) => { let l = prev; for (const c of closed) l = advanceAll(l, c); return addSignals(l, analysis?.signals ?? [], 'live', Date.now()); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap.version, cfgKey, feed]);
 
@@ -78,5 +84,5 @@ export function useBwenge(symbol: SymbolId = 'XAUUSD') {
   };
 
   const lastEntry = entry[entry.length - 1];
-  return { settings, setSettings, mode, setMode, file, loadFile, fileError, liveAvailable, feed, snap, entry, analysis, log, selectedId, setSelectedId, lastEntry, barMs: TF_MS[settings.entryTf] };
+  return { settings, setSettings, mode, setMode, file, loadFile, fileError, liveAvailable, feed, snap, entry, old, online, analysis, log, selectedId, setSelectedId, lastEntry, barMs: TF_MS[settings.entryTf] };
 }

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildAllTimeframes, generateSyntheticGold, type MarketDataProvider } from '@bwenge/data';
 import { TF_MS, type Candle } from '@bwenge/engine';
 import { computeBacktest, normalizeParams, verdict, type BtParams } from './backtester.js';
-import { createBacktestService } from './btHistory.js';
+import { anyTimeframe, createBacktestService } from './btHistory.js';
 import { createApp } from './app.js';
 
 const m15 = buildAllTimeframes(generateSyntheticGold({ days: 100, seed: 5 }), 'M5').M15!;
@@ -80,4 +80,17 @@ describe('backtest routes', () => {
     const { b: b2, c: c2 } = await boot(api); expect((await post(b2, c2, { ...P, symbol: 'BTCUSD' })).status).toBe(503);
   });
   it('answers 503 when backtests are not available', async () => { const { b, c } = await boot(undefined); expect((await post(b, c, P)).status).toBe(503); });
+});
+
+describe('backtests on other candles', () => {
+  const base = { status: () => ({ state: 'ready' as const, candles: 9, from: 0, to: 1, days: 1 }), run: async () => ({ params: { days: 90 } }) as never, candles: () => [[1, 1, 1, 1, 1]] as [number, number, number, number, number][] };
+  it('accepts only the timeframes it can test, and leaves 15 minutes as it was', () => {
+    expect(normalizeParams({ ...P, tf: 'H4' })).toEqual({ ...P, tf: 'H4' }); expect(normalizeParams({ ...P, tf: 'M15' })).toEqual(P); expect(normalizeParams({ ...P, tf: 'M1' })).toBeNull();
+  });
+  it('trades on 1-hour candles: every entry is at the start of an hour, the last open candle is left out and history is asked for once', async () => {
+    const h1 = buildAllTimeframes(m15, 'M15').H1!, end = h1.at(-1)!.time; let asked = 0; const bt = anyTimeframe(base, 'XAUUSD', async () => { asked++; return h1; }, undefined, () => end + 60_000);
+    const r = await bt.run({ ...P, days: 365, tf: 'H1' }); expect(r.params.tf).toBe('H1'); expect(r.to).toBe(end); expect(r.metrics.trades).toBeGreaterThan(5); expect(r.replay.every((t) => t.in % 3600 === 0)).toBe(true);
+    const bars = await bt.candles(10, 'H1'); expect(bars[1]![0] - bars[0]![0]).toBe(3600); expect(bars.at(-1)![0]).toBe((end - 3_600_000) / 1000); expect(asked).toBe(1); expect(await bt.candles(10)).toHaveLength(1);
+  });
+  it('says so when a market is too young, and lets the next test run', async () => { const bt = anyTimeframe(base, 'XAUUSD', async () => m15.slice(0, 100), undefined); await expect(bt.run({ ...P, tf: 'H4' })).rejects.toThrow(/Not enough gold history in 4-hour candles/); await expect(bt.run({ ...P, tf: 'H4' })).rejects.toThrow(/Not enough/); });
 });

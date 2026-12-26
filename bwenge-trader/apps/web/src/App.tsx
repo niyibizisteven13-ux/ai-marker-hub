@@ -65,6 +65,8 @@ import { ToolSheet } from './components/pro/ToolSheet.js';
 import { useGrid, type Pane } from './lib/grid.js';
 import { useHistories } from './lib/useHistories.js';
 import { useReplay } from './lib/useReplay.js';
+import { startAt } from './lib/tape.js';
+import { NO_NET } from './lib/net.js';
 import { useAlerts } from './lib/alerts.js';
 import { picture, saveCsv, savePicture } from './lib/kept.js';
 import { mainChart } from './lib/chartLink.js';
@@ -99,7 +101,9 @@ export function App() {
   const b = useBwenge(symbol); const { settings, snap, entry, analysis } = b; const live = b.mode === 'live', rows = useMarkets(live), news = useNews(b.liveAvailable === true);
   const row0 = rows?.find((r) => r.id === symbol && r.at !== null), called = row0?.open ? row0.signal : null, one = !!row0 && sameRules(settings);
   const log = useMemo(() => oneTruth(b.log, called?.full ?? null, one), [b.log, called?.id, called?.status, one]); // eslint-disable-line react-hooks/exhaustive-deps
-  const onTick = useMemo(() => b.feed.onTick?.bind(b.feed), [b.feed]);
+  const onTick = useMemo(() => (b.old ? undefined : b.feed.onTick?.bind(b.feed)), [b.feed, b.old]);
+  /** What the chart really is while it is not live: saved candles, or no connection. */
+  const notLive = !live ? null : !b.online || snap.error === NO_NET ? 'Offline' : b.old ? 'Updating' : null;
   const [tab, setTab] = useState<Tab>('signal'); const phone = useMedia('(max-width: 900px)'); const [sheet, setSheet] = useState(false);
   const [skin, setSkinState] = useState<'bwenge' | 'mt5'>(() => { try { return localStorage.getItem('bwenge.skin') === 'bwenge' ? 'bwenge' : 'mt5'; } catch { return 'mt5'; } }); const setSkin = (k: 'bwenge' | 'mt5') => { setSkinState(k); try { localStorage.setItem('bwenge.skin', k); } catch { /* ignore */ } };
   const mt5 = phone && skin === 'mt5'; const [m5tab, setM5tab] = useState<M5Tab>('chart'); const [m5sub, setM5sub] = useState<M5Sub>(null);
@@ -142,7 +146,7 @@ export function App() {
   const setChartMode = (m: ChartMode) => { saveChartMode(m); setChartModeState(m); };
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
-  const shown = useMemo(() => entry.slice(-900), [entry]), older = useOlder(symbol, settings.entryTf, shown, live), replay = useReplay(older.all, symbol);
+  const shown = useMemo(() => entry.slice(-900), [entry]), older = useOlder(symbol, settings.entryTf, shown, live), replay = useReplay(older.all, symbol, settings.entryTf, live);
   const [box, setBox] = useState<{ k: 'alert' | 'compare' | 'screener' | 'objects' | 'tools'; at?: number } | null>(null), closeBox = () => setBox(null), alerts = useAlerts(live);
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2500); };
   const [cmp, setCmpState] = useState<SymbolId[]>(() => { try { const x = JSON.parse(localStorage.getItem('bwenge.compare.v1') ?? '[]') as unknown; return Array.isArray(x) ? x.filter(isSymbolId).slice(0, COMPARE_INK.length) : []; } catch { return []; } });
@@ -157,7 +161,10 @@ export function App() {
     if (firstAt > span.from && !older.end && live) { older.more(); const t = setTimeout(show, 6000); return () => clearTimeout(t); } const t = setTimeout(show, 60); return () => clearTimeout(t);
   }, [span, settings.entryTf, firstAt, older.end, older.more]); // eslint-disable-line react-hooks/exhaustive-deps
   const goSpan = (s: Span) => { if (s.tf !== settings.entryTf && (live || !['M1', 'M2', 'M3'].includes(s.tf))) { b.setSettings({ ...settings, entryTf: s.tf }); setSpan(s); } else setSpan({ ...s, tf: settings.entryTf }); };
-  useEffect(() => { if (cut !== null && firstAt !== undefined && firstAt > cut && !older.end) older.more(); }, [cut, firstAt, older.end, older.more]); // eslint-disable-line react-hooks/exhaustive-deps
+  // This market, or the timeframe just picked, does not go back to the replay's moment: bigger candles may.
+  useEffect(() => { const t = replay.at; if (!replay.empty || t === null) return; let on = true; void startAt(symbol, settings.entryTf, t).catch(() => null).then((x) => { if (on && x && x.at === t && x.tf !== settings.entryTf) { b.setSettings({ ...settings, entryTf: x.tf }); say(`${TF_LABEL[settings.entryTf]} candles do not go back that far. Showing ${TF_LABEL[x.tf]}.`); } }); return () => { on = false; }; }, [replay.empty, symbol, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Replay from a day in the past. */
+  const replayFrom = async (t: number) => { const r = await replay.go(t); if (!r) { say('No candles that far back'); return; } if (r.tf !== settings.entryTf) b.setSettings({ ...settings, entryTf: r.tf }); if (r.at > t) say(`${spec.name} starts ${when(r.first).slice(0, 10)}`); else if (r.tf !== settings.entryTf) say(`${TF_LABEL[settings.entryTf]} candles do not go back that far. Showing ${TF_LABEL[r.tf]}.`); };
   const fileName = `${symbol}-${TF_LABEL[settings.entryTf]}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`, shoot = async () => { const s = mainChart()?.shot(), l = replay.shown[replay.shown.length - 1]; return s && l ? picture(s, `${spec.name}  ${TF_LABEL[settings.entryTf]}`, `${priceText(symbol, l.close)}   ${when(Date.now())}`) : null; };
   const onShot = () => void shoot().then((x) => (x ? savePicture(x, fileName) : say('Open the Fidxtrade chart first.'))), onCopyShot = () => void shoot().then(async (x) => { if (!x) return say('Open the Fidxtrade chart first.'); try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': x })]); say('Image copied'); } catch { savePicture(x, fileName); } });
   const chartAlerts = useMemo(() => alerts.active.filter((a) => a.symbol === symbol && /^(close_)?(above|below)$/.test(a.kind)).map((a) => ({ id: a.id, price: a.price })), [alerts.active, symbol]);
@@ -166,7 +173,7 @@ export function App() {
   const selected = (b.selectedId ? log.find((l) => l.signal.id === b.selectedId)?.signal : null) ?? [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
   const planSig = useMemo(() => (ai.layer.plan && last ? planToSignal(ai.layer.plan, last.time, settings.entryTf, TF_MS[settings.entryTf], symbol, spec.decimals) : null), [ai.layer.plan, last?.time, settings.entryTf, symbol]); // eslint-disable-line react-hooks/exhaustive-deps
   const paperIdeas: PaperIdea[] = log.filter((l) => isActive(l.signal)).reverse().map((l) => ({ id: l.signal.id, dir: l.signal.direction === 'long' ? 'buy' : 'sell', entry: l.signal.entryPrice, stop: l.signal.stopLoss, target: l.signal.takeProfits[0]!, rr: l.signal.riskReward }));
-  const atrNow = (() => { const a = atrOf(entry.slice(-80), 14); return a.length ? a[a.length - 1]! : null; })(); const market: Market = { symbol, price: last ? last.close : null, atr: atrNow };
+  const atrNow = (() => { const a = atrOf(entry.slice(-80), 14); return a.length ? a[a.length - 1]! : null; })(); const market: Market = { symbol, price: last && !b.old ? last.close : null, atr: atrNow };
   const confirmOrder = (p: { direction: 'long' | 'short'; lots?: number; stop: number; target: number }) => paper.act('open', { direction: p.direction, lots: p.lots, stop: p.stop, target: p.target, from: 'ai' });
   const tech = useMemo(() => (analysis ? technicalRead(snap.sets, analysis.time, spec.decimals) : null), [snap.version, analysis?.time]); // eslint-disable-line react-hooks/exhaustive-deps
   const [taOn, setTaOn] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.ta') === '1'; } catch { return false; } }); const toggleTa = () => { const n = !taOn; setTaOn(n); try { localStorage.setItem('bwenge.ta', n ? '1' : '0'); } catch { /* ignore */ } };
@@ -184,7 +191,7 @@ export function App() {
   const view = (() => { const v = visibleFor(chartMode, analysis?.drawings ?? [], chartSignals, settings.showEma); return { drawings: [...v.drawings, ...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...v.signals, ...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: v.ema, markers: v.markers, swift: chartMode === 'bare' || !settings.strategies.swift ? [] : analysis?.overlays.swift ?? [] }; })();
   /** Keeps the chart on screen in the person's chart memory, with what is drawn on it and the AI plan. */
   const draw = useUserDrawings(symbol), rail = !phone && !mt5, studies = useStudyList(), under = useDock(), chartId = chartKey(symbol, settings.entryTf), runs = usePineRuns();
-  usePine(studies.list, replay.shown, symbol, settings.entryTf, live && !replay.on);
+  usePine(studies.list, replay.shown, symbol, settings.entryTf, live && !replay.on && !b.old);
   // "/" opens the indicators (as on TradingView), unless the person is typing.
   useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return; e.preventDefault(); studies.setPicker(true); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [studies.setPicker]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveNow = async () => { if (b.mode !== 'live') { setToast('Only the live chart can be saved.'); setTimeout(() => setToast(null), 2500); return; } const note = window.prompt('Save this chart. Add a note (optional):', ''); if (note === null) return; const err = await saveChart({ symbol, drawings: [...draw.items.flatMap((d) => { const e = toEngine(d, settings.entryTf); return e ? [e as unknown as Drawing] : []; }), ...ai.layer.drawings, ...(analysis?.drawings ?? [])].slice(0, 60), plan: ai.layer.plan ?? null, ...(note.trim() ? { note: note.trim() } : {}) }); setToast(err ?? 'Chart saved to your memory'); setTimeout(() => setToast(null), 2500); };
@@ -198,7 +205,7 @@ export function App() {
   useEffect(() => { const to = new URLSearchParams(window.location.search).get('open'); if (!to || (to === 'ask' && ai.available !== true)) return; window.history.replaceState(null, '', window.location.pathname); if (to === 'signals') setView0('signals'); if (mt5) { if (to === 'ask') setM5sub('ai'); else setM5tab('quotes'); } else openTab(to === 'ask' ? 'ask' : 'markets'); }, [ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
   const callNow = activeSig ? { long: activeSig.direction === 'long', entry: activeSig.entryPrice, target: activeSig.takeProfits[0]! } : null, zoneName = { clean: 'Key zones', full: 'All zones', bare: 'No zones' }[chartMode];
   const sessionTip = spec.hours === 'always' ? `${spec.name} trades all day, every day` : spec.hours === 'us' ? 'New York hours' : sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)';
-  const head = (c: ECandle | null, before: ECandle | null) => <ChartHead symbol={symbol} tf={TF_LABEL[settings.entryTf] ?? settings.entryTf} c={c} prev={before} live={live && !replay.on} open={mk.open} hours={sessionTip} opens={`Opens in ${untilText(mk.changesAt - Date.now())}`} source={sourceOf(symbol) ? 'Live from Hyperliquid' : 'Live from Kraken'} call={replay.on ? null : callNow} onCall={() => { b.setSelectedId(activeSig!.id); openTab('signal'); }} onSearch={() => setSearch(true)} />;
+  const head = (c: ECandle | null, before: ECandle | null) => <ChartHead symbol={symbol} tf={TF_LABEL[settings.entryTf] ?? settings.entryTf} c={c} prev={before} live={live && !replay.on} open={mk.open} away={notLive} hours={sessionTip} opens={`Opens in ${untilText(mk.changesAt - Date.now())}`} source={sourceOf(symbol) ? 'Live from Hyperliquid' : 'Live from Kraken'} call={replay.on ? null : callNow} onCall={() => { b.setSelectedId(activeSig!.id); openTab('signal'); }} onSearch={() => setSearch(true)} />;
   const underPanel = <Under phone={!rail}>{(k) => (k === 'pine' ? <PinePanel studies={studies} candles={replay.shown} symbol={symbol} tf={settings.entryTf} live={live && !replay.on} ai={ai.available === true} say={say} /> : <Tester studies={studies} symbol={symbol} chart={chartId} />)}</Under>;
   const chartCol = (
       <section className="chartcol">
@@ -211,13 +218,14 @@ export function App() {
               <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
-          {replay.on && <ReplayBar r={replay} />}
+          {replay.on && <ReplayBar r={replay} from={(t) => void replayFrom(t)} />}
           <div className={`chartwrap${rail ? ' withrail' : ''}`}>
           {chartSrc === 'tv'
             ? <TradingViewChart tf={settings.entryTf} symbol={spec.tv} />
-            : <div className="chartrow">{rail && <ToolRail draw={draw} />}{(() => { const main = <Chart chartId={chartId} head={rail ? head : undefined} digits={spec.decimals} mt5={mt5} onTick={replay.on ? undefined : onTick} candles={replay.shown} onMore={older.more} tf={settings.entryTf} {...(replay.on ? PLAIN : view)} clean={chartMode !== 'full'} resetKey={`${symbol}|${b.feed.label}|${settings.entryTf}${replay.on ? '|replay' : ''}`} draw={draw} studies={studies} compare={compare} alerts={chartAlerts} onAlert={live ? (at) => setBox({ k: 'alert', at }) : undefined} />; return rail && live ? <Grid grid={grid} rows={rows}>{main}</Grid> : main; })()}</div>}
+            : <div className="chartrow">{rail && <ToolRail draw={draw} />}{(() => { const main = <Chart chartId={chartId} head={rail ? head : undefined} digits={spec.decimals} mt5={mt5} onTick={replay.on ? undefined : onTick} candles={replay.shown} onMore={replay.more ?? older.more} tf={settings.entryTf} {...(replay.on ? PLAIN : view)} clean={chartMode !== 'full'} resetKey={`${symbol}|${b.feed.label}|${settings.entryTf}${replay.on ? '|replay' : ''}`} draw={draw} studies={studies} compare={compare} alerts={chartAlerts} onAlert={live ? (at) => setBox({ k: 'alert', at }) : undefined} />; return rail && live ? <Grid grid={grid} rows={rows} at={replay.at}>{main}</Grid> : main; })()}</div>}
           {chartSrc === 'bwenge' && <CompareChips ids={cmpIds} toggle={flipCmp} />}
-          {chartSrc === 'bwenge' && b.mode === 'live' && older.all.length === 0 && <div className="chartload" role="status" aria-label="Loading the chart"><Spark size={44} /></div>}
+          {chartSrc === 'bwenge' && replay.empty && <p className="gnone">{spec.name} has no candles this far back</p>}
+          {chartSrc === 'bwenge' && b.mode === 'live' && (older.all.length === 0 || replay.loading) && <div className="chartload" role="status" aria-label="Loading the chart"><Spark size={44} /></div>}
           {!mt5 && <TypedTf text={typed} />}
           <StudyDialogs studies={studies} />
           {box?.k === 'compare' && <CompareDialog rows={rows} symbol={symbol} ids={cmpIds} toggle={flipCmp} onClose={closeBox} />}{box?.k === 'alert' && <AlertDialog symbol={symbol} price={last?.close ?? null} at={box.at} tf={settings.entryTf} alerts={alerts} scripts={scriptAlerts(studies.list, runs)} onDone={say} onClose={closeBox} />}{box?.k === 'objects' && <Objects draw={draw} studies={studies} onClose={closeBox} />}{box?.k === 'screener' && <Screener symbol={symbol} onPick={(id) => { closeBox(); pick(id); }} onClose={closeBox} />}
@@ -239,7 +247,7 @@ export function App() {
   // The 1- and 3-minute charts need live ticks and history, so they are offered on live data only; demo and file replays are built from 5-minute candles.
   const tfList = b.mode === 'live' ? CHART_TIMEFRAMES : CHART_TIMEFRAMES.filter((x) => x !== 'M1' && x !== 'M2' && x !== 'M3');
   useEffect(() => { if (b.mode !== 'live' && (settings.entryTf === 'M1' || settings.entryTf === 'M3')) b.setSettings({ ...settings, entryTf: 'M5' }); }, [b.mode, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
-  ai.drawCtx.current = { price: last ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
+  ai.drawCtx.current = { price: last && !b.old ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
   ai.uiHandler.current = (ui) => { if (ui.symbol && isSymbolId(ui.symbol)) setSymbol(ui.symbol); if (ui.timeframe && tfList.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); if (ui.chartMode) setChartMode(ui.chartMode); };
   const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];
   const fx = (n: number) => priceText(symbol, n);
@@ -258,10 +266,10 @@ export function App() {
     <>
       {toasts}{searchBox}
       <Mt5Shell symbol={symbol} tradeEnabled digits={spec.decimals} quotes={marketsPanel} strip={strip} onSearch={() => setSearch(true)} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} onStep={stepMarket} onAnalyse={aiTools.onRun} aiBusy={ai.busy || ai.agentBusy} tf={settings.entryTf} tfs={tfList} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })} chartSrc={chartSrc} onChartSrc={setChartSrc}
-        marketText={b.mode === 'live' ? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${fx(lastC.open)}  H ${fx(lastC.high)}  L ${fx(lastC.low)}  C ${fx(lastC.close)}` : ''}
+        marketText={b.mode === 'live' ? notLive ?? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${fx(lastC.open)}  H ${fx(lastC.high)}  L ${fx(lastC.low)}  C ${fx(lastC.close)}` : ''}
         ideas={ideas} deals={deals} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
         onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}
-        pages={{ news: newsPanel, memory: <MemoryPanel symbol={symbol} onAsk={memAsk} />, bot: <BotPanel bot={bot} />, order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <><AgentTools {...aiTools} /><AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} /></>, brief: <BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel symbol={symbol} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <><SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />{techCard}</> }} />
+        pages={{ news: newsPanel, memory: <MemoryPanel symbol={symbol} onAsk={memAsk} />, bot: <BotPanel bot={bot} />, order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <><AgentTools {...aiTools} /><AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} /></>, brief: <BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel symbol={symbol} tf={settings.entryTf} rows={rows} onPick={(id) => setSymbol(id)} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <><SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />{techCard}</> }} />
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
     </>
   );
@@ -303,7 +311,7 @@ export function App() {
             {tab === 'memory' && <MemoryPanel symbol={symbol} onAsk={memAsk} />}
             {tab === 'paper' && (<><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /><div className="seclabel">Agent log</div><RunsPanel bump={ai.layer.plan} /></>)}
             {tab === 'brief' && (<BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); openTab('ask'); } : undefined} />)}
-            {tab === 'backtest' && (<BacktestPanel symbol={symbol} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />)}
+            {tab === 'backtest' && (<BacktestPanel symbol={symbol} tf={settings.entryTf} rows={rows} onPick={pick} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />)}
             {tab === 'log' && <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setTab('signal'); }} />}
             {tab === 'stats' && <PerformancePage log={log} />}
             {tab === 'settings' && <SettingsPanel s={settings} set={b.setSettings} />}

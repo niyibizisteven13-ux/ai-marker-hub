@@ -55,3 +55,6 @@
 @keyframes proup { from { transform: translateY(40px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .stdlg.pro { animation: none; } }
 .stdlg.pro > footer button { flex: none; width: auto; white-space: nowrap; } .stclear.keep { color: var(--text); }
+.replay.live .menu .iconbtn { width: auto; padding: 0 8px; } .replay.live .menupanel { top: auto; bottom: auto; } .rdate input { margin-left: auto; background: none; border: 0; color: inherit; font: inherit; color-scheme: dark; }
+.replay.live .mrow { background: none; border: 0; font-weight: 400; font-size: 13px; height: 36px; } .replay.live .mrow:hover { background: var(--hover); }
+@media (max-width: 760px) { .replay.live .menupanel.right { right: 12px; } }
