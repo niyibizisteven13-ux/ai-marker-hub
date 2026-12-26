@@ -13,6 +13,8 @@ export interface BoardRow { id: SymbolId; price: number | null; /** Percent sinc
 interface Slot { /** The full history is in, so the rules can run. */ deep?: boolean; candles: Candle[]; sets: CandleSet; run?: RunState; record?: TrackRecord; at: number; failedAt: number; error?: string }
 export interface BoardOptions {
   history: (tf: Timeframe, limit: number, symbol: SymbolId) => Promise<Candle[]>;
+  /** True while something more urgent needs the exchange: the long histories wait. */
+  wait?: () => boolean;
   settings: Settings; symbols?: SymbolId[];
   /** A market another part of the server already scans (gold). */ external?: (symbol: SymbolId) => { run?: RunState; sets?: CandleSet } | null;
   /** Big scheduled events that keep signals away, for one market. */ events?: (symbol: SymbolId) => Array<{ time: number; title: string }>;
@@ -67,7 +69,7 @@ export function createBoard(o: BoardOptions) {
       const quick = !last, want = quick ? FIRST : s.deep ? Math.min(KEEP, Math.ceil((t - last.time) / BAR) + 4) : KEEP, got = await o.history('M15', want, id);
       const from = got[0]?.time ?? Infinity; s.candles = [...s.candles.filter((c) => c.time < from), ...got].slice(-KEEP); s.sets = buildAllTimeframes(s.candles, 'M15'); s.at = now(); s.failedAt = 0; s.error = undefined; if (quick) return; s.deep = true;
     } catch (e) { s.failedAt = now(); s.error = (e as Error).message; log(`board: ${id} failed (${s.error})`); return; }
-    if (s.candles.length < 80) return; if (now() - barsAt > 10 * 60_000) saveBars();
+    if (s.candles.length < 80) return; if (now() - barsAt > (ids.every((x) => slots.get(x)?.deep) ? 10 * 60_000 : 60_000)) saveBars();
     const cfg = settingsOf(id), market = marketOf(id), fresh: Signal[] = [], missed = s.run?.processedTo ? s.candles.filter((c) => c.time > s.run!.processedTo) : [];
     if (missed.length > 1 && missed.length <= 100) for (const c of missed.slice(0, -1)) { const r = stepRun(s.run, setsAt(s.sets, c.time + BAR), cfg, c.time + BAR, market); s.run = r.state; fresh.push(...r.fresh); }
     const r = stepRun(s.run, s.sets, cfg, t, market); s.run = r.state; fresh.push(...r.fresh); save(); o.onCandles?.(id, s.candles);
@@ -84,7 +86,7 @@ export function createBoard(o: BoardOptions) {
   let working = false;
   /** Never seen first, then the ones still missing their history, open markets before closed ones, then the oldest. */
   const rank = (id: SymbolId) => { const s = slots.get(id); return (!s?.candles.length ? 0 : !s.deep ? 2 : 4) + (isOpenFor(id, now()) ? 0 : 1); };
-  async function work() { if (working) return; working = true; let filled = false; try { for (;;) { const id = ids.filter((x) => due(x)).sort((a, b) => rank(a) - rank(b) || (slots.get(a)?.at ?? 0) - (slots.get(b)?.at ?? 0))[0]; if (!id) break; const had = slots.get(id)?.deep; await refresh(id); if (!had && slots.get(id)?.deep) filled = true; } if (filled) saveBars(); } finally { working = false; } }
+  async function work() { if (working) return; working = true; let filled = false; try { for (;;) { const id = ids.filter((x) => due(x) && !(o.wait?.() && slots.get(x)?.candles.length && !slots.get(x)!.deep)).sort((a, b) => rank(a) - rank(b) || (slots.get(a)?.at ?? 0) - (slots.get(b)?.at ?? 0))[0]; if (!id) break; const had = slots.get(id)?.deep; await refresh(id); if (!had && slots.get(id)?.deep) filled = true; } if (filled) saveBars(); } finally { working = false; } }
   const board = {
     /** Refreshes whatever is due. Safe to call often: markets are worked through one at a time. */
     async tick() { await work(); await measureNext(); },

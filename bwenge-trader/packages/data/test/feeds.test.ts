@@ -20,6 +20,12 @@ describe('public feeds', () => {
     expect(m).toHaveLength(26); expect(m[0]!.time).toBe(at('2026-12-22T14:30:00')); expect(m.at(-1)!.time).toBe(at('2026-12-22T20:45:00')); expect((await p.history({ symbol: 'AAPL', timeframe: 'H1', limit: 3 })).at(-1)!.time).toBe(at('2026-12-22T20:00:00'));
     const d = vendor(24 * H, now), days = await new HyperliquidProvider({ fetcher: d.fetcher, now: () => now }).history({ symbol: 'AAPL', timeframe: 'D1', limit: 10 }); expect(days.every((c) => ![0, 6].includes(new Date(c.time).getUTCDay()))).toBe(true);
   });
+  it('asks a closed market from its last open hour, once', async () => {
+    const sat = Date.UTC(2026, 11, 26, 16), ends: number[] = [];
+    const p = new HyperliquidProvider({ now: () => sat, fetcher: (async (_u: string, i: { body: string }) => { const { endTime } = JSON.parse(i.body).req; ends.push(endTime); return { ok: true, status: 200, json: async () => Array.from({ length: 50 }, (_, k) => ({ t: endTime - (k + 1) * 60_000, o: '1', h: '1', l: '1', c: '1', v: '1' })) }; }) as never });
+    expect((await p.history({ symbol: 'EURUSD', timeframe: 'M1', limit: 10 })).length).toBe(10); expect(ends).toHaveLength(1); expect(sat - ends[0]!).toBeGreaterThan(12 * 3_600_000);
+    await p.history({ symbol: 'BTCUSD', timeframe: 'M1', limit: 10 }); expect(ends[1]).toBe(sat);
+  });
   it('says so when the exchange asks to slow down or sends nonsense', async () => {
     const p = (status: number, body: unknown) => new HyperliquidProvider({ fetcher: (async () => ({ ok: status < 400, status, json: async () => body })) as any }).history({ symbol: 'BTCUSD', timeframe: 'M5', limit: 5 });
     vi.useFakeTimers(); try { const slow = expect(p(429, null)).rejects.toMatchObject({ code: 'RATE_LIMIT' }); await vi.advanceTimersByTimeAsync(20_000); await slow; } finally { vi.useRealTimers(); } await expect(p(200, { nope: 1 })).rejects.toMatchObject({ code: 'BAD_RESPONSE' });

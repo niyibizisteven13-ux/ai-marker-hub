@@ -10,7 +10,7 @@ export interface CandleStoreOptions {
   /** The markets board already holds deep 15-minute history: it is used, never loaded twice. */ deep15?: (id: SymbolId) => Candle[];
   file?: string; now?: () => number; log?: (m: string) => void;
 }
-const KEEP: Record<Base, number> = { M1: 1500, M5: 1500, M15: 5000, H4: 600, D1: 1000 }, FIRST: Record<Base, number> = { M1: 500, M5: 500, M15: 5000, H4: 500, D1: 1000 }, MIN = TF_MS.M1;
+const KEEP: Record<Base, number> = { M1: 1500, M5: 1500, M15: 5000, H4: 600, D1: 1000 }, FIRST: Record<Base, number> = { M1: 500, M5: 500, M15: 5000, H4: 500, D1: 500 }, MIN = TF_MS.M1;
 
 /**
  * Every market's closed candles, in memory and always up to date, so a chart opens on any timeframe without waiting for a download.
@@ -43,7 +43,7 @@ export function createCandleStore(o: CandleStoreOptions) {
 
   /** What a market still needs: everything at first, later only what the stream could not see. */
   async function fill(id: SymbolId): Promise<void> {
-    const h = held.get(id)!, t = now(), wanted: Base[] = ['M1', 'M5', ...(!o.deep15?.(id).length && (id === 'XAUUSD' || !h.bars.M15?.length) ? ['M15' as const] : []), 'D1', ...(specOf(id).hours === 'us' ? [] : ['H4' as const])], first = (tf: Base) => (tf === 'M15' && id !== 'XAUUSD' ? 1000 : FIRST[tf]); // the board brings the long 15-minute history later
+    const h = held.get(id)!, t = now(), wanted: Base[] = ['M1', 'M5', ...(!o.deep15?.(id).length && (id === 'XAUUSD' || !h.bars.M15?.length) ? ['M15' as const] : []), 'D1', ...(specOf(id).hours === 'us' ? [] : ['H4' as const])], first = (tf: Base) => (tf === 'M15' && id !== 'XAUUSD' ? 500 : FIRST[tf]); // the board brings the long 15-minute history later
     try {
       for (const tf of wanted) {
         if (tf !== 'M1' && h.bars.M1) grow(id, h, h.bars.M1); // what the minutes already cover is not asked for again
@@ -61,7 +61,7 @@ export function createCandleStore(o: CandleStoreOptions) {
   function settle() { for (const [id, h] of held) { const deep = o.deep15?.(id); if (deep?.length && id !== 'XAUUSD') h.bars.M15 = deep.slice(-2000); /* so a restart has them too */ if (h.gap || !connected || !h.bars.M1?.length) continue; const m1 = minutes(id, h); if (h.bars.M5?.length) h.bars.M5 = extend(h.bars.M5, 'M1', m1, 'M5').slice(-KEEP.M5); if (h.bars.M15?.length && h.bars.M5) h.bars.M15 = extend(h.bars.M15, 'M5', h.bars.M5, 'M15').slice(-KEEP.M15); const m15 = get(id, 'M15', 400); if (h.bars.H4?.length && m15) h.bars.H4 = extend(h.bars.H4, 'M15', m15, 'H4').slice(-KEEP.H4); h.bars.M1 = m1.slice(-KEEP.M1); } }
   const dayDue = (id: SymbolId, h: Held) => { const last = h.bars.D1?.at(-1); if (h.gap || !last) return false; const today = Math.floor(now() / TF_MS.D1) * TF_MS.D1; return now() - today > 20_000 && last.time < today - TF_MS.D1 && openCandles(id, 'D1', [{ ...last, time: today - TF_MS.D1 }]).length > 0; };
   return {
-    get, ready: () => [...held.values()].filter((h) => !h.gap).length,
+    get, size: held.size, ready: () => [...held.values()].filter((h) => !h.gap).length,
     /** The exchange's own candle for a minute, sent while it forms. */
     onMinute(id: SymbolId, c: Candle) { const h = held.get(id); if (!h || !isOpenFor(id, c.time)) return; if (h.form && c.time > h.form.time && h.bars.M1?.length) { const last = h.bars.M1[h.bars.M1.length - 1]!; if (h.form.time > last.time) h.bars.M1 = minutes(id, h, c.time).slice(-KEEP.M1); } if (!h.form || c.time >= h.form.time) h.form = c; },
     /** The line is up: whatever happened while it was down is asked for once. */

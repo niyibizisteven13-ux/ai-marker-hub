@@ -59,7 +59,7 @@ jobs:
           $PNPM install --frozen-lockfile
           $PNPM --filter @bwenge/web build
           $PNPM --filter @bwenge/server build
-          [ -f .env ] || { echo "No bwenge-trader/.env yet: creating an empty one (demo data only). Add TWELVEDATA_API_KEY to go live."; touch .env; chmod 600 .env; }
+          [ -f .env ] || { echo "No bwenge-trader/.env yet: creating an empty one. Live prices need no key."; touch .env; chmod 600 .env; }
           if systemctl cat bwenge-trader.service >/dev/null 2>&1; then
             SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
             $SUDO chown -R "$(stat -c %U .env)" data 2>/dev/null || true

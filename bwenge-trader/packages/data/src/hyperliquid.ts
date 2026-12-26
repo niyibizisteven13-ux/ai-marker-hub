@@ -15,7 +15,7 @@ export const HL_MAX = 5000;
  */
 export class Budget {
   private tokens: number; private at: number; private queue: Array<{ cost: number; now: boolean; go: () => void }> = []; private timer: ReturnType<typeof setTimeout> | null = null;
-  constructor(private perMinute = 950, private clock: () => number = Date.now, private burst = 200, /** Kept back from background work, so a person who opens a chart never waits behind it. */ private reserve = 0) { this.tokens = burst; this.at = clock(); }
+  constructor(private perMinute = 1080, private clock: () => number = Date.now, private burst = 200, /** Kept back from background work, so a person who opens a chart never waits behind it. */ private reserve = 0) { this.tokens = burst; this.at = clock(); }
   take(cost: number, now = false): Promise<void> { return new Promise((go) => { if (now && this.timer) { clearTimeout(this.timer); this.timer = null; } const c = Math.min(cost, this.burst), i = now ? this.queue.findIndex((q) => !q.now) : -1; const job = { cost: c, now, go }; if (i >= 0) this.queue.splice(i, 0, job); else this.queue.push(job); this.pump(); }); }
   /** Nothing more goes out for a while (the exchange said to slow down). */
   pause(ms: number) { this.tokens = -(this.perMinute * ms) / 60_000; this.at = this.clock(); }
@@ -31,6 +31,13 @@ export class Budget {
 /** Candles from hours when the real market is closed are left out, so a stock chart is the New York session and gold has no weekend. A daily candle is judged by its midday in New York. */
 export const openCandles = (symbol: string, tf: Timeframe, c: Candle[]): Candle[] => (specOf(symbol).hours === 'always' ? c : c.filter((x) => isOpenFor(symbol, tf === 'D1' ? x.time + 15 * 3_600_000 : x.time)));
 
+/** Where a closed market stopped: asking from there gets its last candles at once, not an empty weekend. */
+export function lastOpen(symbol: string, t: number): number {
+  const H = TF_MS.H1; if (specOf(symbol).hours === 'always' || isOpenFor(symbol, t)) return t;
+  for (let h = Math.floor(t / H) * H, i = 0; i < 120; i++, h -= H) if (isOpenFor(symbol, h) || isOpenFor(symbol, h + H / 2)) return Math.min(t, h + H);
+  return t;
+}
+
 /** The exchange trades day and night, so its own 4-hour and daily candles run on past the real close. As far as the 15-minute candles reach, those sizes are built from open hours only, and every timeframe ends on the same price. */
 export function sameClose(symbol: string, base: Candle[], m15: Candle[], tf: Timeframe, now: number): Candle[] {
   if (specOf(symbol).hours === 'always' || !m15.length) return base;
@@ -44,7 +51,7 @@ export function sameClose(symbol: string, base: Candle[], m15: Candle[], tf: Tim
  */
 export class HyperliquidProvider implements MarketDataProvider {
   readonly name = 'hyperliquid';
-  constructor(private o: { fetcher?: FetchLike; now?: () => number; budget?: Budget; base?: string } = {}) { this.budget = o.budget ?? new Budget(950, Date.now, 200, 80); }
+  constructor(private o: { fetcher?: FetchLike; now?: () => number; budget?: Budget; base?: string } = {}) { this.budget = o.budget ?? new Budget(1080, Date.now, 200, 80); }
   readonly budget: Budget;
 
   async history(req: HistoryRequest, priority: 'now' | 'later' = 'later'): Promise<Candle[]> {
@@ -53,7 +60,7 @@ export class HyperliquidProvider implements MarketDataProvider {
     if (stock && (tf === 'H1' || tf === 'H4')) return resample(await this.history({ ...req, timeframe: 'M15', limit: HL_MAX }, priority), 'M15', tf).slice(-limit);
     if (!INTERVAL[tf] || (stock && (tf === 'H2' || tf === 'H12'))) { const from = DERIVED_FROM[tf]; if (from) return resample(await this.history({ ...req, timeframe: from, limit: Math.min(HL_MAX, (limit + 1) * (TF_MS[tf] / TF_MS[from])) }, priority), from, tf).slice(-limit); }
     if (!INTERVAL[tf]) throw new DataProviderError('BAD_RESPONSE', `Hyperliquid has no ${tf} candles.`);
-    const ms = TF_MS[tf], now = (this.o.now ?? Date.now)(), end = Math.min(req.to ?? now, now), wide = specOf(req.symbol).hours === 'always' ? 1 : stock && tf !== 'D1' ? 5.4 : 1.45;
+    const ms = TF_MS[tf], now = (this.o.now ?? Date.now)(), end = lastOpen(req.symbol, Math.min(req.to ?? now, now)), wide = specOf(req.symbol).hours === 'always' ? 1 : stock && tf !== 'D1' ? 5.4 : 1.45;
     const load = async (bars: number) => openCandles(req.symbol, tf, await this.ask(vendorSymbol('hyperliquid', req.symbol), tf, Math.max(req.from ?? 0, end - bars * ms), end, now, priority));
     const bars = Math.min(HL_MAX, Math.ceil(limit * wide) + 1); let out = await load(bars);
     if (!out.length && bars < HL_MAX && req.from === undefined) out = await load(HL_MAX); // only closed hours in reach: look further back

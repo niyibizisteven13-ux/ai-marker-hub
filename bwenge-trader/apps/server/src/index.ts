@@ -151,6 +151,8 @@ const watched = (id: SymbolId) => !!market?.sourceOf(id);
 const workerFile = resolve(here, 'btWorker.mjs');
 const board = bgHistory && env.BOARD !== 'off' ? createBoard({
   history: bgHistory, settings, symbols: SYMBOL_IDS.filter(watched), events: extraNews, file: resolve(dataBase, 'board.json'), log,
+  // After a start, every chart comes first; the long histories for the signals' records follow.
+  wait: () => !!candleStore && candleStore.ready() < candleStore.size && process.uptime() < 15 * 60,
   external: (id) => (id === 'XAUUSD' ? { run: store.load().run, sets: scanner?.allSets() } : null), livePrice: (id) => ticks?.[id]?.latest()?.price ?? null,
   measure: (id, own) => { const year = id === 'BTCUSD' ? btcBacktest?.all?.() ?? [] : [], c = year.length > own.length ? year : own; return runBacktestWorker(workerFile, c, { days: 365, strategies: 'both', exit: 'managed' }, btMarketOf(id, c[c.length - 1]?.close)); },
   onCandles: (id, c) => { book.advance(c, id); },
