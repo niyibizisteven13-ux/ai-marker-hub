@@ -1,3 +1,4 @@
+import { asWall, openWall } from './access.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface PaperStats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
@@ -15,7 +16,7 @@ export function usePaper(bump: unknown = 0, symbol = 'XAUUSD') {
   /** Does something on the account. Resolves to null when it worked, or the reason in plain words when it did not. */
   const act = useCallback(async (path: string, body: object = {}): Promise<string | null> => {
     setBusy(true); setMsg(null); let problem: string | null = null;
-    try { const r = await fetch(`/api/paper/${path}`, { method: 'POST', headers: H, body: JSON.stringify(path === 'open' ? { symbol, ...body } : body) }); const j = await r.json().catch(() => ({})); if (!r.ok) problem = (j.error as string) || ({ duplicate: 'Already followed.', full: 'Too many open trades (6).', too_big: 'That size risks more than 5% of the account.', nodata: 'No data yet.', closed: 'That signal has ended.' } as Record<string, string>)[j.result as string] || 'Could not do that.'; }
+    try { const r = await fetch(`/api/paper/${path}`, { method: 'POST', headers: H, body: JSON.stringify(path === 'open' ? { symbol, ...body } : body) }); const j = await r.json().catch(() => ({})); if (asWall(j.wall)) openWall(asWall(j.wall)!); if (!r.ok) problem = (j.error as string) || ({ duplicate: 'Already followed.', full: 'Too many open trades (6).', too_big: 'That size risks more than 5% of the account.', nodata: 'No data yet.', closed: 'That signal has ended.' } as Record<string, string>)[j.result as string] || 'Could not do that.'; }
     catch { problem = 'Could not reach the server.'; } finally { setBusy(false); load(); }
     setMsg(problem); return problem;
   }, [load, symbol]);

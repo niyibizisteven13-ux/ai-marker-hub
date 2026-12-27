@@ -357,7 +357,7 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 
 ### Email, set up properly
 
-Alerts are emailed from **trader@bwenge.space** (`ALERT_EMAIL_FROM` overrides it) as a clean dark HTML email with a plain-text twin: the level that was reached, the price, your note and an "Open the chart" button. Each alert goes only to the person who set it (their signed-in Bwenge address; the owner's go to `ALERT_EMAIL_TO`).
+Alerts are emailed from **trader@bwenge.space** (`ALERT_EMAIL_FROM` overrides it) with a plain-text twin, in the one card design every email uses. Each alert goes only to the person who set it (their signed-in Bwenge address; the owner's go to `ALERT_EMAIL_TO`).
 
 1. Make a free account at resend.com, add the domain `bwenge.space` (Domains, Add), and add the DNS records it shows (SPF, DKIM and a return path) at your DNS host. Wait until Resend shows the domain as *Verified*.
 2. Create an API key (Sending access) and put it in `bwenge-trader/.env` as `RESEND_API_KEY=...` (never in the repo or in chat). Any SMTP server also works: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`.
@@ -366,7 +366,7 @@ Alerts are emailed from **trader@bwenge.space** (`ALERT_EMAIL_FROM` overrides it
 
 Whether or not email is set up, a fired alert also shows as a banner on the page (and as a system notification if you allow it).
 
-The alert email is a professional layout (`apps/server/src/emailTemplate.ts`): a dark brand band, a white card with the headline and the price, a details table (market, condition, when it was set and triggered, alert reference), your note, one "Open the chart" button, and a footer saying how to cancel and that nothing was traded. It has a hidden preview line for inbox lists, a plain-text version, and renders the same in Gmail, Outlook and on phones.
+Every email (signals, results, price alerts, failed paper trades, the evening review) is the same dark card: a title in green or red for what happened, the facts as rows, the chart, one button and one line of small print. It lives in `packages/notify/src/card.ts`; the chart is drawn by `snapshot.ts` in the same package and goes inside the email as `cid:chart`. An email without candles to draw simply has no picture.
 
 ### More timeframes, and a tidier AI toolbar
 
@@ -384,3 +384,13 @@ The alert email is a professional layout (`apps/server/src/emailTemplate.ts`): a
 
 - **The chart opens at once.** The server saves its candle cache to `data/history-cache.json` and answers from it immediately, even right after a restart or when it has just expired, asking the data vendor in the background (the answer carries `X-Bwenge-Stale: 1`); the charts people have looked at in the last half hour are topped up on their own, one vendor request every 8 seconds (inside the free plan's 8 a minute). In the browser, all timeframes load at once and each appears the moment it arrives (the chart draws with the first), a second look a few seconds later picks up what the server was still fetching, and the page starts on live data instead of flashing the demo first.
 - **Out of credits sends people to the real renew page** `https://bwenge.space/upgrade?renew=1` (change with `BWENGE_RENEW_URL`), never the internal address the server uses to talk to the main app. The chat button and the toolbar both say "Renew".
+
+## Plans, own AI keys and sponsors
+
+Counting is on when Bwenge billing is connected; the owner's password session and the addresses in `BOT_ADMINS` are never counted.
+
+- **Free:** one AI answer (only when it succeeded) and one live signal, each once. After that the app asks to upgrade or to add an AI key. The server never sends the side or prices of a locked signal, in the lists, the bot, the brief, push or MetaTrader. The browser still holds public candles and the rules, so a technical person could work a signal out by hand.
+- **A paid Bwenge plan or credits:** everything open, no ads. Prices come from the main site (`/api/trader/internal/me`), so deploy both.
+- **Own AI key** (`apps/server/src/providers.ts`): OpenAI, Anthropic, Google, xAI, DeepSeek, Mistral, Groq, OpenRouter. Checked with the company before it is saved, encrypted in `data/access.json` with the key file `data/access.seal` (back up both together, share neither), used only for that person, never sent back to a browser. It opens AI and signals; ads stay.
+- **Sponsors** (`apps/server/src/ads.ts`): the owner adds a name, one line and an https link in Settings, Sponsors. One labelled line appears in Markets and News for people without a paid plan, never on the chart. Text only: no outside scripts, no tracking. Views and clicks are counted.
+- `BWENGE_UPGRADE_URL` changes where Upgrade goes (default `https://www.bwenge.space/upgrade`).

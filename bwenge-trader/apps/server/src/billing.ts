@@ -22,6 +22,6 @@ export function createBilling(o: { secret: string; baseUrl: string; fetcher?: ty
       return { ok: false, status: json.status ?? 402, error: json.error ?? 'You have used your credits.', upgradeUrl: renew };
     },
     async charge(userId, u) { const { json } = await call<{ credits?: number }>('charge', { userId, model: u.model, inputTokens: u.input, outputTokens: u.output }); return typeof json?.credits === 'number' ? json.credits : null; },
-    async me(userId) { const { json } = await call<{ plan: string; wallet: number; dayUsed: number; dayLimit: number | null }>('me', { userId }); return json && typeof json.plan === 'string' ? json : null; },
+    async me(userId) { const { json } = await call<{ plan: string; wallet: number; dayUsed: number; dayLimit: number | null; plans?: Array<{ name: string; rwf: number }> }>('me', { userId }); return json && typeof json.plan === 'string' ? json : null; },
   };
 }

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { prisma } from '../db.js';
 import { checkUsage, recordUsage, usageSummary } from '../services/billing/usage.js';
+import { PLANS, SOLD_PLANS } from '../services/billing/plans.js';
 import { upgradeBody } from '../services/billing/aiMeter.js';
 
 /**
@@ -52,7 +53,8 @@ router.post('/me', async (req, res) => {
   try {
     const u = await userOf(req); if (!u) return res.status(404).json({ error: 'Unknown Bwenge account.' });
     const s = await usageSummary(u.id); const d = s.credits.day;
-    return res.json({ plan: s.plan.name, wallet: s.wallet.credits, dayUsed: d.used, dayLimit: Number.isFinite(d.limit) ? d.limit : null, resetsAt: d.resetsAt });
+    const plans = SOLD_PLANS.map((id) => ({ name: PLANS[id].name, rwf: PLANS[id].priceRwf ?? 0 })).filter((p) => p.rwf > 0);
+    return res.json({ plans, plan: s.plan.name, wallet: s.wallet.credits, dayUsed: d.used, dayLimit: Number.isFinite(d.limit) ? d.limit : null, resetsAt: d.resetsAt });
   } catch { return res.status(503).json({ error: 'Unavailable.' }); }
 });
 export default router;

@@ -9,7 +9,7 @@ export interface ScannerDeps {
   /** Extra news events (the world's calendar), merged with the settings' own so signals stay away from big news. Keep it stable between calls. */
   extraNews?: () => Array<{ time: number; title: string }>;
   history: HistoryFn; settings: Settings; store: JsonStore; kinds: AlertKind[]; baseUrl: string;
-  push?: (sub: PushSubscription, p: PushPayload) => Promise<SendResult>; mail?: MailSender; emailTo?: string[];
+  push?: (sub: PushSubscription, p: PushPayload) => Promise<SendResult>; mail?: MailSender; emailTo?: string[]; /** True for a device whose person has not unlocked this signal: it only hears that there is one. */ shut?: (sub: PushSubscription, s: Signal) => boolean;
   now?: () => number; log?: (m: string) => void;
 }
 export interface TickResult { events: number; sent: number; failed: number; skipped: number }
@@ -61,9 +61,9 @@ export class Scanner {
     const msg = formatAlert(ev), snap = this.snapshotUrl(ev.signal); let sent = 0, failed = 0, channels = 0;
     if (this.d.push && subs.length) {
       channels++; const payload: PushPayload = { title: msg.title, body: msg.text.split('\n')[0]!, tag: msg.tag, image: snap, url: this.d.baseUrl };
-      for (const sub of [...subs]) { const r = await this.d.push(sub, payload); if (r === 'ok') sent++; else if (r === 'gone') subs.splice(subs.indexOf(sub), 1); else failed++; }
+      for (const sub of [...subs]) { const r = await this.d.push(sub, this.d.shut?.(sub, ev.signal) ? { title: 'New on Gold', body: 'Open Fidxtrade to see it.', tag: msg.tag, url: this.d.baseUrl } : payload); if (r === 'ok') sent++; else if (r === 'gone') subs.splice(subs.indexOf(sub), 1); else failed++; }
     }
-    if (this.d.mail && this.d.emailTo?.length) { channels++; const png = this.snapshotPng(ev.signal); if (await this.d.mail({ to: this.d.emailTo, subject: msg.title, text: msg.text, html: msg.html, png: png ?? undefined })) sent++; else failed++; }
+    if (this.d.mail && this.d.emailTo?.length) { channels++; const png = this.snapshotPng(ev.signal), card = formatAlert(ev, false, !!png, this.d.baseUrl); if (await this.d.mail({ to: this.d.emailTo, subject: card.title, text: card.text, html: card.html, png: png ?? undefined })) sent++; else failed++; }
     return { sent, failed, channels };
   }
 

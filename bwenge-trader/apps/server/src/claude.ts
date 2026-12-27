@@ -3,8 +3,8 @@ import Anthropic from '@anthropic-ai/sdk';
 export type ClaudeMessage = Anthropic.MessageParam;
 export interface Spent { input: number; output: number }
 /** What went wrong, in words a person can read. `spent` is what the unfinished request had already used. */
-export class AiError extends Error { constructor(public code: 'LIMIT' | 'BUSY' | 'FAILED' | 'EMPTY' | 'STOPPED', message: string, public spent?: Spent) { super(message); } }
-export interface ClaudeOptions { apiKey: string; model?: string; baseUrl?: string; fetcher?: typeof fetch; /** Tries after a busy or broken answer (default 2). */ retries?: number; log?: (m: string) => void }
+export class AiError extends Error { constructor(public code: 'LIMIT' | 'BUSY' | 'FAILED' | 'EMPTY' | 'STOPPED' | /** The person's own key was refused. */ 'KEY' | /** The person's own account has no credit. */ 'PAY', message: string, public spent?: Spent) { super(message); } }
+export interface ClaudeOptions { apiKey: string; model?: string; baseUrl?: string; fetcher?: typeof fetch; /** Tries after a busy or broken answer (default 2). */ retries?: number; log?: (m: string) => void; /** This is a person's own key, from this company: they are told what is wrong with it. */ own?: string }
 export interface Ask { system: string; messages: ClaudeMessage[]; tools?: Anthropic.Tool[]; /** The model must answer now, with no more tools. */ finish?: boolean; effort?: 'low' | 'medium' | 'high'; maxTokens?: number; onText?: (piece: string) => void; signal?: AbortSignal }
 
 /** Cached input is cheaper to read and a little dearer to write: counted as the plain input tokens that cost the same. */
@@ -34,6 +34,8 @@ export function createClaude(o: ClaudeOptions) {
         if (e instanceof AiError) throw e;
         if (e instanceof Anthropic.APIUserAbortError || a.signal?.aborted) throw new AiError('STOPPED', 'Stopped.', started && { input: started.input, output: Math.ceil(heard.length / 3) });
         if (e instanceof Anthropic.RateLimitError || (e instanceof Anthropic.APIError && e.status === 529)) throw new AiError('BUSY', 'The AI is busy. Try again in a minute.');
+        if (o.own && (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError)) throw new AiError('KEY', `${o.own} did not accept this key.`);
+        if (o.own && e instanceof Anthropic.APIError && /credit balance|billing/i.test(e.message)) throw new AiError('PAY', `Your ${o.own} account has no credit left.`);
         if (e instanceof Anthropic.AuthenticationError) { log('the API key was refused'); throw new AiError('FAILED', 'The AI could not answer right now.'); }
         if (e instanceof Anthropic.APIConnectionError) throw new AiError('FAILED', 'Could not reach the AI service. Try again in a moment.');
         log(e instanceof Anthropic.APIError ? `request refused (${e.status}): ${e.message.slice(0, 200)}` : `failed: ${(e as Error).message}`); throw new AiError('FAILED', 'The AI could not answer right now.');
@@ -41,4 +43,10 @@ export function createClaude(o: ClaudeOptions) {
     },
   };
 }
-export type Claude = ReturnType<typeof createClaude>;
+export type Claude = Pick<ReturnType<typeof createClaude>, 'model' | 'ask'>;
+/** The models a person's own Anthropic key can use. */
+export async function listClaudeModels(apiKey: string, name: string, fetcher?: typeof fetch): Promise<string[]> {
+  const client = new Anthropic({ apiKey, baseURL: 'https://api.anthropic.com', ...(fetcher ? { fetch: fetcher as never } : {}), timeout: 15_000, maxRetries: 0 });
+  try { return (await client.models.list({ limit: 50 })).data.map((m) => m.id); }
+  catch (e) { if (e instanceof Anthropic.APIError && (e.status === 401 || e.status === 403)) throw new AiError('KEY', `${name} did not accept this key.`); throw new AiError('FAILED', `Could not reach ${name}. Try again in a moment.`); }
+}

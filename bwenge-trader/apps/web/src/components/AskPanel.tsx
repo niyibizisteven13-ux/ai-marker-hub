@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { px } from '../lib/markets.js';
+import { openWall } from '../lib/access.js';
 import { AiMark, Icon } from '@bwenge/ui';
 import { useAi, type AiMessage } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
@@ -45,6 +46,7 @@ export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { sym
                 {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
               </div>}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
+              {m.wall && <button className="upgrade" onClick={() => openWall(m.wall!)}>{m.wall === 'key' ? 'AI key' : 'Continue'}</button>}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Renew credits</a>}
               {(m.credits !== undefined || (m.unverified && m.unverified.length > 0)) && (
                 <div className="meta">

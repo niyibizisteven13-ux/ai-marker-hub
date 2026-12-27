@@ -33,7 +33,7 @@ export function brokerStats(done: BrokerResult[]): BrokerStats {
  * The link to a person's own MetaTrader 5. The add-on runs in their terminal and sends what it sees here; it signs in with a key made for it alone.
  * It is one-way for money: this server never holds a broker password and has nothing with which it could trade.
  */
-export function createBroker(o: { file: string; calls: () => BrokerCall[]; now?: () => number }): BrokerApi {
+export function createBroker(o: { file: string; calls: (user: string) => BrokerCall[]; now?: () => number }): BrokerApi {
   const now = o.now ?? Date.now; let links: Record<string, Link> = Object.create(null) as Record<string, Link>, savedAt = 0;
   try { if (existsSync(o.file)) { const j = JSON.parse(readFileSync(o.file, 'utf8')) as { links?: Record<string, Link> }; links = Object.assign(Object.create(null), j.links ?? {}) as Record<string, Link>; } } catch { /* starts empty */ }
   const byHash = new Map(Object.entries(links).map(([u, l]) => [l.hash, u]));
@@ -58,7 +58,7 @@ export function createBroker(o: { file: string; calls: () => BrokerCall[]; now?:
       if (changed || t - savedAt > 60_000) save();
       // Plain lines, so the add-on needs no JSON reader: C | id | the broker's own name | B or S | entry | stop | target | our price now | plain name
       const names = new Map<SymbolId, string>(); for (const n of Array.isArray(b.names) ? b.names.slice(0, 400) : []) { const nm = typeof n === 'string' && !/[|\r\n]/.test(n) ? n.slice(0, 32) : '', s = nm ? fromBroker(nm) : null; if (s && !names.has(s)) names.set(s, nm); }
-      return `OK|${done.size}\n${o.calls().flatMap((c) => { const n = names.get(c.symbol); return n ? [`C|${c.id.replace(/[|\r\n]/g, '')}|${n}|${c.long ? 'B' : 'S'}|${c.entry}|${c.stop}|${c.target}|${c.ref ?? 0}|${c.name}\n`] : []; }).join('')}`;
+      return `OK|${done.size}\n${o.calls(user!).flatMap((c) => { const n = names.get(c.symbol); return n ? [`C|${c.id.replace(/[|\r\n]/g, '')}|${n}|${c.long ? 'B' : 'S'}|${c.entry}|${c.stop}|${c.target}|${c.ref ?? 0}|${c.name}\n`] : []; }).join('')}`;
     },
   };
 }

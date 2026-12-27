@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon, type IconName } from '@bwenge/ui';
+import { AccessCard } from './Access.js';
 import type { Settings, Detector } from '@bwenge/core';
 import { mdHm } from '../lib/tz.js';
 import { DEFAULT_SETTINGS } from '@bwenge/core';
@@ -15,6 +16,7 @@ export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => v
   const field = (label: string, tip: string, value: number, onChange: (v: number) => void, props: { min?: number; max?: number; step?: number } = {}) => <label className="field" title={tip}>{label}<input aria-label={tip} type="number" value={value} onChange={(e) => onChange(num(e.target.value, value))} {...props} /></label>;
   return (
     <div className="stack" data-testid="settings">
+      <AccessCard />
       <div className="card"><Head icon="dollar" text="Risk" />
         {field('Account $', 'Account size ($)', s.accountSize, (v) => set({ ...s, accountSize: v }), { min: 100 })}
         {field('Risk %', 'Risk per trade (%)', s.riskPercent, (v) => set({ ...s, riskPercent: v }), { min: 0.05, max: 10, step: 0.05 })}

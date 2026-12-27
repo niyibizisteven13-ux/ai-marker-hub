@@ -7,7 +7,7 @@ import { signedOut } from './net.js';
 
 export interface TrackRecord { trades: number; wins: number; winRate: number; avgR: number; days: number; reliable: boolean }
 export interface MarketSignal { id: string; direction: 'long' | 'short'; status: string; time: number; entry: number; stop: number; targets: number[]; rr: number; full: Signal }
-export interface MarketRow { id: SymbolId; price: number | null; change: number | null; spark: number[]; bias: 'up' | 'down' | 'range' | null; signal: MarketSignal | null; record: TrackRecord | null; at: number | null; open: boolean }
+export interface MarketRow { id: SymbolId; price: number | null; change: number | null; spark: number[]; bias: 'up' | 'down' | 'range' | null; signal: MarketSignal | null; /** There is a live signal here that this person has not opened. */ locked?: boolean; record: TrackRecord | null; at: number | null; open: boolean }
 export interface NewsItem { id: string; title: string; source: string; time: number; url: string | null; tags: string[]; level: 1 | 2 | 3 }
 export interface NewsEvent { time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }
 export interface News { items: NewsItem[]; events: NewsEvent[]; at: number }
@@ -21,6 +21,8 @@ export const ago = (t: number, now = Date.now()) => { const m = Math.max(0, Math
 export const recordText = (r: TrackRecord | null) => (!r || r.trades < 1 ? 'Not measured yet' : r.reliable ? `${Math.round(r.winRate * 100)}% of ${r.trades} won, ${r.avgR >= 0 ? '+' : '−'}${Math.abs(r.avgR).toFixed(2)}R each` : `Only ${r.trades} past trades`);
 /** Live signals, best measured record first; unmeasured ones last. */
 export const liveCalls = (rows: MarketRow[] | null) => (rows ?? []).filter((r) => r.signal && r.open).sort((a, b) => score(b) - score(a) || b.signal!.time - a.signal!.time);
+/** Markets with a live signal this person has not opened. */
+export const lockedCalls = (rows: MarketRow[] | null) => (rows ?? []).filter((r) => r.locked && r.open);
 const score = (r: MarketRow) => (r.record?.reliable ? r.record.avgR : -9);
 
 /** True while this browser runs the same rules as the server's board: the standard ones, on its timeframe. Account size, risk and looks do not change a signal. */
@@ -38,10 +40,11 @@ function poller<T>(url: string, everyMs: number, name: string, asSaved: (x: T) =
   const load = async () => { if (off || document.hidden) return; try { const r = await fetch(url); signedOut(r); if (r.status === 404 || r.status === 503) { off = true; clearInterval(timer); return; } if (!r.ok) return; data = await r.json() as T; subs.forEach((f) => f()); if (Date.now() - savedAt > 30_000) { savedAt = Date.now(); writeSaved(name, data); } } catch { /* keep the last answer */ } };
   const wake = () => { if (!document.hidden) void load(); };
   const subscribe = (f: () => void) => { subs.add(f); if (subs.size === 1) { off = false; void load(); timer = setInterval(() => void load(), everyMs); document.addEventListener('visibilitychange', wake); } return () => { subs.delete(f); if (!subs.size) { clearInterval(timer); document.removeEventListener('visibilitychange', wake); } }; };
-  return { subscribe, get: () => data };
+  return { subscribe, load, get: () => data };
 }
 const none = () => () => {}, nil = () => null;
-const board = poller<{ markets?: MarketRow[] }>('/api/markets', 5_000, 'markets', (x) => ({ ...x, markets: Array.isArray(x.markets) ? x.markets.map((r) => ({ ...r, signal: null })) : undefined })) /* a saved signal is never offered as a live one */, wire = poller<News>('/api/news', 5_000, 'news', (x) => x);
+const board = poller<{ markets?: MarketRow[] }>('/api/markets', 5_000, 'markets', (x) => ({ ...x, markets: Array.isArray(x.markets) ? x.markets.map((r) => ({ ...r, signal: null, locked: false })) : undefined })) /* a saved signal is never offered as a live one */, wire = poller<News>('/api/news', 5_000, 'news', (x) => x);
+export const reloadMarkets = () => board.load();
 export const useMarkets = (on: boolean): MarketRow[] | null => { const d = useSyncExternalStore(on ? board.subscribe : none, on ? board.get : nil); return Array.isArray(d?.markets) ? d.markets : null; };
 export const useNews = (on: boolean): News | null => { const d = useSyncExternalStore(on ? wire.subscribe : none, on ? wire.get : nil); return Array.isArray(d?.items) ? { ...d, events: d.events ?? [] } : null; };
 

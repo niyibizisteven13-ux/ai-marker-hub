@@ -42,6 +42,9 @@ describe('alert wording', () => {
     expect(formatAlert({ key: 'k', kind: 'triggered', signal: sig }).title).toMatch(/Entry reached/); expect(formatAlert({ key: 'k', kind: 'expired', signal: sig }).title).toMatch(/Expired/);
     expect(formatAlert({ key: 'k', kind: 'created', signal: sig }, true).title.startsWith('Demo · ')).toBe(true);
   });
+  it('a stop is red and a target green, whichever side the trade was; without a chart there is no broken picture', () => {
+    const at = (kind: 'hit_sl' | 'hit_tp', direction: 'long' | 'short') => formatAlert({ key: 'k', kind, signal: { ...sig, direction } }, false, false).html; for (const d of ['long', 'short'] as const) { expect(at('hit_sl', d)).toContain('font-weight:800;color:#f05252'); expect(at('hit_tp', d)).toContain('font-weight:800;color:#22c59a'); } expect(at('hit_sl', 'long')).not.toContain('<img');
+  });
   it('escapes text that goes into the HTML email', () => {
     const evil = { ...sig, direction: 'long' as const }; const m = formatAlert({ key: 'k', kind: 'created', signal: evil }); expect(m.html).not.toMatch(/<script/i);
   });
@@ -52,6 +55,10 @@ describe('chart snapshot', () => {
   it('draws candles, the zone and the position boxes as valid SVG with the levels labelled', () => {
     const svg = renderSnapshotSvg({ candles: sc.m15, signal: a.signals[0]!, drawings: a.drawings });
     expect(svg.startsWith('<svg')).toBe(true); expect(svg.endsWith('</svg>')).toBe(true); expect((svg.match(/<rect /g) ?? []).length).toBeGreaterThan(60); expect(svg).toContain('2308.60'); expect(svg).toContain('2304.34'); expect(svg).toContain('BUY XAUUSD'); expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+  });
+  it('draws a market with the level an alert was about, and never prints two prices on top of each other', () => {
+    const svg = renderSnapshotSvg({ candles: sc.m15, market: { title: 'Gold & <co>', digits: 2, level: sc.m15.at(-1)!.close + 0.01 } }); expect(svg).toContain('Gold &amp; &lt;co&gt;'); expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+    for (const x of [svg, renderSnapshotSvg({ candles: sc.m15, signal: a.signals[0]! })]) { const ys = [...x.matchAll(/<text x="888" y="([\d.]+)"/g)].map((m) => Number(m[1])).sort((p, q) => p - q); expect(ys.length).toBeGreaterThan(2); for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(13.5); }
   });
   it('turns into a real PNG', () => { const png = svgToPng(renderSnapshotSvg({ candles: sc.m15, signal: a.signals[0]!, drawings: a.drawings })); expect(png).not.toBeNull(); expect(Buffer.from(png!.slice(0, 8)).toString('hex')).toBe('89504e470d0a1a0a'); expect(png!.length).toBeGreaterThan(5000); });
   it('survives having no candles, and bad SVG gives null not a crash', () => { expect(renderSnapshotSvg({ candles: [], signal: sig })).toContain('<svg'); expect(svgToPng('not svg')).toBeNull(); });
