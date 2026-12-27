@@ -20,7 +20,7 @@ import { PineTables } from './chart/PineTables.js';
 import { usePineRuns } from '../lib/pine.js';
 
 export interface SwiftPoint { time: number; value: number; dir: 1 | -1; pending: boolean }
-export interface ChartProps { /** The chart's own tools, for the circle that a press opens. */ ring?: RingTool[]; /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** Asks for older candles when the person nears the left edge. */ onMore?: () => void; /** The person's indicators (the main chart only). */ studies?: StudyCtl; /** Other markets drawn as lines, all starting at the left edge. */ compare?: CompareLine[]; /** Lines of the alerts that are on. */ onAlert?: (price: number) => void; alerts?: Array<{ id: string; price: number }>; /** Charts with a name share their crosshair. */ link?: string; /** Market and timeframe, to match script results. */ head?: (c: Candle | null, prev: Candle | null) => ReactNode; chartId?: string }
+export interface ChartProps { /** Trades open at the person's own broker, on this market. */ trades?: Array<{ id: string; side: 'long' | 'short'; lots: number; entry: number; sl: number | null; tp: number | null }>; /** The chart's own tools, for the circle that a press opens. */ ring?: RingTool[]; /** Price decimals of this market. */ digits?: number; /** MetaTrader look: pure black, dotted grid, flat candles. */ mt5?: boolean; swift?: SwiftPoint[]; candles: Candle[]; tf: Timeframe; drawings: Drawing[]; signals: LoggedSignal[]; showEma: boolean; clean: boolean; markers: boolean; resetKey: string; /** Raw live ticks: the forming candle moves on each one without waiting for the page to re-render. */ onTick?: (cb: (c: Candle, m1?: Candle) => void) => () => void; /** The person's drawing tools (the main chart only). */ draw?: DrawCtl; /** Asks for older candles when the person nears the left edge. */ onMore?: () => void; /** The person's indicators (the main chart only). */ studies?: StudyCtl; /** Other markets drawn as lines, all starting at the left edge. */ compare?: CompareLine[]; /** Lines of the alerts that are on. */ onAlert?: (price: number) => void; alerts?: Array<{ id: string; price: number }>; /** Charts with a name share their crosshair. */ link?: string; /** Market and timeframe, to match script results. */ head?: (c: Candle | null, prev: Candle | null) => ReactNode; chartId?: string }
 export interface CompareLine { id: string; color: string; candles: Candle[] }
 
 const toTime = (ms: number) => (ms / 1000) as UTCTimestamp;
@@ -64,7 +64,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 }
 
 const NO_DRAW: Drawing[] = [], NO_SIG: LoggedSignal[] = [];
-export function Chart({ candles: real, tf, drawings: drawn, signals: called, showEma, clean, markers, resetKey: key0, swift: swift0, mt5, onTick: tick0, draw, studies, onMore, compare, alerts, onAlert, link, chartId, head, ring, digits = 2 }: ChartProps) {
+export function Chart({ candles: real, tf, drawings: drawn, signals: called, showEma, clean, markers, resetKey: key0, swift: swift0, mt5, onTick: tick0, draw, studies, onMore, compare, alerts, trades, onAlert, link, chartId, head, ring, digits = 2 }: ChartProps) {
   const saved = useLook(), main = !!draw || !!link, type: ChartType = main ? saved.type : 'candles', brick = BRICKS.has(type), ink = useMemo<Ink>(() => (main && saved.tint ? { up: saved.up, down: saved.down } : WHITE), [main, saved.tint, saved.up, saved.down]);
   // Bricks are made from the candles, so everything that belongs to real time (signals, zones, live ticks) steps aside for them.
   const candles = useMemo<Candle[]>(() => (brick ? bricks(type, real, digits) : real), [brick, type, real, digits]), drawings = brick ? NO_DRAW : drawn, signals = brick ? NO_SIG : called, swift = brick ? undefined : swift0, onTick = brick ? undefined : tick0, resetKey = brick ? `${key0}|${type}` : key0;
@@ -167,6 +167,13 @@ export function Chart({ candles: real, tf, drawings: drawn, signals: called, sho
   }, [compare, candles, lead]);
   // A thin line for every alert that is on.
   useEffect(() => { const a = api.current; if (!a || !alerts?.length) return; const ls = alerts.map((x) => a.series.createPriceLine({ price: x.price, color: '#e6b84a', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, axisLabelColor: '#e6b84a', axisLabelTextColor: '#000000', title: '' })); return () => { if (api.current) ls.forEach((l) => a.series.removePriceLine(l)); }; }, [alerts]);
+  // The trades open at the person's own broker: where they got in, the stop and the target. Drawn again only when a level moves, not on every price.
+  const tradeKey = (trades ?? []).map((t) => [t.id, t.side, t.lots, t.entry, t.sl, t.tp].join(':')).join('|');
+  useEffect(() => {
+    const a = api.current; if (!a || !trades?.length) return; const line = (price: number, color: string, title: string, style: LineStyle) => a.series.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, axisLabelColor: color, axisLabelTextColor: '#000000', title });
+    const ls = trades.slice(0, 12).flatMap((t) => [line(t.entry, '#ffffff', `${t.side === 'long' ? 'Buy' : 'Sell'} ${t.lots}`, LineStyle.Solid), ...(t.sl ? [line(t.sl, '#ff6b6b', 'Stop', LineStyle.Dashed)] : []), ...(t.tp ? [line(t.tp, '#3ecf8e', 'Target', LineStyle.Dashed)] : [])]);
+    return () => { if (api.current) ls.forEach((l) => a.series.removePriceLine(l)); };
+  }, [tradeKey]);
   // Charts side by side point at the same moment.
   useEffect(() => {
     const a = api.current; if (!a || !link) return; const move = (p: { sourceEvent?: unknown; time?: unknown }) => { if (p.sourceEvent) point(link, p.time === undefined ? null : Number(p.time) * 1000); }; a.chart.subscribeCrosshairMove(move as never);

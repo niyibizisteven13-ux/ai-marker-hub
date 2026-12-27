@@ -81,6 +81,15 @@ In Chrome open `chrome://extensions`, switch on **Developer mode**, press **Load
 * **Data:** live gold with no key. A switch in the settings shows demo prices instead. Candles are refreshed once per candle close.
 * Check it in a browser: `pnpm extension`, then `node apps\extension\qa\ext-qa.cjs`.
 
+## MetaTrader 5
+
+A person links their own broker account for free, with any MetaTrader 5 broker. The panel **MetaTrader 5** gives them `Fidxtrade.mq5` with their key already inside. They put it in `MQL5/Experts`, compile it (F7), allow this site's address under Tools > Options > Expert Advisors, and drag it onto a chart. It needs MetaTrader on a computer or a VPS; the phone app cannot run add-ons.
+
+* Every 3 seconds the add-on sends balance, equity, open trades and the last year's finished trades (never a password, and only the last 3 digits of the account number) to `POST /api/broker/sync`. The answer is the live signals of the markets that broker has.
+* The key opens that one route and nothing else. The server keeps only its hash (`data/broker.json`). A new download ends the old key; Disconnect forgets the account.
+* The add-on cannot trade. `scripts/no-orders.mjs` checks the file for MetaTrader's trading calls.
+* It was checked here by compiling it as C++ against stand-ins for MetaTrader's functions, and running it against the server. MetaEditor runs on Windows only, so compile it there once before a release.
+
 Not built yet: drawing the Long/Short Position box on TradingView itself, and the MT5 web terminal. Those need testing against your logged-in account, so they come as separate, clearly marked steps.
 
 ## Prove the edge on real data

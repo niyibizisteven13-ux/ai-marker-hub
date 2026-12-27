@@ -77,6 +77,7 @@ export interface AppOptions {
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId, get: (tf: Timeframe) => Promise<Candle[]>) => Promise<void>;
   /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
+  /** Each person's own MetaTrader 5, seen through the add-on. Read only. */ broker?: import('./broker.js').BrokerApi;
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
   /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
@@ -355,6 +356,21 @@ export function createApp(opts: AppOptions) {
     if (path === '/api/paper/reset') { ps.reset(user); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: 'Not found.' });
   }
+  /** What the add-on in MetaTrader sends. It has no session: its own key says whose it is. */
+  async function brokerSync(req: IncomingMessage, res: ServerResponse) {
+    if (!opts.broker) return json(res, 503, { error: 'Not available.' }); const key = /^Bearer (\S{10,80})$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
+    // Every try counts against the address, so keys cannot be guessed; a terminal asks about 20 times a minute.
+    if (limited(`mt ${who(req)}`, rate * 3)) return send(res, 429, 'ERR|Too many requests, waiting a minute\n', 'text/plain; charset=utf-8', { 'Retry-After': '60' });
+    let body: unknown; try { body = await readJson(req, 400_000); } catch { return send(res, 400, 'ERR|Bad request\n', 'text/plain; charset=utf-8'); }
+    const out = opts.broker.sync(key, body); return out === null ? send(res, 401, 'ERR|Key no longer valid. Download the file again in Fidxtrade\n', 'text/plain; charset=utf-8') : send(res, 200, out, 'text/plain; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
+  function brokerRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.broker) return json(res, 503, { error: 'Not available.' }); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+    const user = whoIs(req)?.u ?? 'local'; req.resume();
+    if (path === '/api/broker/connect') return json(res, 200, { key: opts.broker.connect(user) }, { 'Cache-Control': 'no-store' });
+    if (path === '/api/broker/disconnect') { opts.broker.disconnect(user); return json(res, 200, { ok: true }); }
+    return json(res, 404, { error: 'Not found.' });
+  }
   const testHits = new Map<string, number[]>();
   async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
     // A custom header cannot be sent by another website without the browser asking first, which blocks cross-site form posts.
@@ -381,6 +397,7 @@ export function createApp(opts: AppOptions) {
         if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
         const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       }
+      if (req.method === 'POST' && path === '/api/broker/sync') return await brokerSync(req, res);
       if (opts.login || opts.sso) {
         const secure = String(req.headers['x-forwarded-proto'] ?? '') === 'https';
         if (path === '/sso' && opts.sso) {
@@ -412,6 +429,7 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
       if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
+      if (req.method === 'POST' && path.startsWith('/api/broker/')) return brokerRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/charts/')) return await chartsRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/bot/')) return await botRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
@@ -431,6 +449,7 @@ export function createApp(opts: AppOptions) {
           const r = opts.charts.list(whoIs(req)?.u ?? 'local', f); return json(res, 200, { ...r, charts: r.charts.map(({ candles, drawings, ...c }) => ({ ...c, bars: candles.length, marks: drawings.length })) });
         }
         if (path.startsWith('/api/charts/')) { const c = opts.charts?.get(whoIs(req)?.u ?? 'local', path.slice('/api/charts/'.length).slice(0, 40)); return c ? json(res, 200, c) : json(res, 404, { error: 'Not found.' }); }
+        if (path === '/api/broker') return json(res, 200, opts.broker ? opts.broker.view(whoIs(req)?.u ?? 'local') : { linked: false, off: true, since: null, accounts: [] });
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
