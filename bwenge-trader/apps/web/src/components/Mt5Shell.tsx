@@ -9,12 +9,12 @@ import { Sheet, type Detent } from './Sheet.js';
 import '../mt5.css';
 
 export type M5Tab = 'quotes' | 'chart' | 'trade' | 'history' | 'settings';
-export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'runs' | 'order' | 'bot' | 'memory' | 'news' | null;
+export type M5Sub = 'ai' | 'brief' | 'backtest' | 'strategy' | 'log' | 'stats' | 'signal' | 'paper' | 'broker' | 'runs' | 'order' | 'bot' | 'memory' | 'news' | null;
 export interface Quote { price: number | null; bid: string; ask: string; up: boolean; pct: number; time: string; high: number | null; low: number | null; spreadPts: number }
 export interface Idea { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; stop: number; target: number; rr: number; ai: boolean; price: number | null }
 export interface Deal { id: string; dir: 'buy' | 'sell'; lots: number; entry: number; exit: number; r: number; time: number }
 const TABS: Array<[M5Tab, IconName, string]> = [['quotes', 'list', 'Markets'], ['chart', 'candle', 'Chart'], ['trade', 'scale', 'Trade'], ['settings', 'sliders', 'Settings']];
-const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', runs: 'Agent log', order: 'New order', bot: 'AI bot', memory: 'Chart memory', news: 'News' };
+const SUB_TITLE: Record<Exclude<M5Sub, null>, string> = { ai: 'AI', brief: 'Weekly brief', backtest: 'Backtest', strategy: 'Strategies and risk', log: 'Signal log', stats: 'Performance', signal: 'Signal', paper: 'Paper account', broker: 'MetaTrader 5', runs: 'Agent log', order: 'New order', bot: 'AI bot', memory: 'Chart memory', news: 'News' };
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dt = full;
 
@@ -22,7 +22,7 @@ export interface Mt5Props {
   symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Every live signal in one line, at the top of Markets. */ strip: ReactNode; /** How many there are, on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; onSearch: () => void;
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
-  paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
+  /** 'On' while the person's own MetaTrader answers. */ brokerState?: string; paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
   /** Today's change in percent. */ pct: number | null; /** To the market before or after this one. */ onStep: (by: 1 | -1) => void; /** An AI call on the chart, at once. */ onAnalyse: () => void; aiBusy: boolean;
 }
 
@@ -38,7 +38,7 @@ export function Mt5Shell(p: Mt5Props) {
   const groups: Item[][] = [
     [...(p.hasAi ? [['ai', 'Ask AI', () => p.setSub('ai')] as Item] : []), ['bolt', 'AI bot', () => p.setSub('bot')], ['folder', 'Chart memory', () => p.setSub('memory')], ['list', 'Agent log', () => p.setSub('runs')]],
     [['news', 'News', () => p.setSub('news')], ['calendar', 'Weekly brief', () => p.setSub('brief')], ['candle', 'Backtest', () => p.setSub('backtest')], ['clock', 'Signal log', () => p.setSub('log')], ['chart', 'Performance', () => p.setSub('stats')]],
-    [['dollar', 'Paper account', () => p.setSub('paper')], ['sliders', 'Strategies and risk', () => p.setSub('strategy')], ...(p.alerts.supported ? [['bell', 'Alerts', p.alerts.toggle, p.alerts.on ? 'On' : 'Off'] as Item] : []), ['layers', 'Classic layout', p.onSkin]],
+    [['live', 'MetaTrader 5', () => p.setSub('broker'), p.brokerState], ['dollar', 'Paper account', () => p.setSub('paper')], ['sliders', 'Strategies and risk', () => p.setSub('strategy')], ...(p.alerts.supported ? [['bell', 'Alerts', p.alerts.toggle, p.alerts.on ? 'On' : 'Off'] as Item] : []), ['layers', 'Classic layout', p.onSkin]],
   ];
   const tradeHead = <header className="m5-bar"><b>Trade</b><span className="ph-seg" role="group" aria-label="Show">{([['trade', 'Open'], ['history', 'History']] as Array<[M5Tab, string]>).map(([k, l]) => <button key={k} className={p.tab === k ? 'on' : ''} aria-pressed={p.tab === k} onClick={() => p.setTab(k)}>{l}</button>)}</span></header>;
   return (
