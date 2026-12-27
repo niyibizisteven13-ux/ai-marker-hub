@@ -74,7 +74,7 @@ export function technicalRead(sets: CandleSet, now: number, digits = 2): TechRea
   const sup = near('support'), res = near('resistance'), picked = [...sup, ...res];
   const swingsH1 = alternate(findSwings(base.slice(-300), 3, 3)), fib = fibOf(swingsH1, atrBase, px);
   const lastLow = [...swingsH1].reverse().find((s) => s.type === 'low'), lastHigh = [...swingsH1].reverse().find((s) => s.type === 'high');
-  const invalidation = label === 'bullish' ? (lastLow?.price ?? null) : label === 'bearish' ? (lastHigh?.price ?? null) : null;
+  const invalidation = label === 'bullish' && lastLow ? px(lastLow.price) : label === 'bearish' && lastHigh ? px(lastHigh.price) : null;
   // Words.
   const T = (t: Trend) => (t === 'up' ? 'up' : t === 'down' ? 'down' : 'sideways'), tfLine = reads.map((r) => `${r.tf} ${T(r.trend)}`).join(', ');
   const reasons: string[] = []; const nm = reads.filter((r) => r.trend !== 'range'); const ups = nm.filter((r) => r.trend === 'up').map((r) => r.tf), downs = nm.filter((r) => r.trend === 'down').map((r) => r.tf);

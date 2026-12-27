@@ -4,7 +4,7 @@ Reads the chart like a trading analyst: market structure, supply and demand zone
 key levels, candle patterns and multi-timeframe bias. It outputs **signals and drawings** (entry, stop loss, take profits, zones).
 
 > **AI analysis, not financial advice. Trading can lose money and any signal can be wrong.** Use a demo account first.
-> Today Bwenge gives **signals only**: the code has no order placing and holds no broker credentials, and `pnpm run ci` fails if that changes by accident. Trading from the chart, if added, will be a separate, clearly marked feature with its own safeguards.
+> The analysis, the AI and the bot give **signals only**: none of them can trade. A person can send an order to **their own** MetaTrader 5 account, and only by confirming it in the ticket, with trading turned on in the add-on. The code holds no broker password. `pnpm run ci` fails if any of this changes by accident (`scripts/no-orders.mjs`).
 
 ## Status
 
@@ -87,7 +87,9 @@ A person links their own broker account for free, with any MetaTrader 5 broker. 
 
 * Every 3 seconds the add-on sends balance, equity, open trades and the last year's finished trades (never a password, and only the last 3 digits of the account number) to `POST /api/broker/sync`. The answer is the live signals of the markets that broker has.
 * The key opens that one route and nothing else. The server keeps only its hash (`data/broker.json`). A new download ends the old key; Disconnect forgets the account.
-* The add-on cannot trade. `scripts/no-orders.mjs` checks the file for MetaTrader's trading calls.
+* **Trading.** Off until the person sets `AllowTrading` to true in the add-on and turns on Algo Trading in MetaTrader. An order starts only from the ticket (`TradeDialog.tsx`): a stop is required, the size follows from the risk, the person reads it back and confirms. The server checks it (`apps/server/src/orders.ts`), hands it to the add-on once, and the add-on checks it again: its own limits (risk per trade 2%, loss per day 5%, 5 open trades), a fresh price, the right account. An order nobody took within 9 seconds is dropped. If MetaTrader never answers, the app says "Not known" and does not send it again.
+* **Real money.** `REAL_MONEY=owner` (the default) opens real accounts for the owner only, `all` for everyone, `off` for nobody. Demo accounts work for everyone. The first real order asks the person to accept the risk. Opening real accounts to others, or taking a broker's referral money, may need a licence: get legal advice first.
+* `bash tools/mt5-sim/run.sh test` compiles the add-on as C++ against a pretend broker and checks its safety rules. `run.sh live <address> <key>` plays a MetaTrader terminal against a running server.
 * It was checked here by compiling it as C++ against stand-ins for MetaTrader's functions, and running it against the server. MetaEditor runs on Windows only, so compile it there once before a release.
 
 Not built yet: drawing the Long/Short Position box on TradingView itself, and the MT5 web terminal. Those need testing against your logged-in account, so they come as separate, clearly marked steps.
@@ -357,16 +359,16 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 
 ### Email, set up properly
 
-Alerts are emailed from **trader@bwenge.space** (`ALERT_EMAIL_FROM` overrides it) as a clean dark HTML email with a plain-text twin: the level that was reached, the price, your note and an "Open the chart" button. Each alert goes only to the person who set it (their signed-in Bwenge address; the owner's go to `ALERT_EMAIL_TO`).
+Emails come from **signals@fidxtrade.com** once `PUBLIC_URL` is on that domain, and from trader@bwenge.space before that or while the new domain is not verified (`ALERT_EMAIL_FROM` overrides it), with a plain-text twin, in the one card design every email uses. Each alert goes only to the person who set it (their signed-in Bwenge address; the owner's go to `ALERT_EMAIL_TO`).
 
-1. Make a free account at resend.com, add the domain `bwenge.space` (Domains, Add), and add the DNS records it shows (SPF, DKIM and a return path) at your DNS host. Wait until Resend shows the domain as *Verified*.
+1. Make a free account at resend.com, add the domain `fidxtrade.com` (Domains, Add), and add the DNS records it shows (SPF, DKIM and a return path) at your DNS host. Wait until Resend shows the domain as *Verified*.
 2. Create an API key (Sending access) and put it in `bwenge-trader/.env` as `RESEND_API_KEY=...` (never in the repo or in chat). Any SMTP server also works: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`.
 3. Restart the service and send yourself a test: `cd /opt/nexus/bwenge-trader && set -a && . ./.env && set +a && node apps/server/dist/mailtest.mjs you@example.com`.
 4. Until the domain is verified, test to your own Resend address with `ALERT_EMAIL_FROM='Bwenge Trader <onboarding@resend.dev>'`.
 
 Whether or not email is set up, a fired alert also shows as a banner on the page (and as a system notification if you allow it).
 
-The alert email is a professional layout (`apps/server/src/emailTemplate.ts`): a dark brand band, a white card with the headline and the price, a details table (market, condition, when it was set and triggered, alert reference), your note, one "Open the chart" button, and a footer saying how to cancel and that nothing was traded. It has a hidden preview line for inbox lists, a plain-text version, and renders the same in Gmail, Outlook and on phones.
+Every email (welcome, signals, results, price alerts, order receipts, the evening review, sponsor letters) is one design: black, the logo, what happened, the trade as a ladder of prices in chart order, the chart, one button and small print. It lives in `packages/notify/src/card.ts`, with a plain-text twin.
 
 ### More timeframes, and a tidier AI toolbar
 
@@ -384,3 +386,14 @@ The alert email is a professional layout (`apps/server/src/emailTemplate.ts`): a
 
 - **The chart opens at once.** The server saves its candle cache to `data/history-cache.json` and answers from it immediately, even right after a restart or when it has just expired, asking the data vendor in the background (the answer carries `X-Bwenge-Stale: 1`); the charts people have looked at in the last half hour are topped up on their own, one vendor request every 8 seconds (inside the free plan's 8 a minute). In the browser, all timeframes load at once and each appears the moment it arrives (the chart draws with the first), a second look a few seconds later picks up what the server was still fetching, and the page starts on live data instead of flashing the demo first.
 - **Out of credits sends people to the real renew page** `https://bwenge.space/upgrade?renew=1` (change with `BWENGE_RENEW_URL`), never the internal address the server uses to talk to the main app. The chat button and the toolbar both say "Renew".
+
+## Plans, own AI keys and sponsors
+
+Counting is on when Bwenge billing is connected; the owner's password session and the addresses in `BOT_ADMINS` are never counted.
+
+- **Free:** one AI answer (only when it succeeded) and one live signal, each once. After that the app asks to upgrade or to add an AI key. The server never sends the side or prices of a locked signal, in the lists, the bot, the brief, push or MetaTrader. The browser still holds public candles and the rules, so a technical person could work a signal out by hand.
+- **A paid Bwenge plan or credits:** everything open, no ads. Prices come from the main site (`/api/trader/internal/me`), so deploy both.
+- **Own AI key** (`apps/server/src/providers.ts`): OpenAI, Anthropic, Google, xAI, DeepSeek, Mistral, Groq, OpenRouter. Checked with the company before it is saved, encrypted in `data/access.json` with the key file `data/access.seal` (back up both together, share neither), used only for that person, never sent back to a browser. It opens AI and signals; ads stay.
+- **Sponsors** (`apps/server/src/ads.ts`): the owner adds a name, one line and an https link in Settings, Sponsors. One labelled line appears in Markets and News for people without a paid plan, never on the chart. Text only: no outside scripts, no tracking. Views and clicks are counted.
+- **Selling ad space:** sponsors book at `/advertise` (open to anyone) in three places: in the app, at the end of alert emails, and as the broker shown to people with no broker yet. The owner sets the weekly prices and how to pay in Settings, Sponsors, says yes there, and starts the ad when the money arrives. Every step emails the right person. The first prices are only a suggestion.
+- `BWENGE_UPGRADE_URL` changes where Upgrade goes (default `https://www.bwenge.space/upgrade`).

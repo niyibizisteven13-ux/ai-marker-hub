@@ -1,6 +1,6 @@
 name: Bwenge Trader
 
-# Only runs when the trader workspace changes. Types, unit tests for every detector, and the "signals only" safety check.
+# Only runs when the trader workspace changes. Types, unit tests for every detector, and the safety checks on orders.
 on:
   push:
     branches: [main]
@@ -31,3 +31,4 @@ jobs:
           cache-dependency-path: bwenge-trader/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run ci
+      - run: bash tools/mt5-sim/run.sh test

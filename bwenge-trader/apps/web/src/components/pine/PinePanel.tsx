@@ -1,3 +1,4 @@
+import { asWall, loadAccess, openWall } from '../../lib/access.js';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { Candle, Timeframe } from '@bwenge/engine';
 import type { SymbolId } from '@bwenge/data';
@@ -33,7 +34,7 @@ export function PinePanel({ studies, candles, symbol, tf, live, ai, say }: { stu
   const ask = async (q: string, error?: string) => {
     if (q.trim().length < 2 || asking) return; setAsking(true); setNote(null); const c = new AbortController(), before = dock.get().draft; stop.current = c;
     try {
-      const r = await fetch('/api/ai/pine', { method: 'POST', signal: c.signal, headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ ask: q, code: before.code === NEW_INDICATOR ? '' : before.code, ...(error ? { error } : {}) }) }), j = (await r.json().catch(() => ({}))) as { code?: string; note?: string; error?: string };
+      const r = await fetch('/api/ai/pine', { method: 'POST', signal: c.signal, headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ ask: q, code: before.code === NEW_INDICATOR ? '' : before.code, ...(error ? { error } : {}) }) }), j = (await r.json().catch(() => ({}))) as { code?: string; note?: string; error?: string; wall?: string }; void loadAccess(); if (asWall(j.wall)) openWall(asWall(j.wall)!);
       if (!r.ok) setNote({ text: j.error ?? 'The AI could not answer right now.', bad: true });
       else if (!j.code) setNote({ text: j.note ?? '' });
       else if (dock.get().draft.id !== before.id || dock.get().draft.code !== before.code) setNote({ text: 'The script changed while the AI was writing, so its version was not used.', bad: true });

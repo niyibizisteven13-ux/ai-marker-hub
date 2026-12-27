@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AiMark, Icon, type IconName } from '@bwenge/ui';
+import { openWall, useAccess } from '../lib/access.js';
 import type { PaperSnap } from '../lib/usePaper.js';
 import { priceText, specOf, type SymbolId } from '@bwenge/data';
 import { full } from '../lib/tz.js';
@@ -19,7 +20,7 @@ const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 
 const dt = full;
 
 export interface Mt5Props {
-  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Every live signal in one line, at the top of Markets. */ strip: ReactNode; /** How many there are, on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; onSearch: () => void;
+  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Every live signal in one line, at the top of Markets. */ strip: ReactNode; /** How many there are, on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; /** A live signal this person has not opened. */ onLocked?: () => void; onSearch: () => void;
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
   /** 'On' while the person's own MetaTrader answers. */ brokerState?: string; paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
@@ -35,7 +36,8 @@ export function Mt5Shell(p: Mt5Props) {
   const x0 = useRef<number | null>(null), swiped = useRef(false), hold = useRef<ReturnType<typeof setTimeout> | null>(null), held = useRef(false);
   const step = (by: 1 | -1) => { setWay(by); p.onStep(by); }, endHold = () => { if (hold.current) clearTimeout(hold.current); hold.current = null; };
   type Item = [IconName, string, () => void, string?];
-  const groups: Item[][] = [
+  const a = useAccess(), groups: Item[][] = [
+    ...(a ? [[...(a.plan ? [['bolt', 'Plan', () => openWall('plans'), a.plan] as Item] : []), ['lock', 'AI key', () => openWall('key'), a.key ? (a.key.bad ? 'Not working' : a.key.name) : 'None'] as Item, ...(a.sponsor ? [['flag', 'Sponsors', () => openWall('ads')] as Item] : [])]] : []),
     [...(p.hasAi ? [['ai', 'Ask AI', () => p.setSub('ai')] as Item] : []), ['bolt', 'AI bot', () => p.setSub('bot')], ['folder', 'Chart memory', () => p.setSub('memory')], ['list', 'Agent log', () => p.setSub('runs')]],
     [['news', 'News', () => p.setSub('news')], ['calendar', 'Weekly brief', () => p.setSub('brief')], ['candle', 'Backtest', () => p.setSub('backtest')], ['clock', 'Signal log', () => p.setSub('log')], ['chart', 'Performance', () => p.setSub('stats')]],
     [['live', 'MetaTrader 5', () => p.setSub('broker'), p.brokerState], ['dollar', 'Paper account', () => p.setSub('paper')], ['sliders', 'Strategies and risk', () => p.setSub('strategy')], ...(p.alerts.supported ? [['bell', 'Alerts', p.alerts.toggle, p.alerts.on ? 'On' : 'Off'] as Item] : []), ['layers', 'Classic layout', p.onSkin]],
@@ -52,6 +54,7 @@ export function Mt5Shell(p: Mt5Props) {
           <header className="ph-head" onPointerDown={(e) => { x0.current = e.clientX; swiped.current = false; }} onPointerCancel={() => { x0.current = null; }} onPointerUp={(e) => { const dx = x0.current === null ? 0 : e.clientX - x0.current; x0.current = null; if (Math.abs(dx) > 44) { swiped.current = true; step(dx < 0 ? 1 : -1); } }}>
             <button className="m5-sym" key={p.symbol} data-way={way} onClick={() => { if (!swiped.current) p.onSearch(); swiped.current = false; }} aria-label="Search markets"><b>{specOf(p.symbol).name}<Icon name="chevron" size={13} /></b></button>
             {p.marketText ? <span className="ph-state" title={p.marketText}>{p.marketText.split(' · ')[0]}</span> : <i className="ph-live" role="img" aria-label="Live" title="Live" />}
+            {!p.call && p.onLocked && <button className="ph-call" onClick={p.onLocked} aria-label="Locked signal, open it"><Icon name="lock" size={13} /></button>}
             {p.call && <button className={`ph-call ${p.call.long ? 'up' : 'down'}`} onClick={p.call.open} aria-label={`${p.call.long ? 'Buy' : 'Sell'} signal, open it`}>{p.call.long ? 'Buy' : 'Sell'}</button>}
             <div className="ph-px" data-testid="price"><b>{p.quote.price !== null ? px(p.symbol, p.quote.price) : '–'}</b>{p.pct !== null && <span className={p.pct >= 0 ? 'up' : 'down'}>{p.pct >= 0 ? '+' : '−'}{Math.abs(p.pct).toFixed(2)}%</span>}</div>
           </header>

@@ -30,7 +30,7 @@ describe('scanner', () => {
     expect((await r.scanner.tick()).events).toBe(0); expect(r.pushed).toHaveLength(0);
     r.advance(); const t = await r.scanner.tick(); expect(t.events).toBe(1); expect(r.pushed).toHaveLength(2); expect(r.mails).toHaveLength(1);
     expect(r.pushed[0]).toMatchObject({ title: '▲ BUY XAUUSD 2308.60', tag: expect.stringContaining('bwenge-') }); expect(r.pushed[0]!.image).toMatch(/^https:\/\/trader\.example\.org\/snap\/.+\.png$/);
-    expect(r.mails[0]!.subject).toContain('BUY XAUUSD'); expect(r.mails[0]!.png && r.mails[0]!.png.length).toBeGreaterThan(5000); expect(r.mails[0]!.html).toContain('cid:chart');
+    expect(r.mails[0]!.subject).toBe('Buy XAUUSD at 2308.60'); expect(r.mails[0]!.png && r.mails[0]!.png.length).toBeGreaterThan(5000); expect(r.mails[0]!.html).toContain('cid:chart');
     expect((await r.scanner.tick()).events).toBe(0); expect(r.pushed).toHaveLength(2); // same candles: nothing more
   });
   it('never repeats an alert after a restart', async () => {

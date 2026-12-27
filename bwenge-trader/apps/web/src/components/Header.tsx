@@ -1,3 +1,4 @@
+import { openWall, useAccess } from '../lib/access.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, Logo, Mark } from '@bwenge/ui';
 import { ToolIcon } from './chart/ToolIcon.js';
@@ -28,6 +29,7 @@ export interface HeaderProps {
 }
 
 export function Header(h: HeaderProps) {
+  const ax = useAccess();
   const day = h.pct !== null, pct = h.pct ?? (h.prevClose ? (h.change / h.prevClose) * 100 : 0), up = pct >= 0;
   // The price blinks green or red for a moment when it ticks, like a trading terminal, so you can see the market breathe without watching the digits.
   const [flash, setFlash] = useState<'up' | 'down' | null>(null), lastPrice = useRef<number | null>(h.price);
@@ -66,6 +68,8 @@ export function Header(h: HeaderProps) {
         {h.authOn && (
           <Menu label="Account" trigger={<span className="avatar">{initial}</span>}>
             <div className="macct"><span className="avatar big">{initial}</span><div><b>{h.account?.owner ? 'Owner' : h.account?.email || 'Account'}</b>{h.account?.credits && <small>{h.account.credits.plan} · {h.account.credits.dayLimit === null ? 'unlimited' : `${Math.max(0, h.account.credits.dayLimit - h.account.credits.dayUsed).toLocaleString()} credits left today`}</small>}</div></div>
+            {ax?.plan && ax.plan === 'Free' && <button className="mrow" data-close onClick={() => openWall('plans')}><Icon name="bolt" size={16} /><span>Upgrade</span></button>}
+            {ax && <button className="mrow" data-close onClick={() => openWall('key')}><Icon name="lock" size={16} /><span>AI key</span>{ax.key && <small>{ax.key.name}</small>}</button>}
             <a className="mrow" href="https://www.bwenge.space" target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} /><span>Bwenge</span></a>
             <form method="post" action="/logout"><button className="mrow danger" type="submit"><Icon name="stop" size={16} /><span>Sign out</span></button></form>
           </Menu>

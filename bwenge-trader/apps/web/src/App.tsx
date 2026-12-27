@@ -6,6 +6,8 @@ import { SignalPanel } from './components/SignalPanel.js';
 import { SignalLog } from './components/SignalLog.js';
 import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
+import { AccessDialog, LockedSignal } from './components/Access.js';
+import { openWall, useAccess } from './lib/access.js';
 import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
 import { useAi } from './lib/useAi.js';
@@ -38,6 +40,8 @@ import { useBot } from './lib/useBot.js';
 import { PaperPanel, RunsPanel, OrderTicket, type Idea as PaperIdea, type Market } from './components/PaperPanel.js';
 import { usePaper } from './lib/usePaper.js';
 import { useBroker } from './lib/useBroker.js';
+import { openTicket } from './lib/trade.js';
+import { TradeDialog } from './components/TradeDialog.js';
 import { BrokerPanel } from './components/BrokerPanel.js';
 import { AgentCard } from './components/AgentCard.js';
 import { AskBar } from './components/AskBar.js';
@@ -55,7 +59,7 @@ import { Mt5Shell, type Deal, type Idea, type M5Sub, type M5Tab } from './compon
 import { resultR } from '@bwenge/engine';
 import { isSymbolId, lotValue, priceText, statusFor, untilText, sourceOf, specOf, type SymbolId } from '@bwenge/data';
 import { loadSymbol, saveSymbol } from './lib/symbol.js';
-import { liveCalls, liveChange, newsSeen, oneTruth, sameRules, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
+import { liveCalls, lockedCalls, liveChange, newsSeen, oneTruth, sameRules, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
 import { AgentTools } from './components/AgentCard.js';
 import { Grid, GridMenu } from './components/pro/Grid.js';
 import { RangeBar, ReplayBar, SaveMenu, type Span } from './components/pro/Bars.js';
@@ -103,7 +107,9 @@ export function App() {
   const [symbol, setSymbolState] = useState<SymbolId>(() => loadSymbol()); const spec = specOf(symbol);
   const b = useBwenge(symbol); const { settings, snap, entry, analysis } = b; const live = b.mode === 'live', rows = useMarkets(live), news = useNews(b.liveAvailable === true);
   const row0 = rows?.find((r) => r.id === symbol && r.at !== null), called = row0?.open ? row0.signal : null, one = !!row0 && sameRules(settings);
-  const log = useMemo(() => oneTruth(b.log, called?.full ?? null, one), [b.log, called?.id, called?.status, one]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** On the free plan a live signal is on the chart only once it was opened, also when this browser works it out by itself. */
+  const access = useAccess(), free = live && !!access?.limited, opened = access?.opened.join() ?? '', shut = free && !!row0?.locked && row0.open;
+  const log = useMemo(() => { const all = oneTruth(b.log, called?.full ?? null, one); return free ? all.filter((l) => !isActive(l.signal) || opened.split(',').includes(l.signal.id)) : all; }, [b.log, called?.id, called?.status, one, free, opened]); // eslint-disable-line react-hooks/exhaustive-deps
   const onTick = useMemo(() => (b.old ? undefined : b.feed.onTick?.bind(b.feed)), [b.feed, b.old]);
   /** What the chart really is while it is not live: saved candles, or no connection. */
   const notLive = !live ? null : !b.online || snap.error === NO_NET ? 'Offline' : b.old ? 'Updating' : null;
@@ -123,6 +129,8 @@ export function App() {
   useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearch((v) => !v); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   /** Opens a market; with a signal, its ticket too. */
   const pick = (id: SymbolId, signalId?: string) => { setSearch(false); setSymbol(id); if (signalId) { b.setSelectedId(signalId); if (mt5) { setM5tab('chart'); setM5sub('signal'); } else openTab('signal'); } else if (mt5) { setM5sub(null); setM5tab('chart'); } else if (phone) setSheet(false); };
+  /** To a market's locked signal: nothing is used until the person says so there. */
+  const toLocked = (id: SymbolId) => { setSearch(false); setSymbol(id); b.setSelectedId(null); if (mt5) { setM5tab('chart'); setM5sub('signal'); } else openTab('signal'); };
   const [focus, setFocusState] = useState<boolean>(() => loadFocus());
   const setFocus = (on: boolean) => { saveFocus(on); setFocusState(on); };
   useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return; if (e.key === 'Escape') setFocus(false); else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) setFocus(!focus); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); });
@@ -142,7 +150,7 @@ export function App() {
   const broker = useBroker(true, (tab === 'broker' && !mt5) || (mt5 && m5sub === 'broker'));
   const paper = usePaper(ai.layer.plan, symbol); const followed = useMemo(() => new Set([...(paper.snap?.open ?? []), ...(paper.snap?.closed ?? [])].map((o) => o.signal.id)), [paper.snap]);
   const [mk, setMk] = useState(() => statusFor(symbol, Date.now())); useEffect(() => { setMk(statusFor(symbol, Date.now())); const t = setInterval(() => setMk(statusFor(symbol, Date.now())), 30_000); return () => clearInterval(t); }, [symbol]);
-  const [auto, setAutoState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agent.auto') === '1'; } catch { return false; } }); const toggleAuto = () => { const n = !auto; setAutoState(n); try { localStorage.setItem('bwenge.agent.auto', n ? '1' : '0'); } catch { /* ignore */ } };
+  const [auto, setAutoState] = useState<boolean>(() => { try { return localStorage.getItem('bwenge.agent.auto') === '1'; } catch { return false; } }); const toggleAuto = () => { const n = !auto; if (n && access?.limited) { openWall('auto'); return; } setAutoState(n); try { localStorage.setItem('bwenge.agent.auto', n ? '1' : '0'); } catch { /* ignore */ } };
   const lastAuto = useRef<string | null>(null);
   const last = entry[entry.length - 1], prev = entry[entry.length - 2];
   const sessions = last ? sessionsAt(last.time + TF_MS[settings.entryTf], { asia: { startHour: 0, endHour: 7 }, london: { startHour: 7, endHour: 16 }, newyork: { startHour: 12, endHour: 21 } }) : [];
@@ -181,7 +189,7 @@ export function App() {
   const askTech = ai.available ? (q: string) => { setSeed(q); if (mt5) setM5sub('ai'); else openTab('ask'); } : undefined;
   const techCard = <TechCard digits={spec.decimals} tech={tech} overlay={taOn} onOverlay={toggleTa} onAsk={askTech} />;
   const activeSig = [...log].reverse().find((l) => isActive(l.signal))?.signal ?? null;
-  useEffect(() => { if (auto && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; const sg = activeSig; void ai.analyse().then(() => ai.ask(autoDrawQuestion(sg.direction, sg.entryPrice, spec.decimals), { auto: true })); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (auto && !free && ai.available && mk.open && activeSig && lastAuto.current !== activeSig.id) { lastAuto.current = activeSig.id; const sg = activeSig; void ai.analyse().then(() => ai.ask(autoDrawQuestion(sg.direction, sg.entryPrice, spec.decimals), { auto: true })); } }, [auto, ai.available, mk.open, activeSig?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = last && prev ? last.close - prev.close : 0;
   const r = snap.replay;
 
@@ -198,6 +206,8 @@ export function App() {
   // "/" opens the indicators (as on TradingView), unless the person is typing.
   useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return; e.preventDefault(); studies.setPicker(true); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [studies.setPicker]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveNow = async () => { if (b.mode !== 'live') { setToast('Only the live chart can be saved.'); setTimeout(() => setToast(null), 2500); return; } const note = window.prompt('Save this chart. Add a note (optional):', ''); if (note === null) return; const err = await saveChart({ symbol, drawings: [...draw.items.flatMap((d) => { const e = toEngine(d, settings.entryTf); return e ? [e as unknown as Drawing] : []; }), ...ai.layer.drawings, ...(analysis?.drawings ?? [])].slice(0, 60), plan: ai.layer.plan ?? null, ...(note.trim() ? { note: note.trim() } : {}) }); setToast(err ?? 'Chart saved to your memory'); setTimeout(() => setToast(null), 2500); };
+  const canTrade = b.mode === 'live' && !!broker.view?.accounts.some((a) => a.live && a.trade);
+  const tradeSignal = (s: Signal) => openTicket({ symbol, plan: { long: s.direction === 'long', stop: s.stopLoss, target: s.takeProfits[0]!, ref: rows?.find((r) => r.id === symbol)?.price ?? null } });
   const followSignal = (id: string) => void paper.act('follow', { signalId: id }).then((err) => { setToast(err ?? 'On your paper account'); setTimeout(() => setToast(null), 2500); });
   const memAsk = ai.available ? (q: string) => { ai.setAgentMode(true); setSeed(q); if (mt5) setM5sub('ai'); else openTab('ask'); } : undefined;
   /** On the phone these are in the circle that a tap on the chart opens, so nothing stands under the chart. */
@@ -214,7 +224,7 @@ export function App() {
   useEffect(() => { const to = new URLSearchParams(window.location.search).get('open'); if (!to || (to === 'ask' && ai.available !== true)) return; window.history.replaceState(null, '', window.location.pathname); if (to === 'signals') setView0('signals'); if (mt5) { if (to === 'ask') setM5sub('ai'); else setM5tab('quotes'); } else openTab(to === 'ask' ? 'ask' : 'markets'); }, [ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
   const callNow = activeSig ? { long: activeSig.direction === 'long', entry: activeSig.entryPrice, target: activeSig.takeProfits[0]! } : null;
   const sessionTip = spec.hours === 'always' ? `${spec.name} trades all day, every day` : spec.hours === 'us' ? 'New York hours' : sessions.length ? `Open now: ${sessions.map((x) => SESSION_NAME[x]).join(' + ')}` : 'Markets quiet (off hours)';
-  const head = (c: ECandle | null, before: ECandle | null) => <ChartHead symbol={symbol} tf={TF_LABEL[settings.entryTf] ?? settings.entryTf} c={c} prev={before} live={live && !replay.on} open={mk.open} away={notLive} hours={sessionTip} opens={`Opens in ${untilText(mk.changesAt - Date.now())}`} source={sourceOf(symbol) ? 'Live from Hyperliquid' : 'Live from Kraken'} call={replay.on ? null : callNow} onCall={() => { b.setSelectedId(activeSig!.id); openTab('signal'); }} onSearch={() => setSearch(true)} />;
+  const head = (c: ECandle | null, before: ECandle | null) => <ChartHead symbol={symbol} tf={TF_LABEL[settings.entryTf] ?? settings.entryTf} c={c} prev={before} live={live && !replay.on} open={mk.open} away={notLive} hours={sessionTip} opens={`Opens in ${untilText(mk.changesAt - Date.now())}`} source={sourceOf(symbol) ? 'Live from Hyperliquid' : 'Live from Kraken'} call={replay.on ? null : callNow} locked={shut && !replay.on} onCall={() => { if (activeSig) b.setSelectedId(activeSig.id); openTab('signal'); }} onSearch={() => setSearch(true)} />;
   const underPanel = <Under phone={!rail}>{(k) => (k === 'pine' ? <PinePanel studies={studies} candles={replay.shown} symbol={symbol} tf={settings.entryTf} live={live && !replay.on} ai={ai.available === true} say={say} /> : <Tester studies={studies} symbol={symbol} chart={chartId} />)}</Under>;
   const chartCol = (
       <section className="chartcol">
@@ -261,11 +271,11 @@ export function App() {
   const quote = { price: lastC ? lastC.close : null, bid: lastC ? fx(lastC.close) : '–', ask: lastC ? fx(lastC.close + spec.spread) : '–', up: change >= 0, pct: prev ? (change / prev.close) * 100 : 0, time: lastC ? new Date(lastC.time + TF_MS[settings.entryTf]).toISOString().slice(11, 19) : '', high: hiLo.length ? Math.max(...hiLo.map((c) => c.high)) : null, low: hiLo.length ? Math.min(...hiLo.map((c) => c.low)) : null, spreadPts: Math.round(spec.spread * 10 ** spec.decimals) };
   // Until the live board has answered, the list has every market and the price of the one on the chart.
   const list: MarketRow[] | null = rows ?? (live ? offered(null).map((id) => ({ id, price: id === symbol && lastC ? lastC.close : null, change: null, spark: [], bias: null, signal: null, record: null, at: null, open: id === symbol ? mk.open : true })) : null);
-  const brokerPanel = <BrokerPanel broker={broker} size={settings.accountSize} onPick={(id) => { pick(id); if (mt5) { setM5sub(null); setM5tab('chart'); } }} onAsk={askTech} onSize={(n) => b.setSettings({ ...settings, accountSize: n })} />;
+  const brokerPanel = <BrokerPanel broker={broker} symbol={symbol} size={settings.accountSize} onPick={(id) => { pick(id); if (mt5) { setM5sub(null); setM5tab('chart'); } }} onAsk={askTech} onSize={(n) => b.setSettings({ ...settings, accountSize: n })} />;
   const askMarkets = ai.available ? (q: string) => { ai.setAgentMode(true); setSeed(q); if (mt5) setM5sub('ai'); else openTab('ask'); } : undefined;
-  const marketsPanel = <MarketsPanel rows={list} live={live} symbol={symbol} onPick={pick} view={view0} setView={setView0} onAsk={askMarkets} dense={rail}>{rail && live && <SymbolDetails symbol={symbol} row={rows?.find((x) => x.id === symbol)} low={quote.low} high={quote.high} state={mk.open ? 'open' : 'closed'} news={news} onSignal={(id) => { b.setSelectedId(id); openTab('signal'); }} onNews={() => openTab('news')} />}</MarketsPanel>, newsPanel = <NewsPanel news={news} symbol={symbol} />;
+  const marketsPanel = <MarketsPanel rows={list} live={live} symbol={symbol} onPick={pick} onLocked={toLocked} view={view0} setView={setView0} onAsk={askMarkets} dense={rail}>{rail && live && <SymbolDetails symbol={symbol} row={rows?.find((x) => x.id === symbol)} low={quote.low} high={quote.high} state={mk.open ? 'open' : 'closed'} news={news} onSignal={(id) => { b.setSelectedId(id); openTab('signal'); }} onNews={() => openTab('news')} />}</MarketsPanel>, newsPanel = <NewsPanel news={news} symbol={symbol} />;
   const hereCall = liveCalls(rows).find((x) => x.id === symbol)?.signal ?? null;
-  const strip = <CallStrip rows={rows} symbol={symbol} onPick={pick} onAll={() => { setView0('signals'); if (mt5) { setM5sub(null); setM5tab('quotes'); } else openTab('markets'); }} />;
+  const strip = <CallStrip rows={rows} symbol={symbol} onPick={pick} onLocked={toLocked} onAll={() => { setView0('signals'); if (mt5) { setM5sub(null); setM5tab('quotes'); } else openTab('markets'); }} />;
   const searchBox = search && <SymbolSearch rows={rows} symbol={symbol} onPick={(id) => pick(id)} onClose={() => setSearch(false)} />;
   const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss, { contractSize: lotValue(symbol, spec.usdBase && lastC ? lastC.close : 1), lotStep: spec.lotStep }).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
   const ideas: Idea[] = [...(planSig ? [toIdea(planSig, true)] : []), ...log.filter((l) => isActive(l.signal)).reverse().map((l) => toIdea(l.signal, false))];
@@ -273,12 +283,12 @@ export function App() {
   const toasts = <AlertToasts fired={alertsFired.fired} onDismiss={alertsFired.dismiss} />;
   if (mt5) return (
     <>
-      {toasts}{searchBox}
-      <Mt5Shell symbol={symbol} tradeEnabled digits={spec.decimals} quotes={marketsPanel} strip={strip} live={liveCalls(rows).length} call={hereCall ? { long: hereCall.direction === 'long', open: () => { pick(symbol, hereCall.id); } } : null} onSearch={() => setSearch(true)} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} onStep={stepMarket} onAnalyse={aiTools.onRun} aiBusy={ai.busy || ai.agentBusy} tf={settings.entryTf} tfs={tfList} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })}
+      {toasts}{searchBox}<AccessDialog /><TradeDialog broker={broker} />
+      <Mt5Shell symbol={symbol} tradeEnabled digits={spec.decimals} quotes={marketsPanel} strip={strip} live={liveCalls(rows).length + lockedCalls(rows).length} onLocked={shut ? () => toLocked(symbol) : undefined} call={hereCall ? { long: hereCall.direction === 'long', open: () => { pick(symbol, hereCall.id); } } : null} onSearch={() => setSearch(true)} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} onStep={stepMarket} onAnalyse={aiTools.onRun} aiBusy={ai.busy || ai.agentBusy} tf={settings.entryTf} tfs={tfList} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })}
         marketText={b.mode === 'live' ? notLive ?? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${fx(lastC.open)}  H ${fx(lastC.high)}  L ${fx(lastC.low)}  C ${fx(lastC.close)}` : ''}
         ideas={ideas} deals={deals} brokerState={broker.view?.accounts.some((x) => x.live) ? 'On' : undefined} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
         onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}
-        pages={{ news: newsPanel, broker: brokerPanel, memory: <MemoryPanel symbol={symbol} onAsk={memAsk} />, bot: <BotPanel bot={bot} />, order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <><AgentTools {...aiTools} /><AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} /></>, brief: <BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel symbol={symbol} tf={settings.entryTf} rows={rows} onPick={(id) => setSymbol(id)} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <><SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />{techCard}</> }} />
+        pages={{ news: newsPanel, broker: brokerPanel, memory: <MemoryPanel symbol={symbol} onAsk={memAsk} />, bot: <BotPanel bot={bot} />, order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <><AgentTools {...aiTools} /><AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} /></>, brief: <BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel symbol={symbol} tf={settings.entryTf} rows={rows} onPick={(id) => setSymbol(id)} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <>{shut && !selected ? <LockedSignal symbol={symbol} onOpened={(id) => b.setSelectedId(id)} /> : <SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} onTrade={canTrade && selected ? () => tradeSignal(selected) : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />}{techCard}</> }} />
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
     </>
   );
@@ -290,7 +300,7 @@ export function App() {
   const title = tab === 'signal' || tab === 'ask' || tab === 'more' ? null : tabs.find((t) => t[0] === tab)?.[2];
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
-      {toasts}{searchBox}{help && <ShortcutHelp onClose={() => setHelp(false)} />}
+      {toasts}{searchBox}<AccessDialog /><TradeDialog broker={broker} />{help && <ShortcutHelp onClose={() => setHelp(false)} />}
       <Header symbol={symbol} onSearch={() => setSearch(true)} price={last ? last.close : null} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} change={change} prevClose={prev ? prev.close : null} tfs={tfList} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })}
         phone={phone}
         compare={live && !phone && <button className="iconbtn" onClick={() => setBox({ k: 'compare' })} aria-label="Compare" title="Compare (C)"><ToolIcon name="plus" size={16} /></button>}
@@ -314,7 +324,7 @@ export function App() {
             {tab === 'markets' && marketsPanel}
             {tab === 'news' && newsPanel}
             {tab === 'book' && <BookPanel key={symbol} symbol={symbol} open={mk.open} />}
-            {tab === 'signal' && <><SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} /><OutlookCard symbol={symbol} />{techCard}</>}
+            {tab === 'signal' && <>{shut && !selected ? <LockedSignal symbol={symbol} onOpened={(id) => b.setSelectedId(id)} /> : <SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} onTrade={canTrade && selected ? () => tradeSignal(selected) : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); openTab('ask'); } : undefined} />}<OutlookCard symbol={symbol} />{techCard}</>}
             {tab === 'ask' && <AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} />}
             {tab === 'bot' && <BotPanel bot={bot} />}
             {tab === 'memory' && <MemoryPanel symbol={symbol} onAsk={memAsk} />}
