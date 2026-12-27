@@ -42,6 +42,8 @@ export function createAccounts(o: { file: string; now?: () => number; log?: (m: 
     },
     /** A person with a session, perhaps from before accounts were kept. */
     seen(id: string, email: string) { const a = all.get(id); if (!a) { if (id !== 'owner' && id !== 'local') make({ id, email, via: ['bwenge'], bwenge: id, proved: false }); } else if (now() - a.seen > 10 * 60_000) { a.seen = now(); soon(); } },
+    /** Has this person been here before? */
+    knows: (email: string, bwengeId?: string): boolean => (!!email && !!byEmail(email)) || (!!bwengeId && (all.has(bwengeId) || [...all.values()].some((a) => a.bwenge === bwengeId))),
     closed: (id: string) => !!all.get(id)?.off,
     close(id: string, off: boolean): boolean { const a = all.get(id); if (!a) return false; if (off) a.off = true; else delete a.off; save(); return true; },
     bwengeOf: (id: string): string | null => all.get(id)?.bwenge ?? null, get: (id: string) => all.get(id) ?? null, list: () => [...all.values()].sort((a, b) => b.seen - a.seen),

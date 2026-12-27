@@ -8,7 +8,7 @@ import { usd, type Pay, type Way } from './pay.js';
 import { codePage, esc, goPage, page, privacyPage, signPage, termsPage, type Business, type SignWays } from './pages.js';
 
 export interface FrontOptions {
-  webRoot: string; accounts?: Accounts; google?: Google; /** Sends the code. False when it could not be sent. */ sendCode?: (email: string, code: string) => Promise<boolean>; /** Which emails may come in. */ allowed: (email: string) => boolean; bwengeUrl?: string; password: boolean; /** The person who runs the site has a password. */ admin?: boolean;
+  webRoot: string; accounts?: Accounts; google?: Google; /** Sends the code. False when it could not be sent. */ sendCode?: (email: string, code: string) => Promise<boolean>; /** Which emails may come in. */ allowed: (email: string) => boolean; /** Whether someone who was never here may come in now. */ joins?: (email: string) => boolean; bwengeUrl?: string; password: boolean; /** The person who runs the site has a password. */ admin?: boolean;
   ads?: Ads; onAd?: (what: 'asked', ad: Ad) => void; pay?: Pay; business: Business; onSignIn?: (user: string, email: string, fresh: boolean) => void;
   /** What a visitor may see without signing in: a few prices, the next big release, the plans. */ open?: (chart: string | null) => unknown;
 }
@@ -28,7 +28,7 @@ export function createFront(o: FrontOptions, t: FrontTools) {
   /** A form posted from another site is not for us. */
   const foreign = (req: IncomingMessage) => { const from = req.headers.origin; if (!from || from === 'null') return false; try { return new URL(from).host !== req.headers.host; } catch { return true; } };
   const enter = (req: IncomingMessage, res: ServerResponse, email: string, via: 'email' | 'google', name?: string) => {
-    const { account, fresh } = o.accounts!.enter(email, via, name); if (account.off) return refuse(res, 403, 'This account is closed.'); o.onSignIn?.(account.id, email, fresh); return go(res, '/', [t.signIn(req, { u: account.id, e: account.email }), 'fx_sign=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0']);
+    if (o.joins && !o.joins(email) && !o.accounts!.knows(email)) return refuse(res, 403, 'New accounts are closed for now.'); const { account, fresh } = o.accounts!.enter(email, via, name); if (account.off) return refuse(res, 403, 'This account is closed.'); o.onSignIn?.(account.id, email, fresh); return go(res, '/', [t.signIn(req, { u: account.id, e: account.email }), 'fx_sign=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0']);
   };
   let font: Buffer | null | undefined; const fontFile = () => { if (font !== undefined) return font; try { const dir = join(o.webRoot, 'assets'), f = readdirSync(dir).find((x) => /^geist-latin-wght-normal.*\.woff2$/.test(x)); font = f ? readFileSync(join(dir, f)) : null; } catch { font = null; } return font; };
 

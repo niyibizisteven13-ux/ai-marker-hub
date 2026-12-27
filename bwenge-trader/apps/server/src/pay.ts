@@ -6,7 +6,7 @@ export type PlanId = 'plus' | 'pro';
 export interface Plan { id: PlanId; name: string; usd: number; ai: number }
 /** card and momo go through Flutterwave, binance through Binance Pay, hand means the owner checks the money arrived. */
 export type Way = 'card' | 'momo' | 'binance' | 'hand';
-export interface Order { id: string; /** Short, for a person to write in a transfer. */ ref: string; user: string; email: string; plan?: PlanId; months?: number; /** An ad's id, when a sponsor pays. */ ad?: string; name: string; usd: number; amount: number; currency: string; by: Way; state: 'open' | 'sent' | 'paid' | 'void'; at: number; paidAt?: number; asked?: number; /** What the payer wrote, or what is odd about it. */ note?: string }
+export interface Order { id: string; /** Short, for a person to write in a transfer. */ ref: string; user: string; email: string; plan?: PlanId; months?: number; /** An ad's id, when a sponsor pays. */ ad?: string; name: string; usd: number; amount: number; currency: string; by: Way; state: 'open' | 'sent' | 'paid' | 'void' | /** The owner gave the money back. */ 'back'; at: number; paidAt?: number; backAt?: number; asked?: number; /** What the payer wrote, or what is odd about it. */ note?: string }
 interface Member { plan: PlanId; until: number; told?: boolean; /** Given by the owner, not bought. */ gift?: boolean }
 export type Pay = ReturnType<typeof createPay>;
 export const FIRST_PLANS: Plan[] = [{ id: 'plus', name: 'Plus', usd: 9, ai: 60 }, { id: 'pro', name: 'Pro', usd: 19, ai: 200 }];
@@ -25,8 +25,8 @@ export interface PayOptions {
 /** Money in. An order counts as paid only after this server itself asked the payment company, or the owner said the money arrived. What a browser says never counts. */
 export function createPay(o: PayOptions) {
   const now = o.now ?? Date.now, log = o.log ?? (() => {}), f = o.fetcher ?? fetch, flw = o.flutterwave, bin = o.binance, test = !!flw && /TEST/i.test(flw.secret);
-  const old = readWhole<any>(o.file, log) ?? {}; let plans: Plan[] = FIRST_PLANS.map((p) => ({ ...p, ...(old.plans?.find?.((x: Plan) => x.id === p.id) ?? {}) })), hand: string = typeof old.hand === 'string' ? old.hand : '', rwf: number | null = old.rwf > 0 ? old.rwf : null, orders: Order[] = Array.isArray(old.orders) ? old.orders : []; const members: Record<string, Member> = old.members && typeof old.members === 'object' ? old.members : {};
-  const save = () => { try { writeWhole(o.file, JSON.stringify({ plans, hand, rwf, orders, members }, null, 1)); } catch (e) { log(`payments not saved: ${(e as Error).message}`); } };
+  const old = readWhole<any>(o.file, log) ?? {}; let plans: Plan[] = FIRST_PLANS.map((p) => ({ ...p, ...(old.plans?.find?.((x: Plan) => x.id === p.id) ?? {}) })), hand: string = typeof old.hand === 'string' ? old.hand : '', rwf: number | null = old.rwf > 0 ? old.rwf : null, orders: Order[] = Array.isArray(old.orders) ? old.orders : [], shut: Way[] = Array.isArray(old.shut) ? old.shut : []; const members: Record<string, Member> = old.members && typeof old.members === 'object' ? old.members : {};
+  const save = () => { try { writeWhole(o.file, JSON.stringify({ plans, hand, rwf, shut, orders, members }, null, 1)); } catch (e) { log(`payments not saved: ${(e as Error).message}`); } };
   const planOf = (id: unknown) => plans.find((p) => p.id === id), get = (id: string) => orders.find((x) => x.id === id);
 
   const flutter = async (path: string, body?: object) => { const r = await f(`https://api.flutterwave.com/v3${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${flw!.secret}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'error', signal: AbortSignal.timeout(20_000) }); return { status: r.status, json: (await r.json().catch(() => null)) as any }; };
@@ -46,7 +46,7 @@ export function createPay(o: PayOptions) {
     if (m && m.until > t) { const was = planOf(m.plan); from = m.plan === plan ? m.until : t + Math.max(0, m.until - t) * (gift || m.gift || !was ? 0 : was.usd / p.usd); } // days left on another plan are carried over at their value
     members[user] = { plan, until: later(from, months), ...(gift ? { gift: true } : {}) };
   };
-  const paid = (x: Order) => { if (x.state === 'paid') return; x.state = 'paid'; x.paidAt = now(); if (x.plan) give(x.user, x.plan, x.months ?? 1); save(); log(`paid: ${x.ref} ${usd(x.usd)} by ${x.by}`); o.onPaid?.(x); };
+  const paid = (x: Order) => { if (x.state === 'paid' || x.state === 'back') return; x.state = 'paid'; x.paidAt = now(); if (x.plan) give(x.user, x.plan, x.months ?? 1); save(); log(`paid: ${x.ref} ${usd(x.usd)} by ${x.by}`); o.onPaid?.(x); };
   const busy = new Map<string, Promise<Order>>();
   /** Asks the payment company about an order. */
   const settle = (id: string): Promise<Order | null> => {
@@ -61,7 +61,7 @@ export function createPay(o: PayOptions) {
     }
     return p;
   };
-  const ways = (owner = false): Way[] => [...(flw && (!test || owner) ? (['card', ...(rwf ? ['momo'] : [])] as Way[]) : []), ...(bin ? ['binance' as const] : []), ...(hand ? ['hand' as const] : [])];
+  const ready = (owner = false): Way[] => [...(flw && (!test || owner) ? (['card', ...(rwf ? ['momo'] : [])] as Way[]) : []), ...(bin ? ['binance' as const] : []), ...(hand ? ['hand' as const] : [])], ways = (owner = false): Way[] => ready(owner).filter((w) => !shut.includes(w));
   const start = async (what: { user: string; email: string; name: string; usd: number; plan?: PlanId; months?: number; ad?: string }, by: Way, owner = false): Promise<{ order: Order; url?: string; hand?: string } | string> => {
     if (!ways(owner).includes(by)) return 'That way to pay is not open.'; if (!(what.usd > 0)) return 'There is nothing to pay.';
     const t = now(); orders = orders.filter((x) => x.state !== 'void' && (x.state !== 'open' || t - x.at < 3 * DAY)); const mine = orders.filter((x) => x.user === what.user && x.state === 'open' && t - x.at < 3_600_000), again = by === 'hand' ? orders.find((x) => x.by === 'hand' && (x.state === 'open' || x.state === 'sent') && x.user === what.user && x.usd === what.usd && x.plan === what.plan && x.ad === what.ad && x.months === what.months) : undefined;
@@ -74,10 +74,19 @@ export function createPay(o: PayOptions) {
     settle, ways, start, plans: () => plans.map((p) => ({ ...p, year: yearOf(p.usd) })), order: (id: string) => get(id) ?? null, test,
     buy(who: { user: string; email: string }, plan: unknown, months: unknown, by: Way, owner = false) { const p = planOf(plan), n = Number(months) === 12 ? 12 : 1; return p ? start({ ...who, plan: p.id, months: n, name: `${p.name}, ${n === 12 ? 'one year' : 'one month'}`, usd: n === 12 ? yearOf(p.usd) : p.usd }, by, owner) : Promise.resolve('Pick a plan.'); },
     /** The payer says a transfer by hand is on its way. */
-    sent(id: string, user: string, note: unknown): Order | null { const x = get(id); if (!x || x.user !== user || x.by !== 'hand' || x.state === 'paid') return null; x.state = 'sent'; x.note = text(note, 80).replace(/\n/g, ' '); save(); return x; },
+    sent(id: string, user: string, note: unknown): Order | null { const x = get(id); if (!x || x.user !== user || x.by !== 'hand' || x.state === 'paid' || x.state === 'back') return null; x.state = 'sent'; x.note = text(note, 80).replace(/\n/g, ' '); save(); return x; },
     /** The owner saw the money. */
-    confirm(id: string): Order | null { const x = get(id); if (!x || x.state === 'paid' || x.state === 'void') return null; paid(x); return x; },
-    void(id: string): boolean { const x = get(id); if (!x || x.state === 'paid') return false; x.state = 'void'; save(); return true; },
+    confirm(id: string): Order | null { const x = get(id); if (!x || x.state === 'paid' || x.state === 'void' || x.state === 'back') return null; paid(x); return x; },
+    void(id: string): boolean { const x = get(id); if (!x || x.state === 'paid' || x.state === 'back') return false; x.state = 'void'; save(); return true; },
+    /** Writes down that the owner sent the money back, and takes the months it bought off the plan. The money itself is sent back at the payment company. */
+    refund(id: string): Order | null {
+      const x = get(id); if (!x || x.state !== 'paid') return null; x.state = 'back'; x.backAt = now(); const m = members[x.user];
+      if (x.plan && m && m.plan === x.plan && !m.gift) { m.until = later(m.until, -(x.months ?? 1)); if (m.until <= now()) delete members[x.user]; } save(); return x;
+    },
+    /** Opens or shuts one way to pay. Payments already on their way still count. */
+    way(w: unknown, open: boolean): string | null { if (!['card', 'momo', 'binance', 'hand'].includes(w as string)) return 'That way to pay does not exist.'; shut = [...shut.filter((x) => x !== w), ...(open ? [] : [w as Way])]; save(); return null; },
+    /** Every payment that came, for the money file. */
+    all: () => orders.filter((x) => x.state === 'paid' || x.state === 'back').map((x) => ({ ...x })),
     /** What Flutterwave or Binance posts. It only makes this server ask them; the notice itself opens nothing. */
     async notice(from: string, word: string, body: any): Promise<boolean> {
       if (from === 'flutterwave') { if (!flw?.hash || !sameText(word, flw.hash)) return false; await settle(String(body?.data?.tx_ref ?? body?.txRef ?? '')); return true; }
@@ -96,8 +105,11 @@ export function createPay(o: PayOptions) {
       const rate = x?.rwf === '' || x?.rwf === null || x?.rwf === undefined ? null : Number(x.rwf); if (rate !== null && !(rate >= 100 && rate <= 10_000)) return 'One dollar in RWF looks wrong.'; plans = next; rwf = rate; hand = text(x?.hand, 400); save(); return null;
     },
     desk() {
-      const got = orders.filter((x) => x.state === 'paid').sort((a, b) => b.paidAt! - a.paidAt!), t = now(), month = (n: number) => { const d = new Date(t); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 7); }, months = Array.from({ length: 12 }, (_, i) => month(11 - i));
-      return { plans, rwf, hand, waiting: orders.filter((x) => x.by === 'hand' ? x.state === 'sent' : x.state === 'open' && !!x.note), paid: got.slice(0, 100), months: months.map((m) => ({ month: m, usd: got.filter((x) => x.plan && new Date(x.paidAt!).toISOString().startsWith(m)).reduce((n, x) => n + x.usd, 0) })), all: got.filter((x) => x.plan).reduce((n, x) => n + x.usd, 0), members: Object.fromEntries(Object.entries(members).filter(([, m]) => m.until > t).map(([u, m]) => [u, { ...m, name: planOf(m.plan)?.name ?? m.plan }])), companies: { flutterwave: !flw ? 'off' : test ? 'test' : flw.hash ? 'on' : 'nohash', binance: bin ? 'on' : 'off' } };
+      /** What an order moved in one month: in when it was paid, out again when it was given back. */
+      const cash = (x: Order, m: string) => (new Date(x.paidAt!).toISOString().startsWith(m) ? x.usd : 0) - (x.state === 'back' && new Date(x.backAt!).toISOString().startsWith(m) ? x.usd : 0);
+      const seen = orders.filter((x) => x.state === 'paid' || x.state === 'back').sort((a, b) => b.paidAt! - a.paidAt!), got = seen.filter((x) => x.state === 'paid'), t = now(), month = (n: number) => { const d = new Date(t); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 7); }, months = Array.from({ length: 12 }, (_, i) => month(11 - i));
+      const by: Record<string, number> = {}, from: Record<string, number> = {}; for (const x of got) from[x.user] = (from[x.user] ?? 0) + x.usd; for (const x of seen) { const n = cash(x, month(0)); if (n) by[x.by] = (by[x.by] ?? 0) + n; }
+      return { plans, rwf, hand, /** This month, by way to pay. */ by, /** In all, by person. */ from, ways: (['card', 'momo', 'binance', 'hand'] as Way[]).map((w) => ({ id: w, ready: ready(true).includes(w), open: !shut.includes(w) })), waiting: orders.filter((x) => x.by === 'hand' ? x.state === 'sent' : x.state === 'open' && !!x.note), paid: seen.slice(0, 200), months: months.map((m) => ({ month: m, usd: seen.filter((x) => x.plan).reduce((n, x) => n + cash(x, m), 0) })), all: got.filter((x) => x.plan).reduce((n, x) => n + x.usd, 0), members: Object.fromEntries(Object.entries(members).filter(([, m]) => m.until > t).map(([u, m]) => [u, { ...m, name: planOf(m.plan)?.name ?? m.plan }])), companies: { flutterwave: !flw ? 'off' : test ? 'test' : flw.hash ? 'on' : 'nohash', binance: bin ? 'on' : 'off' } };
     },
     hand: () => hand,
   };

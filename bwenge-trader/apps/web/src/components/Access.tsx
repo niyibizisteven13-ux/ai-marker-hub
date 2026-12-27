@@ -124,3 +124,10 @@ export function AdLine({ big }: { /** Beside news stories: laid out as one of th
 }
 /** How a sponsor looks to people. The desk shows the same one before it runs. */
 export const AdCard = ({ ad, still }: { ad: Shown; still?: boolean }) => { const inside = <>{ad.pic && <img src={ad.pic} alt="" loading="lazy" decoding="async" />}<span><small>Ad</small><b>{ad.by}</b><em>{ad.line}</em></span></>; return still ? <div className="adline">{inside}</div> : <a className={`adline${ad.pic ? ' pic' : ''}`} data-testid="ad" href={`/go/ad/${ad.id}`} target="_blank" rel="sponsored noopener noreferrer">{inside}</a>; };
+
+const SEEN = 'bwenge.notice';
+/** One line from the owner, at the top of the app, until the person closes it. */
+export function SiteNote() {
+  const text = useAccess()?.notice, [shut, setShut] = useState(() => { try { return localStorage.getItem(SEEN); } catch { return null; } }); if (!text || shut === text) return null;
+  return <div className="sitenote" role="status"><span>{text}</span><button onClick={() => { setShut(text); try { localStorage.setItem(SEEN, text); } catch { /* not kept */ } }} aria-label="Close the notice"><Icon name="x" size={15} /></button></div>;
+}

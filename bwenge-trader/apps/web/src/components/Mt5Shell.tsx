@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import { AiMark, Icon, type IconName } from '@bwenge/ui';
 import { openWall, useAccess } from '../lib/access.js';
-import { keyText } from './Access.js';
+import { keyText, SiteNote } from './Access.js';
 import type { PaperSnap } from '../lib/usePaper.js';
 import { priceText, specOf, type SymbolId } from '@bwenge/data';
 import { full } from '../lib/tz.js';
@@ -49,6 +49,7 @@ export function Mt5Shell(p: Mt5Props) {
   const tradeHead = <header className="m5-bar"><b>Trade</b><span className="ph-seg" role="group" aria-label="Show">{([['trade', 'Open'], ['history', 'History']] as Array<[M5Tab, string]>).map(([k, l]) => <button key={k} className={p.tab === k ? 'on' : ''} aria-pressed={p.tab === k} onClick={() => p.setTab(k)}>{l}</button>)}</span></header>;
   return (
     <div className={`mt5${onChart ? ' at-chart' : ''}${p.sub && detent === 'half' ? ' half' : ''}${away ? ' away' : ''}`} data-testid="mt5" onScrollCapture={onScroll}>
+      <SiteNote />
       <section className="mt5-page">
         {p.tab === 'quotes' && <div className="m5-quotes">
           <header className="m5-bar"><b>Markets</b>{p.marketText && <span className="m5-chip">{p.marketText}</span>}<button className="iconbtn" onClick={() => p.setSub('news')} aria-label="News"><Icon name="news" size={20} /></button></header>

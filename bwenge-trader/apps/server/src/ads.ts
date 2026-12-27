@@ -9,7 +9,7 @@ import { esc, page } from './pages.js';
 export const PLACES = ['app', 'email', 'broker'] as const;
 export type Place = (typeof PLACES)[number];
 /** One sponsor. Its picture, if any, is kept and served by this server; no outside script or tracker ever loads. asked: someone wants it. agreed: waiting for their money. on: it runs. */
-export interface Ad { id: string; place: Place; state: 'asked' | 'agreed' | 'on'; by: string; line: string; url: string; /** The last day it runs, or null. */ until: number | null; shown: number; clicks: number; at: number; contact?: string; weeks?: number; /** What it costs in all, US dollars. */ price?: number; /** Has a picture: when it was put there. */ pic?: number }
+export interface Ad { id: string; place: Place; state: 'asked' | 'agreed' | 'on'; by: string; line: string; url: string; /** The last day it runs, or null. */ until: number | null; shown: number; clicks: number; at: number; contact?: string; weeks?: number; /** What it costs in all, US dollars. */ price?: number; /** Has a picture: when it was put there. */ pic?: number; /** Paused by the admin. */ held?: boolean }
 export type AdInput = { place: Place; by: string; line: string; url: string; until: number | null };
 export type AdAsk = Omit<AdInput, 'until'> & { contact: string; weeks: number };
 export interface AdDesk { ads: Array<Ad & { on: boolean }>; rates: Record<Place, number>; earned: { month: number; all: number }; /** Income by month. */ months: Record<string, number> }
@@ -44,7 +44,7 @@ export function createAds(o: { file: string; now?: () => number }) {
     if (!Array.isArray(j)) { for (const p of PLACES) if (Number.isFinite(j?.rates?.[p])) rates[p] = money(j.rates[p]); if (Array.isArray(j?.income)) income = j.income.map((i: any) => ({ at: Number(i.at) || 0, by: String(i.by ?? ''), usd: dollars ? Number(i.usd) || 0 : money(Number(i.rwf) || 0) })); }
   } catch { /* none yet */ }
   const save = () => { if (late) clearTimeout(late); late = null; try { mkdirSync(dirname(o.file), { recursive: true }); writeFileSync(`${o.file}.tmp`, JSON.stringify({ money: 'usd', ads, rates, income }, null, 1), { mode: 0o600 }); renameSync(`${o.file}.tmp`, o.file); } catch { /* read only */ } }, soon = () => { late ??= setTimeout(save, 10_000); late.unref?.(); };
-  const on = (a: Ad) => a.state === 'on' && (a.until === null || a.until > now()), get = (id: string) => ads.find((a) => a.id === id), picFile = (id: string) => join(dirname(o.file), 'ad-pictures', id);
+  const on = (a: Ad) => a.state === 'on' && !a.held && (a.until === null || a.until > now()), get = (id: string) => ads.find((a) => a.id === id), picFile = (id: string) => join(dirname(o.file), 'ad-pictures', id);
   return {
     /** The next sponsor in turn for a place, or null when it is not sold. */
     next(place: Place = 'app'): (Pick<Ad, 'id' | 'by' | 'line'> & { host: string; pic?: string }) | null { const l = ads.filter((a) => a.place === place && on(a)); if (!l.length) return null; const n = turn[place] ?? 0, a = l[n % l.length]!; turn[place] = n + 1; a.shown++; soon(); return { id: a.id, by: a.by, line: a.line, host: new URL(a.url).hostname.replace(/^www\./, ''), ...(a.pic ? { pic: `/api/ads/pic/${a.id}?v=${a.pic}` } : {}) }; },
@@ -62,6 +62,13 @@ export function createAds(o: { file: string; now?: () => number }) {
     /** The money came: the weeks start now. */
     start(id: string): Ad | string { const a = get(id); if (!a || a.state !== 'agreed') return 'That request is gone.'; a.state = 'on'; a.until = now() + (a.weeks ?? 1) * WEEK; income.push({ at: now(), by: a.by, usd: a.price ?? 0 }); save(); return a; },
     setup(x: any): string | null { const next = { ...rates }; for (const p of PLACES) { const n = Math.round(Number(x?.rates?.[p]) * 100) / 100; if (!(n >= 1 && n <= 100_000)) return 'An ad costs from $1 a week.'; next[p] = n; } rates = next; save(); return null; },
+    /** Stops showing an ad, or shows it again. Its last day does not move. */
+    hold(id: string, held: boolean): string | null { const a = get(id); if (!a || a.state !== 'on') return 'That ad is not running.'; if (held) a.held = true; else delete a.held; save(); return null; },
+    /** New words, link, place or last day. What it was paid stays, and an ad that has ended starts again only with a new last day. */
+    edit(id: string, x: AdInput): string | null { const a = get(id); if (!a) return 'That ad is gone.'; const over = a.until !== null && a.until <= now(); Object.assign(a, a.state === 'on' ? { ...x, until: x.until ?? (over ? a.until : null) } : { ...x, until: a.until }); save(); return null; },
+    /** The money went back: the ad stops and the income is taken off. */
+    refund(id: string, usd: number, by: string) { const a = get(id); if (a) a.held = true; income.push({ at: now(), by, usd: -usd }); save(); },
+    income: () => income.map((i) => ({ ...i })),
     remove(id: string) { try { rmSync(picFile(id), { force: true }); } catch { /* none */ } ads = ads.filter((a) => a.id !== id); save(); },
   };
 }

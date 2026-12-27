@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formingCandle, place, snapshot, type Bar, type ReplayTrade } from './replay.js';
+import { formingCandle, place, snapshot, track, type Bar, type ReplayTrade } from './replay.js';
 
 const up: Bar = [100, 10, 14, 8, 13], down: Bar = [100, 10, 14, 8, 9];
 describe('candle forming', () => {
@@ -24,4 +24,8 @@ describe('replay state', () => {
     const c = snapshot(placed, 19, 100, 10000); expect(c.closed.length).toBe(2); expect(c.wins).toBe(1); expect(c.sumR).toBeCloseTo(0.5); expect(c.equity).toBe(9900);
   });
   it('going back in time gives the earlier picture again', () => { expect(snapshot(placed, 19, 100, 1).closed.length).toBe(2); expect(snapshot(placed, 1, 100, 10000).closed.length).toBe(0); });
+  it('the line under the chart starts at the balance and steps where each trade closes', () => {
+    const t = track(placed, 0, 100, 10000); expect(t.pts.length).toBe(placed.length + 1); expect(t.pts[0]).toEqual({ pos: 0, y: t.base }); expect(t.pts[1]!.pos).toBe(placed[0]!.outPos); expect(t.pts[1]!.y).toBeLessThan(t.base); for (const p of t.pts) { expect(p.y).toBeGreaterThanOrEqual(4); expect(p.y).toBeLessThanOrEqual(30); }
+    expect(track([], 0, 10, 10000).pts).toEqual([{ pos: 0, y: 30 }]);
+  });
 });

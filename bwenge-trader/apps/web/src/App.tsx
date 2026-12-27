@@ -6,7 +6,7 @@ import { SignalPanel } from './components/SignalPanel.js';
 import { SignalLog } from './components/SignalLog.js';
 import { PerformancePage } from './components/PerformancePage.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
-import { AccessDialog, LockedSignal } from './components/Access.js';
+import { AccessDialog, LockedSignal, SiteNote } from './components/Access.js';
 import { openWall, useAccess } from './lib/access.js';
 import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
@@ -205,6 +205,8 @@ export function App() {
   const view = { drawings: [...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: false, markers: false, swift: [] };
   /** Keeps the chart on screen in the person's chart memory, with what is drawn on it and the AI plan. */
   const draw = useUserDrawings(symbol), rail = !phone && !mt5, studies = useStudyList(), under = useDock(), chartId = chartKey(symbol, settings.entryTf), runs = usePineRuns();
+  // While candles replay, the chart shows candles only. The indicators come back with one button, or when the replay ends.
+  const [scripts, setScripts] = useState(false), bare = useMemo(() => ({ ...studies, list: [] }), [studies]); useEffect(() => { if (!replay.on) setScripts(false); }, [replay.on]);
   usePine(studies.list, replay.shown, symbol, settings.entryTf, live && !replay.on && !b.old);
   // "/" opens the indicators (as on TradingView), unless the person is typing.
   useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return; e.preventDefault(); studies.setPicker(true); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [studies.setPicker]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -240,9 +242,9 @@ export function App() {
               <select value={r.speed} onChange={(e) => b.feed.setSpeed?.(Number(e.target.value))} aria-label="Replay speed">{[1, 4, 8, 20, 60].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
             </div>
           )}
-          {replay.on && <ReplayBar r={replay} from={(t) => void replayFrom(t)} />}
+          {replay.on && <ReplayBar r={replay} from={(t) => void replayFrom(t)} scripts={studies.list.length ? scripts : undefined} onScripts={() => setScripts(!scripts)} />}
           <div className={`chartwrap${rail ? ' withrail' : ''}`}>
-          <div className="chartrow">{rail && <ToolRail draw={draw} />}{(() => { const main = <Chart chartId={chartId} ring={ring} head={rail ? head : undefined} digits={spec.decimals} mt5={mt5} onTick={replay.on ? undefined : onTick} candles={replay.shown} onMore={replay.more ?? older.more} tf={settings.entryTf} {...(replay.on ? PLAIN : view)} clean resetKey={`${symbol}|${b.feed.label}|${settings.entryTf}${replay.on ? '|replay' : ''}`} draw={draw} studies={studies} compare={compare} alerts={chartAlerts} trades={replay.on ? undefined : lines} onAlert={live ? (at) => setBox({ k: 'alert', at }) : undefined} />; return rail && live ? <Grid grid={grid} rows={rows} at={replay.at}>{main}</Grid> : main; })()}</div>
+          <div className="chartrow">{rail && <ToolRail draw={draw} />}{(() => { const main = <Chart chartId={chartId} ring={ring} head={rail ? head : undefined} digits={spec.decimals} mt5={mt5} onTick={replay.on ? undefined : onTick} candles={replay.shown} onMore={replay.more ?? older.more} tf={settings.entryTf} {...(replay.on ? PLAIN : view)} clean resetKey={`${symbol}|${b.feed.label}|${settings.entryTf}${replay.on ? '|replay' : ''}`} draw={draw} studies={replay.on && !scripts ? bare : studies} compare={compare} alerts={chartAlerts} trades={replay.on ? undefined : lines} onAlert={live ? (at) => setBox({ k: 'alert', at }) : undefined} />; return rail && live ? <Grid grid={grid} rows={rows} at={replay.at}>{main}</Grid> : main; })()}</div>
           <CompareChips ids={cmpIds} toggle={flipCmp} />
           {replay.empty && <p className="gnone">{spec.name} has no candles this far back</p>}
           {b.mode === 'live' && (older.all.length === 0 || replay.loading) && <div className="chartload" role="status" aria-label="Loading the chart"><Spark size={44} /></div>}
@@ -250,7 +252,7 @@ export function App() {
           <StudyDialogs studies={studies} />
           {box?.k === 'compare' && <CompareDialog rows={rows} symbol={symbol} ids={cmpIds} toggle={flipCmp} onClose={closeBox} />}{box?.k === 'alert' && <AlertDialog symbol={symbol} price={last?.close ?? null} at={box.at} tf={settings.entryTf} alerts={alerts} scripts={scriptAlerts(studies.list, runs)} onDone={say} onClose={closeBox} />}{box?.k === 'objects' && <Objects draw={draw} studies={studies} onClose={closeBox} />}{box?.k === 'screener' && <Screener symbol={symbol} onPick={(id) => { closeBox(); pick(id); }} onClose={closeBox} />}
           {box?.k === 'type' && <ChartTypeDialog onClose={closeBox} />}
-          {box?.k === 'tools' && <ToolSheet onTool={draw.setTool} onClose={closeBox} actions={[...(mt5 ? [] : [['fx', 'Indicators', () => studies.setPicker(true)]] as Act[]), ['code', 'Pine editor', () => dock.open('pine')], ['pricerange', 'Strategy tester', () => dock.open('tester')], ...(live ? [['plus', 'Compare', () => setBox({ k: 'compare' })], ...(mt5 ? [] : [['bell', 'Alert', () => setBox({ k: 'alert' })]] as Act[]), ['list', 'Screener', () => setBox({ k: 'screener' })]] as Act[] : []), ...(r || mt5 ? [] : [['replay', 'Replay', () => (replay.on ? replay.stop() : replay.start())]] as Act[]), ['layers', 'Objects', () => setBox({ k: 'objects' })], ['undo', 'Undo', draw.undo], ['camera', 'Save image', onShot], ...(live ? [['save', 'Save chart', () => void saveNow()]] as Act[] : [])]} />}
+          {box?.k === 'tools' && <ToolSheet onTool={draw.setTool} onClose={closeBox} actions={[...(mt5 ? [] : [['fx', 'Indicators', () => studies.setPicker(true)]] as Act[]), ['code', 'Pine editor', () => dock.open('pine')], ['pricerange', 'Backtest', () => (mt5 ? setM5sub('backtest') : openTab('backtest'))], ...(live ? [['plus', 'Compare', () => setBox({ k: 'compare' })], ...(mt5 ? [] : [['bell', 'Alert', () => setBox({ k: 'alert' })]] as Act[]), ['list', 'Screener', () => setBox({ k: 'screener' })]] as Act[] : []), ...(r || mt5 ? [] : [['replay', 'Replay', () => (replay.on ? replay.stop() : replay.start())]] as Act[]), ['layers', 'Objects', () => setBox({ k: 'objects' })], ['undo', 'Undo', draw.undo], ['camera', 'Save image', onShot], ...(live ? [['save', 'Save chart', () => void saveNow()]] as Act[] : [])]} />}
           <div className="aidock">
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} errorLink={ai.agentLink} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} docked={rail || mt5} />
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="ai" size={13} /><span>AI layer</span><button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
@@ -259,7 +261,7 @@ export function App() {
           {rail ? <div className="status desk"><RangeBar tf={settings.entryTf} go={goSpan} /><span className="grow" />{!(b.mode === 'live' && snap.status.startsWith('Live')) && <span>{snap.status}</span>}
             <label className="stzone" title="Time zone"><Clock /><select aria-label="Time zone" value={getZone()} onChange={(e) => setZone(e.target.value)}>{ZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}</select></label></div> : !mt5 && <div className="status"><span>{b.mode === 'live' && snap.status.startsWith('Live') ? '' : snap.status}</span>{b.mode === 'live' && <span className="src" title={specOf(symbol).group === 'crypto' ? 'Live from Hyperliquid' : 'Live contracts on Hyperliquid that follow the real market. A broker can quote slightly differently.'}>{sourceOf(symbol) ? 'Hyperliquid' : 'Kraken'}</span>}<button className="pinebtn" onClick={() => setBox({ k: 'tools' })} aria-label="Tools"><ToolIcon name="trend" size={16} /></button><span>{settings.entryTf} · {BIAS_FOR[settings.entryTf]} · {offsetLabel()}</span></div>}
           {underPanel}
-          {rail && <AskBar ai={ai} chatOpen={chatOpen} onOpenChat={() => openTab('ask')} tools={aiTools} quiet={under.tab === 'pine'} left={<BottomBar onScreener={live ? () => setBox({ k: 'screener' }) : undefined} />} />}
+          {rail && <AskBar ai={ai} chatOpen={chatOpen} onOpenChat={() => openTab('ask')} tools={aiTools} quiet={under.tab === 'pine'} left={<BottomBar onScreener={live ? () => setBox({ k: 'screener' }) : undefined} onBacktest={() => openTab('backtest')} testing={tab === 'backtest' && layout.open && !focus} />} />}
         </section>
   );
   // ---- MetaTrader-style phone layout: the same data, shown the way a trading terminal shows it ----
@@ -303,7 +305,7 @@ export function App() {
   const title = tab === 'signal' || tab === 'ask' || tab === 'more' ? null : tabs.find((t) => t[0] === tab)?.[2];
   return (
     <div className={`app${focus ? ' focus' : ''} dock-${layout.dock}${layout.open ? '' : ' shut'}${phone ? ' phone' : ''}${phone && sheet ? ' sheet' : ''}`} style={appStyle}>
-      {toasts}{searchBox}<AccessDialog /><TradeDialog broker={broker} />{help && <ShortcutHelp onClose={() => setHelp(false)} />}
+      {toasts}{searchBox}<AccessDialog /><TradeDialog broker={broker} /><SiteNote />{help && <ShortcutHelp onClose={() => setHelp(false)} />}
       <Header symbol={symbol} onSearch={() => setSearch(true)} price={last ? last.close : null} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} change={change} prevClose={prev ? prev.close : null} tfs={tfList} tf={settings.entryTf} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })}
         phone={phone}
         compare={live && !phone && <button className="iconbtn" onClick={() => setBox({ k: 'compare' })} aria-label="Compare" title="Compare (C)"><ToolIcon name="plus" size={16} /></button>}

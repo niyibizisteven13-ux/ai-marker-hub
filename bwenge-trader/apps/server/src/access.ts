@@ -21,8 +21,8 @@ export interface AccessView {
 export type Access = ReturnType<typeof createAccess>;
 
 /** Who may see what. Kept on the server: the page is only told, so changing the page unlocks nothing. */
-export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; /** A plan bought here, while it runs. */ member?: (u: string) => { name: string; ai: number; until: number } | null; /** This person has a Bwenge account behind them. */ linked?: (u: string) => boolean; upgradeUrl: string; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void }) {
-  const now = o.now ?? Date.now, log = o.log ?? (() => {}), people = new Map<string, Person>(), busy = new Set<string>(), asking = new Map<string, Promise<void>>(), held = new Map<string, number>(), linked = (u: string) => !!o.billing && (o.linked ? o.linked(u) : true);
+export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; /** A plan bought here, while it runs. */ member?: (u: string) => { name: string; ai: number; until: number } | null; /** This person has a Bwenge account behind them. */ linked?: (u: string) => boolean; upgradeUrl: string; /** How many free uses there are now. */ free?: () => { ai: number; signals: number }; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void }) {
+  const now = o.now ?? Date.now, log = o.log ?? (() => {}), free = () => o.free?.() ?? FREE, people = new Map<string, Person>(), busy = new Set<string>(), asking = new Map<string, Promise<void>>(), held = new Map<string, number>(), linked = (u: string) => !!o.billing && (o.linked ? o.linked(u) : true);
   const write = (file: string, s: string) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, s, { mode: 0o600 }); renameSync(`${file}.tmp`, file); };
   try { const j = JSON.parse(readFileSync(o.file, 'utf8')) as { people?: Record<string, Person & { key?: OwnKey }> }; for (const [u, { key, ...p }] of Object.entries(j.people ?? {})) people.set(u, { ...p, ai: Number(p.ai) || 0, opened: Array.isArray(p.opened) ? p.opened : [], ...(key && !p.keys ? { keys: { [key.provider]: key }, use: key.provider } : {}) }); } catch { if (existsSync(o.file)) { log('access: the saved file could not be read; it was kept as .broken'); try { renameSync(o.file, `${o.file}.broken`); } catch { /* read only */ } } }
   /** True the first time only. */
@@ -54,20 +54,20 @@ export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; /
     trust(u: string) { const p = of(u); if (!p.owner) { p.owner = true; save(); } },
     view(u: string): AccessView {
       const p = people.get(u), lim = limited(u), m = plan(u), keys = PROVIDERS.flatMap(({ id, name }) => { const k = p?.keys?.[id]; return k ? [{ provider: id, name, model: k.model, models: k.models, last4: k.last4, bad: !!k.bad, on: p!.use === id }] : []; });
-      return { limited: lim, plan: counted(u) ? m?.name ?? (p?.paid ? p.plan ?? 'Bwenge' : 'Free') : null, ads: counted(u) && !m && !p?.paid, aiLeft: m ? left(u) : lim ? Math.max(0, FREE.ai - (p?.ai ?? 0)) : null, aiOf: m?.ai ?? null, until: m?.until ?? null, signalsLeft: lim ? Math.max(0, FREE.signals - (p?.opened.length ?? 0)) : null, opened: p?.opened ?? [], upgradeUrl: counted(u) && !m && p?.paid ? o.upgradeUrl : null, key: keys.find((k) => k.on) ?? null, keys, providers: PROVIDERS.map(({ id, name, keys }) => ({ id, name, keys })) };
+      return { limited: lim, plan: counted(u) ? m?.name ?? (p?.paid ? p.plan ?? 'Bwenge' : 'Free') : null, ads: counted(u) && !m && !p?.paid, aiLeft: m ? left(u) : lim ? Math.max(0, free().ai - (p?.ai ?? 0)) : null, aiOf: m?.ai ?? null, until: m?.until ?? null, signalsLeft: lim ? Math.max(0, free().signals - (p?.opened.length ?? 0)) : null, opened: p?.opened ?? [], upgradeUrl: counted(u) && !m && p?.paid ? o.upgradeUrl : null, key: keys.find((k) => k.on) ?? null, keys, providers: PROVIDERS.map(({ id, name, keys }) => ({ id, name, keys })) };
     },
     /** May this person see this live signal? */
     sees: (u: string, signalId: string) => !limited(u) || !!people.get(u)?.opened.includes(signalId),
     /** Opens one signal for good. False when the free one is used. */
     openSignal(u: string, signalId: string): boolean {
-      if (!limited(u)) return true; const p = of(u); if (p.opened.includes(signalId)) return true; if (p.opened.length >= FREE.signals) return false;
+      if (!limited(u)) return true; const p = of(u); if (p.opened.includes(signalId)) return true; if (p.opened.length >= free().signals) return false;
       p.opened.push(signalId); save(); return true;
     },
     /** Holds one answer while it is being written, so two requests at once cannot both have the last one. It counts only when `done(true)`. */
     holdAi(u: string): ((used: boolean) => void) | null {
       const p = of(u); let over = false;
       if (plan(u)) { if (left(u) < 1) return null; held.set(u, (held.get(u) ?? 0) + 1); return (used) => { if (over) return; over = true; held.set(u, held.get(u)! - 1); if (used) { p.month = { of: month(), n: spent(u) + 1 }; save(); } }; }
-      if (busy.has(u) || p.ai >= FREE.ai) return null; busy.add(u); return (used) => { if (over) return; over = true; busy.delete(u); if (used) { p.ai++; save(); } };
+      if (busy.has(u) || p.ai >= free().ai) return null; busy.add(u); return (used) => { if (over) return; over = true; busy.delete(u); if (used) { p.ai++; save(); } };
     },
     /** The person's own AI, from the key they chose, or null. */
     ownAi(u: string): Claude | null { const k = inUse(u); if (!k || k.bad) return null; const key = open(k.box, u); if (!key) { k.bad = true; save(); return null; } return createOwnAi(k.provider, key, k.model, { ...(o.fetcher ? { fetcher: o.fetcher } : {}), log }); },
