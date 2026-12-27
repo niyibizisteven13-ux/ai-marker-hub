@@ -107,7 +107,7 @@ describe('sign in with the main Bwenge account', () => {
   const sso = { secret: SECRET, allowed: ['me@x.com'] as string[] | '*', loginUrl: 'https://www.bwenge.space/api/auth/trader-sso' };
   const go = (b: string, t: string) => fetch(`${b}/sso?t=${encodeURIComponent(t)}`, { redirect: 'manual' });
   it('shows a Sign in with Bwenge button and no password box when only SSO is on', async () => {
-    const b = await boot({ sso }); const html = await (await fetch(`${b}/login`)).text(); expect(html).toContain('Sign in with Bwenge'); expect(html).toContain(sso.loginUrl); expect(html).not.toContain('type="password"');
+    const b = await boot({ sso }); const html = await (await fetch(`${b}/login`)).text(); expect(html).toContain('Continue with Bwenge'); expect(html).toContain(sso.loginUrl); expect(html).not.toContain('type="password"');
     expect((await fetch(`${b}/api/status`)).status).toBe(401);
   });
   it('a valid ticket for an allowed email opens a session', async () => {

@@ -51,7 +51,7 @@ export function renderMore(dr: UserDrawing, v: View, pts: XY[], width: number, a
   const mid = (p: XY, q: XY): XY => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }), add = (p: XY, dx: number, dy: number): XY => ({ x: p.x + dx, y: p.y + dy });
   /** From p in the direction of q, to the edge of the chart. */
   const beam = (p: XY, q: XY, color = c, w = width, dash: Dash = ds) => { const dx = q.x - p.x, dy = q.y - p.y; if (!dx && !dy) return; const k = Math.min(dx ? ((dx > 0 ? v.width : 0) - p.x) / dx : Infinity, 1e4), kk = dx ? Math.max(k, 0) : (dy > 0 ? v.height - p.y : p.y) / Math.abs(dy); seg(p, add(p, dx * kk, dy * kk), color, w, dash); };
-  const price = (p: number) => p.toFixed(v.digits), pct = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}%`, bars = () => Math.round((P[1]!.t - P[0]!.t) / v.barMs), bg = { bg: 'rgba(20,20,20,.92)', color: '#fff' };
+  const price = (p: number) => p.toFixed(v.digits), pct = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}%`, bars = () => Math.round((P[1]!.t - P[0]!.t) / v.barMs), bg = { color: '#fff' };
   const need = MORE_TOOLS.find((t) => t.id === tool)!.anchors; if (need > 2 && need < MAX_PTS && pts.length < need) { poly(pts); return out; }
   const cut = () => { const bs = v.bars ?? [], t1 = Math.min(P[0]!.t, P[1]?.t ?? Infinity), t2 = P[1] ? Math.max(P[0]!.t, P[1].t) : Infinity; return bs.filter((x) => x.time + v.barMs > t1 && x.time <= t2); };
   switch (tool) {
@@ -98,8 +98,8 @@ export function renderMore(dr: UserDrawing, v: View, pts: XY[], width: number, a
     case 'daterange': { const y = (a.y + b!.y) / 2, bs = cut(), vol = bs.reduce((s, x) => s + (x.volume ?? 0), 0); out.push({ k: 'rect', x1: Math.min(a.x, b!.x), y1: Math.min(a.y, b!.y), x2: Math.max(a.x, b!.x), y2: Math.max(a.y, b!.y), fill: alpha(c, 0.1) }); for (const q of [a, b!]) seg({ x: q.x, y: a.y }, { x: q.x, y: b!.y }, c, 1); seg({ x: a.x, y }, { x: b!.x, y }, c, 1); out.push({ k: 'head', x: b!.x, y, angle: b!.x >= a.x ? 0 : Math.PI, color: c, size: 8 }); text((a.x + b!.x) / 2, Math.max(a.y, b!.y) + 18, `${bars()} bars, ${duration(P[1]!.t - P[0]!.t)}${vol ? ` · Vol ${vol >= 1e6 ? `${(vol / 1e6).toFixed(2)}M` : vol >= 1e3 ? `${(vol / 1e3).toFixed(1)}K` : vol.toFixed(0)}` : ''}`, { ...bg, align: 'center' }); break; }
     case 'avwap': { let pv = 0, vo = 0; const line = (v.bars ?? []).filter((x) => x.time + v.barMs > P[0]!.t).flatMap((x) => { const w = x.volume || 1; pv += ((x.high + x.low + x.close) / 3) * w; vo += w; const px = v.toX(x.time), y = v.toY(pv / vo); return px === null || y === null ? [] : [{ x: px, y }]; }); poly(line, { dash: 'solid' }); if (line.length) text(line[0]!.x + 6, line[0]!.y - 6, 'AVWAP', { size: 10 }); break; }
     case 'vprofile': { const p = profile(cut()), x = Math.min(a.x, b!.x), w = Math.abs(b!.x - a.x); out.push({ k: 'rect', x1: x, y1: 0, x2: x + w, y2: v.height, fill: alpha(c, 0.03) }); if (p) out.push(...profilePrims(p, v, x, w * 0.75, false, c)); break; }
-    case 'callout': seg(a, b!, c, 1); oval(a.x, a.y, 3, 3, { fill: c }); text(b!.x, b!.y + 4, dr.text || 'Text', { ...bg, bg: 'rgba(30,30,30,.96)', align: b!.x < a.x ? 'right' : 'left', size: 12 }); break;
-    case 'pricelabel': poly([a, add(a, 8, -10), add(a, 8, -10)], { width: 1 }); text(a.x + 10, a.y - 8, dr.text || price(P[0]!.p), { bg: c, color: '#000', size: 12, bold: true }); break;
+    case 'callout': seg(a, b!, c, 1); oval(a.x, a.y, 3, 3, { fill: c }); text(b!.x, b!.y + 4, dr.text || 'Text', { ...bg, align: b!.x < a.x ? 'right' : 'left', size: 12 }); break;
+    case 'pricelabel': poly([a, add(a, 8, -10), add(a, 8, -10)], { width: 1 }); text(a.x + 10, a.y - 8, dr.text || price(P[0]!.p), { color: c, size: 12, bold: true }); break;
     case 'flag': seg(a, add(a, 0, -26), c, 2, 'solid'); poly([add(a, 0, -26), add(a, 16, -21), add(a, 0, -15)], { close: true, fill: c, stroke: undefined }); if (dr.text) text(a.x + 20, a.y - 17, dr.text); break;
   }
   return out;

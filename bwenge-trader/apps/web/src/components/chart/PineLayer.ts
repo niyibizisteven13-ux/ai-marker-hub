@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { clearText, inkOn } from './clear.js';
 import type { ISeriesPrimitive, Logical, SeriesAttachedParameter, Time, UTCTimestamp } from 'lightweight-charts';
 import type { Candle, PineEdge, PineMark, PineOut } from '@bwenge/engine';
 
@@ -59,7 +60,7 @@ export class PineLayer implements ISeriesPrimitive<Time> {
     if (!plain && !/^(down|up|left|right|center|lower|upper)/.test(l.style)) { const s = MARK[l.size] ?? 6; g.fillStyle = l.color; g.beginPath(); g.arc(x, y, s, 0, 7); g.fill(); if (l.text) { g.fillStyle = l.textColor; g.fillText(lines[0]!, x, y - s - fs); } return; }
     const w = Math.max(...lines.map((t) => g.measureText(t).width), 2) + 12, lh = fs + 4, h = lines.length * lh + 6, tip = 6; let bx = x - w / 2, by = y - h / 2;
     if (l.style === 'down') by = y - h - tip; else if (l.style === 'up') by = y + tip; else if (l.style === 'left') bx = x + tip; else if (l.style === 'right') bx = x - w - tip; else { if (l.style.startsWith('lower')) by = y - h - tip; if (l.style.startsWith('upper')) by = y + tip; if (l.style.endsWith('left')) bx = x; if (l.style.endsWith('right')) bx = x - w; }
-    if (!plain && l.color) { g.fillStyle = l.color; g.beginPath(); g.roundRect(bx, by, w, h, 3); g.fill(); g.beginPath(); if (l.style === 'down') { g.moveTo(x, y); g.lineTo(x - 5, y - tip - 0.5); g.lineTo(x + 5, y - tip - 0.5); } else if (l.style === 'up') { g.moveTo(x, y); g.lineTo(x - 5, y + tip + 0.5); g.lineTo(x + 5, y + tip + 0.5); } else if (l.style === 'left') { g.moveTo(x, y); g.lineTo(x + tip + 0.5, y - 5); g.lineTo(x + tip + 0.5, y + 5); } else if (l.style === 'right') { g.moveTo(x, y); g.lineTo(x - tip - 0.5, y - 5); g.lineTo(x - tip - 0.5, y + 5); } g.fill(); }
-    g.fillStyle = l.textColor || '#fff'; lines.forEach((t, i) => g.fillText(t, bx + w / 2, by + 3 + lh * (i + 0.5)));
+    if (!plain && l.color) { g.save(); g.globalAlpha = 0.28; g.fillStyle = l.color; g.beginPath(); g.roundRect(bx, by, w, h, 3); g.fill(); g.beginPath(); if (l.style === 'down') { g.moveTo(x, y); g.lineTo(x - 5, y - tip - 0.5); g.lineTo(x + 5, y - tip - 0.5); } else if (l.style === 'up') { g.moveTo(x, y); g.lineTo(x - 5, y + tip + 0.5); g.lineTo(x + 5, y + tip + 0.5); } else if (l.style === 'left') { g.moveTo(x, y); g.lineTo(x + tip + 0.5, y - 5); g.lineTo(x + tip + 0.5, y + 5); } else if (l.style === 'right') { g.moveTo(x, y); g.lineTo(x - tip - 0.5, y - 5); g.lineTo(x - tip - 0.5, y + 5); } g.fill(); g.restore(); }
+    const ink = plain ? l.textColor || '#fff' : inkOn(l.textColor || '#fff'); lines.forEach((t, i) => clearText(g, t, bx + w / 2, by + 3 + lh * (i + 0.5), ink));
   }
 }

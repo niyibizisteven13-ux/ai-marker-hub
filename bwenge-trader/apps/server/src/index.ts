@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildAllTimeframes, fromBroker, isOpenFor, isSymbolId, marketOf, newsMatters, priceText, specOf, SYMBOLS, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
+import { buildAllTimeframes, fromBroker, releaseOf, isOpenFor, isSymbolId, marketOf, newsMatters, priceText, specOf, SYMBOLS, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
 import { createCandleStore } from './candleStore.js';
 import { createBroker, type BrokerNow } from './broker.js';
 import type { Order } from './orders.js';
@@ -45,7 +45,14 @@ import { buildEdge, type Edge } from './edge.js';
 import { untilText } from '@bwenge/data';
 import { Scanner } from './scanner.js';
 import { createAccess } from './access.js';
-import { createAds, type Ad } from './ads.js';
+import { createAds, PLACE_TEXT, type Ad } from './ads.js';
+import { createAccounts } from './accounts.js';
+import { createGoogle } from './google.js';
+import { createPay, usd, type Order as Bill } from './pay.js';
+import { createClaude } from './claude.js';
+import { createMacro } from './macro.js';
+import { createPictures } from './pictures.js';
+import { createNewsReader } from './newsread.js';
 import { JsonStore } from './store.js';
 
 const env = process.env, here = dirname(fileURLToPath(import.meta.url));
@@ -66,13 +73,19 @@ const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
 const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
 const sso = ssoSecret.length >= 32 ? { secret: ssoSecret, allowed: (!allowedList.length || allowedList.includes('*') ? '*' : allowedList) as string[] | '*', loginUrl: env.BWENGE_SSO_URL || `https://www.bwenge.space/api/auth/trader-sso?to=${encodeURIComponent((env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, ''))}` } : undefined;
 if (!login && !sso && env.TRADER_ALLOW_OPEN !== '1') { console.error('Refusing to start without a sign-in: anyone could use the site and your AI quota.\nSet TRADER_PASSWORD, or TRADER_SSO_SECRET with TRADER_ALLOWED_EMAILS (or TRADER_ALLOW_OPEN=1 to open it on purpose).'); process.exit(1); }
-const billing = sso && env.TRADER_BILLING !== 'off' ? createBilling({ secret: ssoSecret, baseUrl: env.BWENGE_INTERNAL_URL || 'https://www.bwenge.space', renewUrl: env.BWENGE_RENEW_URL?.trim() || undefined }) : undefined;
+const baseUrl = (env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, ''), keep = (name: string) => resolve(env.TRADER_DATA || resolve(here, '../../../data'), name);
+/** People: one account each, however they sign in. */
+const accounts = login || sso ? createAccounts({ file: keep('accounts.json'), log: (m) => log(m) }) : undefined, bwengeId = (u: string) => (accounts ? accounts.bwengeOf(u) : u);
+const googleLogin = env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim() ? createGoogle({ id: env.GOOGLE_CLIENT_ID.trim(), secret: env.GOOGLE_CLIENT_SECRET.trim(), back: `${baseUrl}/login/google/back` }) : undefined;
+/** Money in: plans and ads. */
+const pay = createPay({ file: keep('payments.json'), base: baseUrl, log: (m) => log(m), onPaid: (x) => paidMail(x), ...(env.FLW_SECRET_KEY?.trim() ? { flutterwave: { secret: env.FLW_SECRET_KEY.trim(), ...(env.FLW_SECRET_HASH?.trim() ? { hash: env.FLW_SECRET_HASH.trim() } : {}) } } : {}), ...(env.BINANCE_PAY_KEY?.trim() && env.BINANCE_PAY_SECRET?.trim() ? { binance: { key: env.BINANCE_PAY_KEY.trim(), secret: env.BINANCE_PAY_SECRET.trim() } } : {}) });
+/** Only someone with a Bwenge account behind them has Bwenge credits. */
+const billing = ((b) => b && { check: async (u: string) => { const id = bwengeId(u); return id ? b.check(id) : { ok: false as const, status: 402, error: 'No Bwenge account.' }; }, charge: async (u: string, x: Parameters<typeof b.charge>[1]) => { const id = bwengeId(u); return id ? b.charge(id, x) : null; }, me: async (u: string) => { const id = bwengeId(u); return id ? b.me(id) : null; } })(sso && env.TRADER_BILLING !== 'off' ? createBilling({ secret: ssoSecret, baseUrl: env.BWENGE_INTERNAL_URL || 'https://www.bwenge.space', renewUrl: env.BWENGE_RENEW_URL?.trim() || undefined }) : undefined);
 /** Free uses, plans and people's own AI keys. */
-const access = createAccess({ file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'access.json'), ...(billing ? { billing } : {}), upgradeUrl: env.BWENGE_UPGRADE_URL?.trim() || 'https://www.bwenge.space/upgrade', log: (m) => log(m) });
+const access = createAccess({ file: keep('access.json'), ...(billing ? { billing } : {}), ...(accounts && env.TRADER_BILLING !== 'off' ? { member: pay.member } : {}), linked: (u) => !!bwengeId(u), upgradeUrl: env.BWENGE_UPGRADE_URL?.trim() || 'https://www.bwenge.space/upgrade', log: (m) => log(m) });
 const ads = createAds({ file: resolve(env.TRADER_DATA || resolve(here, '../../../data'), 'ads.json') });
 /** A device whose person may not see this signal ('' = any they have not opened). A device from before accounts belongs to the owner. */
 const shutFor = (sub: unknown, signalId = '') => { const u = (sub as { user?: string }).user; return !!u && !access.sees(u, signalId); };
-const baseUrl = (env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, '');
 
 // Alerts: what to send, and where.
 let settings = DEFAULT_SETTINGS; try { if (env.TRADER_SETTINGS) settings = parseSettings(JSON.parse(env.TRADER_SETTINGS)); } catch { log('TRADER_SETTINGS is not valid JSON; using defaults'); }
@@ -91,6 +104,11 @@ if (radar) { void radar.refresh(); setInterval(() => radar.touch(), 5 * 60_000);
 /** The news wire people read: many feeds, about once a minute. */
 const wire = env.TRADER_NEWS === 'off' ? undefined : createWire({ log, everyMs: Math.max(20, Number(env.NEWS_SECONDS || 60)) * 1000 });
 if (wire) { void wire.refresh(); setInterval(() => wire.touch(), 5_000); }
+/** The official figures behind the big releases, from the US Bureau of Labor Statistics. Free, and it needs no key. */
+const macro = news ? createMacro({ file: keep('figures.json'), log, due: () => news.events().flatMap((e) => { const id = releaseOf(e.title, e.country)?.series; return id ? [{ at: e.time, id }] : []; }) }) : undefined; if (macro) { macro.touch(); setInterval(() => macro.touch(), 30_000); }
+const pictures = wire && env.NEWS_PICTURES !== 'off' ? createPictures({ find: (id) => wire.source(id) }) : undefined;
+/** Reads the headlines for their effect on prices, only while somebody has the news open. */
+const reads = wire && env.ANTHROPIC_API_KEY?.trim() && env.NEWS_AI_CALLS !== '0' ? createNewsReader({ ai: createClaude({ apiKey: env.ANTHROPIC_API_KEY.trim(), model: env.NEWS_AI_MODEL?.trim() || 'claude-haiku-5-5', ...(env.ANTHROPIC_BASE_URL ? { baseUrl: env.ANTHROPIC_BASE_URL } : {}), log }), list: () => wire.list(), perDay: Math.max(0, Number(env.NEWS_AI_CALLS || 24)), log }) : undefined;
 const extraNews = (sym = 'XAUUSD') => { if (!news) return []; const ws = weekStartOf(Date.now()) - 86_400_000; return goldEvents(news.events(), specOf(sym).events).filter((e) => e.time >= ws && e.time < ws + 9 * 86_400_000).map((e) => ({ time: e.time, title: e.title })); };
 const when = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
 const newsLine = (t: number) => { const u = news?.upcoming(48, t) ?? []; return u.length ? `NEWS: ${u.slice(0, 3).map((e) => `${e.title} ${e.time > t ? `in ${untilText(e.time - t)}` : 'just released'}${e.forecast ? ` (forecast ${e.forecast}, previous ${e.previous ?? '?'})` : ''}`).join('; ')}.` : news?.status().state === 'ok' ? 'NEWS: no big US events in the next 48 hours.' : 'NEWS: feed unavailable.'; };
@@ -526,18 +544,37 @@ const receipt = (user: string, x: Order, a: BrokerNow) => {
 };
 /** Letters about ad space: to the owner when someone asks, to the sponsor when the owner says yes and when it starts. */
 const adMail = (what: 'asked' | 'agreed' | 'started', a: Ad) => {
-  const where = { app: 'In the app', email: 'In alert emails', broker: 'For new traders' }[a.place], rows = [{ label: 'Where', value: where }, { label: 'Line', value: `${a.by}: ${a.line}` }, { label: 'Link', value: a.url }, { label: 'Weeks', value: String(a.weeks ?? 1) }], price = `${(a.price ?? 0).toLocaleString('en-US')} RWF`, business = true;
-  if (what === 'asked') return void mailOwner({ title: 'New ad request', subject: `New ad request: ${a.by}, ${price}`, big: price, sub: a.contact, rows, words: 'Open Settings, then Sponsors, to say yes or remove it.', business }); if (!a.contact) return;
-  void mailTo([a.contact], what === 'agreed' ? { title: 'We said yes', subject: `Your ad on Fidxtrade: ${price}`, big: price, sub: `${a.by}, ${a.weeks} ${a.weeks === 1 ? 'week' : 'weeks'}`, words: `How to pay\n${ads.desk().pay}\n\nYour ad starts when the payment arrives.`, rows, business } : { title: 'Your ad is live', sub: `Until ${utc(a.until ?? Date.now())}`, rows, business });
+  const where = PLACE_TEXT[a.place][0], rows = [{ label: 'Where', value: where }, { label: 'Line', value: `${a.by}: ${a.line}` }, { label: 'Link', value: a.url }, { label: 'Weeks', value: String(a.weeks ?? 1) }], price = usd(a.price ?? 0), business = true;
+  if (what === 'asked') return void mailOwner({ title: 'New ad request', subject: `New ad request: ${a.by}, ${price}`, big: price, sub: a.contact, rows, words: 'Say yes or remove it on your desk.', link: { text: 'Open the desk', url: `${baseUrl}/admin` }, business }); if (!a.contact) return;
+  void mailTo([a.contact], what === 'agreed' ? { title: 'We said yes', subject: `Your ad on Fidxtrade: ${price}`, big: price, sub: `${a.by}, ${a.weeks} ${a.weeks === 1 ? 'week' : 'weeks'}`, words: 'Your ad starts when the payment arrives.', rows, link: { text: 'Pay', url: `${baseUrl}/pay/ad/${a.id}` }, business } : { title: 'Your ad is live', sub: `Until ${utc(a.until ?? Date.now())}`, rows, business });
+};
+const dayText = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), WAYS = { card: 'Card', momo: 'Mobile money', binance: 'Binance Pay', hand: 'Transfer' };
+/** The money arrived: an ad starts by itself, a plan is already running. The payer gets a receipt and the owner a note. */
+function paidMail(x: Bill) {
+  if (x.ad) { const a = ads.start(x.ad); if (typeof a === 'string') log(`ad payment ${x.ref} came for an ad that does not wait for one`); else adMail('started', a); }
+  const until = x.plan ? pay.member(x.user)?.until : undefined, rows = [{ label: 'For', value: x.name }, { label: 'Paid with', value: WAYS[x.by] }, { label: 'Reference', value: x.ref }, ...(until ? [{ label: 'Runs until', value: dayText(until) }] : [])], business = true;
+  if (x.email) void mailTo([x.email], { title: 'Payment received', subject: `Receipt: ${x.name}, ${usd(x.usd)}`, big: usd(x.usd), rows, line: x.plan ? 'Your plan stops on that day. It does not renew by itself.' : undefined, business });
+  void mailOwner({ title: 'Money in', subject: `${usd(x.usd)} from ${x.email || 'a person'}`, big: usd(x.usd), sub: x.email, rows, link: { text: 'Open the desk', url: `${baseUrl}/admin` }, business });
+}
+/** The six digits. The code is in the subject too, so a phone shows it without opening the letter. */
+const sendCode = (email: string, code: string) => mailTo([email], { title: 'Your code', subject: `${code} is your Fidxtrade code`, big: `${code.slice(0, 3)} ${code.slice(3)}`, words: 'Type it on the page where you asked for it. It works once, for 10 minutes.\n\nNobody from Fidxtrade will ever ask you for this code.', foot: 'Not you? Leave it. Nobody can come in without the code.', business: true });
+let sweeping = false; setInterval(() => { if (!sweeping) { sweeping = true; void pay.sweep().catch(() => {}).finally(() => { sweeping = false; }); } }, 60_000);
+/** Plans end by themselves, so people are told three days before. */
+setInterval(() => { for (const m of pay.ending()) { const a = accounts?.get(m.user); if (a) void mailTo([a.email], { title: `${m.plan.name} ends soon`, sub: dayText(m.until), words: 'Your charts, alerts and paper account stay. To keep the plan, pay for another month or year. The days you have left are added.', link: { text: 'Keep my plan', url: `${baseUrl}/?plans` }, business: true }); } }, 30 * 60_000);
+/** What is switched on, for the owner's desk. */
+const health = () => {
+  const c = pay.desk().companies, on = (name: string, ok: boolean, yes: string, no: string, warn = false) => ({ name, state: ok ? (warn ? 'warn' as const : 'on' as const) : 'off' as const, note: ok ? yes : no });
+  return [on('Prices', !!market, `${market?.ids.length ?? 0} markets, live`, 'LIVE_DATA is off'), on('AI', !!ai, 'Answers people without a key of their own', 'Set ANTHROPIC_API_KEY'), on('News pictures', !!pictures, 'On', 'Off'), on('Email', !!mail, mailConfig(env).from, 'Set RESEND_API_KEY'), on('Google sign-in', !!googleLogin, 'On', 'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET'), on('Bwenge sign-in', !!sso, 'On', 'Set TRADER_SSO_SECRET'), on('Phone alerts', !!pushSender, 'On', 'Set the VAPID keys'),
+    on('Cards', c.flutterwave !== 'off', c.flutterwave === 'on' ? 'Flutterwave' : c.flutterwave === 'test' ? 'Test key: only you can see it' : 'Set FLW_SECRET_HASH for quicker confirmation', 'Set FLW_SECRET_KEY', c.flutterwave !== 'on'), on('Binance Pay', c.binance === 'on', 'On', 'Set BINANCE_PAY_KEY and BINANCE_PAY_SECRET')];
 };
 /** The first letter a person gets. Someone who already used the site before these letters existed does not need one. */
 const welcome = (user: string, email: string) => { if (!mail || !access.greet(user) || runlog.all().some((r) => r.user === user)) return; void mailTo([email], { title: 'Welcome to Fidxtrade', sub: 'Your account is ready.', words: 'Live charts, price alerts and a paper account are free. So are one AI answer and one live signal.\n\nStart on paper. Move to real money only when your own results say so.', link: { text: 'Open your charts', url: baseUrl } }); };
 const OLD_HOSTS = ['trader.bwenge.space', 'www.fidxtrade.com'], mainHost = new URL(baseUrl).host;
-const app = createApp({ onAd: adMail, onSignIn: welcome, realMoney: env.REAL_MONEY === 'all' || env.REAL_MONEY === 'off' ? env.REAL_MONEY : 'owner', ...(mainHost === 'fidxtrade.com' ? { mainUrl: baseUrl, oldHosts: OLD_HOSTS } : {}), broker, access, ads, aiOwn: analyst, ...(candleStore ? { held: candleStore.get } : {}), cacheFile: resolve(dataBase, 'history-cache.json'), keepFresh: !!history, older: market ? (tf, symbol, before) => market.past(symbol, tf, before) : undefined, charts, canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, ...(market ? { book: createBookFeed({ log }) } : {}), liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 10)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 20_000), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest: backtest && everyTf('XAUUSD', backtest), backtests: Object.fromEntries(SYMBOL_IDS.filter((id) => id !== 'XAUUSD').flatMap((id) => { const b = backtestOf(id); return b ? [[id, everyTf(id, b)]] : []; })), board, wire: wire ? { list: wire.list, status: wire.status, events: () => { const t = Date.now(); return (news?.events() ?? []).filter((e) => e.impact !== 'low' && e.time > t - 30 * 60_000 && e.time < t + 7 * 86_400_000).filter((e, i, all) => all.findIndex((x) => Math.round(x.time / 60_000) === Math.round(e.time / 60_000) && x.title === e.title && x.country === e.country) === i).slice(0, 80); } } : undefined, bot: botApi, botAdmins: (env.BOT_ADMINS ?? (allowedList.includes('*') ? '' : allowedList.join(','))).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean), ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const app = createApp({ onAd: adMail, ...(accounts ? { accounts } : {}), ...(googleLogin ? { google: googleLogin } : {}), ...(mail ? { sendCode } : {}), pay, health, business: { name: env.BUSINESS_NAME?.trim() || 'Fidxtrade', ...(env.CONTACT_EMAIL?.trim() ? { contact: env.CONTACT_EMAIL.trim() } : {}) }, ...(macro ? { macro } : {}), ...(pictures ? { pictures } : {}), ...(reads ? { reads } : {}), onSignIn: welcome, realMoney: env.REAL_MONEY === 'all' || env.REAL_MONEY === 'off' ? env.REAL_MONEY : 'owner', ...(mainHost === 'fidxtrade.com' ? { mainUrl: baseUrl, oldHosts: OLD_HOSTS } : {}), broker, access, ads, aiOwn: analyst, ...(candleStore ? { held: candleStore.get } : {}), cacheFile: resolve(dataBase, 'history-cache.json'), keepFresh: !!history, older: market ? (tf, symbol, before) => market.past(symbol, tf, before) : undefined, charts, canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, ...(market ? { book: createBookFeed({ log }) } : {}), liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 10)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 20_000), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest: backtest && everyTf('XAUUSD', backtest), backtests: Object.fromEntries(SYMBOL_IDS.filter((id) => id !== 'XAUUSD').flatMap((id) => { const b = backtestOf(id); return b ? [[id, everyTf(id, b)]] : []; })), board, wire: wire ? { list: wire.list, status: wire.status, events: () => { const t = Date.now(); return (news?.events() ?? []).filter((e) => e.impact !== 'low' && e.time > t - (releaseOf(e.title, e.country)?.rank === 1 ? 18 * 3_600_000 : 30 * 60_000) && e.time < t + 7 * 86_400_000).filter((e, i, all) => all.findIndex((x) => Math.round(x.time / 60_000) === Math.round(e.time / 60_000) && x.title === e.title && x.country === e.country) === i).slice(0, 80); } } : undefined, bot: botApi, botAdmins: (env.BOT_ADMINS ?? (allowedList.includes('*') ? '' : allowedList.join(','))).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean), ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Fidxtrade on http://${host}:${port}  live data: ${market ? `${market.ids.length} markets from public feeds${env.KRAKEN_DATA === 'on' ? ' (Kraken on)' : ''}` : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);
-  log(`free use: ${billing ? 'one AI answer and one signal, then a plan or an own AI key' : 'no limits (credits are off)'}`);
+  log(`free use: ${accounts && env.TRADER_BILLING !== 'off' ? 'one AI answer and one signal, then a plan or an own AI key' : 'no limits (credits are off)'}`);
   log(`autopilot: ${autopilot.status().enabled ? `on (max ${autopilot.status().cap} runs a day; AUTOPILOT=off turns it off)` : 'off'}`);
   log(`AI analyst: ${ai ? `on (${env.AI_MODEL || 'claude-sonnet-5-5'})` : 'off (needs ANTHROPIC_API_KEY)'}`);
   log(`alerts: scanner ${scanner ? 'on' : 'off (LIVE_DATA=off)'}  push: ${pushSender ? 'on' : 'off (needs VAPID keys)'}  email: ${mail ? `on, sent from ${mailConfig(env).from} (${emailTo.length} owner address${emailTo.length === 1 ? '' : 'es'}, plus each person's own for alerts)` : 'off (needs RESEND_API_KEY or SMTP_HOST)'}  events: ${kinds.join(',')}`);

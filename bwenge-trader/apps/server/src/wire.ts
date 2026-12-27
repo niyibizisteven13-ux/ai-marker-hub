@@ -4,7 +4,7 @@ import { parseRss } from './news.js';
 import { THEMES } from './radar.js';
 
 /** One headline on the news wire. `level` 3 is news that usually moves prices at once. */
-export interface WireItem { id: string; title: string; source: string; time: number; url: string | null; tags: string[]; level: 1 | 2 | 3 }
+export interface WireItem { id: string; title: string; source: string; time: number; url: string | null; tags: string[]; level: 1 | 2 | 3; /** A picture may be had for it. */ pic?: boolean }
 export interface WireFeed { name: string; url: string }
 const google = (q: string) => `https://news.google.com/rss/search?q=${encodeURIComponent(`${q} when:1d`)}&hl=en-US&gl=US&ceid=US:en`;
 /** Public feeds, asked in turn. One that fails or changes is skipped; the others go on. */
@@ -22,28 +22,30 @@ export const levelOf = (title: string): WireItem['level'] => (/\b(breaking|emerg
 export interface WireOptions { feeds?: WireFeed[]; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void; everyMs?: number }
 /** The news wire: many public feeds read about once a minute, merged, tied to the markets they name, newest first. */
 export function createWire(o: WireOptions = {}) {
-  const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), every = o.everyMs ?? 60_000, feeds = o.feeds ?? WIRE_FEEDS, items = new Map<string, WireItem>();
+  const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), every = o.everyMs ?? 60_000, feeds = o.feeds ?? WIRE_FEEDS, items = new Map<string, WireItem>(), pics = new Map<string, string>();
   const etag = new Map<string, string>(), rest = new Map<string, number>(); let at = 0, loading: Promise<void> | null = null, working = 0;
-  const add = (title: string, source: string, time: number, url: unknown) => {
-    const t = title.trim(); if (t.length < 12 || !Number.isFinite(time) || time > now() + 10 * 60_000 || time < now() - KEEP_MS) return; const id = key(t); if (items.has(id)) return;
-    items.set(id, { id, title: t.slice(0, 180), source: source.slice(0, 30) || 'News', time: Math.min(time, now()), url: web(url), tags: tagNews(t), level: levelOf(t) });
+  const add = (title: string, source: string, time: number, url: unknown, pic?: string) => {
+    const t = title.trim(); if (t.length < 12 || !Number.isFinite(time) || time > now() + 10 * 60_000 || time < now() - KEEP_MS) return; const id = key(t); if (items.has(id)) return; const page = web(url); if (pic) pics.set(id, pic);
+    items.set(id, { id, title: t.slice(0, 180), source: source.slice(0, 30) || 'News', time: Math.min(time, now()), url: page, tags: tagNews(t), level: levelOf(t), ...(pic || (page && !/^https?:\/\/news\.google\./.test(page)) ? { pic: true } : {}) });
   };
   const one = async (feed: WireFeed) => {
     if ((rest.get(feed.url) ?? 0) > now()) return false;
     try {
       const tag = etag.get(feed.url), r = await f(feed.url, { signal: AbortSignal.timeout(10_000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; Fidxtrade/1.0)', accept: 'application/rss+xml, application/xml, text/xml', ...(tag ? { 'if-none-match': tag } : {}) } });
       if (r.status === 304) return true; if (!r.ok) throw new Error(String(r.status)); const e = r.headers?.get?.('etag'); if (e) etag.set(feed.url, e);
-      for (const h of parseRss(await r.text(), 40)) add(h.title, h.source || feed.name, h.time, h.url); return true;
+      for (const h of parseRss(await r.text(), 40)) add(h.title, h.source || feed.name, h.time, h.url, h.pic); return true;
     } catch (e) { rest.set(feed.url, now() + 10 * 60_000); log(`wire: ${feed.name || new URL(feed.url).hostname} failed (${(e as Error).message}); trying again in 10 minutes`); return false; }
   };
   const refresh = () => loading ?? (loading = (async () => {
     working = (await Promise.all([...feeds.map(one)])).filter(Boolean).length; at = now();
-    for (const [id, x] of items) if (x.time < now() - KEEP_MS) items.delete(id); if (items.size > MAX) for (const x of [...items.values()].sort((a, b) => b.time - a.time).slice(MAX)) items.delete(x.id);
+    for (const [id, x] of items) if (x.time < now() - KEEP_MS) items.delete(id); if (items.size > MAX) for (const x of [...items.values()].sort((a, b) => b.time - a.time).slice(MAX)) items.delete(x.id); for (const id of pics.keys()) if (!items.has(id)) pics.delete(id);
   })().finally(() => { loading = null; }));
   return {
     refresh, touch() { if (!loading && now() - at >= every) void refresh(); },
     list: (limit = 120): WireItem[] => [...items.values()].sort((a, b) => b.time - a.time).slice(0, limit),
     status: () => ({ at, feeds: working }),
+    /** Where a story's picture may be: the feed's own, or the story's page. */
+    source: (id: string): { pic?: string; page?: string } | null => { const x = items.get(id); return x ? { ...(pics.has(id) ? { pic: pics.get(id)! } : {}), ...(x.pic && x.url ? { page: x.url } : {}) } : null; },
   };
 }
 export type Wire = ReturnType<typeof createWire>;

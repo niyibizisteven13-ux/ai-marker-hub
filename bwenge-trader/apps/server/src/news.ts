@@ -1,6 +1,6 @@
 /** The world's news for gold: the economic calendar (CPI, jobs, Fed) and the latest headlines. Free public feeds, cached, and the app keeps working if they fail. */
 export interface CalEvent { time: number; title: string; country: string; impact: 'high' | 'medium' | 'low'; forecast?: string; previous?: string }
-export interface Headline { title: string; source: string; time: number; url?: string }
+export interface Headline { title: string; source: string; time: number; url?: string; /** The feed's own picture for the story. */ pic?: string }
 
 const clean = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
 const cdata = (s: string) => s.replace(/^<!\[CDATA\[|\]\]>$/g, '');
@@ -15,6 +15,11 @@ export function parseCalendar(json: unknown): CalEvent[] {
   }
   return out.sort((a, b) => a.time - b.time);
 }
+/** The picture a feed gives with a story: the widest one named, else the first in its text. */
+function picOf(item: string): string | undefined {
+  const tags = [...item.matchAll(/<(?:media:content|media:thumbnail|enclosure)\s[^>]*>/gi)].map((m) => m[0]).filter((t) => !/(?:type|medium)\s*=\s*["'](?:video|audio)/i.test(t)).map((t) => ({ url: /url\s*=\s*["']([^"']+)/i.exec(t)?.[1], w: Number(/width\s*=\s*["'](\d+)/i.exec(t)?.[1] ?? 0) })).filter((x) => x.url).sort((a, b) => (a.w > 1400 ? 1 : 0) - (b.w > 1400 ? 1 : 0) || b.w - a.w);
+  const u = tags[0]?.url ?? /<img[^>]+src\s*=\s*["'](https:[^"']+)/i.exec(item.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"'))?.[1]; return u && /^https:\/\//.test(u) && u.length < 1000 ? u.replace(/&amp;/g, '&') : undefined;
+}
 /** Headlines from an RSS feed. Text only: tags are removed and the length is capped, because headlines are untrusted. */
 export function parseRss(xml: string, max = 12): Headline[] {
   const out: Headline[] = [];
@@ -22,7 +27,7 @@ export function parseRss(xml: string, max = 12): Headline[] {
     const item = m[1]!, title = /<title>([\s\S]*?)<\/title>/.exec(item)?.[1], date = /<pubDate>([\s\S]*?)<\/pubDate>/.exec(item)?.[1], src = /<source[^>]*>([\s\S]*?)<\/source>/.exec(item)?.[1], link = /<link>([\s\S]*?)<\/link>/.exec(item)?.[1];
     const time = Date.parse(date ?? ''); if (!title || !Number.isFinite(time)) continue;
     let t = clean(cdata(title)); const source = clean(cdata(src ?? '')); if (source && t.endsWith(` - ${source}`)) t = t.slice(0, -(source.length + 3));
-    out.push({ title: t.slice(0, 140), source: source.slice(0, 30), time, ...(link ? { url: clean(cdata(link.trim())) } : {}) });
+    out.push({ title: t.slice(0, 140), source: source.slice(0, 30), time, ...(link ? { url: clean(cdata(link.trim())) } : {}), ...((p) => (p ? { pic: p } : {}))(picOf(item)) });
   }
   return out.sort((a, b) => b.time - a.time).slice(0, max);
 }
