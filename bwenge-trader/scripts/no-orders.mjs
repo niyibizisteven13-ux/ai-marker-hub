@@ -12,6 +12,8 @@ const FORBIDDEN = [
 ];
 const ADDON = 'apps/web/public/Fidxtrade.mq5', TRADING = /\b(OrderSend|MqlTradeRequest|TRADE_ACTION_(DEAL|SLTP))\b/;
 // The names of the one path itself. Who may use them is checked below.
+// A bill for a plan at Binance Pay is called an order too. Only these two addresses, only in the payment file and its test.
+const BILL = /'\/v3\/order'|'\/v2\/order\/query'/g, BILLS = ['apps/server/src/pay.ts', 'apps/server/src/money.test.ts'];
 const OURS = /\/api\/broker\/order(?=['`])|\.\/orders(?=\.js')/g;
 const hits = [];
 const walk = (dir) => {
@@ -21,7 +23,7 @@ const walk = (dir) => {
     if (st.isDirectory()) { walk(p); continue; }
     if (!/\.(ts|tsx|js|mjs|json|md|mq5|mqh)$/.test(name) || name === 'pnpm-lock.yaml') continue;
     const rel = relative(root, p).replaceAll('\\', '/');
-    readFileSync(p, 'utf8').split('\n').forEach((line, i) => { for (const re of FORBIDDEN) if (re.test(line.replace(OURS, '')) && !(rel === ADDON && TRADING.test(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`); });
+    readFileSync(p, 'utf8').split('\n').forEach((line, i) => { for (const re of FORBIDDEN) if (re.test((BILLS.includes(rel) ? line.replace(BILL, '') : line).replace(OURS, '')) && !(rel === ADDON && TRADING.test(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`); });
   }
 };
 for (const d of ['packages', 'apps/web', 'apps/extension/src', 'apps/server']) { try { walk(join(root, d)); } catch { /* folder not created yet */ } }

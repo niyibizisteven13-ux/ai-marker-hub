@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import { AiMark, Icon, type IconName } from '@bwenge/ui';
 import { openWall, useAccess } from '../lib/access.js';
+import { keyText } from './Access.js';
 import type { PaperSnap } from '../lib/usePaper.js';
 import { priceText, specOf, type SymbolId } from '@bwenge/data';
 import { full } from '../lib/tz.js';
@@ -35,16 +36,19 @@ export function Mt5Shell(p: Mt5Props) {
   // Swipe across the name: the next market. Hold the AI button: a call on this chart without a word typed.
   const x0 = useRef<number | null>(null), swiped = useRef(false), hold = useRef<ReturnType<typeof setTimeout> | null>(null), held = useRef(false);
   const step = (by: 1 | -1) => { setWay(by); p.onStep(by); }, endHold = () => { if (hold.current) clearTimeout(hold.current); hold.current = null; };
+  // The bar steps aside while a list is read downwards and returns on the first move back up, at the top, and on every change of page.
+  const [away, setAway] = useState(false), last = useRef<{ el: EventTarget | null; y: number }>({ el: null, y: 0 }); useEffect(() => { setAway(false); last.current = { el: null, y: 0 }; }, [p.tab, p.sub]);
+  const onScroll = (e: UIEvent) => { const el = e.target as HTMLElement, l = last.current, y = el.scrollTop, room = el.scrollHeight - el.clientHeight; if (room < 80) return; if (l.el !== el) { last.current = { el, y }; return; } if (y < 24) { l.y = y; setAway(false); return; } if (y > room - 2) { l.y = room; return; } const by = y - l.y; if (Math.abs(by) < 10) return; l.y = y; setAway(by > 0); };
   type Item = [IconName, string, () => void, string?];
   const a = useAccess(), groups: Item[][] = [
-    ...(a ? [[...(a.plan ? [['bolt', 'Plan', () => openWall('plans'), a.plan] as Item] : []), ['lock', 'AI key', () => openWall('key'), a.key ? (a.key.bad ? 'Not working' : a.key.name) : 'None'] as Item, ...(a.sponsor ? [['flag', 'Sponsors', () => openWall('ads')] as Item] : [])]] : []),
+    ...(a ? [[...(a.plan ? [['bolt', 'Plan', () => openWall('plans'), a.plan] as Item] : []), ['lock', 'AI keys', () => openWall('key'), keyText(a)] as Item, ...(a.admin ? [['chart', 'Admin', () => window.location.assign('/admin')] as Item] : [])]] : []),
     [...(p.hasAi ? [['ai', 'Ask AI', () => p.setSub('ai')] as Item] : []), ['bolt', 'AI bot', () => p.setSub('bot')], ['folder', 'Chart memory', () => p.setSub('memory')], ['list', 'Agent log', () => p.setSub('runs')]],
     [['news', 'News', () => p.setSub('news')], ['calendar', 'Weekly brief', () => p.setSub('brief')], ['candle', 'Backtest', () => p.setSub('backtest')], ['clock', 'Signal log', () => p.setSub('log')], ['chart', 'Performance', () => p.setSub('stats')]],
     [['live', 'MetaTrader 5', () => p.setSub('broker'), p.brokerState], ['dollar', 'Paper account', () => p.setSub('paper')], ['sliders', 'Strategies and risk', () => p.setSub('strategy')], ...(p.alerts.supported ? [['bell', 'Alerts', p.alerts.toggle, p.alerts.on ? 'On' : 'Off'] as Item] : []), ['layers', 'Classic layout', p.onSkin]],
   ];
   const tradeHead = <header className="m5-bar"><b>Trade</b><span className="ph-seg" role="group" aria-label="Show">{([['trade', 'Open'], ['history', 'History']] as Array<[M5Tab, string]>).map(([k, l]) => <button key={k} className={p.tab === k ? 'on' : ''} aria-pressed={p.tab === k} onClick={() => p.setTab(k)}>{l}</button>)}</span></header>;
   return (
-    <div className={`mt5${onChart ? ' at-chart' : ''}${p.sub && detent === 'half' ? ' half' : ''}`} data-testid="mt5">
+    <div className={`mt5${onChart ? ' at-chart' : ''}${p.sub && detent === 'half' ? ' half' : ''}${away ? ' away' : ''}`} data-testid="mt5" onScrollCapture={onScroll}>
       <section className="mt5-page">
         {p.tab === 'quotes' && <div className="m5-quotes">
           <header className="m5-bar"><b>Markets</b>{p.marketText && <span className="m5-chip">{p.marketText}</span>}<button className="iconbtn" onClick={() => p.setSub('news')} aria-label="News"><Icon name="news" size={20} /></button></header>
@@ -89,7 +93,7 @@ export function Mt5Shell(p: Mt5Props) {
           <div className="m5-acc"><span className="avatar big">{(p.email[0] ?? 'F').toUpperCase()}</span><div><b>{p.email || 'Account'}</b><small>Demo account</small></div></div>
           {groups.map((g, i) => <div key={i} className="ph-group">{g.map(([ic, t, fn, state]) => <button key={t} className="m5-row" onClick={fn}><Icon name={ic} size={20} /><b>{t}</b>{state && <span>{state}</span>}<Icon name="chevron" size={14} /></button>)}</div>)}
           {p.authOn && <form method="post" action="/logout" className="ph-group"><button className="m5-row danger" type="submit"><Icon name="stop" size={20} /><b>Sign out</b></button></form>}
-          <p className="m5-note">Analysis only. No orders are ever placed.</p>
+          <p className="m5-note">Not financial advice. Trading can lose money.</p>
         </div>}
       </section>
       {p.sub && <Sheet key={p.sub} title={SUB_TITLE[p.sub]} detent={detent} onDetent={setDetent} onClose={() => p.setSub(null)}>{p.pages[p.sub]}</Sheet>}

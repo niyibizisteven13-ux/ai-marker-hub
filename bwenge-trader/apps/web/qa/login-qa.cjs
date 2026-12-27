@@ -1,14 +1,17 @@
-// The password-protected site in a real browser: login page, wrong and right password, no 401s afterwards (stylesheet, manifest, API, service worker). Build first: pnpm build
+// The front page and signing in, in a real browser: what a visitor sees, the owner's password page, wrong and right password, no 401s afterwards (stylesheet, manifest, API, service worker). Build first: pnpm build
 const { chromium } = require('playwright'); const { spawn } = require('node:child_process'); const path = require('node:path'); const os = require('node:os'); const fs = require('node:fs');
 const root = path.resolve(__dirname, '../../..'); const results = []; const ok = (n, p, i = '') => { results.push(p); console.log(p ? 'PASS' : 'FAIL', n, i); };
 const PORT = 5183, BASE = `http://127.0.0.1:${PORT}`, PW = 'correct horse battery';
 (async () => {
-  const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), TRADER_PASSWORD: PW, TRADER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'bw-login-')) }, stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1500));
+  const srv = spawn('node', ['apps/server/dist/server.mjs'], { cwd: root, env: { ...process.env, PORT: String(PORT), TRADER_PASSWORD: PW, TRADER_ALLOWED_EMAILS: '*', RESEND_API_KEY: 're_test', TRADER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'bw-login-')) }, stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1500));
   const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); const page = await ctx.newPage();
   const bad = []; const errors = []; let phase = 'before'; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('response', (r) => { if (phase === 'after' && r.status() >= 400) bad.push(`${r.status()} ${r.url().replace(BASE, '')}`); });
   try {
-    await page.goto(BASE); ok('an unauthenticated visit lands on the login page', page.url().endsWith('/login') && (await page.getByLabel('Password').count()) === 1);
+    await page.goto(BASE); ok('a visitor sees the front page', (await page.locator('h1').innerText()).includes('Know your stop') && !(await page.getByTestId('chart').count())); ok('it is light: no part of the app is loaded', (await page.evaluate(() => performance.getEntriesByType('resource').filter((r) => r.name.endsWith('.js')).reduce((n, r) => n + r.decodedBodySize, 0))) < 40_000);
+    for (const w of [390, 768, 1280]) { await page.setViewportSize({ width: w, height: 800 }); await page.waitForTimeout(120); ok(`front page fits ${w}`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); } const pics = page.locator('img'); for (let i = 0; i < await pics.count(); i++) { await pics.nth(i).scrollIntoViewIfNeeded(); await pics.nth(i).evaluate((e) => e.decode()); } ok('its pictures load', await pics.evaluateAll((l) => l.length === 2 && l.every((e) => e.naturalWidth > 1000)));
+    for (const t of ['Terms', 'Privacy']) { await page.getByRole('link', { name: t }).click(); ok(`${t} opens`, (await page.locator('h1').innerText()) === t); await page.goBack(); }
+    await page.getByRole('link', { name: 'Start free' }).first().click(); await page.waitForURL('**/login'); ok('Start free leads to signing in, by email first', (await page.getByLabel('Email').count()) === 1); await page.getByRole('link', { name: 'Owner password' }).click();
     await page.getByLabel('Password').fill('wrong'); await page.getByRole('button', { name: 'Sign in' }).click(); await page.waitForLoadState();
     ok('a wrong password shows a message and stays on the login page', /Wrong password/.test(await page.locator('body').innerText()));
     phase = 'after'; await page.getByLabel('Password').fill(PW); await page.getByRole('button', { name: 'Sign in' }).click();

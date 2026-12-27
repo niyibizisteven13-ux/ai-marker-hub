@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { flush, prune, recall } from './lib/device.js';
@@ -9,9 +9,10 @@ import '@bwenge/ui/src/ui.css';
 import './styles.css';
 import './shell.css';
 
+const Admin = lazy(() => import('./components/Admin.js').then((m) => ({ default: m.Admin }))), desk = /^\/admin\/?$/.test(window.location.pathname);
 /** The saved chart is read before the first frame, so that frame already has it; storage that is slow or broken never holds the app back. */
 const ready = Promise.race([recall(loadSymbol()), new Promise((ok) => setTimeout(ok, 150))]);
-void ready.catch(() => {}).then(() => createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>));
+void ready.catch(() => {}).then(() => createRoot(document.getElementById('root')!).render(<StrictMode>{desk ? <Suspense><Admin /></Suspense> : <App />}</StrictMode>));
 window.addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});

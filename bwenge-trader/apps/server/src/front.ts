@@ -70,7 +70,7 @@ export function createFront(o: FrontOptions, t: FrontTools) {
   return async (req: IncomingMessage, res: ServerResponse, path: string, q: URLSearchParams): Promise<boolean> => {
     const read = req.method === 'GET' || req.method === 'HEAD'; if (!read && req.method !== 'POST') return false;
     if (path === '/font.woff2' && read) { const f = fontFile(); if (!f) { t.send(res, 404, 'Not found', TEXT); return true; } t.send(res, 200, f, 'font/woff2', { 'Cache-Control': 'public, max-age=604800' }); return true; }
-    if (path.startsWith('/api/public')) { if (!o.open || path !== '/api/public') return false; if (t.limited(`open ${t.ip(req)}`, 240)) t.json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' }); else t.json(res, 200, o.open(q.get('chart')), FRESH); return true; }
+    if (path.startsWith('/api/public')) { if (!o.open || path !== '/api/public') return false; if (t.limited(`open ${t.ip(req)}`, 240)) t.json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' }); else t.json(res, 200, await o.open(q.get('chart')), FRESH); return true; }
     if (path.startsWith('/api/ads/pic/') && read && o.ads) { const p = o.ads.pic(path.slice(13, 60)); if (!p) t.send(res, 404, 'Not found', TEXT); else t.send(res, 200, p.body, p.type, { 'Cache-Control': 'public, max-age=86400' }); return true; }
     if (path === '/terms' && read) return show(res, 200, termsPage(o.business)); if (path === '/privacy' && read) return show(res, 200, privacyPage(o.business));
     if (path === '/advertise' && o.ads) {

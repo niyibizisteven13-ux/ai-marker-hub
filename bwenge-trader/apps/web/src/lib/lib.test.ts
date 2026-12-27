@@ -45,7 +45,7 @@ describe('drawing layout', () => {
     const items = layoutSignal(s, conv, 60 * 900_000); const rects = items.filter((i) => i.kind === 'rect') as Array<{ y1: number; y2: number; fill: string }>;
     expect(rects).toHaveLength(2); expect(rects[0]!.fill).toContain('62,207,142'); expect(rects[1]!.fill).toContain('255,107,107');
     expect(items.some((i) => i.kind === 'text' && /BUY 2308\.00 · RR 2\.0/.test(i.text))).toBe(true);
-    expect(layoutSignal({ ...s, status: 'hit_tp' }, conv, 60 * 900_000).filter((i) => i.kind === 'rect')[0]).toMatchObject({ fill: expect.stringContaining('0.064') });
+    expect(layoutSignal({ ...s, status: 'hit_tp' }, conv, 60 * 900_000).filter((i) => i.kind === 'rect')[0]).toMatchObject({ fill: expect.stringContaining('0.036') });
   });
 });
 

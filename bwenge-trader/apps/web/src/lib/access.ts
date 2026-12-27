@@ -1,17 +1,21 @@
 import { useSyncExternalStore } from 'react';
 import { signedOut } from './net.js';
 
-export interface OwnKey { provider: string; name: string; model: string; models: string[]; last4: string; bad: boolean }
+export interface OwnKey { provider: string; name: string; model: string; models: string[]; last4: string; bad: boolean; /** The one that answers now. */ on: boolean }
 export interface AccessState {
-  limited: boolean; plan: string | null; ads: boolean; aiLeft: number | null; signalsLeft: number | null; opened: string[]; upgradeUrl: string; plans: Array<{ name: string; rwf: number }>;
-  key: OwnKey | null; providers: Array<{ id: string; name: string; keys: string }>; /** The server has an AI of its own. */ aiReady: boolean; /** May sell the ad space. */ sponsor: boolean;
+  limited: boolean; plan: string | null; ads: boolean; aiLeft: number | null; /** Of how many a month, on a plan. */ aiOf: number | null; until: number | null; signalsLeft: number | null; opened: string[]; /** Set when the plan is a Bwenge one. */ upgradeUrl: string | null;
+  key: OwnKey | null; keys: OwnKey[]; providers: Array<{ id: string; name: string; keys: string }>; /** The server has an AI of its own. */ aiReady: boolean; admin: boolean; /** Something can be paid with. */ pays: boolean;
 }
-/** Why the box opened: what was just used up, or what the person came to change. */
-export type Wall = 'ai' | 'signal' | 'auto' | 'plans' | 'key' | 'ads';
+export type PayWay = 'card' | 'momo' | 'binance' | 'hand';
+export interface Shop { plans: Array<{ id: string; name: string; usd: number; ai: number }>; ways: PayWay[]; test?: boolean }
+export const WAY: Record<PayWay, [string, string]> = { card: ['Card', 'Mastercard or Visa'], momo: ['Mobile money', 'MTN or Airtel'], binance: ['Binance Pay', 'USDT and other coins'], hand: ['Transfer', 'Checked by a person'] };
+export const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
+/** Why the box opened: what was just used up, what the person came to change, or how a payment ended. */
+export type Wall = 'ai' | 'signal' | 'auto' | 'plans' | 'key' | 'yes' | 'no' | 'soon';
 
 let state: AccessState | null = null, wall: Wall | null = null, on = 0, timer: ReturnType<typeof setInterval> | undefined; const subs = new Set<() => void>(), tell = () => subs.forEach((f) => f());
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const take = (j: AccessState | null) => { const next = j && Array.isArray(j.opened) && Array.isArray(j.providers) ? j : null; if (!same(state, next)) { state = next; tell(); } };
+const take = (j: AccessState | null) => { const next = j && Array.isArray(j.opened) && Array.isArray(j.providers) && Array.isArray(j.keys) ? j : null; if (!same(state, next)) { state = next; tell(); } };
 export const loadAccess = async (fresh = false) => { try { const r = await fetch(`/api/access${fresh ? '?fresh=1' : ''}`); signedOut(r); if (r.ok) take(await r.json() as AccessState | null); } catch { /* keep what is known */ } };
 // Someone who comes back from paying sees it at once.
 const wake = () => { if (!document.hidden) void loadAccess(true); };
@@ -28,4 +32,6 @@ export async function post<T>(path: string, body: object = {}): Promise<{ ok: tr
   catch { return { ok: false, error: 'Could not reach the server.' }; }
 }
 /** Changes that answer with the new state. */
-export async function change(path: 'key' | 'model' | 'forget', body: object = {}): Promise<string | null> { const r = await post<AccessState>(`/api/access/${path}`, body); if (!r.ok) return r.error; take(r.data); return null; }
+export async function change(path: 'key' | 'use' | 'model' | 'forget', body: object = {}): Promise<string | null> { const r = await post<AccessState>(`/api/access/${path}`, body); if (!r.ok) return r.error; take(r.data); return null; }
+/** Back from a payment page, or sent here to buy: `/?paid=yes`, `/?plans`. The address is cleaned, so a reload does not repeat it. */
+if (typeof window !== 'undefined') { const q = new URLSearchParams(window.location.search), paid = q.get('paid'), to: Wall | null = paid === 'yes' || paid === 'no' || paid === 'soon' ? paid : q.has('plans') ? 'plans' : null; if (to) { wall = to; q.delete('paid'); q.delete('plans'); window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}`); } }

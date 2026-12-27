@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="description" content="Live charts, signals and AI for forex, gold, crypto and stocks. See your stop, your size and your risk before you trade." />
+    <meta property="og:title" content="Know your stop before you buy" />
+    <meta property="og:description" content="Live charts, signals and AI for forex, gold, crypto and stocks." />
+    <meta property="og:image" content="/welcome/desk.webp" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <title>Fidxtrade</title>
+    <style>html{background:#000}</style>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="name" href="/" aria-label="Fidxtrade"><svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true"><path fill="#fff" d="M27 2H43V16H90L74 40H12V16H27Z M12 53H67L51 77H43V98H27V77H12Z" /></svg>Fidxtrade</a>
+      <a class="in" href="/login">Sign in</a>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="say">
+          <h1>Know your stop before you buy.</h1>
+          <p id="lead">Live charts, signals and AI for forex, gold, crypto and stocks.</p>
+          <a class="go" href="/login">Start free</a>
+        </div>
+        <div class="live" id="live" hidden>
+          <nav id="picks" aria-label="Market"></nav>
+          <div class="stage"><canvas id="chart" aria-hidden="true"></canvas><input id="stop" type="range" min="-100" max="100" value="-45" aria-label="Move the stop" /><p id="read" aria-live="polite"></p></div>
+        </div>
+      </section>
+
+      <section class="show">
+        <img class="wide" src="/welcome/desk.webp" width="2880" height="1620" alt="Fidxtrade on a computer: the gold chart, the markets and a signal" loading="lazy" decoding="async" />
+        <div class="lines">
+          <p><b>A signal says where it is wrong.</b> Every one has an entry, a stop, a target, and the record of the ones before it.</p>
+          <p><b>Ask the chart.</b> The AI reads the candles in front of you and draws what it sees. Use ours, or your own key.</p>
+        </div>
+      </section>
+
+      <section class="next" id="next" hidden></section>
+
+      <section class="phone">
+        <img src="/welcome/phone.webp" width="1170" height="2532" alt="Fidxtrade on a phone" loading="lazy" decoding="async" />
+        <div>
+          <h2>Your broker, your account, your tap.</h2>
+          <p>Connect the MetaTrader 5 you already use. Fidxtrade shows what you lose at the stop, then waits for you to confirm. Nothing trades by itself, and we never see your broker password.</p>
+          <p>No broker yet? Practise with paper money on the same live prices.</p>
+        </div>
+      </section>
+
+      <section class="cost" id="cost">
+        <h2>Free to start.</h2>
+        <ul id="plans"><li><b>Free</b><span>$0</span><p>Every chart, alerts, news and a paper account. One signal and one AI answer.</p></li></ul>
+        <a class="go" href="/login">Start free</a>
+      </section>
+    </main>
+    <footer>
+      <nav><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/advertise">Advertise</a></nav>
+      <p>Not financial advice. Most people lose money trading with leverage. Only trade what you can afford to lose.</p>
+    </footer>
+    <script type="module" src="/src/welcome.ts"></script>
+  </body>
+</html>
