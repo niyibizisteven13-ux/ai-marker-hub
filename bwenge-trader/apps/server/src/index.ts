@@ -3,9 +3,10 @@ import { createServer } from 'node:http';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildAllTimeframes, isOpenFor, isSymbolId, marketOf, newsMatters, priceText, specOf, SYMBOLS, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
+import { buildAllTimeframes, fromBroker, isOpenFor, isSymbolId, marketOf, newsMatters, priceText, specOf, SYMBOLS, SYMBOL_IDS, type SymbolId } from '@bwenge/data';
 import { createCandleStore } from './candleStore.js';
-import { createBroker } from './broker.js';
+import { createBroker, type BrokerNow } from './broker.js';
+import type { Order } from './orders.js';
 import { createMarketData } from './marketData.js';
 import { DEFAULT_BOT, MODEL_RULES, decide, verdictOf, type BotConfig, type MarketView } from './bot.js';
 import type { Outlook } from './predict.js';
@@ -18,7 +19,7 @@ import { Predictor } from './predict.js';
 import { mailFromEnv, mailConfig } from './mail.js';
 import { renderAlertEmail } from './emailTemplate.js';
 import { createTickHub, hyperliquidProtocol, krakenProtocol, type TickFeed } from './ticks.js';
-import { cardHtml, cardText, renderSnapshotSvg, setupRows, svgToPng, type CardMail, type Setup, ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
+import { cardHtml, cardText, renderSnapshotSvg, setupRows, setupSteps, sideOf, svgToPng, type CardMail, type Setup, ALL_KINDS, DEFAULT_KINDS, createPushSender, createResendSender, createSmtpSender, cleanSubscription, type AlertKind, type MailSender } from '@bwenge/notify';
 import { createApp, type AlertsApi, type BotApi, type ChartsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
 import { PaperBook, replayPlan, statsOf, symbolOf, type PaperOrder } from './paper.js';
@@ -44,7 +45,7 @@ import { buildEdge, type Edge } from './edge.js';
 import { untilText } from '@bwenge/data';
 import { Scanner } from './scanner.js';
 import { createAccess } from './access.js';
-import { createAds } from './ads.js';
+import { createAds, type Ad } from './ads.js';
 import { JsonStore } from './store.js';
 
 const env = process.env, here = dirname(fileURLToPath(import.meta.url));
@@ -63,7 +64,7 @@ const bgHistory = fetchCandles('later');
 const login = env.TRADER_PASSWORD ? { user: env.TRADER_USER || 'trader', password: env.TRADER_PASSWORD } : undefined;
 const ssoSecret = env.TRADER_SSO_SECRET?.trim() ?? '';
 const allowedList = (env.TRADER_ALLOWED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-const sso = ssoSecret.length >= 32 ? { secret: ssoSecret, allowed: (!allowedList.length || allowedList.includes('*') ? '*' : allowedList) as string[] | '*', loginUrl: env.BWENGE_SSO_URL || 'https://www.bwenge.space/api/auth/trader-sso' } : undefined;
+const sso = ssoSecret.length >= 32 ? { secret: ssoSecret, allowed: (!allowedList.length || allowedList.includes('*') ? '*' : allowedList) as string[] | '*', loginUrl: env.BWENGE_SSO_URL || `https://www.bwenge.space/api/auth/trader-sso?to=${encodeURIComponent((env.PUBLIC_URL || 'https://trader.bwenge.space').replace(/\/$/, ''))}` } : undefined;
 if (!login && !sso && env.TRADER_ALLOW_OPEN !== '1') { console.error('Refusing to start without a sign-in: anyone could use the site and your AI quota.\nSet TRADER_PASSWORD, or TRADER_SSO_SECRET with TRADER_ALLOWED_EMAILS (or TRADER_ALLOW_OPEN=1 to open it on purpose).'); process.exit(1); }
 const billing = sso && env.TRADER_BILLING !== 'off' ? createBilling({ secret: ssoSecret, baseUrl: env.BWENGE_INTERNAL_URL || 'https://www.bwenge.space', renewUrl: env.BWENGE_RENEW_URL?.trim() || undefined }) : undefined;
 /** Free uses, plans and people's own AI keys. */
@@ -230,11 +231,12 @@ const ctxNow = (sym: string, why?: string) => { const sets = desk.sets(sym), t =
 /** The candles of a market as a picture, with the trade or the level it is about. Nothing when the server holds no candles yet. */
 const chartOf = (sym: string, o: { setup?: Setup; level?: number; candles?: Candle[]; tf?: string } = {}): Uint8Array | undefined => { const c = o.candles?.length ? o.candles : candlesOf(sym); if (c.length < 10) return undefined; const sp = specOf(sym); return svgToPng(renderSnapshotSvg({ candles: c, ...(o.setup ? { signal: o.setup } : { market: { title: sp.name, note: o.tf ?? entryTf, digits: sp.decimals, ...(o.level !== undefined ? { level: o.level } : {}) } }) })) ?? undefined; };
 const planSetup = (sym: string, p: { direction: 'long' | 'short'; entry: number; stop: number; targets: readonly number[]; rr: number }, at: number): Setup => ({ symbol: sym, direction: p.direction, entryPrice: p.entry, stopLoss: p.stop, takeProfits: p.targets, riskReward: p.rr, time: at, timeframe: entryTf, digits: specOf(sym).decimals });
-type OwnerMail = Omit<CardMail, 'chart' | 'link'> & { png?: Uint8Array };
+type OwnerMail = Omit<CardMail, 'chart'> & { png?: Uint8Array; /** When the title alone says too little in an inbox. */ subject?: string };
 /** Every email to the owner, in the one card design. */
-const mailOwner = async ({ png, ...m }: OwnerMail) => { if (!mail || !emailTo.length) return false; const card: CardMail = { ...m, chart: !!png, link: { text: 'Open Fidxtrade', url: baseUrl } }; return mail({ to: emailTo, subject: m.title.slice(0, 120), text: cardText(card), html: cardHtml(card), ...(png ? { png } : {}) }).catch(() => false); };
+const mailTo = async (to: string[], { png, subject, ...m }: OwnerMail) => { if (!mail || !to.length) return false; const card: CardMail = { ...m, chart: !!png, link: m.link ?? { text: 'Open Fidxtrade', url: baseUrl } }; return mail({ to, subject: (subject ?? m.title).slice(0, 120), text: cardText(card), html: cardHtml(card), ...(png ? { png } : {}) }).catch(() => false); };
+const mailOwner = (m: OwnerMail) => mailTo(emailTo, m);
 /** How a paper trade ended, as an email. */
-const endedMail = (setup: Setup, outcome: string, r: number | null | undefined, why: string, png?: Uint8Array): OwnerMail => ({ title: `${outcome === 'sl' ? '✖ Stop hit' : outcome === 'tp' ? '✔ Target hit' : '⌛ Not filled'}: ${setup.direction === 'long' ? 'BUY' : 'SELL'} ${setup.symbol}`, tone: outcome === 'sl' ? 'down' : outcome === 'tp' ? 'up' : 'plain', rows: [...setupRows(setup), ...(typeof r === 'number' ? [{ label: 'Result', value: `${r > 0 ? '+' : ''}${r}R` }] : []), { label: 'Account', value: 'Paper' }], line: why, png });
+const endedMail = (setup: Setup, outcome: string, r: number | null | undefined, why: string, png?: Uint8Array): OwnerMail => ({ title: outcome === 'sl' ? 'Stop hit' : outcome === 'tp' ? 'Target hit' : 'Not filled', subject: `${outcome === 'sl' ? 'Stop hit' : outcome === 'tp' ? 'Target hit' : 'Not filled'}: ${sideOf(setup)}`, sub: `${sideOf(setup, specOf(setup.symbol).name)}. Paper account`, ladder: setupSteps(setup), ...(typeof r === 'number' ? { big: `${r > 0 ? '+' : ''}${r}R`.replace('-', '\u2212') } : {}), tone: outcome === 'sl' ? 'down' : outcome === 'tp' ? 'up' : 'plain', rows: setupRows(setup), ...(why ? { words: why } : {}), png });
 /** Push to the devices of the person the trade belongs to (all devices for the shared autopilot account), and email the owner about their own trades. */
 const notifyUser = async (user: string, title: string, body: string, tag: string, card?: OwnerMail) => {
   const st = store.load(), mine = st.subs.filter((s) => user === 'system' || user === 'bot' || s.user === user || (!s.user && (user === 'owner' || user === 'local')));
@@ -466,9 +468,10 @@ const utc = (t: number) => `${new Date(t).toLocaleDateString('en-GB', { timeZone
 const emailWatcher = async (w: Watch, kind: 'alert' | 'recheck', headline: string, price: number | null, note?: string) => {
   const to = w.email ? [w.email] : emailTo; if (!mail || to.length === 0) { log(`alert for ${w.symbol} could not be emailed (${mail ? 'no address for this person' : 'no mail service set up'})`); return false; }
   const nameOf = specOf(w.symbol).name;
-  const rows: Array<[string, string]> = [['Market', `${nameOf} (${w.symbol})`], ['Alert set', utc(w.createdAt)], ['Triggered', utc(Date.now())]];
+  const rows: Array<[string, string]> = [['Alert set', utc(w.createdAt)], ['Triggered', utc(Date.now())]];
   const png = chartOf(w.symbol, { candles: await watchCandles(w.symbol as SymbolId, w.tf, true).catch(() => []), tf: w.tf, ...(['above', 'below', 'close_above', 'close_below'].includes(w.kind) ? { level: w.price } : {}) });
-  const m = renderAlertEmail({ kind, symbol: w.symbol, headline, price, note, url: baseUrl, rows, digits: specOf(w.symbol).decimals, tone: kind === 'recheck' ? 'plain' : w.kind.endsWith('above') ? 'up' : w.kind.endsWith('below') ? 'down' : 'plain', chart: !!png });
+  const sponsor = w.email && access.view(w.user).ads ? ads.next('email') : null;
+  const m = renderAlertEmail({ kind, symbol: w.symbol, headline, price, note, url: baseUrl, sub: `${nameOf}, ${w.symbol}`, ...(sponsor ? { ad: { by: sponsor.by, line: sponsor.line, url: `${baseUrl}/go/ad/${sponsor.id}` } } : {}), rows, digits: specOf(w.symbol).decimals, tone: kind === 'recheck' ? 'plain' : w.kind.endsWith('above') ? 'up' : w.kind.endsWith('below') ? 'down' : 'plain', chart: !!png });
   return mail({ to, subject: m.subject, text: m.text, html: m.html, ...(png ? { png } : {}) }).catch(() => false);
 };
 const fireWatch = async (w: Watch, price: number | null) => {
@@ -512,8 +515,25 @@ const charts: ChartsApi = {
   },
 };
 // A person's own MetaTrader 5: it sends in what it sees, and takes the live signals of the markets it has.
-const broker = createBroker({ file: resolve(dataDir, 'broker.json'), calls: (u) => (board?.rows() ?? []).flatMap((r) => (r.signal && r.open && access.sees(u, r.signal.id) ? [{ id: r.signal.id, symbol: r.id, name: specOf(r.id).name, long: r.signal.direction === 'long', entry: r.signal.entry, stop: r.signal.stop, target: r.signal.targets[0]!, ref: r.price }] : [])) });
-const app = createApp({ broker, access, ads, aiOwn: analyst, ...(candleStore ? { held: candleStore.get } : {}), cacheFile: resolve(dataBase, 'history-cache.json'), keepFresh: !!history, older: market ? (tf, symbol, before) => market.past(symbol, tf, before) : undefined, charts, canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, ...(market ? { book: createBookFeed({ log }) } : {}), liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 10)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 20_000), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest: backtest && everyTf('XAUUSD', backtest), backtests: Object.fromEntries(SYMBOL_IDS.filter((id) => id !== 'XAUUSD').flatMap((id) => { const b = backtestOf(id); return b ? [[id, everyTf(id, b)]] : []; })), board, wire: wire ? { list: wire.list, status: wire.status, events: () => { const t = Date.now(); return (news?.events() ?? []).filter((e) => e.impact !== 'low' && e.time > t - 30 * 60_000 && e.time < t + 7 * 86_400_000).filter((e, i, all) => all.findIndex((x) => Math.round(x.time / 60_000) === Math.round(e.time / 60_000) && x.title === e.title && x.country === e.country) === i).slice(0, 80); } } : undefined, bot: botApi, botAdmins: (env.BOT_ADMINS ?? (allowedList.includes('*') ? '' : allowedList.join(','))).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean), ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
+const broker = createBroker({ onOrder: (u, x, a) => { log(`order ${x.id} ${x.do} ${x.real ? 'real' : 'demo'}: ${x.state}`); receipt(u, x, a); }, file: resolve(dataDir, 'broker.json'), calls: (u) => (board?.rows() ?? []).flatMap((r) => (r.signal && r.open && access.sees(u, r.signal.id) ? [{ id: r.signal.id, symbol: r.id, name: specOf(r.id).name, long: r.signal.direction === 'long', entry: r.signal.entry, stop: r.signal.stop, target: r.signal.targets[0]!, ref: r.price }] : [])) });
+/** A receipt for each order MetaTrader carried out, to the person who confirmed it. */
+const receipt = (user: string, x: Order, a: BrokerNow) => {
+  if (x.state !== 'done' || x.do === 'change' || !x.filled) return; const id = fromBroker(x.name), digits = id ? specOf(id).decimals : 5, f = (n: number) => n.toFixed(digits), open = x.do === 'open', name = id ? specOf(id).name : x.name, far = Math.abs(x.filled - x.sl) || 1;
+  const card: OwnerMail = { title: open ? (x.long ? 'Bought' : 'Sold') : 'Closed', subject: `${open ? (x.long ? 'Bought' : 'Sold') : 'Closed'} ${x.lots} ${x.name} at ${f(x.filled)}`, big: f(x.filled), sub: `${x.lots} lots of ${name}. ${x.real ? 'Real money' : 'Demo'}`,
+    ...(open ? { ladder: [{ label: 'Entry', price: x.filled, text: f(x.filled) }, { label: 'Stop', price: x.sl, text: f(x.sl), tone: 'down' as const }, ...(x.tp ? [{ label: 'Target', price: x.tp, text: f(x.tp), more: `${(Math.abs(x.tp - x.filled) / far).toFixed(1)}R`, tone: 'up' as const }] : [])] } : {}),
+    rows: [...(open ? [{ label: 'You lose at the stop', value: `about ${x.risk.toFixed(2)} ${a.currency}` }] : []), { label: 'Account', value: `${a.broker || a.server}, ends in ${a.login}` }, { label: 'Time', value: utc(Date.now()) }], line: 'You confirmed this order in Fidxtrade. MetaTrader has the final figures.', foot: 'Not you? Set AllowTrading to false in the add-on, then disconnect it in Fidxtrade.' };
+  void mailTo(x.to ? [x.to] : user === 'owner' || user === 'local' ? emailTo : [], card);
+};
+/** Letters about ad space: to the owner when someone asks, to the sponsor when the owner says yes and when it starts. */
+const adMail = (what: 'asked' | 'agreed' | 'started', a: Ad) => {
+  const where = { app: 'In the app', email: 'In alert emails', broker: 'For new traders' }[a.place], rows = [{ label: 'Where', value: where }, { label: 'Line', value: `${a.by}: ${a.line}` }, { label: 'Link', value: a.url }, { label: 'Weeks', value: String(a.weeks ?? 1) }], price = `${(a.price ?? 0).toLocaleString('en-US')} RWF`, business = true;
+  if (what === 'asked') return void mailOwner({ title: 'New ad request', subject: `New ad request: ${a.by}, ${price}`, big: price, sub: a.contact, rows, words: 'Open Settings, then Sponsors, to say yes or remove it.', business }); if (!a.contact) return;
+  void mailTo([a.contact], what === 'agreed' ? { title: 'We said yes', subject: `Your ad on Fidxtrade: ${price}`, big: price, sub: `${a.by}, ${a.weeks} ${a.weeks === 1 ? 'week' : 'weeks'}`, words: `How to pay\n${ads.desk().pay}\n\nYour ad starts when the payment arrives.`, rows, business } : { title: 'Your ad is live', sub: `Until ${utc(a.until ?? Date.now())}`, rows, business });
+};
+/** The first letter a person gets. Someone who already used the site before these letters existed does not need one. */
+const welcome = (user: string, email: string) => { if (!mail || !access.greet(user) || runlog.all().some((r) => r.user === user)) return; void mailTo([email], { title: 'Welcome to Fidxtrade', sub: 'Your account is ready.', words: 'Live charts, price alerts and a paper account are free. So are one AI answer and one live signal.\n\nStart on paper. Move to real money only when your own results say so.', link: { text: 'Open your charts', url: baseUrl } }); };
+const OLD_HOSTS = ['trader.bwenge.space', 'www.fidxtrade.com'], mainHost = new URL(baseUrl).host;
+const app = createApp({ onAd: adMail, onSignIn: welcome, realMoney: env.REAL_MONEY === 'all' || env.REAL_MONEY === 'off' ? env.REAL_MONEY : 'owner', ...(mainHost === 'fidxtrade.com' ? { mainUrl: baseUrl, oldHosts: OLD_HOSTS } : {}), broker, access, ads, aiOwn: analyst, ...(candleStore ? { held: candleStore.get } : {}), cacheFile: resolve(dataBase, 'history-cache.json'), keepFresh: !!history, older: market ? (tf, symbol, before) => market.past(symbol, tf, before) : undefined, charts, canEmail: (e) => !!mail && (e ? true : emailTo.length > 0), watches, ticks, ...(market ? { book: createBookFeed({ log }) } : {}), liveTtlMs: Math.max(5, Number(env.LIVE_TTL_SECONDS || 10)) * 1000, liveDailyBudget: Number(env.LIVE_DAILY_BUDGET || 20_000), memory: memoryApi, outlook: outlookNow, warm: (sym, get) => desk.warm(sym, get), runlog, paper, price: () => lastCandle()?.close ?? null, brain, backtest: backtest && everyTf('XAUUSD', backtest), backtests: Object.fromEntries(SYMBOL_IDS.filter((id) => id !== 'XAUUSD').flatMap((id) => { const b = backtestOf(id); return b ? [[id, everyTf(id, b)]] : []; })), board, wire: wire ? { list: wire.list, status: wire.status, events: () => { const t = Date.now(); return (news?.events() ?? []).filter((e) => e.impact !== 'low' && e.time > t - 30 * 60_000 && e.time < t + 7 * 86_400_000).filter((e, i, all) => all.findIndex((x) => Math.round(x.time / 60_000) === Math.round(e.time / 60_000) && x.title === e.title && x.country === e.country) === i).slice(0, 80); } } : undefined, bot: botApi, botAdmins: (env.BOT_ADMINS ?? (allowedList.includes('*') ? '' : allowedList.join(','))).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean), ai, webRoot: env.WEB_ROOT ? resolve(env.WEB_ROOT) : resolve(here, '../../web/dist'), history, login, sso, billing, alerts });
 createServer((req, res) => void app(req, res)).listen(port, host, () => {
   log(`Fidxtrade on http://${host}:${port}  live data: ${market ? `${market.ids.length} markets from public feeds${env.KRAKEN_DATA === 'on' ? ' (Kraken on)' : ''}` : 'off (demo only)'}  login: ${login || sso ? `required${sso ? ' (Bwenge account)' : ''}${login ? ' (password)' : ''}` : 'NONE - anyone can open this'}`);
   log(`credits: ${billing ? 'AI answers are charged to each Bwenge account' : 'off (AI is free for everyone who can sign in)'}`);

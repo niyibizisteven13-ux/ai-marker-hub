@@ -6,3 +6,4 @@ export * from './ledger.js';
 export * from './push.js';
 export * from './email.js';
 export * from './png.js';
+export * from './logo.js';

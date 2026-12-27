@@ -25,6 +25,17 @@ It checks Node and DNS, installs and builds, asks for a site password and an ale
 4. **Alerts (optional but the point of the server):** run `pnpm vapid` once (on your computer or the VPS) and add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT=mailto:you@yourdomain` to `.env`. For email add `ALERT_EMAIL_TO=you@example.com` and either `RESEND_API_KEY=...` or the `SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS` you already use for Bwenge. Set `PUBLIC_URL=https://trader.bwenge.space`. Restart is done by the deploy.
 5. Node 20 or newer must be on the VPS (`node -v`); PM2 is already used by the main app.
 
+## Moving to fidxtrade.com
+
+You need to own the domain first. Then:
+
+1. **DNS:** add an `A` record for `fidxtrade.com`, and one for `www`, both pointing to the server's address. Wait a few minutes.
+2. **The trader:** `git pull && DOMAIN=fidxtrade.com bash bwenge-trader/deploy/setup-vps.sh`. It gets the certificate and changes `PUBLIC_URL` in `.env` (the old file is kept). trader.bwenge.space keeps working and sends people to the new address. MetaTrader add-ons set up earlier keep syncing.
+3. **Sign-in:** set `TRADER_URL=https://fidxtrade.com` in the main site's `.env` and restart it.
+4. **Emails:** add `fidxtrade.com` in Resend and the DNS records it shows. Until it is verified, emails still go out from trader@bwenge.space.
+
+Drawings and settings kept only in a browser stay with the old address.
+
 ## Every deploy
 
 GitHub, **Actions, "Deploy trader", Run workflow**, ref `main`. It uses the same repository secrets as the main "Deploy" workflow (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_PATH`). It pulls the ref, installs, builds the web app and the server, reloads PM2 and checks `https://trader.bwenge.space/healthz`. Optional secret `TRADER_HEALTH_URL` overrides that address.

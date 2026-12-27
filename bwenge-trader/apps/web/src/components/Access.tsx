@@ -44,24 +44,43 @@ function KeyForm({ a, onDone }: { a: AccessState; onDone: () => void }) {
   </form>;
 }
 
-interface Ad { id: string; by: string; line: string; url: string; until: number | null; shown: number; clicks: number; on: boolean }
-/** The owner's desk: who has the space, how it does, and the next one. */
+type Place = 'app' | 'email' | 'broker';
+interface Ad { id: string; place: Place; state: 'asked' | 'agreed' | 'on'; by: string; line: string; url: string; until: number | null; shown: number; clicks: number; on: boolean; contact?: string; weeks?: number; price?: number }
+interface Desk { ads: Ad[]; rates: Record<Place, number>; pay: string; earned: { month: number; all: number } }
+const PLACE: Record<Place, string> = { app: 'In the app', email: 'In alert emails', broker: 'For new traders' }, PLACES = Object.keys(PLACE) as Place[], rwf = (n: number) => `${n.toLocaleString('en-US')} RWF`, day = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** The owner's desk: who asked, who has the space and how it does, what it earned, and what it costs. */
 function Sponsors() {
-  const [ads, setAds] = useState<Ad[] | null>(null), [x, setX] = useState({ by: '', line: '', url: '', until: '' }), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  useEffect(() => { fetch('/api/ads/all').then((r) => r.json()).then((j) => setAds(Array.isArray(j?.ads) ? j.ads : [])).catch(() => setAds([])); }, []);
-  const send = async (path: string, body: object) => { setBusy(true); const r = await post<{ ads: Ad[] }>(`/api/ads/${path}`, body); setBusy(false); setError(r.ok ? null : r.error); if (r.ok) setAds(r.data.ads); return r.ok; };
-  const add = async (e: FormEvent) => { e.preventDefault(); if (await send('add', x)) setX({ by: '', line: '', url: '', until: '' }); };
+  const none = { by: '', line: '', url: '', until: '', place: 'app' }, [d, setD] = useState<Desk | null>(null), [x, setX] = useState(none), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [part, setPart] = useState<'ads' | 'add' | 'prices'>('ads'), [rates, setRates] = useState<Record<Place, string>>({ app: '', email: '', broker: '' }), [pay, setPay] = useState(''), [copied, setCopied] = useState(false);
+  const take = (j: Desk) => { if (!Array.isArray(j?.ads)) return; setD(j); if (j.rates) { setRates({ app: String(j.rates.app), email: String(j.rates.email), broker: String(j.rates.broker) }); setPay(j.pay ?? ''); } };
+  useEffect(() => { fetch('/api/ads/all').then((r) => r.json()).then(take).catch(() => {}); }, []);
+  const send = async (path: string, body: object) => { setBusy(true); const r = await post<Desk>(`/api/ads/${path}`, body); setBusy(false); setError(r.ok ? null : r.error); if (r.ok) take(r.data); return r.ok; };
+  const add = async (e: FormEvent) => { e.preventDefault(); if (await send('add', x)) { setX(none); setPart('ads'); } }, prices = async (e: FormEvent) => { e.preventDefault(); if (await send('setup', { rates, pay })) setPart('ads'); };
+  const row = (a: Ad) => <li key={a.id}><div><b>{a.by}</b><span>{a.line}</span><small>{a.state === 'on' ? `${PLACE[a.place]}. ${a.shown.toLocaleString('en-US')} shown, ${a.clicks.toLocaleString('en-US')} clicked${a.until ? `, ${a.on ? 'until' : 'ended'} ${day(a.until)}` : ''}` : `${PLACE[a.place]}, ${a.weeks} ${a.weeks === 1 ? 'week' : 'weeks'}, ${rwf(a.price ?? 0)}. ${a.contact}`}</small>{a.state !== 'on' && <small>{a.url}</small>}</div>
+    {a.state === 'asked' && <button className="ax-alt" disabled={busy} onClick={() => void send('agree', { id: a.id })}>Say yes</button>}{a.state === 'agreed' && <button className="ax-go" disabled={busy} onClick={() => void send('start', { id: a.id })}>Paid, start</button>}<button className="ib" disabled={busy} onClick={() => void send('remove', { id: a.id })} aria-label={`Remove ${a.by}`}><Icon name="trash" size={15} /></button></li>;
+  const ask = d?.ads.filter((a) => a.state !== 'on') ?? [], on = d?.ads.filter((a) => a.state === 'on') ?? [], page = `${location.origin}/advertise`;
   return <div className="ax-key">
-    {ads && ads.length > 0 && <ul className="ax-ads">{ads.map((a) => <li key={a.id}><div><b>{a.by}</b><span>{a.line}</span><small>{a.shown.toLocaleString('en-US')} shown, {a.clicks.toLocaleString('en-US')} clicked{a.until ? `, ${a.on ? 'until' : 'ended'} ${new Date(a.until).toISOString().slice(0, 10)}` : ''}</small></div><button className="ib" disabled={busy} onClick={() => void send('remove', { id: a.id })} aria-label={`Remove ${a.by}`}><Icon name="trash" size={15} /></button></li>)}</ul>}
-    {ads?.length === 0 && <p className="ax-fine">No sponsor yet. Free people see a line about plans instead.</p>}
-    <form className="ax-key" onSubmit={(e) => void add(e)}>
+    <div className="ax-tabs" role="tablist">{([['ads', 'Ads'], ['add', 'Add one'], ['prices', 'Prices']] as const).map(([k, w]) => <button key={k} role="tab" aria-selected={part === k} className={part === k ? 'on' : ''} onClick={() => { setPart(k); setError(null); }}>{w}</button>)}</div>
+    {part === 'ads' && <>
+      {d?.earned && <dl className="ax-sum"><div><dt>This month</dt><dd>{rwf(d.earned.month)}</dd></div><div><dt>In all</dt><dd>{rwf(d.earned.all)}</dd></div></dl>}
+      {ask.length > 0 && <section><h3>Requests</h3><ul className="ax-ads">{ask.map(row)}</ul></section>}
+      {on.length > 0 ? <section><h3>Running</h3><ul className="ax-ads">{on.map(row)}</ul></section> : d && <p className="ax-fine">No sponsor yet. Free people see a line about plans instead.</p>}
+      {error && <p className="aerr" role="alert">{error}</p>}
+      <div className="ax-share"><span>Sponsors book here</span><button className="bkaddr" onClick={() => { void navigator.clipboard?.writeText(page).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }).catch(() => {}); }} aria-label="Copy the page for sponsors"><code>{page.replace(/^https?:\/\//, '')}</code><Icon name={copied ? 'check' : 'copy'} size={14} /></button></div></>}
+    {part === 'add' && <form className="ax-key" onSubmit={(e) => void add(e)}>
+      <label className="ax-field"><span>Where</span><select value={x.place} onChange={(e) => setX({ ...x, place: e.target.value })}>{PLACES.map((p) => <option key={p} value={p}>{PLACE[p]}</option>)}</select></label>
       <label className="ax-field"><span>Sponsor</span><input value={x.by} maxLength={30} onChange={(e) => setX({ ...x, by: e.target.value })} /></label>
       <label className="ax-field"><span>One line</span><input value={x.line} maxLength={80} onChange={(e) => setX({ ...x, line: e.target.value })} /></label>
       <label className="ax-field"><span>Link</span><input value={x.url} type="url" placeholder="https://" onChange={(e) => setX({ ...x, url: e.target.value })} /></label>
       <label className="ax-field"><span>Last day, if any</span><input value={x.until} type="date" onChange={(e) => setX({ ...x, until: e.target.value })} /></label>
       {error && <p className="aerr" role="alert">{error}</p>}
       <div className="ax-row"><button className="ax-go" type="submit" disabled={busy || !x.by || !x.line || !x.url}>Add sponsor</button></div>
-    </form>
+    </form>}
+    {part === 'prices' && <form className="ax-key" onSubmit={(e) => void prices(e)}>
+      {PLACES.map((p) => <label className="ax-field" key={p}><span>{PLACE[p]}, RWF a week</span><input inputMode="numeric" value={rates[p]} onChange={(e) => setRates({ ...rates, [p]: e.target.value.replace(/\D/g, '') })} /></label>)}
+      <label className="ax-field"><span>How sponsors pay you</span><input value={pay} maxLength={200} placeholder="MoMo number and name" onChange={(e) => setPay(e.target.value)} /></label>
+      {error && <p className="aerr" role="alert">{error}</p>}
+      <div className="ax-row"><button className="ax-go" type="submit" disabled={busy}>Save</button></div>
+    </form>}
   </div>;
 }
 

@@ -9,7 +9,7 @@ import { createOwnAi, modelsFor, PROVIDERS, providerOf, type ProviderId } from '
 export const FREE = { ai: 1, signals: 1 } as const;
 export interface PlanPrice { name: string; rwf: number }
 interface OwnKey { provider: ProviderId; model: string; models: string[]; last4: string; /** The key itself, sealed. */ box: string; /** The company stopped accepting it. */ bad?: boolean }
-interface Person { /** One of the owner's own addresses. */ owner?: boolean; ai: number; opened: string[]; paid?: boolean; plan?: string; planAt?: number; key?: OwnKey }
+interface Person { /** Has had the first letter. */ met?: boolean; /** One of the owner's own addresses. */ owner?: boolean; ai: number; opened: string[]; paid?: boolean; plan?: string; planAt?: number; key?: OwnKey }
 export interface AccessView {
   /** True when free uses are counted for this person. */ limited: boolean; plan: string | null; ads: boolean;
   aiLeft: number | null; signalsLeft: number | null; opened: string[]; upgradeUrl: string; plans: PlanPrice[];
@@ -23,6 +23,8 @@ export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; u
   const now = o.now ?? Date.now, log = o.log ?? (() => {}), people = new Map<string, Person>(), busy = new Set<string>(), asking = new Map<string, Promise<void>>(); let plans: PlanPrice[] = [];
   const write = (file: string, s: string) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, s, { mode: 0o600 }); renameSync(`${file}.tmp`, file); };
   try { const j = JSON.parse(readFileSync(o.file, 'utf8')) as { people?: Record<string, Person>; plans?: PlanPrice[] }; for (const [u, p] of Object.entries(j.people ?? {})) people.set(u, { ...p, ai: Number(p.ai) || 0, opened: Array.isArray(p.opened) ? p.opened : [] }); plans = Array.isArray(j.plans) ? j.plans : []; } catch { if (existsSync(o.file)) { log('access: the saved file could not be read; it was kept as .broken'); try { renameSync(o.file, `${o.file}.broken`); } catch { /* read only */ } } }
+  /** True the first time only. */
+  const greet = (u: string) => { const p = of(u); if (p.met) return false; p.met = true; save(); return true; };
   const save = () => { try { write(o.file, JSON.stringify({ people: Object.fromEntries(people), plans })); } catch (e) { log(`access not saved: ${(e as Error).message}`); } };
   // The seal for people's keys lives in its own file, so a copy of the data file alone opens nothing.
   const sealFile = o.file.replace(/\.json$/, '') + '.seal'; let seal: Buffer | null = null;
@@ -53,6 +55,7 @@ export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; u
     /** May this person see this live signal? */
     sees: (u: string, signalId: string) => !limited(u) || !!people.get(u)?.opened.includes(signalId),
     /** Opens one signal for good. False when the free one is used. */
+    greet,
     openSignal(u: string, signalId: string): boolean {
       if (!limited(u)) return true; const p = of(u); if (p.opened.includes(signalId)) return true; if (p.opened.length >= FREE.signals) return false;
       p.opened.push(signalId); save(); return true;

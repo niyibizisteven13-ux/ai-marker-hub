@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { BIAS_FOR, dueForRefresh, neededTimeframes, stepRun, type Settings } from '@bwenge/core';
 import { diffEvents, formatAlert, Ledger, renderSnapshotSvg, svgToPng, type AlertEvent, type AlertKind, type MailSender, type PushPayload, type PushSubscription, type SendResult } from '@bwenge/notify';
+import { specOf } from '@bwenge/data';
 import type { Candle, CandleSet, Signal, Timeframe } from '@bwenge/engine';
 import type { HistoryFn } from './app.js';
 import type { JsonStore } from './store.js';
@@ -63,7 +64,7 @@ export class Scanner {
       channels++; const payload: PushPayload = { title: msg.title, body: msg.text.split('\n')[0]!, tag: msg.tag, image: snap, url: this.d.baseUrl };
       for (const sub of [...subs]) { const r = await this.d.push(sub, this.d.shut?.(sub, ev.signal) ? { title: 'New on Gold', body: 'Open Fidxtrade to see it.', tag: msg.tag, url: this.d.baseUrl } : payload); if (r === 'ok') sent++; else if (r === 'gone') subs.splice(subs.indexOf(sub), 1); else failed++; }
     }
-    if (this.d.mail && this.d.emailTo?.length) { channels++; const png = this.snapshotPng(ev.signal), card = formatAlert(ev, false, !!png, this.d.baseUrl); if (await this.d.mail({ to: this.d.emailTo, subject: card.title, text: card.text, html: card.html, png: png ?? undefined })) sent++; else failed++; }
+    if (this.d.mail && this.d.emailTo?.length) { channels++; const png = this.snapshotPng(ev.signal), card = formatAlert(ev, false, !!png, this.d.baseUrl, specOf(ev.signal.symbol).name); if (await this.d.mail({ to: this.d.emailTo, subject: card.subject, text: card.plain, html: card.html, png: png ?? undefined })) sent++; else failed++; }
     return { sent, failed, channels };
   }
 

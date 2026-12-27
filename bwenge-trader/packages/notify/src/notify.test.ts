@@ -33,7 +33,8 @@ describe('alert wording', () => {
   it('says direction, entry, stop, targets, RR and confidence in a short title and body', () => {
     const m = formatAlert({ key: 'k', kind: 'created', signal: sig });
     expect(m.title).toBe('▲ BUY XAUUSD 2308.60'); expect(m.text).toMatch(/SL 2304\.34 · TP 2317\.30 \/ 2322\.50 · RR 1:2\.0 · \d+%/); expect(m.text).toMatch(/not financial advice/); expect(m.tag).toBe(`bwenge-${sig.id}`);
-    expect(m.html).toContain('cid:chart'); expect(m.html).toContain('Stop loss'); expect(m.html).toMatch(/not financial advice/); expect(m.html).toMatch(/can lose money/); expect(m.html).not.toMatch(/never places orders/i);
+    expect(m.html).toContain('cid:chart'); expect(m.html).toContain('>Stop<'); expect(m.html).toContain('cid:logo'); expect(m.subject).toBe('Buy XAUUSD at 2308.60'); expect(m.plain).toMatch(/Stop: 2304\.34/); { const at = ['2322.50', '2317.30', '2308.60', '2304.34'].map((p) => m.html.lastIndexOf(`>${p}<`)); expect(at.every((x, i) => x > 0 && (!i || x > at[i - 1]!))).toBe(true); } // the ladder stands in price order
+    expect(m.html).toMatch(/not financial advice/); expect(m.html).toMatch(/can lose money/); expect(m.html).not.toMatch(/never places orders/i);
   });
   it('covers every event kind, marks demo, and shows the result in R', () => {
     const won = advanceSignal(advanceSignal(sig, candle(0, 2308.7, 2309, 2308.2, 2308.9)), candle(1, 2309, 2318, 2308.8, 2317.5));
@@ -43,7 +44,7 @@ describe('alert wording', () => {
     expect(formatAlert({ key: 'k', kind: 'created', signal: sig }, true).title.startsWith('Demo · ')).toBe(true);
   });
   it('a stop is red and a target green, whichever side the trade was; without a chart there is no broken picture', () => {
-    const at = (kind: 'hit_sl' | 'hit_tp', direction: 'long' | 'short') => formatAlert({ key: 'k', kind, signal: { ...sig, direction } }, false, false).html; for (const d of ['long', 'short'] as const) { expect(at('hit_sl', d)).toContain('font-weight:800;color:#f05252'); expect(at('hit_tp', d)).toContain('font-weight:800;color:#22c59a'); } expect(at('hit_sl', 'long')).not.toContain('<img');
+    const at = (kind: 'hit_sl' | 'hit_tp', direction: 'long' | 'short') => formatAlert({ key: 'k', kind, signal: { ...sig, direction } }, false, false).html; for (const d of ['long', 'short'] as const) { expect(at('hit_sl', d)).toContain('vertical-align:top;color:#ff6b6b'); expect(at('hit_tp', d)).toContain('vertical-align:top;color:#3ecf8e'); } expect(at('hit_sl', 'long')).not.toContain('cid:chart');
   });
   it('escapes text that goes into the HTML email', () => {
     const evil = { ...sig, direction: 'long' as const }; const m = formatAlert({ key: 'k', kind: 'created', signal: evil }); expect(m.html).not.toMatch(/<script/i);

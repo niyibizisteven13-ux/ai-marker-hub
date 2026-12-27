@@ -18,7 +18,7 @@ import type { CheckedPlan } from '@bwenge/core';
 import { BT_TFS, normalizeParams } from './backtester.js';
 import { AiError, ownBrain, type Analyst, type AiTurn } from './ai.js';
 import { providerOf } from './providers.js';
-import { readAd } from './ads.js';
+import { adPage, PLACES, readAd, readAsk, type Place } from './ads.js';
 import { describe as describeWatch, Watches } from './watches.js';
 import { screen } from './screener.js';
 
@@ -79,12 +79,14 @@ export interface AppOptions {
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId, get: (tf: Timeframe) => Promise<Candle[]>) => Promise<void>;
   /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
-  /** Each person's own MetaTrader 5, seen through the add-on. Read only. */ broker?: import('./broker.js').BrokerApi;
+  /** Each person's own MetaTrader 5, through the add-on. */ broker?: import('./broker.js').BrokerApi; /** Who may send orders to a real account. */ realMoney?: 'off' | 'owner' | 'all';
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
   /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
   /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
-  billing?: Billing; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads;
+  billing?: Billing; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads; /** Told when a sponsor asks, and when the owner says yes. */ onAd?: (what: 'asked' | 'agreed' | 'started', ad: import('./ads.js').Ad) => void;
+  /** Told each time someone comes in through their Bwenge account. */ onSignIn?: (user: string, email: string) => void;
+  /** The site's main address. A page opened on an older address goes there; add-ons and devices set up earlier keep working where they are. */ mainUrl?: string; oldHosts?: string[];
   /** Real-history backtests. Undefined = no data key. */
   backtest?: BacktestApi; /** Backtests of other markets (bitcoin), when this server keeps their history. */ backtests?: Partial<Record<SymbolId, BacktestApi>>;
   /** The AI analyst. Undefined when no Anthropic key is set. */
@@ -365,8 +367,11 @@ export function createApp(opts: AppOptions) {
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const u = whoIs(req)?.u ?? 'local', a = opts.access;
     if (path.startsWith('/api/ads/')) {
       if (!opts.ads || !canControlBot(req)) return json(res, 403, { error: 'Only the owner can do this.' });
-      if (path === '/api/ads/add') { const x = readAd(body, now()); if (typeof x === 'string') return json(res, 400, { error: x }); return opts.ads.add(x) ? json(res, 200, { ads: opts.ads.all() }) : json(res, 409, { error: 'That is the most sponsors at once. Remove one first.' }); }
-      if (path === '/api/ads/remove') { opts.ads.remove(String(body?.id ?? '').slice(0, 40)); return json(res, 200, { ads: opts.ads.all() }); }
+      const ads = opts.ads, id = String(body?.id ?? '').slice(0, 40), desk = () => json(res, 200, ads.desk());
+      if (path === '/api/ads/add') { const x = readAd(body, now()); if (typeof x === 'string') return json(res, 400, { error: x }); return ads.add(x) ? desk() : json(res, 409, { error: 'That is the most sponsors at once. Remove one first.' }); }
+      if (path === '/api/ads/remove') { ads.remove(id); return desk(); }
+      if (path === '/api/ads/setup') { const e = ads.setup(body); return e ? json(res, 400, { error: e }) : desk(); }
+      if (path === '/api/ads/agree' || path === '/api/ads/start') { const yes = path.endsWith('agree'), a = yes ? ads.agree(id) : ads.start(id); if (typeof a === 'string') return json(res, 409, { error: a }); opts.onAd?.(yes ? 'agreed' : 'started', a); return desk(); }
       return json(res, 404, { error: 'Not found.' });
     }
     if (!a) return json(res, 503, { error: 'Not set up on this server.' }); const told = () => json(res, 200, { ...a.view(u), aiReady: !!opts.ai, sponsor: !!opts.ads && canControlBot(req) }, { 'Cache-Control': 'no-store' });
@@ -405,13 +410,20 @@ export function createApp(opts: AppOptions) {
     let body: unknown; try { body = await readJson(req, 400_000); } catch { return send(res, 400, 'ERR|Bad request\n', 'text/plain; charset=utf-8'); }
     const out = opts.broker.sync(key, body); return out === null ? send(res, 401, 'ERR|Key no longer valid. Download the file again in Fidxtrade\n', 'text/plain; charset=utf-8') : send(res, 200, out, 'text/plain; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
-  function brokerRoute(req: IncomingMessage, res: ServerResponse, path: string) {
+  /** Who may use a real account: everyone, only the owner (the default), or nobody. Demo accounts are open to all. */
+  const realFor = (req: IncomingMessage) => (opts.realMoney === 'all' ? true : opts.realMoney === 'off' ? false : canControlBot(req));
+  async function brokerRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.broker) return json(res, 503, { error: 'Not available.' }); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
-    const user = whoIs(req)?.u ?? 'local'; req.resume();
+    const user = whoIs(req)?.u ?? 'local'; let body: any; try { body = await readJson(req); } catch { if (!path.endsWith('connect')) return json(res, 400, { error: 'Bad request.' }); } const account = String(body?.account ?? '').slice(0, 20);
+    if (path === '/api/broker/watch') return isSymbolId(body?.symbol) ? json(res, 200, opts.broker.watch(user, account, body.symbol), { 'Cache-Control': 'no-store' }) : json(res, 400, { error: 'Unknown market.' });
+    if (path === '/api/broker/agree') { if (body?.agree !== true) return json(res, 400, { error: 'Bad request.' }); opts.broker.agree(user); return json(res, 200, { ok: true }); }
+    // The only way an order starts: this person, signed in, confirmed it here. No AI, signal or bot calls this.
+    if (path === '/api/broker/order') { if (!['open', 'close', 'change'].includes(body?.do) || body?.confirm !== true) return json(res, 400, { error: 'Bad request.' }); const r = opts.broker.order(user, account, { do: body.do, name: typeof body.name === 'string' ? body.name.slice(0, 32) : undefined, long: body.long, lots: body.lots, sl: body.sl, tp: body.tp, price: body.price, ticket: typeof body.ticket === 'string' ? body.ticket.slice(0, 20) : undefined }, realFor(req), whoIs(req)?.e); return typeof r === 'string' ? json(res, 409, { error: r }) : json(res, 200, { order: r }); }
     if (path === '/api/broker/connect') return json(res, 200, { key: opts.broker.connect(user) }, { 'Cache-Control': 'no-store' });
     if (path === '/api/broker/disconnect') { opts.broker.disconnect(user); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: 'Not found.' });
   }
+  const askTries = new Map<string, number[]>();
   const testHits = new Map<string, number[]>();
   async function pushRoute(req: IncomingMessage, res: ServerResponse, path: string, alerts: AlertsApi) {
     // A custom header cannot be sent by another website without the browser asking first, which blocks cross-site form posts.
@@ -439,12 +451,24 @@ export function createApp(opts: AppOptions) {
         const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       }
       if (req.method === 'POST' && path === '/api/broker/sync') return await brokerSync(req, res);
+      const oldHost = !!opts.mainUrl && (opts.oldHosts ?? []).includes(String(req.headers.host ?? '').toLowerCase());
+      if (oldHost && (req.method === 'GET' || req.method === 'HEAD') && String(req.headers.accept ?? '').includes('text/html') && path !== '/sso') return send(res, 302, '', 'text/plain; charset=utf-8', { Location: `${opts.mainUrl}${path === '/login' ? '/' : (req.url ?? '/').replace(/^\/+/, '/')}`, 'Cache-Control': 'no-store' });
+      // Sponsors have no account here: their page and their links are open to anyone.
+      if (path === '/advertise' && opts.ads) {
+        const show = (code: number, o?: Parameters<typeof adPage>[1]) => send(res, code, adPage(opts.ads!.rates(), o), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+        if (req.method === 'GET' || req.method === 'HEAD') return show(200); if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed.' });
+        let was: Record<string, string>; try { was = Object.fromEntries(await readForm(req)); } catch { return show(400, { error: 'That was too long.' }); } if (was.website) return show(200, { done: true });
+        const x = readAsk(was); if (typeof x === 'string') return show(400, { error: x, was }); const t = now(), ip = who(req), tries = (askTries.get(ip) ?? []).filter((y) => t - y < 3_600_000); if (tries.length >= 4) return show(429, { error: 'Too many requests. Try again in an hour.', was }); if (askTries.size > 5000) askTries.clear(); askTries.set(ip, [...tries, t]);
+        const a = opts.ads.ask(x); if (!a) return show(503, { error: 'We have many requests to read. Try again tomorrow.', was }); opts.onAd?.('asked', a); return show(200, { done: true });
+      }
+      if (path.startsWith('/go/ad/') && opts.ads && (req.method === 'GET' || req.method === 'HEAD')) { const to = limited(`ad ${who(req)}`, 60) ? null : opts.ads.click(path.slice(7, 40)); res.writeHead(302, { Location: to ?? '/', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); return res.end(); }
       if (opts.login || opts.sso) {
         const secure = String(req.headers['x-forwarded-proto'] ?? '') === 'https';
         if (path === '/sso' && opts.sso) {
           const t = new URL(req.url ?? '/', 'http://x').searchParams.get('t') ?? '';
           const who = checkTicket(t);
           if (!who) return send(res, 403, LOGIN_PAGE('That Bwenge account is not allowed here, or the link expired. Try again.', opts.sso.loginUrl, !!opts.login), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+          opts.onSignIn?.(who.userId, who.email);
           return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure, { u: who.userId, e: who.email }), 'Cache-Control': 'no-store' });
         }
         if (path === '/login') {
@@ -471,12 +495,11 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
       if (req.method === 'POST' && (path.startsWith('/api/access/') || path.startsWith('/api/ads/'))) return await accessRoute(req, res, path);
-      if (req.method === 'POST' && path.startsWith('/api/broker/')) return brokerRoute(req, res, path);
+      if (req.method === 'POST' && path.startsWith('/api/broker/')) return await brokerRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/charts/')) return await chartsRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/bot/')) return await botRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
-      if (path.startsWith('/go/ad/') && opts.ads) { const to = opts.ads.click(path.slice(7, 40)); res.writeHead(302, { Location: to ?? '/', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); return res.end(); }
       if (path.startsWith('/api/')) {
         // A chart that is already in memory costs nothing, and many phones on one mobile network share an address: it has its own, wider limit.
         const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
@@ -485,8 +508,8 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         if (path === '/api/bot') { if (!opts.bot) return json(res, 200, { off: true }); const s = opts.bot.status() as any, shut = await locked(whoIs(req)?.u ?? 'local', ''); return json(res, 200, { ...s, ...(shut ? { account: { ...s.account, open: [] }, activity: [] } : {}), canControl: canControlBot(req) }); }
         if (path === '/api/access') { if (!opts.access) return json(res, 200, null); const u = whoIs(req)?.u ?? 'local'; await opts.access.learn(u, url.searchParams.has('fresh') ? 5_000 : undefined); return json(res, 200, { ...opts.access.view(u), aiReady: !!opts.ai, sponsor: !!opts.ads && canControlBot(req) }, { 'Cache-Control': 'no-store' }); }
-        if (path === '/api/ads') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { ad: opts.ads && opts.access?.view(u).ads ? opts.ads.next() : null }, { 'Cache-Control': 'no-store' }); }
-        if (path === '/api/ads/all') return canControlBot(req) ? json(res, 200, { ads: opts.ads?.all() ?? [] }) : json(res, 403, { error: 'Only the owner can see this.' });
+        if (path === '/api/ads') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { ad: opts.ads && opts.access?.view(u).ads ? opts.ads.next(PLACES.includes(url.searchParams.get('place') as Place) ? (url.searchParams.get('place') as Place) : 'app') : null }, { 'Cache-Control': 'no-store' }); }
+        if (path === '/api/ads/all') return canControlBot(req) ? json(res, 200, opts.ads?.desk() ?? { ads: [] }) : json(res, 403, { error: 'Only the owner can see this.' });
         if (path === '/api/charts') {
           if (!opts.charts) return json(res, 200, { off: true, charts: [], notes: [], count: { charts: 0, failed: 0, wins: 0, notes: 0, talks: 0 } });
           const q = url.searchParams, sym = q.get('symbol'), show = q.get('show'), kind = q.get('kind'); if (sym && !isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' });
@@ -495,7 +518,7 @@ export function createApp(opts: AppOptions) {
           const r = opts.charts.list(whoIs(req)?.u ?? 'local', f); return json(res, 200, { ...r, charts: r.charts.map(({ candles, drawings, ...c }) => ({ ...c, bars: candles.length, marks: drawings.length })) });
         }
         if (path.startsWith('/api/charts/')) { const c = opts.charts?.get(whoIs(req)?.u ?? 'local', path.slice('/api/charts/'.length).slice(0, 40)); return c ? json(res, 200, c) : json(res, 404, { error: 'Not found.' }); }
-        if (path === '/api/broker') return json(res, 200, opts.broker ? opts.broker.view(whoIs(req)?.u ?? 'local') : { linked: false, off: true, since: null, accounts: [] });
+        if (path === '/api/broker') return json(res, 200, opts.broker ? { ...opts.broker.view(whoIs(req)?.u ?? 'local'), real: realFor(req) } : { linked: false, off: true, since: null, accounts: [] });
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
@@ -507,7 +530,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); const snap = opts.brain?.snapshot(sym) as any; if (snap?.autopilot?.notes && await locked(whoIs(req)?.u ?? 'local', '')) snap.autopilot = { ...snap.autopilot, notes: [] }; return json(res, 200, snap ?? { news: { state: 'off', upcoming: [], headlines: [] } }); }
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); const btf = url.searchParams.get('tf'); try { return json(res, 200, { bars: await bt.candles(Number(url.searchParams.get('days')) || 30, BT_TFS.find((t) => t === btf)) }, { 'Cache-Control': 'private, max-age=300' }); } catch { return json(res, 502, { error: 'The data provider is not answering.' }); } }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
-        if (path === '/api/status') return json(res, 200, { live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
+        if (path === '/api/status') return json(res, 200, { ...(oldHost ? { home: opts.mainUrl } : {}), live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
         if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai || !!(opts.access && opts.aiOwn) });
         if (path === '/api/live/stream') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return sseOpen(req, res, sym); }
         if (path === '/api/book/stream') return bookOpen(req, res, url.searchParams.get('symbol') ?? '');
