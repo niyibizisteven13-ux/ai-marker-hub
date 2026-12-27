@@ -6,6 +6,7 @@ const { chromium, devices } = require('playwright'); const BASE = process.env.BA
   await p.route('**/api/ai/chat', (r) => r.fulfill({ json: { answer: 'Gold is range-bound.', unverified: [] } }));
   await p.goto(BASE); await p.getByTestId('mt5').waitFor(); await p.waitForTimeout(1200);
   ok('opens on the chart, with four tabs and the AI beside them', (await p.locator('.ph-pill button').count()) === 4 && (await p.locator('.ph-ai').count()) === 1 && (await p.locator('.m5-sym b').innerText()) === 'Gold');
+  const hb = await p.locator('.ph-head').boundingBox(), tb = await p.locator('.ph-tfs').boundingBox(), cb = await p.locator('.m5-chartbody').boundingBox(); ok('two lines stand over the chart: the market, then the timeframes', hb.height <= 46 && Math.abs(tb.y - hb.y - hb.height) < 2 && cb.y <= 92, `${Math.round(cb.y)} px`);
   const vh = p.viewportSize().height, ch = await p.locator('.m5-chartbody').boundingBox(); ok('the chart takes most of the screen', ch.height > vh * 0.55, `${Math.round(ch.height)} of ${vh}`);
   ok('no page scrolling or sideways overflow', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await p.screenshot({ path: `${OUT}/mt5-chart.png` });

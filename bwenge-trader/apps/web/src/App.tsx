@@ -53,7 +53,7 @@ import { Mt5Shell, type Deal, type Idea, type M5Sub, type M5Tab } from './compon
 import { resultR } from '@bwenge/engine';
 import { isSymbolId, lotValue, priceText, statusFor, untilText, sourceOf, specOf, type SymbolId } from '@bwenge/data';
 import { loadSymbol, saveSymbol } from './lib/symbol.js';
-import { liveChange, newsSeen, oneTruth, sameRules, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
+import { liveCalls, liveChange, newsSeen, oneTruth, sameRules, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
 import { AgentTools } from './components/AgentCard.js';
 import { Grid, GridMenu } from './components/pro/Grid.js';
 import { RangeBar, ReplayBar, SaveMenu, type Span } from './components/pro/Bars.js';
@@ -258,6 +258,7 @@ export function App() {
   const list: MarketRow[] | null = rows ?? (live ? offered(null).map((id) => ({ id, price: id === symbol && lastC ? lastC.close : null, change: null, spark: [], bias: null, signal: null, record: null, at: null, open: id === symbol ? mk.open : true })) : null);
   const askMarkets = ai.available ? (q: string) => { ai.setAgentMode(true); setSeed(q); if (mt5) setM5sub('ai'); else openTab('ask'); } : undefined;
   const marketsPanel = <MarketsPanel rows={list} live={live} symbol={symbol} onPick={pick} view={view0} setView={setView0} onAsk={askMarkets} dense={rail}>{rail && live && <SymbolDetails symbol={symbol} row={rows?.find((x) => x.id === symbol)} low={quote.low} high={quote.high} state={mk.open ? 'open' : 'closed'} news={news} onSignal={(id) => { b.setSelectedId(id); openTab('signal'); }} onNews={() => openTab('news')} />}</MarketsPanel>, newsPanel = <NewsPanel news={news} symbol={symbol} />;
+  const hereCall = liveCalls(rows).find((x) => x.id === symbol)?.signal ?? null;
   const strip = <CallStrip rows={rows} symbol={symbol} onPick={pick} onAll={() => { setView0('signals'); if (mt5) { setM5sub(null); setM5tab('quotes'); } else openTab('markets'); }} />;
   const searchBox = search && <SymbolSearch rows={rows} symbol={symbol} onPick={(id) => pick(id)} onClose={() => setSearch(false)} />;
   const toIdea = (sg: Signal, ai: boolean): Idea => ({ id: sg.id, dir: sg.direction === 'long' ? 'buy' : 'sell', lots: suggestedLots(settings.accountSize, settings.riskPercent, sg.entryPrice, sg.stopLoss, { contractSize: lotValue(symbol, spec.usdBase && lastC ? lastC.close : 1), lotStep: spec.lotStep }).lots, entry: sg.entryPrice, stop: sg.stopLoss, target: sg.takeProfits[0]!, rr: sg.riskReward, ai, price: lastC ? lastC.close : null });
@@ -267,7 +268,7 @@ export function App() {
   if (mt5) return (
     <>
       {toasts}{searchBox}
-      <Mt5Shell symbol={symbol} tradeEnabled digits={spec.decimals} quotes={marketsPanel} strip={strip} onSearch={() => setSearch(true)} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} onStep={stepMarket} onAnalyse={aiTools.onRun} aiBusy={ai.busy || ai.agentBusy} tf={settings.entryTf} tfs={tfList} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })}
+      <Mt5Shell symbol={symbol} tradeEnabled digits={spec.decimals} quotes={marketsPanel} live={liveCalls(rows).length} call={hereCall ? { long: hereCall.direction === 'long', open: () => { pick(symbol, hereCall.id); } } : null} onSearch={() => setSearch(true)} tab={m5tab} setTab={setM5tab} sub={m5sub} setSub={setM5sub} chartCol={chartCol} quote={quote} pct={liveChange(rows?.find((r) => r.id === symbol), last?.close ?? null)} onStep={stepMarket} onAnalyse={aiTools.onRun} aiBusy={ai.busy || ai.agentBusy} tf={settings.entryTf} tfs={tfList} onTf={(tf) => b.setSettings({ ...settings, entryTf: tf as typeof settings.entryTf })}
         marketText={b.mode === 'live' ? notLive ?? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${fx(lastC.open)}  H ${fx(lastC.high)}  L ${fx(lastC.low)}  C ${fx(lastC.close)}` : ''}
         ideas={ideas} deals={deals} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
         onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}

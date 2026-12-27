@@ -19,7 +19,7 @@ const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 
 const dt = full;
 
 export interface Mt5Props {
-  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; strip: ReactNode; onSearch: () => void;
+  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Live signals over every market, counted on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; onSearch: () => void;
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
   paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
@@ -50,11 +50,12 @@ export function Mt5Shell(p: Mt5Props) {
         </div>}
         {p.tab === 'chart' && <div className="m5-chart">
           <header className="ph-head" onPointerDown={(e) => { x0.current = e.clientX; swiped.current = false; }} onPointerCancel={() => { x0.current = null; }} onPointerUp={(e) => { const dx = x0.current === null ? 0 : e.clientX - x0.current; x0.current = null; if (Math.abs(dx) > 44) { swiped.current = true; step(dx < 0 ? 1 : -1); } }}>
-            <button className="m5-sym" key={p.symbol} data-way={way} onClick={() => { if (!swiped.current) p.onSearch(); swiped.current = false; }} aria-label="Search markets"><b>{specOf(p.symbol).name}<Icon name="chevron" size={14} /></b><span>{p.marketText ?? <><i />Live</>}</span></button>
+            <button className="m5-sym" key={p.symbol} data-way={way} onClick={() => { if (!swiped.current) p.onSearch(); swiped.current = false; }} aria-label="Search markets"><b>{specOf(p.symbol).name}<Icon name="chevron" size={13} /></b></button>
+            {p.marketText ? <span className="ph-state" title={p.marketText}>{p.marketText.split(' · ')[0]}</span> : <i className="ph-live" role="img" aria-label="Live" title="Live" />}
+            {p.call && <button className={`ph-call ${p.call.long ? 'up' : 'down'}`} onClick={p.call.open} aria-label={`${p.call.long ? 'Buy' : 'Sell'} signal, open it`}>{p.call.long ? 'Buy' : 'Sell'}</button>}
             <div className="ph-px" data-testid="price"><b>{p.quote.price !== null ? px(p.symbol, p.quote.price) : '–'}</b>{p.pct !== null && <span className={p.pct >= 0 ? 'up' : 'down'}>{p.pct >= 0 ? '+' : '−'}{Math.abs(p.pct).toFixed(2)}%</span>}</div>
           </header>
           <nav className="ph-tfs" aria-label="Timeframe" ref={strip}>{p.tfs.map((t) => <button key={t} className={t === p.tf ? 'on' : ''} aria-label={t} aria-pressed={t === p.tf} onClick={() => p.onTf(t)}>{TF_LABEL[t] ?? t}</button>)}</nav>
-          {p.strip}
           <div className="m5-chartbody">{p.chartCol}</div>
         </div>}
         {p.tab === 'trade' && <div className="m5-trade">
@@ -90,7 +91,7 @@ export function Mt5Shell(p: Mt5Props) {
       </section>
       {p.sub && <Sheet key={p.sub} title={SUB_TITLE[p.sub]} detent={detent} onDetent={setDetent} onClose={() => p.setSub(null)}>{p.pages[p.sub]}</Sheet>}
       <nav className="mt5-nav" aria-label="Sections">
-        <div className="ph-pill">{TABS.map(([k, ic, label]) => { const on = p.tab === k || (k === 'trade' && p.tab === 'history'); return <button key={k} className={on ? 'on' : ''} aria-label={label} aria-pressed={on && !p.sub} onClick={() => { p.setSub(null); p.setTab(k); }}><Icon name={ic} size={22} /><span>{label}</span></button>; })}</div>
+        <div className="ph-pill">{TABS.map(([k, ic, label]) => { const on = p.tab === k || (k === 'trade' && p.tab === 'history'); return <button key={k} className={on ? 'on' : ''} aria-label={label} aria-pressed={on && !p.sub} onClick={() => { p.setSub(null); p.setTab(k); }}><Icon name={ic} size={22} />{k === 'quotes' && p.live > 0 && <em title={`${p.live} live signals`}>{p.live}</em>}<span>{label}</span></button>; })}</div>
         {p.hasAi && <button className="ph-ai" aria-label="Ask AI" title="Hold for a call on this chart" onContextMenu={(e) => e.preventDefault()} onPointerDown={() => { held.current = false; endHold(); hold.current = setTimeout(() => { held.current = true; navigator.vibrate?.(12); p.setTab('chart'); p.setSub(null); p.onAnalyse(); }, 480); }} onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold} onClick={() => { if (held.current) { held.current = false; return; } p.setSub('ai'); }}><AiMark size={26} busy={p.aiBusy} /></button>}
       </nav>
     </div>
