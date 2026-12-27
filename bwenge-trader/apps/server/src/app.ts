@@ -20,6 +20,7 @@ import { AiError, ownBrain, type Analyst, type AiTurn } from './ai.js';
 import { providerOf } from './providers.js';
 import { PLACES, readAd, type Place } from './ads.js';
 import { createDesk, type DeskOptions } from './desk.js';
+import type { Admin } from './admin.js';
 import { createFront, type FrontOptions } from './front.js';
 import { signPage } from './pages.js';
 import { describe as describeWatch, Watches } from './watches.js';
@@ -53,8 +54,10 @@ export interface ChartsApi {
   answered(user: string, symbol: SymbolId, kind: string, question: string, r: { answer: string; drawings?: Drawing[]; plan?: ChartSnap['plan']; verdict?: string }): void;
 }
 export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
-/** The AI bot that trades a demo account by itself. */
-export interface BotApi { status(): object; control(p: { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean } }): object; fund(amount: number): { ok: boolean; error?: string }; train(): object }
+/** What the owner may change on the bot. Moving to another account, or away from orders that wait, needs `confirm`. */
+export interface BotAsk { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean }; entry?: 'market' | 'stops'; mode?: 'paper' | 'real'; account?: string; confirm?: boolean; stops?: unknown }
+/** The AI bot. `user` is the owner who asks, or null for anyone else: what happens at the owner's broker is told to them alone. */
+export interface BotApi { status(user?: string | null): object; control(p: BotAsk, user: string | null): object; /** Looks for a setup now. */ look(user: string | null): Promise<object>; /** Takes the waiting orders off. */ drop(user: string | null): object; fund(amount: number): { ok: boolean; error?: string }; train(): object }
 /** The signal memory: how similar past setups ended, and a CSV of every stored signal. */
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves', symbol?: SymbolId): string; /** The book of every possible buy and sell. */ moves?: { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation } }
@@ -80,6 +83,7 @@ export interface AppOptions {
   /** Each person's saved charts, notes and conversations. */ charts?: ChartsApi;
   /** Every AI run is written down here. */
   /** Loads the data the AI needs for a market other than gold (the scanner covers gold). */ warm?: (symbol: SymbolId, get: (tf: Timeframe) => Promise<Candle[]>) => Promise<void>;
+  /** The person who runs the site, with a password of their own. */ admin?: Admin;
   /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
   /** Each person's own MetaTrader 5, through the add-on. */ broker?: import('./broker.js').BrokerApi; /** Who may send orders to a real account. */ realMoney?: 'off' | 'owner' | 'all';
@@ -139,7 +143,8 @@ export function createApp(opts: AppOptions) {
   const now = opts.now ?? Date.now, rate = opts.ratePerMinute ?? 120; const root = resolve(opts.webRoot);
   const cache = new Map<string, { at: number; candles: Candle[] }>(); const inflight = new Map<string, Promise<Candle[]>>();
   const hits = new Map<string, { n: number; reset: number }>(); const tries = new Map<string, { n: number; reset: number }>();
-  const sessionKey = opts.login || opts.sso ? createHash('sha256').update(`bwenge-session|${opts.login?.password ?? opts.sso!.secret}`).digest() : null;
+  const guarded = !!(opts.login || opts.sso || opts.admin), admins = [...(opts.botAdmins ?? []), ...(opts.admin ? [opts.admin.email] : [])];
+  const sessionKey = guarded ? createHash('sha256').update(`bwenge-session|${opts.login?.password ?? opts.sso?.secret ?? ''}${opts.admin ? `|${opts.admin.key}` : ''}`).digest() : null;
   const usedTickets = new Map<string, number>();
   /** Checks a ticket from the main site: signature, age, single use, and that the email is allowed. Returns the email or null. */
   const checkTicket = (t: string): { userId: string; email: string; proved: boolean } | null => {
@@ -148,7 +153,7 @@ export function createApp(opts: AppOptions) {
     let p: { u?: unknown; e?: unknown; x?: unknown; j?: unknown; v?: unknown }; try { p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { return null; }
     const n = now(); if (typeof p.u !== 'string' || !p.u || p.u.length > 80 || typeof p.e !== 'string' || typeof p.j !== 'string' || typeof p.x !== 'number' || p.x < n || p.x > n + 120_000) return null;
     for (const [k, v] of usedTickets) if (v < n) usedTickets.delete(k); if (usedTickets.has(p.j)) return null; usedTickets.set(p.j, p.x);
-    const email = p.e.toLowerCase(); return opts.sso.allowed === '*' || opts.sso.allowed.includes(email) ? { userId: p.u, email, proved: p.v === true } : null;
+    const email = p.e.toLowerCase(); return opts.sso.allowed === '*' || opts.sso.allowed.includes(email) || email === opts.admin?.email ? { userId: p.u, email, proved: p.v === true } : null;
   };
   type Who = { u: string; e: string };
   /** The session cookie says who is signed in: a Bwenge account (its id and email) or the owner's password. It is signed, so it cannot be edited. */
@@ -165,7 +170,7 @@ export function createApp(opts: AppOptions) {
   const goodCookie = (req: IncomingMessage) => sessionOf(req) !== null;
   const OWNER: Who = { u: 'owner', e: '' };
   /** The owner, or an address the owner listed. A listed address counts only once it was proved to belong to the person. */
-  const isAdmin = (w: Who | null) => !!w && (w.u === 'owner' || (!!w.e && (opts.botAdmins ?? []).includes(w.e.toLowerCase()) && (!opts.accounts || !!opts.accounts.get(w.u)?.proved)));
+  const isAdmin = (w: Who | null) => !!w && (w.u === 'owner' || (!!w.e && admins.includes(w.e.toLowerCase()) && (!opts.accounts || !!opts.accounts.get(w.u)?.proved)));
   const whoIs = (req: IncomingMessage): Who | null => { const w = sessionOf(req) ?? (goodBasic(req) ? OWNER : null); if (w && w.u !== 'owner' && opts.access && isAdmin(w)) opts.access.trust(w.u); return w; };
   const goodBasic = (req: IncomingMessage) => { const m = /^Basic (.+)$/.exec(String(req.headers.authorization ?? '')); if (!m || !opts.login) return false; const [u = '', ...rest] = Buffer.from(m[1]!, 'base64').toString('utf8').split(':'); return same(u, opts.login.user) && same(rest.join(':'), opts.login.password); };
   const readForm = (req: IncomingMessage): Promise<URLSearchParams> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > 2048) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => ok(new URLSearchParams(Buffer.concat(parts).toString('utf8')))); req.on('error', no); });
@@ -266,7 +271,7 @@ export function createApp(opts: AppOptions) {
     const ip = caller(req); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
     let body: any; try { body = await readJson(req, path === '/api/ai/pine' ? 260_000 : undefined); } catch { return json(res, 400, { error: 'Bad request.' }); }
     // A Bwenge account pays for each answer from its own plan and credits; the owner's password session uses the server's own key.
-    const me = whoIs(req), who = me?.u ?? 'local', gate = opts.access; if (gate) await gate.learn(who); const own = gate?.ownAi(who) ?? null, src = gate?.source(who), free = src === 'free' || src === 'plan', paying = !!opts.billing && !!me && me.u !== 'owner' && !own && (gate ? src === 'bwenge' : true);
+    const me = whoIs(req), who = me?.u ?? 'local', gate = opts.access; if (gate) await gate.learn(who); const own = gate?.ownAi(who) ?? null, src = gate?.source(who), free = src === 'free' || src === 'plan', paying = !!opts.billing && !!me && !isAdmin(me) && !own && (gate ? src === 'bwenge' : true);
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
     if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
     if (!own && !opts.ai) return json(res, 402, { error: 'Add your own AI key to use the AI.', wall: 'key' });
@@ -334,12 +339,13 @@ export function createApp(opts: AppOptions) {
   }
   /** The simulated account: follow a signal or the last AI plan, cancel, switch auto-follow, reset. Same sign-in and app header as everything else. */
   /** Who may switch, fund or retrain the bot: the owner, listed emails (BOT_ADMINS), or anyone when the site has no sign-in. */
-  const canControlBot = (req: IncomingMessage) => { if (!opts.login && !opts.sso) return true; return isAdmin(whoIs(req)); };
+  const canControlBot = (req: IncomingMessage) => { if (!guarded) return true; return isAdmin(whoIs(req)); };
   async function botRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.bot) return json(res, 503, { error: 'The bot is not set up on this server.' });
     if (!canControlBot(req)) return json(res, 403, { error: 'Only the owner can control the bot.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
-    if (path === '/api/bot/control') return json(res, 200, opts.bot.control({ on: typeof body?.on === 'boolean' ? body.on : undefined, riskPercent: body?.riskPercent === undefined ? undefined : Number(body.riskPercent), dailyLossR: body?.dailyLossR === undefined ? undefined : Number(body.dailyLossR), brains: body?.brains && typeof body.brains === 'object' ? { model: typeof body.brains.model === 'boolean' ? body.brains.model : undefined, engine: typeof body.brains.engine === 'boolean' ? body.brains.engine : undefined } : undefined }));
+    const me = whoIs(req)?.u ?? 'local'; if (path === '/api/bot/look') { if (busy(req, 3, 'look')) return json(res, 429, { error: 'Wait a minute.' }); const r = await opts.bot.look(me); return json(res, 'error' in r ? 409 : 200, r); } if (path === '/api/bot/drop') return json(res, 200, opts.bot.drop(me));
+    if (path === '/api/bot/control') { const r = opts.bot.control({ entry: body?.entry === 'market' || body?.entry === 'stops' ? body.entry : undefined, mode: body?.mode === 'paper' || body?.mode === 'real' ? body.mode : undefined, account: typeof body?.account === 'string' ? body.account.slice(0, 20) : undefined, confirm: body?.confirm === true ? true : undefined, stops: body?.stops, on: typeof body?.on === 'boolean' ? body.on : undefined, riskPercent: body?.riskPercent === undefined ? undefined : Number(body.riskPercent), dailyLossR: body?.dailyLossR === undefined ? undefined : Number(body.dailyLossR), brains: body?.brains && typeof body.brains === 'object' ? { model: typeof body.brains.model === 'boolean' ? body.brains.model : undefined, engine: typeof body.brains.engine === 'boolean' ? body.brains.engine : undefined } : undefined }, me); return json(res, 'error' in r ? 409 : 200, r); }
     if (path === '/api/bot/fund') { const r = opts.bot.fund(Number(body?.amount)); return json(res, r.ok ? 200 : 400, r); }
     if (path === '/api/bot/train') return json(res, 200, opts.bot.train());
     return json(res, 404, { error: 'Not found.' });
@@ -419,8 +425,8 @@ export function createApp(opts: AppOptions) {
     const rows = opts.board?.rows() ?? [], list = SHOP.flatMap((id) => rows.filter((r) => r.id === id && r.price !== null)).slice(0, 6), pick = list.find((r) => r.id === want) ?? list.find((r) => r.open) ?? list[0], next = eventsNow().filter((e): e is typeof e & { about: NonNullable<unknown> & { name: string; rank: number; higher: unknown } } => 'about' in e && e.time > now()).sort((a, b) => a.about.rank - b.about.rank || a.time - b.time)[0];
     return { at: now(), count: rows.length, markets: list.map((r) => ({ id: r.id, name: specOf(r.id).name, digits: specOf(r.id).decimals, price: opts.ticks?.[r.id]?.latest()?.price ?? r.price, change: r.change, open: r.open })), chart: pick ? { id: pick.id, tf: 'M15', candles: (opts.held?.(pick.id, 'M15', 220) ?? await Promise.race([candles('M15', pick.id).then((r) => r.candles.slice(-220)), new Promise<never[]>((ok) => setTimeout(() => ok([]), 3000).unref())]).catch(() => [])).map((c) => [c.time, c.open, c.high, c.low, c.close]) } : null, next: next ?? null, plans: opts.pay?.plans() ?? [] };
   };
-  const front = createFront({ webRoot: root, business: opts.business ?? { name: 'Fidxtrade' }, password: !!opts.login, allowed: (e) => !opts.sso || opts.sso.allowed === '*' || opts.sso.allowed.includes(e), open: openView, ...(opts.accounts ? { accounts: opts.accounts } : {}), ...(opts.google ? { google: opts.google } : {}), ...(opts.sendCode ? { sendCode: opts.sendCode } : {}), ...(opts.sso ? { bwengeUrl: opts.sso.loginUrl } : {}), ...(opts.ads ? { ads: opts.ads } : {}), ...(opts.onAd ? { onAd: opts.onAd } : {}), ...(opts.pay ? { pay: opts.pay } : {}), ...(opts.onSignIn ? { onSignIn: opts.onSignIn } : {}) },
-    { send, json, readForm, readJson, ip: who, limited, now, note, readNote, signIn: (req, w) => makeCookie(String(req.headers['x-forwarded-proto'] ?? '') === 'https', w), signedIn: (req) => (!opts.login && !opts.sso) || goodCookie(req) || goodBasic(req) });
+  const front = createFront({ webRoot: root, business: opts.business ?? { name: 'Fidxtrade' }, password: !!opts.login, admin: !!opts.admin, allowed: (e) => !opts.sso || e === opts.admin?.email || opts.sso.allowed === '*' || opts.sso.allowed.includes(e), open: openView, ...(opts.accounts ? { accounts: opts.accounts } : {}), ...(opts.google ? { google: opts.google } : {}), ...(opts.sendCode ? { sendCode: opts.sendCode } : {}), ...(opts.sso ? { bwengeUrl: opts.sso.loginUrl } : {}), ...(opts.ads ? { ads: opts.ads } : {}), ...(opts.onAd ? { onAd: opts.onAd } : {}), ...(opts.pay ? { pay: opts.pay } : {}), ...(opts.onSignIn ? { onSignIn: opts.onSignIn } : {}) },
+    { send, json, readForm, readJson, ip: who, limited, now, note, readNote, signIn: (req, w) => makeCookie(String(req.headers['x-forwarded-proto'] ?? '') === 'https', w), signedIn: (req) => !guarded || goodCookie(req) || goodBasic(req) });
   async function paperRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.paper) return json(res, 503, { error: 'Paper trading is not set up.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local', ps = opts.paper;
@@ -447,7 +453,7 @@ export function createApp(opts: AppOptions) {
     const user = whoIs(req)?.u ?? 'local'; let body: any; try { body = await readJson(req); } catch { if (!path.endsWith('connect')) return json(res, 400, { error: 'Bad request.' }); } const account = String(body?.account ?? '').slice(0, 20);
     if (path === '/api/broker/watch') return isSymbolId(body?.symbol) ? json(res, 200, opts.broker.watch(user, account, body.symbol), { 'Cache-Control': 'no-store' }) : json(res, 400, { error: 'Unknown market.' });
     if (path === '/api/broker/agree') { if (body?.agree !== true) return json(res, 400, { error: 'Bad request.' }); opts.broker.agree(user); return json(res, 200, { ok: true }); }
-    // The only way an order starts: this person, signed in, confirmed it here. No AI, signal or bot calls this.
+    // The only way an order starts: this person, signed in, confirmed it here. No AI chat or signal calls this; the bot has its own path, pending.ts.
     if (path === '/api/broker/order') { if (!['open', 'close', 'change'].includes(body?.do) || body?.confirm !== true) return json(res, 400, { error: 'Bad request.' }); const r = opts.broker.order(user, account, { do: body.do, name: typeof body.name === 'string' ? body.name.slice(0, 32) : undefined, long: body.long, lots: body.lots, sl: body.sl, tp: body.tp, price: body.price, ticket: typeof body.ticket === 'string' ? body.ticket.slice(0, 20) : undefined }, realFor(req), whoIs(req)?.e); return typeof r === 'string' ? json(res, 409, { error: r }) : json(res, 200, { order: r }); }
     if (path === '/api/broker/connect') return json(res, 200, { key: opts.broker.connect(user) }, { 'Cache-Control': 'no-store' });
     if (path === '/api/broker/disconnect') { opts.broker.disconnect(user); return json(res, 200, { ok: true }); }
@@ -484,8 +490,8 @@ export function createApp(opts: AppOptions) {
       if (oldHost && (req.method === 'GET' || req.method === 'HEAD') && String(req.headers.accept ?? '').includes('text/html') && path !== '/sso') return send(res, 302, '', 'text/plain; charset=utf-8', { Location: `${opts.mainUrl}${path === '/login' ? '/' : (req.url ?? '/').replace(/^\/+/, '/')}`, 'Cache-Control': 'no-store' });
       // Signing in, sponsors, payments and the front page are open to anyone. The owner's password is checked below.
       if (!(path === '/login' && req.method === 'POST') && await front(req, res, path, url.searchParams)) return;
-      if (opts.login || opts.sso) {
-        const secure = String(req.headers['x-forwarded-proto'] ?? '') === 'https', refusal = (error: string, owner = false) => signPage({ email: !!opts.accounts && !!opts.sendCode, google: !!opts.accounts && !!opts.google, password: !!opts.login, ...(opts.sso ? { bwenge: opts.sso.loginUrl } : {}) }, { error, owner });
+      if (guarded) {
+        const secure = String(req.headers['x-forwarded-proto'] ?? '') === 'https', refusal = (error: string, owner = false, email = '') => signPage({ email: !!opts.accounts && !!opts.sendCode, google: !!opts.accounts && !!opts.google, password: !!opts.login, admin: !!opts.admin, ...(opts.sso ? { bwenge: opts.sso.loginUrl } : {}) }, { error, owner, email });
         if (path === '/sso' && opts.sso) {
           const t = new URL(req.url ?? '/', 'http://x').searchParams.get('t') ?? '';
           const who = checkTicket(t);
@@ -495,12 +501,15 @@ export function createApp(opts: AppOptions) {
           return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure, { u: me.id, e: me.email }), 'Cache-Control': 'no-store' });
         }
         if (path === '/login') {
-          if (req.method === 'POST' && opts.login) {
+          if (req.method === 'POST' && (opts.login || opts.admin)) {
             const ip = who(req), t = now(), h = tries.get(ip); if (!h || t > h.reset) tries.set(ip, { n: 1, reset: t + 60_000 }); else h.n++;
-            if ((tries.get(ip)?.n ?? 0) > 6) return send(res, 429, refusal('Too many tries. Wait a minute.', true), 'text/html; charset=utf-8', { 'Retry-After': '60' });
-            let pw = ''; try { pw = (await readForm(req)).get('password') ?? ''; } catch { return send(res, 400, refusal('Bad request.', true), 'text/html; charset=utf-8'); }
-            if (!same(pw, opts.login!.password)) return send(res, 401, refusal('Wrong password.', true), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
-            tries.delete(ip); return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure, OWNER), 'Cache-Control': 'no-store' });
+            const all = tries.get('*'); if (all && t > all.reset) tries.delete('*'); if ((tries.get(ip)?.n ?? 0) > 6 || (tries.get('*')?.n ?? 0) > 200) return send(res, 429, refusal('Too many tries. Wait a minute.', true), 'text/html; charset=utf-8', { 'Retry-After': '60' });
+            const from = req.headers.origin; if (from && from !== 'null' && (() => { try { return new URL(from).host !== req.headers.host; } catch { return true; } })()) return send(res, 403, refusal('Try again from this page.', true), 'text/html; charset=utf-8');
+            let pw = '', email = ''; try { const f = await readForm(req); pw = f.get('password') ?? ''; email = (f.get('email') ?? '').trim().toLowerCase().slice(0, 120); } catch { return send(res, 400, refusal('Bad request.', true), 'text/html; charset=utf-8'); }
+            const boss = !!email && !!opts.admin?.ok(email, pw); if (!boss && (email || !opts.login || !same(pw, opts.login.password))) { const w = tries.get('*'); if (w) w.n++; else tries.set('*', { n: 1, reset: t + 3_600_000 }); return send(res, 401, refusal(email ? 'Wrong email or password.' : 'Wrong password.', true, email), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' }); }
+            // The same account as when they come in with a code, Google or Bwenge, so nothing of theirs is split in two.
+            const me = boss ? opts.accounts?.enter(opts.admin!.email, 'email').account : undefined; if (me?.off) return send(res, 403, refusal('This account is closed.'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+            tries.delete(ip); return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Set-Cookie': makeCookie(secure, me ? { u: me.id, e: me.email } : OWNER), 'Cache-Control': 'no-store' });
           }
         }
         if (path === '/logout' && req.method === 'POST') return send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/login', 'Set-Cookie': `bw_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}` });
@@ -531,7 +540,7 @@ export function createApp(opts: AppOptions) {
         if (ready ? busy(req, 10, 'chart') : path === '/api/history' && sp.has('before') ? false /* counted below, by itself */ : busy(req)) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', admin: canControlBot(req), email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
-        if (path === '/api/bot') { if (!opts.bot) return json(res, 200, { off: true }); const s = opts.bot.status() as any, shut = await locked(whoIs(req)?.u ?? 'local', ''); return json(res, 200, { ...s, ...(shut ? { account: { ...s.account, open: [] }, activity: [] } : {}), canControl: canControlBot(req) }); }
+        if (path === '/api/bot') { if (!opts.bot) return json(res, 200, { off: true }); const s = opts.bot.status(canControlBot(req) ? whoIs(req)?.u ?? 'local' : null) as any, shut = await locked(whoIs(req)?.u ?? 'local', ''); return json(res, 200, { ...s, ...(shut ? { account: { ...s.account, open: [] }, activity: [], ...(s.stops ? { stops: { ...s.stops, setups: [] } } : {}) } : {}), canControl: canControlBot(req) }); }
         if (path === '/api/access') { if (!opts.access) return json(res, 200, null); const u = whoIs(req)?.u ?? 'local'; await opts.access.learn(u, url.searchParams.has('fresh') ? 5_000 : undefined); return json(res, 200, accessFor(req, u)); }
         if (path === '/api/ads') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { ad: opts.ads && opts.access?.view(u).ads ? opts.ads.next(PLACES.includes(url.searchParams.get('place') as Place) ? (url.searchParams.get('place') as Place) : 'app') : null }, { 'Cache-Control': 'no-store' }); }
         if (path === '/api/ads/all') return canControlBot(req) ? json(res, 200, opts.ads?.desk() ?? { ads: [] }) : json(res, 403, { error: 'Only the owner can see this.' });

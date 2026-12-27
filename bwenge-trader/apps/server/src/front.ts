@@ -8,7 +8,7 @@ import { usd, type Pay, type Way } from './pay.js';
 import { codePage, esc, goPage, page, privacyPage, signPage, termsPage, type Business, type SignWays } from './pages.js';
 
 export interface FrontOptions {
-  webRoot: string; accounts?: Accounts; google?: Google; /** Sends the code. False when it could not be sent. */ sendCode?: (email: string, code: string) => Promise<boolean>; /** Which emails may come in. */ allowed: (email: string) => boolean; bwengeUrl?: string; password: boolean;
+  webRoot: string; accounts?: Accounts; google?: Google; /** Sends the code. False when it could not be sent. */ sendCode?: (email: string, code: string) => Promise<boolean>; /** Which emails may come in. */ allowed: (email: string) => boolean; bwengeUrl?: string; password: boolean; /** The person who runs the site has a password. */ admin?: boolean;
   ads?: Ads; onAd?: (what: 'asked', ad: Ad) => void; pay?: Pay; business: Business; onSignIn?: (user: string, email: string, fresh: boolean) => void;
   /** What a visitor may see without signing in: a few prices, the next big release, the plans. */ open?: (chart: string | null) => unknown;
 }
@@ -21,7 +21,7 @@ const HTML = 'text/html; charset=utf-8', TEXT = 'text/plain; charset=utf-8', FRE
 
 /** Everything a person can reach before they sign in. Answers true when it dealt with the request. */
 export function createFront(o: FrontOptions, t: FrontTools) {
-  const ways: SignWays = { email: !!o.accounts && !!o.sendCode, google: !!o.accounts && !!o.google, password: o.password, ...(o.bwengeUrl ? { bwenge: o.bwengeUrl } : {}) }, open = ways.email || ways.google || !!ways.bwenge, hours = new Map<string, number[]>();
+  const ways: SignWays = { email: !!o.accounts && !!o.sendCode, google: !!o.accounts && !!o.google, password: o.password, admin: !!o.admin, ...(o.bwengeUrl ? { bwenge: o.bwengeUrl } : {}) }, open = ways.email || ways.google || !!ways.bwenge || !!ways.admin, hours = new Map<string, number[]>();
   const often = (key: string, max: number) => { const n = t.now(), l = (hours.get(key) ?? []).filter((x) => n - x < 3_600_000); if (l.length >= max) return true; if (hours.size > 5000) hours.clear(); hours.set(key, [...l, n]); return false; };
   const show = (res: ServerResponse, code: number, html: string, extra: Record<string, string> = {}) => { t.send(res, code, html, HTML, { ...FRESH, ...extra }); return true; }, go = (res: ServerResponse, to: string, cookies?: string[]) => { res.writeHead(303, { Location: to, ...FRESH, 'Referrer-Policy': 'no-referrer', ...(cookies ? { 'Set-Cookie': cookies } : {}) }); res.end(); return true; };
   const refuse = (res: ServerResponse, code: number, error: string, email?: string) => show(res, code, signPage(ways, { error, ...(email ? { email } : {}) }));
@@ -86,7 +86,8 @@ export function createFront(o: FrontOptions, t: FrontTools) {
       const from = path.slice(10, 40), ok = await o.pay.notice(from, String(req.headers['verif-hash'] ?? ''), body); t.json(res, ok ? 200 : 401, from === 'binance' ? { returnCode: ok ? 'SUCCESS' : 'FAIL', returnMessage: null } : { ok }); return true;
     }
     if (path === '/login' || path.startsWith('/login/')) return login(req, res, path, q, read);
-    if (read && open && (path === '/welcome' || (path === '/' && !t.signedIn(req) && String(req.headers.accept ?? '').includes('text/html')))) { const f = join(o.webRoot, 'welcome.html'); if (!existsSync(f)) return false; t.send(res, 200, readFileSync(f), HTML, FRESH); return true; }
+    if (read && open && (path === '/welcome' || (path === '/' && !t.signedIn(req) && String(req.headers.accept ?? '').includes('text/html')))) { const f = join(o.webRoot, 'welcome.html'); if (!existsSync(f)) return false; // The page carries its own sign-in, with only the ways that work here, so it is there at the first paint.
+      const have = [ways.email && 'email', ways.google && 'google', ways.bwenge && 'bwenge', (ways.admin || ways.password) && 'password'].filter(Boolean).join(' '); t.send(res, 200, readFileSync(f, 'utf8').replace('data-ways=""', () => `data-ways="${have}"`).replace('href="/login#bwenge"', () => `href="${esc(ways.bwenge ?? '/login')}"`), HTML, FRESH); return true; }
     return false;
   };
 }

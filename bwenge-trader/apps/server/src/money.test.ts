@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAccess } from './access.js';
+import { createAdmin, hashPassword } from './admin.js';
 import { createAccounts } from './accounts.js';
 import { createAds } from './ads.js';
 import { createApp, type AppOptions } from './app.js';
@@ -73,7 +74,7 @@ describe('people', () => {
 });
 
 async function site(o: Partial<AppOptions> = {}) {
-  const root = dir(), data = dir(), mails: Array<[string, string]> = [], s = shops(); mkdirSync(join(root, 'assets')); writeFileSync(join(root, 'index.html'), '<p>the app</p>'); writeFileSync(join(root, 'welcome.html'), '<p>the front page</p>'); writeFileSync(join(root, 'assets', 'a.js'), '1');
+  const root = dir(), data = dir(), mails: Array<[string, string]> = [], s = shops(); mkdirSync(join(root, 'assets')); writeFileSync(join(root, 'index.html'), '<p>the app</p>'); writeFileSync(join(root, 'welcome.html'), '<p data-ways="">the front page</p>'); writeFileSync(join(root, 'assets', 'a.js'), '1');
   const accounts = createAccounts({ file: join(data, 'a.json') }), ads = createAds({ file: join(data, 'ads.json') }), pay = createPay({ file: join(data, 'p.json'), base: 'https://fx.test', fetcher: s.f, flutterwave: { secret: 'FLWSECK-live', hash: 'word' }, onPaid: (x) => { if (x.ad) ads.start(x.ad); } }), access = createAccess({ file: join(data, 'access.json'), member: pay.member, upgradeUrl: '' });
   const app = createApp({ webRoot: root, login: { user: 'trader', password: 'secret-pass' }, accounts, ads, pay, access, botAdmins: ['boss@x.co'], sendCode: async (e, c) => { mails.push([e, c]); return true; }, ...o }), srv = createServer((a, b) => void app(a, b)); await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r)); servers.push(srv); const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
   const form = (path: string, b: Record<string, string>, h: Record<string, string> = {}) => fetch(`${url}${path}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...h }, body: new URLSearchParams(b) }), jar = (r: Response, name: string) => (r.headers.getSetCookie().find((c) => c.startsWith(`${name}=`)) ?? '').split(';')[0]!;
@@ -82,7 +83,7 @@ async function site(o: Partial<AppOptions> = {}) {
 }
 describe('the way in', () => {
   it('a visitor sees the front page, its files and the prices, and nothing else', async () => {
-    const { url } = await site(), html = { headers: { accept: 'text/html' }, redirect: 'manual' as const }; expect(await (await fetch(url, html)).text()).toContain('the front page'); expect((await fetch(`${url}/assets/a.js`)).status).toBe(200); expect((await fetch(`${url}/api/public`)).status).toBe(200); expect((await fetch(`${url}/api/access`)).status).toBe(401); expect((await fetch(`${url}/api/admin`)).status).toBe(401); expect((await fetch(`${url}/admin`, html)).headers.get('location')).toBe('/login'); for (const p of ['/terms', '/privacy', '/login', '/advertise']) expect((await fetch(`${url}${p}`, html)).status).toBe(200);
+    const { url } = await site(), html = { headers: { accept: 'text/html' }, redirect: 'manual' as const }; expect(await (await fetch(url, html)).text()).toBe('<p data-ways="email password">the front page</p>'); expect((await fetch(`${url}/assets/a.js`)).status).toBe(200); expect((await fetch(`${url}/api/public`)).status).toBe(200); expect((await fetch(`${url}/api/access`)).status).toBe(401); expect((await fetch(`${url}/api/admin`)).status).toBe(401); expect((await fetch(`${url}/admin`, html)).headers.get('location')).toBe('/login'); for (const p of ['/terms', '/privacy', '/login', '/advertise']) expect((await fetch(`${url}${p}`, html)).status).toBe(200);
     expect((await fetch(`${url}/assets/..%2f..%2fpackage.json`)).status).not.toBe(200);
   });
   it('email, then the code, then the app', async () => {
@@ -96,6 +97,16 @@ describe('the way in', () => {
     const SECRET = 's'.repeat(40), { url, jar, enter } = await site({ sso: { secret: SECRET, allowed: '*', loginUrl: 'https://b.test' } }), ticket = (v?: boolean) => { const b = Buffer.from(JSON.stringify({ u: `bw${v}`, e: 'boss@x.co', v, x: Date.now() + 60_000, j: Math.random().toString(36) })).toString('base64url'); return `${b}.${createHmac('sha256', SECRET).update(b).digest('base64url')}`; };
     const as = async (v?: boolean) => { const r = await fetch(`${url}/sso?t=${ticket(v)}`, { redirect: 'manual' }); return (await fetch(`${url}/api/admin`, { headers: { cookie: jar(r, 'bw_session') } })).status; }; expect(await as(undefined)).toBe(403); expect(await as(false)).toBe(403); expect(await as(true)).toBe(200); expect((await (await enter('boss@x.co')).get('/api/admin')).status).toBe(200);
   });
+});
+describe('the admin’s own password', () => {
+  const made = createAdmin('Chief@x.co', 'long enough 1'); if (typeof made !== 'object') throw new Error('admin'); const admin = made;
+  it('opens the desk, as the same person as with a code, and nothing else does', async () => {
+    const { url, form, jar, enter, accounts } = await site({ admin, login: undefined as never }), ok = await form('/login', { email: ' chief@X.co ', password: 'long enough 1' }), cookie = jar(ok, 'bw_session'); expect(ok.status).toBe(303); expect((await fetch(`${url}/api/admin`, { headers: { cookie } })).status).toBe(200); expect((await enter('chief@x.co')).cookie).not.toBe(''); expect(accounts.list().filter((a) => a.email === 'chief@x.co')).toHaveLength(1);
+    for (const b of [{ email: 'chief@x.co', password: 'wrong' }, { email: 'ann@x.co', password: 'long enough 1' }, { password: 'long enough 1' }, { email: 'chief@x.co', password: '' }]) { const r = await form('/login', b as Record<string, string>, { 'x-forwarded-for': Math.random().toString() }); expect(r.status).toBe(401); expect(jar(r, 'bw_session')).toBe(''); }
+    expect((await form('/login', { email: 'chief@x.co', password: 'long enough 1' }, { origin: 'https://evil.example', 'x-forwarded-for': '9' })).status).toBe(403); expect((await (await enter('ann@x.co')).get('/api/admin')).status).toBe(403); 
+  });
+  it('too many wrong tries wait', async () => { const { form } = await site({ admin }); let last = 0; for (let i = 0; i < 7; i++) last = (await form('/login', { email: 'chief@x.co', password: 'no' })).status; expect(last).toBe(429); expect((await form('/login', { email: 'chief@x.co', password: 'long enough 1' })).status).toBe(429); });
+  it('takes a hash instead of the password, and refuses settings that are not safe', () => { const h = createAdmin('a@x.co', hashPassword('long enough 1')); if (typeof h !== 'object') throw new Error('hash'); expect(h.ok('a@x.co', 'long enough 1')).toBe(true); expect(h.ok('a@x.co', 'long enough 2')).toBe(false); expect(createAdmin()).toBeUndefined(); expect(createAdmin('a@x.co', 'short')).toMatch(/10 letters/); expect(createAdmin('', 'long enough 1')).toMatch(/not an email/); expect(createAdmin('a@x.co', 'scrypt:zz:zz')).toMatch(/broken/); });
 });
 describe('the owner’s desk', () => {
   it('sees people and money, gives plans, closes accounts; nobody else gets near it', async () => {

@@ -60,7 +60,7 @@ describe('the bot API', () => {
   const servers: import('node:http').Server[] = [];
   const boot = async () => {
     const { createServer } = await import('node:http'); const { createApp } = await import('./app.js'); const calls: string[] = [];
-    const bot = { status: () => ({ verdict: 'Too early' }), control: (p: object) => { calls.push(`control ${JSON.stringify(p)}`); return {}; }, fund: (n: number) => { calls.push(`fund ${n}`); return n >= 100 ? { ok: true } : { ok: false, error: 'too small' }; }, train: () => { calls.push('train'); return {}; } };
+    const bot = { status: () => ({ verdict: 'Too early' }), look: async () => ({}), drop: () => ({}), control: (p: object) => { calls.push(`control ${JSON.stringify(p)}`); return {}; }, fund: (n: number) => { calls.push(`fund ${n}`); return n >= 100 ? { ok: true } : { ok: false, error: 'too small' }; }, train: () => { calls.push('train'); return {}; } };
     const app = createApp({ webRoot: mkdtempSync(join(tmpdir(), 'botw-')), bot, login: { user: 't', password: 'pw-pw-pw' } }); const s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); servers.push(s);
     const b = `http://127.0.0.1:${(s.address() as import('node:net').AddressInfo).port}`; const ok = await fetch(`${b}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=pw-pw-pw' });
     return { b, c: (ok.headers.get('set-cookie') ?? '').split(';')[0]!, calls };

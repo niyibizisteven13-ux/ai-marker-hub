@@ -67,7 +67,7 @@ The server keeps watching even when no browser is open. When a candle closes it 
 
 * The data key never reaches the browser; the server asks the vendor at most once per candle per timeframe, however many people visit, and serves the last good data if the vendor is down.
 * `/api` routes are rate limited per visitor. Security headers and a strict content policy are on every response.
-* The server is analysis only: it has no order or broker code (`pnpm run ci` enforces this).
+* The server never holds broker passwords. Orders start only from a confirmed ticket or from the owner's bot, and only the MetaTrader add-on sends them (`pnpm run ci` enforces this).
 
 ## Everyone with a Bwenge account, paying with Bwenge credits
 
@@ -77,6 +77,7 @@ On the server, put the **same** 32+ character `TRADER_SSO_SECRET` in `/opt/nexus
 
 Plans are priced in dollars and paid on the site. The money goes straight to your own Flutterwave or Binance account; this server never holds it. Change prices, the text for payments by hand and the rate for francs in `/admin`, under Prices.
 
+0. **You, the admin.** Put `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` and restart. Sign in with *Password* on the front page. That account opens `/admin`, controls the bot and has no limits. To keep the password itself out of the file, run `node scripts/admin-password.mjs` and paste the line it gives. A new password signs everyone out once.
 1. **Who may enter.** `TRADER_ALLOWED_EMAILS=*` lets anyone sign up and shows the front page. `BOT_ADMINS=you@example.com` opens `/admin` for you after you sign in with that address.
 2. **Cards and mobile money.** Open a Flutterwave business account, finish its checks and add the bank account or wallet it pays out to. Put `FLW_SECRET_KEY` in `.env`. Invent a long random text, put it in `FLW_SECRET_HASH`, and enter the same text in Flutterwave's webhook settings with the address `https://YOUR-SITE/pay/hook/flutterwave`. Start with the test key and a test card.
 3. **Binance Pay.** Apply for a Binance merchant account. Once approved, put `BINANCE_PAY_KEY` and `BINANCE_PAY_SECRET` in `.env` and give Binance the address `https://YOUR-SITE/pay/hook/binance`.

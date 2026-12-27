@@ -1,0 +1,3 @@
+// Turns a password into the line for ADMIN_PASSWORD, so the password itself is not kept in .env. usage: node scripts/admin-password.mjs, then type it.
+import { randomBytes, scryptSync } from 'node:crypto'; import { createInterface } from 'node:readline';
+const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY }); rl.question('New password: ', (p) => { rl.close(); const pw = p.trim(); if (pw.length < 10) { console.error('Use 10 letters or more.'); process.exit(1); } const salt = randomBytes(16).toString('hex'); console.log(`ADMIN_PASSWORD=scrypt:${salt}:${scryptSync(pw, salt, 32).toString('hex')}`); });

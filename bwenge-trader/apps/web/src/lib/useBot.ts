@@ -10,24 +10,33 @@ export interface LearningStatus {
   on: boolean; champion: { stopAtr: number; rr: number; maxBars: number; minEdge: number; requireUseful: boolean }; championStat: LearnStat; variants: LearnVariant[]; rules: LearnRule[]; diary: Array<{ day: string; headline: string; lines: string[] }>; events: Array<{ at: number; kind: string; text: string }>;
   causes: Record<string, number>; lessons: number; taught: number; recent: Array<{ at: number; symbol: string; variant: string; real: boolean; direction: string; r: number; outcome: string; causes: string[] }>;
 }
+export interface StopSettings {
+  sides: 'both' | 'buy' | 'sell'; tf: string; candle: 'ai' | 'last' | 'inside' | 'range'; bars: number; buffer: 'atr' | 'fixed'; bufferAtr: number; stop: 'range' | 'atr' | 'fixed'; stopAtr: number; target: 'r' | 'atr' | 'fixed'; targetR: number; targetAtr: number;
+  fixed: Record<string, { buffer: number; stop: number; target: number }>; size: 'risk' | 'lots'; lots: Record<string, number>; minutes: number; maxSpread: Record<string, number>; maxPending: number; sessions: { asia: boolean; london: boolean; newyork: boolean }; news: boolean; oco: boolean;
+}
+export interface BotLeg { side: 'buy' | 'sell'; entry: number; stop: number; target: number; lots: number; risk: number; state: string; note: string; ticket?: string; fill?: number; pnl?: number; now: number | null }
+export interface BotSetup { id: string; mode: 'paper' | 'real'; symbol: string; ref: { kind: 'last' | 'inside' | 'range'; tf: string; bars: number; high: number; low: number }; oco: boolean; at: number; expires: number; why: string; legs: BotLeg[]; account?: string; demo?: boolean }
+export interface BotReal { account: string; label: string; demo: boolean; live: boolean; can: boolean; why: string; balance?: number; equity?: number; free?: number; score: { trades: number; wins: number; net: number; today: number; currency: string }; todayR: number }
 export interface BotStatus {
-  off?: boolean; canControl: boolean; config: { on: boolean; riskPercent: number; dailyLossR: number; brains: { model: boolean; engine: boolean } }; markets: string[];
+  off?: boolean; canControl: boolean; config: { on: boolean; riskPercent: number; dailyLossR: number; brains: { model: boolean; engine: boolean }; entry: 'market' | 'stops'; mode: 'paper' | 'real'; stops: StopSettings }; stops?: { setups: BotSetup[]; other: { waiting: number; open: number } | null; ai: boolean }; real?: BotReal; markets: string[];
   account: Omit<PaperSnap, 'open' | 'closed'> & { open: PaperOrder[]; closed: PaperOrder[] }; verdict: string; todayR: number;
-  byBrain: { model: PaperStats; engine: PaperStats }; byMarket: Record<string, PaperStats>; learning?: LearningStatus; models: Record<string, ModelInfo>; activity: Array<{ at: number; symbol: string; text: string }>;
+  byBrain: { model: PaperStats; engine: PaperStats; stops?: PaperStats }; byMarket: Record<string, PaperStats>; learning?: LearningStatus; models: Record<string, ModelInfo>; activity: Array<{ at: number; symbol: string; text: string }>;
 }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
-/** The AI bot's demo account, refreshed every 15 seconds. `act` switches, funds or retrains it (owner only). */
+/** The AI bot: its settings, its orders and its account. `act` switches, funds or retrains it (owner only). */
 export function useBot() {
   const [status, setStatus] = useState<BotStatus | null>(null); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<string | null>(null); const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const load = useCallback(() => { fetch('/api/bot').then((r) => (r.ok ? r.json() : null)).then((j) => { if (alive.current && j) setStatus(j); }).catch(() => {}); }, []);
-  useEffect(() => { load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, [load]);
-  const act = useCallback(async (path: 'control' | 'fund' | 'train', body: object = {}): Promise<string | null> => {
+  // Orders that wait can fill at any moment, so they are asked for more often.
+  const every = status?.stops?.setups.some((x) => x.legs.some((l) => l.state !== 'closed' && l.state !== 'cancelled' && l.state !== 'expired' && l.state !== 'refused')) ? 4_000 : 15_000;
+  useEffect(() => { load(); }, [load]); useEffect(() => { const t = setInterval(load, every); return () => clearInterval(t); }, [load, every]);
+  const act = useCallback(async (path: 'control' | 'fund' | 'train' | 'drop', body: object = {}): Promise<string | null> => {
     setBusy(true); setMsg(null); let problem: string | null = null;
     try { const r = await fetch(`/api/bot/${path}`, { method: 'POST', headers: H, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) problem = (j.error as string) || 'That did not work.'; }
     catch { problem = 'Could not reach the server.'; } finally { setBusy(false); load(); }
     setMsg(problem); return problem;
   }, [load]);
-  return { status, busy, msg, act };
+  return { status, busy, msg, act, reload: load };
 }

@@ -50,7 +50,27 @@ function plans() { const ul = $('plans'); while (ul.children.length > 1) ul.last
 let ruled = '';
 async function load() {
   try { const r = await fetch(`/api/public${want ? `?chart=${encodeURIComponent(want)}` : ''}`); if (!r.ok) return; data = await r.json() as Public; } catch { return; }
-  if (data.count > 1) $('lead').textContent = `Live charts, signals and AI for ${data.count} markets: forex, gold, crypto and stocks.`;
   live.hidden = !data.chart?.candles.length; if (!live.hidden) { picks(); draw(); } next(); const p = JSON.stringify(data.plans); if (p !== ruled) { ruled = p; plans(); }
 }
 void load(); setInterval(() => { if (!document.hidden && !held) void load(); }, 5000); new ResizeObserver(draw).observe(canvas); void document.fonts?.ready.then(draw);
+
+// Signing in is on this page: the same links lead to the field, and the password form takes the place of the email one.
+const sign = $('sign'), mail = sign.querySelector<HTMLFormElement>('.byemail')!, pass = sign.querySelector<HTMLFormElement>('.bypass')!, swap = $<HTMLAnchorElement>('swap'), canMail = (sign.dataset.ways ?? '').split(' ').includes('email');
+const field = () => (pass.hidden ? canMail ? mail : null : pass)?.querySelector('input') ?? null;
+swap.addEventListener('click', (e) => { e.preventDefault(); const typed = field()?.value ?? ''; pass.hidden = !pass.hidden; mail.hidden = !pass.hidden; swap.textContent = pass.hidden ? 'Password' : canMail ? 'Email code' : 'Back'; const f = field(); if (f) { f.value = typed; f.focus(); } });
+for (const a of document.querySelectorAll<HTMLAnchorElement>('a[href="/login"]')) a.addEventListener('click', (e) => { const f = field(); if (!f || e.metaKey || e.ctrlKey) return; e.preventDefault(); scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); f.focus({ preventScroll: true }); });
+for (const f of [mail, pass]) f.addEventListener('submit', () => { const b = f.querySelector('button')!; setTimeout(() => { b.disabled = true; b.textContent = 'One moment'; }); }); addEventListener('pageshow', () => { for (const f of [mail, pass]) { const b = f.querySelector('button')!; b.disabled = false; b.textContent = f === mail ? 'Start free' : 'Sign in'; } });
+
+/** How the bot waits, drawn, not a record of a trade: a quiet range, an order on each side, one fills and the other goes. */
+const SHOW = [[52, 40, 43], [43, 47, 60], [58, 50, 48], [48, 55, 57], [55, 46, 44], [46, 49, 52], [49, 45, 43], [45, 52, 54], [52, 48, 46], [48, 51, 53], [51, 47, 45], [47, 50, 53], [50, 46, 45], [46, 51, 53], [51, 54, 56], [54, 69, 71], [69, 66, 73], [66, 78, 80], [78, 75, 81], [75, 90, 92]], HI = 58.5, LO = 41.5, stage = $<HTMLCanvasElement>('wait');
+function wait(t: number) {
+  const W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(3, devicePixelRatio || 1); if (!W) return; if (stage.width !== Math.round(W * dpr)) { stage.width = Math.round(W * dpr); stage.height = Math.round(H * dpr); } const g = stage.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const y = (p: number) => H - ((p - 22) / 76) * H, room = Math.min(190, W * 0.34), step = (W - room) / SHOW.length, at = Math.min(SHOW.length, t), filled = at >= 15.55, gone = Math.max(0, Math.min(1, (at - 15.55) / 1.2)), shown = Math.max(0, Math.min(1, (at - 9) / 1.5));
+  g.fillStyle = `rgba(255,255,255,${0.055 * shown})`; g.fillRect(step * 5, y(57), step * 10, y(42.4) - y(57));
+  SHOW.forEach(([o, c, x], i) => { const f = Math.max(0, Math.min(1, at - i)); if (!f) return; const cl = o! + (c! - o!) * f, up = cl >= o!, hi = Math.max(o!, cl) + (up ? 1.6 : 1) * f, lo = Math.min(o!, cl, f > 0.5 ? Math.min(x!, o!, c!) : o!) - 0.6 * f, px = i * step + step / 2, w = Math.max(4, step * 0.6); g.fillStyle = up ? '#f2f2f2' : '#5e5e5e'; g.fillRect(px - 0.75, y(hi), 1.5, y(lo) - y(hi)); g.fillRect(px - w / 2, y(Math.max(o!, cl)), w, Math.max(1.5, y(Math.min(o!, cl)) - y(Math.max(o!, cl)))); });
+  const line = (p: number, color: string, word: string, a: number, solid = false) => { if (a <= 0) return; g.globalAlpha = a; g.strokeStyle = color; g.lineWidth = 1.5; g.setLineDash(solid ? [] : [7, 6]); g.beginPath(); g.moveTo(step * (solid ? 15 : 9), y(p)); g.lineTo(W, y(p)); g.stroke(); g.setLineDash([]); g.font = `600 ${W < 560 ? 13 : 15}px "Geist Variable", sans-serif`; g.textAlign = 'right'; g.fillStyle = color; g.fillText(word, W - 18, y(p) - 9); g.globalAlpha = 1; };
+  line(HI, '#fff', filled ? 'Bought' : 'Buy stop', shown, filled); line(LO, '#fff', gone ? 'Sell stop, off' : 'Sell stop', shown * (1 - gone * 0.72)); if (filled) line(88, GREEN, 'Target', gone, true);
+}
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches; let from = 0, seen = false; const LOOP = 11_500;
+const play = (n: number) => { if (!seen) return; if (!from) from = n; wait(((n - from) % LOOP) / 400); requestAnimationFrame(play); };
+if (still) new ResizeObserver(() => wait(99)).observe(stage); else new IntersectionObserver(([e]) => { const was = seen; seen = !!e?.isIntersecting; if (seen && !was) { from = 0; requestAnimationFrame(play); } }, { threshold: 0.25 }).observe(stage);
