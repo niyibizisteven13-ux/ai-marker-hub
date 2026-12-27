@@ -1,6 +1,6 @@
 /* Markets, symbol search, the live signal line and news. */
 .up { color: var(--green); } .down { color: var(--red); }
-.mk { display: grid; gap: 12px; } .mk ul, .calls ul, .ss ul { list-style: none; margin: 0; padding: 0; }
+.mk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .mk ul, .calls ul, .ss ul { list-style: none; margin: 0; padding: 0; }
 .mk h3 { margin: 8px 0 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .mk-find { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px; border-radius: 20px; background: #141414; color: var(--muted); border: 1px solid transparent; } .mk-find:focus-within { border-color: #555; } .mk-find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 14px; } .mk-find input::placeholder { color: var(--muted); }
 .mk-views { display: flex; gap: 0; margin: 0 -20px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; } .mk-views button { flex: none; height: 32px; padding: 0 7px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; } .mk-views svg { display: block; } .mk-views button:hover { color: var(--text); } .mk-views button.on { color: var(--text); background: #1f1f1f; } .mk-views em { margin-left: 5px; font-style: normal; color: var(--text); font-variant-numeric: tabular-nums; }

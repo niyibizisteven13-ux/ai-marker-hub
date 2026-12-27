@@ -19,7 +19,7 @@ const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 
 const dt = full;
 
 export interface Mt5Props {
-  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Live signals over every market, counted on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; onSearch: () => void;
+  symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Every live signal in one line, at the top of Markets. */ strip: ReactNode; /** How many there are, on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; onSearch: () => void;
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
   paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
@@ -46,7 +46,7 @@ export function Mt5Shell(p: Mt5Props) {
       <section className="mt5-page">
         {p.tab === 'quotes' && <div className="m5-quotes">
           <header className="m5-bar"><b>Markets</b>{p.marketText && <span className="m5-chip">{p.marketText}</span>}<button className="iconbtn" onClick={() => p.setSub('news')} aria-label="News"><Icon name="news" size={20} /></button></header>
-          {p.quotes}
+          {p.strip}{p.quotes}
         </div>}
         {p.tab === 'chart' && <div className="m5-chart">
           <header className="ph-head" onPointerDown={(e) => { x0.current = e.clientX; swiped.current = false; }} onPointerCancel={() => { x0.current = null; }} onPointerUp={(e) => { const dx = x0.current === null ? 0 : e.clientX - x0.current; x0.current = null; if (Math.abs(dx) > 44) { swiped.current = true; step(dx < 0 ? 1 : -1); } }}>
