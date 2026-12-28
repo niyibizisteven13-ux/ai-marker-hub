@@ -50,7 +50,7 @@ export function PinePanel({ studies, candles, symbol, tf, live, ai, say }: { stu
         <h5>Examples</h5>{EXAMPLES.map((e) => <button key={e.name} className="mrow" data-close onClick={() => dock.load(e.code)}><span>{e.name}</span></button>)}
       </Menu>
       <span className="grow" />
-      {on && <button className="dbtn" onClick={() => studies.edit(on.uid)}>Settings</button>}<button className="dbtn" onClick={save} disabled={!dirty} title="Save (Ctrl S)">Save</button><button className="dbtn pri" onClick={() => void add()} disabled={!draft.code.trim() || (!!on && on.code === draft.code)} title="Ctrl Enter">{on ? 'Update chart' : 'Add to chart'}</button>
+      {on && res?.out?.report && <button className="dbtn" onClick={() => { dock.test(on.uid); dock.open('tester'); }}>Results</button>}{on && <button className="dbtn" onClick={() => studies.edit(on.uid)}>Settings</button>}<button className="dbtn" onClick={save} disabled={!dirty} title="Save (Ctrl S)">Save</button><button className="dbtn pri" onClick={() => void add()} disabled={!draft.code.trim() || (!!on && on.code === draft.code)} title="Ctrl Enter">{on ? 'Update chart' : 'Add to chart'}</button>
     </div>
     <Suspense fallback={<div className="pine-code pine-wait"><Spark size={32} /></div>}><Editor doc={draft.id} code={draft.code} fault={fault} jump={jump} onChange={(c) => dock.edit(c.slice(0, PINE_MAX))} onSave={save} onRun={() => void add()} /></Suspense>
     {seeLogs && logs.length > 0 && <ul className="pine-logs" aria-label="Logs">{logs.map((l, i) => <li key={i} className={l.level}>{l.text}</li>)}</ul>}

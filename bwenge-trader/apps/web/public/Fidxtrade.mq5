@@ -3,10 +3,12 @@
 //| Shows your account in Fidxtrade and Fidxtrade's signals here.    |
 //| Trading is off until you set AllowTrading. Then it carries out   |
 //| only what you confirm in Fidxtrade, inside the limits below.     |
+//| The AI bot may place buy stops and sell stops by itself only if  |
+//| you also set AllowBot, and choose real money for it in Fidxtrade.|
 //+------------------------------------------------------------------+
 #property copyright "Fidxtrade"
-#property version   "2.00"
-#property description "Your account in Fidxtrade, live signals on this chart. It trades only if you turn that on, and only what you confirm."
+#property version   "3.00"
+#property description "Your account in Fidxtrade, live signals on this chart. It trades only if you turn that on. The AI bot has a switch of its own."
 
 input string Address       = "https://trader.bwenge.space"; // Fidxtrade address
 input string Key           = "";                            // Your key (from Fidxtrade)
@@ -18,6 +20,9 @@ input bool   AllowTrading     = false;                      // Carry out orders 
 input double MaxRiskPercent   = 2.0;                        // Most one trade may lose, % of equity
 input double MaxDayLossPercent = 5.0;                       // No new trades after losing this in a day, %
 input int    MaxOpenTrades    = 5;                          // Most trades open at once
+
+input bool   AllowBot         = false;                      // Let the AI bot place buy stops and sell stops by itself
+input int    MaxBotOrders     = 4;                          // Most bot orders waiting at once
 
 #define PREFIX "fidx_"
 #define MAGIC 7304126
@@ -32,6 +37,8 @@ bool   first = true, resend = true;
 int    dealsSent = -1;
 string asked = "";                          // the market a ticket is open for in Fidxtrade
 bool   hurry = false;
+string eyes[];                              // the markets the bot follows
+int    guarded = -100;                      // when an order was last taken off here
 int    beat = 0;
 string acted[];                             // orders already carried out, so none can run twice
 string did[];                               // answers Fidxtrade has not confirmed yet
@@ -54,9 +61,13 @@ void OnDeinit(const int reason)
 
 void OnTick() { }
 
+//--- Something changed in the account: the other order of a pair must go at once
+void OnTrade() { Guard(); }
+
 void OnTimer()
 {
    beat++;
+   Guard();
    if(!hurry && beat % 3 != 1) return;                // once a second while a ticket is open, else every three
    if(StringLen(Key) >= 20) Sync();
    Panel();
@@ -110,6 +121,40 @@ string AccountJson()
    return(j + "}");
 }
 
+//--- The bot's own mark on an order, or nothing. FXO: one fills, the other goes. FXI: on its own. Then the plan, the side and the minute it ends
+string Tag(const long magic, const string text)
+{
+   string part[];
+   if(magic != MAGIC || StringSplit(text, '-', part) != 4 || (part[0] != "FXO" && part[0] != "FXI")) return("");
+   return(text);
+}
+
+//--- Every order that waits, the person's own too
+string WaitJson()
+{
+   string j = "[";
+   int n = OrdersTotal(), put = 0;
+   for(int i = 0; i < n && put < 100; i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0) continue;
+      long type = OrderGetInteger(ORDER_TYPE), until = OrderGetInteger(ORDER_TIME_EXPIRATION);
+      if(type == ORDER_TYPE_BUY || type == ORDER_TYPE_SELL) continue;
+      if(put > 0) j += ",";
+      j += "{" + Pair("id", Quote(IntegerToString((long)ticket)));
+      j += "," + Pair("symbol", Quote(OrderGetString(ORDER_SYMBOL)));
+      j += "," + Pair("side", (type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP_LIMIT) ? "\"long\"" : "\"short\"");
+      j += "," + Pair("lots", Num(OrderGetDouble(ORDER_VOLUME_CURRENT)));
+      j += "," + Pair("price", Num(OrderGetDouble(ORDER_PRICE_OPEN)));
+      j += "," + Pair("sl", Num(OrderGetDouble(ORDER_SL)));
+      j += "," + Pair("tp", Num(OrderGetDouble(ORDER_TP)));
+      j += "," + Pair("tag", Quote(Tag(OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT))));
+      j += "," + Pair("until", until > 0 ? IntegerToString(Utc(until * 1000)) : "0") + "}";
+      put++;
+   }
+   return(j + "]");
+}
+
 string OpenJson()
 {
    string j = "[";
@@ -128,6 +173,7 @@ string OpenJson()
       j += "," + Pair("sl", Num(PositionGetDouble(POSITION_SL)));
       j += "," + Pair("tp", Num(PositionGetDouble(POSITION_TP)));
       j += "," + Pair("profit", Num(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2));
+      j += "," + Pair("tag", Quote(Tag(PositionGetInteger(POSITION_MAGIC), PositionGetString(POSITION_COMMENT))));
       j += "," + Pair("time", IntegerToString(Utc((long)PositionGetInteger(POSITION_TIME_MSC)))) + "}";
       put++;
    }
@@ -138,7 +184,7 @@ string OpenJson()
 string DoneJson()
 {
    long   ids[], times[];
-   string names[];
+   string names[], tags[];
    int    sides[];
    double volIn[], volOut[], net[];
    int count = 0, total = HistoryDealsTotal();
@@ -159,6 +205,8 @@ string DoneJson()
          ArrayResize(ids, count, 256);
          ArrayResize(times, count, 256);
          ArrayResize(names, count, 256);
+         ArrayResize(tags, count, 256);
+         tags[at] = "";
          ArrayResize(sides, count, 256);
          ArrayResize(volIn, count, 256);
          ArrayResize(volOut, count, 256);
@@ -177,6 +225,7 @@ string DoneJson()
       {
          volIn[at] += volume;
          sides[at] = (type == DEAL_TYPE_BUY) ? 1 : -1;
+         tags[at] = Tag(HistoryDealGetInteger(deal, DEAL_MAGIC), HistoryDealGetString(deal, DEAL_COMMENT));
       }
       else volOut[at] += volume;
    }
@@ -191,6 +240,7 @@ string DoneJson()
       j += "," + Pair("side", sides[i] > 0 ? "\"long\"" : "\"short\"");
       j += "," + Pair("lots", Num(volIn[i]));
       j += "," + Pair("net", Num(net[i], 2));
+      if(tags[i] != "") j += "," + Pair("tag", Quote(tags[i]));
       j += "," + Pair("time", IntegerToString(Utc(times[i]))) + "}";
       put++;
    }
@@ -228,6 +278,15 @@ string Blocked()
    return("");
 }
 
+//--- The bot's own switch, on top of the ones above
+string BotBlocked()
+{
+   string why = Blocked();
+   if(why != "") return(why);
+   if(!AllowBot) return("The bot is off in the add-on. Set AllowBot to true.");
+   return("");
+}
+
 string LimitsJson()
 {
    return("{" + Pair("risk", Num(MaxRiskPercent, 2)) + "," + Pair("day", Num(MaxDayLossPercent, 2)) + "," + Pair("open", IntegerToString(MaxOpenTrades)) + "}");
@@ -259,6 +318,20 @@ string QuoteJson(const string symbol)
    return(j + "}");
 }
 
+string QuotesJson()
+{
+   string j = "[";
+   int n = ArraySize(eyes), put = 0;
+   for(int i = 0; i < n; i++)
+   {
+      string one = QuoteJson(eyes[i]);
+      if(one == "null") continue;
+      j += (put > 0 ? "," : "") + one;
+      put++;
+   }
+   return(j + "]");
+}
+
 //--- What today has cost so far, open trades included. Negative is a loss
 double Today(double &closed)
 {
@@ -277,11 +350,11 @@ double Today(double &closed)
    return(closed + AccountInfoDouble(ACCOUNT_EQUITY) - AccountInfoDouble(ACCOUNT_BALANCE));
 }
 
-void Told(const string id, const bool ok, const bool sure, const double price, const double lots, const string text)
+void Told(const string id, const bool ok, const bool sure, const double price, const double lots, const string text, const ulong ticket = 0)
 {
    int n = ArraySize(did);
    ArrayResize(did, n + 1, 8);
-   did[n] = "{" + Pair("id", Quote(id)) + "," + Pair("ok", ok ? "true" : "false") + "," + Pair("sure", sure ? "true" : "false") + "," + Pair("price", Num(price)) + "," + Pair("lots", Num(lots)) + "," + Pair("text", Quote(text)) + "}";
+   did[n] = "{" + Pair("id", Quote(id)) + "," + Pair("ok", ok ? "true" : "false") + "," + Pair("sure", sure ? "true" : "false") + "," + Pair("price", Num(price)) + "," + Pair("lots", Num(lots)) + "," + Pair("ticket", Quote(IntegerToString((long)ticket))) + "," + Pair("text", Quote(text)) + "}";
    Print("Fidxtrade: ", text);
    hurry = true;
 }
@@ -310,10 +383,10 @@ bool Send(MqlTradeRequest &want, MqlTradeResult &got, bool &sure, string &text)
    ZeroMemory(check);
    ZeroMemory(got);
    ResetLastError();
-   if(!OrderCheck(want, check)) { text = "Your broker would not take it: " + (check.comment == "" ? IntegerToString((long)check.retcode) : check.comment); return(false); }
+   if(want.action != TRADE_ACTION_REMOVE && !OrderCheck(want, check)) { text = "Your broker would not take it: " + (check.comment == "" ? IntegerToString((long)check.retcode) : check.comment); return(false); }
    ResetLastError();
    bool sent = OrderSend(want, got);
-   if(sent && (got.retcode == TRADE_RETCODE_DONE || got.retcode == TRADE_RETCODE_DONE_PARTIAL || (want.action == TRADE_ACTION_SLTP && got.retcode == TRADE_RETCODE_NO_CHANGES))) return(true);
+   if(sent && (got.retcode == TRADE_RETCODE_DONE || got.retcode == TRADE_RETCODE_DONE_PARTIAL || (want.action == TRADE_ACTION_SLTP && got.retcode == TRADE_RETCODE_NO_CHANGES) || (want.action == TRADE_ACTION_PENDING && got.retcode == TRADE_RETCODE_PLACED))) return(true);
    if(got.retcode == 0 || got.retcode == TRADE_RETCODE_PLACED || got.retcode == TRADE_RETCODE_TIMEOUT || got.retcode == TRADE_RETCODE_CONNECTION)
    {
       sure = false;
@@ -435,15 +508,169 @@ void Change(const string id, const ulong ticket, const string symbol, const doub
    Told(id, true, true, now, lots, "Stop moved to " + DoubleToString(stop, digits) + (target > 0.0 ? ", target " + DoubleToString(target, digits) : ", no target"));
 }
 
+//--- Is there a trade, open or finished, whose mark starts like this?
+bool Filled(const string mark)
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0) continue;
+      if(PositionGetInteger(POSITION_MAGIC) == MAGIC && StringFind(PositionGetString(POSITION_COMMENT), mark) == 0) return(true);
+   }
+   if(!HistorySelect(TimeTradeServer() - 3 * 86400, TimeTradeServer() + 86400)) return(false);
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+   {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_IN || HistoryDealGetInteger(deal, DEAL_MAGIC) != MAGIC) continue;
+      if(StringFind(HistoryDealGetString(deal, DEAL_COMMENT), mark) == 0) return(true);
+   }
+   return(false);
+}
+
+bool TakeOff(const ulong ticket, const string symbol, bool &sure, string &text)
+{
+   MqlTradeRequest want;
+   MqlTradeResult got;
+   ZeroMemory(want);
+   want.action = TRADE_ACTION_REMOVE;
+   want.order = ticket;
+   want.symbol = symbol;
+   return(Send(want, got, sure, text));
+}
+
+//--- Looks after the bot's waiting orders on this computer, also while Fidxtrade cannot be reached: one filled, the other goes; past its time, it goes
+void Guard()
+{
+   if(beat - guarded < 3 || OrdersTotal() == 0 || Blocked() != "") return;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0) continue;
+      string part[];
+      string tag = Tag(OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT)), symbol = OrderGetString(ORDER_SYMBOL);
+      if(tag == "") continue;
+      StringSplit(tag, '-', part);
+      bool over = (long)TimeGMT() >= StringToInteger(part[3]) * 60;
+      if(!over && !(part[0] == "FXO" && Filled("FXO-" + part[1] + (part[2] == "B" ? "-S-" : "-B-")))) continue;
+      bool sure = true;
+      string text = "";
+      if(TakeOff(ticket, symbol, sure, text)) Print("Fidxtrade: ", over ? "an order expired and was taken off" : "the other order filled, this one was taken off");
+      else guarded = beat;                            // try again in a few seconds
+      hurry = true;
+   }
+}
+
+//--- A buy stop above the price or a sell stop below it, for the bot, with every limit checked here again
+void Place(const string id, const string symbol, const bool buy, const double lots, const double level, const double stop, const double target, const string tag, const double widest)
+{
+   MqlTick tick;
+   string part[];
+   if(Tag(MAGIC, tag) == "" || StringSplit(tag, '-', part) != 4) { Told(id, false, true, 0.0, 0.0, "Bad order"); return; }
+   if(!SymbolSelect(symbol, true) || !SymbolInfoTick(symbol, tick) || tick.bid <= 0.0) { Told(id, false, true, 0.0, 0.0, "No price for " + symbol); return; }
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY), loss = 0.0, closed = 0.0, margin = 0.0, room = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * SymbolInfoDouble(symbol, SYMBOL_POINT);
+   long until = StringToInteger(part[3]) * 60, left = until - (long)TimeGMT();
+   if(left < 60) { Told(id, false, true, 0.0, 0.0, "It would expire at once"); return; }
+   if(widest > 0.0 && tick.ask - tick.bid > widest) { Told(id, false, true, 0.0, 0.0, "The spread is too wide now"); return; }
+   if(buy ? level <= tick.ask + room : level >= tick.bid - room) { Told(id, false, true, 0.0, 0.0, "The price is already too close"); return; }
+   if(stop <= 0.0 || (buy ? stop >= level - room : stop <= level + room)) { Told(id, false, true, 0.0, 0.0, "The stop is on the wrong side or too close"); return; }
+   if(target <= 0.0 || (buy ? target <= level + room : target >= level - room)) { Told(id, false, true, 0.0, 0.0, "The target is on the wrong side or too close"); return; }
+   if(!OrderCalcProfit(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, symbol, lots, level, stop, loss) || loss >= 0.0 || equity <= 0.0) { Told(id, false, true, 0.0, 0.0, "The risk could not be worked out. Nothing was sent."); return; }
+   if(-loss > equity * MaxRiskPercent / 100.0 * 1.05) { Told(id, false, true, 0.0, 0.0, "Risks more than your limit of " + DoubleToString(MaxRiskPercent, 1) + "%"); return; }
+   if(!OrderCalcMargin(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, symbol, lots, level, margin) || margin > AccountInfoDouble(ACCOUNT_MARGIN_FREE)) { Told(id, false, true, 0.0, 0.0, "Not enough free margin."); return; }
+
+   //--- The other half of a pair does not count as one more trade: only one of the two can become one
+   int mine = 0, more = 0;
+   string pair = part[0] + "-" + part[1] + "-";
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      if(OrderGetTicket(i) == 0) continue;
+      string other = Tag(OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT));
+      if(other == "") continue;
+      if(other == tag) { Told(id, false, true, 0.0, 0.0, "This order is already there"); return; }
+      mine++;
+      if(!(part[0] == "FXO" && StringFind(other, pair) == 0)) more++;
+   }
+   if(Filled(pair + part[2] + "-")) { Told(id, false, true, 0.0, 0.0, "This order already filled"); return; }
+   if(part[0] == "FXO" && Filled(pair)) { Told(id, false, true, 0.0, 0.0, "The other order already filled"); return; }
+   if(mine >= MaxBotOrders) { Told(id, false, true, 0.0, 0.0, "The bot already has your limit of " + IntegerToString(MaxBotOrders) + " orders waiting"); return; }
+   if(MaxOpenTrades > 0 && PositionsTotal() + more >= MaxOpenTrades) { Told(id, false, true, 0.0, 0.0, "You already have your limit of " + IntegerToString(MaxOpenTrades) + " trades"); return; }
+   double today = Today(closed), start = AccountInfoDouble(ACCOUNT_BALANCE) - closed;
+   if(MaxDayLossPercent > 0.0 && today < 0.0 && -today >= start * MaxDayLossPercent / 100.0) { Told(id, false, true, 0.0, 0.0, "You reached your loss limit for today"); return; }
+   if(AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING && (PositionSelect(symbol) || (mine > 0 && part[0] != "FXO"))) { Told(id, false, true, 0.0, 0.0, "This account holds one trade per market. Close it first."); return; }
+
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   MqlTradeRequest want;
+   MqlTradeResult got;
+   MqlTradeCheckResult check;
+   ZeroMemory(want);
+   ZeroMemory(check);
+   want.action = TRADE_ACTION_PENDING;
+   want.symbol = symbol;
+   want.volume = lots;
+   want.type = buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
+   want.price = NormalizeDouble(level, digits);
+   want.sl = NormalizeDouble(stop, digits);
+   want.tp = NormalizeDouble(target, digits);
+   want.magic = MAGIC;
+   want.comment = tag;
+   want.type_filling = ORDER_FILLING_RETURN;
+   if(!OrderCheck(want, check) && check.retcode == TRADE_RETCODE_INVALID_FILL) want.type_filling = Filling(symbol);
+   want.type_time = ORDER_TIME_GTC;                   // a broker without end times: Guard takes it off
+   if((SymbolInfoInteger(symbol, SYMBOL_EXPIRATION_MODE) & SYMBOL_EXPIRATION_SPECIFIED) == SYMBOL_EXPIRATION_SPECIFIED)
+   {
+      want.type_time = ORDER_TIME_SPECIFIED;
+      want.expiration = (datetime)(TimeTradeServer() + left);
+   }
+   bool sure = true;
+   string text = "";
+   if(!Send(want, got, sure, text)) { Told(id, false, sure, 0.0, 0.0, text); return; }
+   Told(id, true, true, want.price, lots, (buy ? "Buy stop " : "Sell stop ") + DoubleToString(lots, 2) + " " + symbol + " at " + DoubleToString(want.price, digits), got.order);
+}
+
+//--- Only the bot's own orders can be taken off from here
+void Remove(const string id, const ulong ticket, const string symbol, const string tag)
+{
+   bool sure = true;
+   string text = "";
+   if(!OrderSelect(ticket)) { Told(id, false, true, 0.0, 0.0, "That order is no longer waiting"); return; }
+   if(OrderGetInteger(ORDER_MAGIC) != MAGIC || OrderGetString(ORDER_SYMBOL) != symbol) { Told(id, false, true, 0.0, 0.0, "That is not an order of the bot"); return; }
+   if(!TakeOff(ticket, symbol, sure, text)) { Told(id, false, sure, 0.0, 0.0, text); return; }
+   Told(id, true, true, 0.0, 0.0, "Order taken off", ticket);
+}
+
+bool Once(const string id)
+{
+   int n = ArraySize(acted);
+   for(int i = 0; i < n; i++) if(acted[i] == id) return(false);
+   if(n >= 500) { ArrayRemove(acted, 0, 100); n = ArraySize(acted); }
+   ArrayResize(acted, n + 1, 64);
+   acted[n] = id;
+   return(true);
+}
+
+//--- P | id | account mark | place, remove or close | market | B or S | lots | level | stop | target | ticket | the bot's mark | widest spread
+void ActBot(string &part[])
+{
+   string id = part[1];
+   if(!Once(id)) return;
+   string why = (part[3] == "place") ? BotBlocked() : Blocked();
+   if(why != "") { Told(id, false, true, 0.0, 0.0, why); return; }
+   if(part[2] == "" || part[2] != Mark()) { Told(id, false, true, 0.0, 0.0, "MetaTrader is on another account now"); return; }
+   ulong ticket = (ulong)StringToInteger(part[10]);
+   if(part[3] == "place") Place(id, part[4], part[5] == "B", StringToDouble(part[6]), StringToDouble(part[7]), StringToDouble(part[8]), StringToDouble(part[9]), part[11], StringToDouble(part[12]));
+   else if(part[3] == "remove") Remove(id, ticket, part[4], part[11]);
+   else if(part[3] == "close")
+   {
+      if(PositionSelectByTicket(ticket) && PositionGetInteger(POSITION_MAGIC) != MAGIC) { Told(id, false, true, 0.0, 0.0, "That is not a trade of the bot"); return; }
+      Close(id, ticket, part[4]);
+   }
+   else Told(id, false, true, 0.0, 0.0, "This add-on is too old for that. Download it again");
+}
+
 //--- O | id | account mark | open, close or change | market | B or S | lots | price seen | most it may differ | stop | target | ticket
 void Act(string &part[])
 {
    string id = part[1];
-   int n = ArraySize(acted);
-   for(int i = 0; i < n; i++) if(acted[i] == id) return;
-   if(n >= 500) { ArrayRemove(acted, 0, 100); n = ArraySize(acted); }
-   ArrayResize(acted, n + 1, 64);
-   acted[n] = id;
+   if(!Once(id)) return;
    string why = Blocked();
    if(why != "") { Told(id, false, true, 0.0, 0.0, why); return; }
    if(part[2] == "" || part[2] != Mark()) { Told(id, false, true, 0.0, 0.0, "MetaTrader is on another account now"); return; }
@@ -461,10 +688,14 @@ void Sync()
    HistorySelect(TimeCurrent() - 365 * 86400, TimeCurrent() + 86400);
    int deals = HistoryDealsTotal();
    bool full = resend || deals != dealsSent;
-   string body = "{" + Pair("account", AccountJson()) + "," + Pair("open", OpenJson()) + "," + Pair("names", NamesJson());
+   string waiting = WaitJson();                        // before the open trades: an order that fills in between is then in both, never in none
+   string body = "{" + Pair("account", AccountJson()) + "," + Pair("wait", waiting) + "," + Pair("open", OpenJson()) + "," + Pair("names", NamesJson());
    string why = Blocked();
    int answers = ArraySize(did);
    body += "," + Pair("mark", Quote(Mark())) + "," + Pair("trade", why == "" ? "true" : "false") + "," + Pair("why", Quote(why)) + "," + Pair("limits", LimitsJson());
+   why = BotBlocked();
+   body += "," + Pair("bot", why == "" ? "true" : "false") + "," + Pair("botwhy", Quote(why));
+   if(ArraySize(eyes) > 0) body += "," + Pair("quotes", QuotesJson());
    if(asked != "") body += "," + Pair("quote", QuoteJson(asked));
    if(answers > 0) body += "," + Pair("did", DidJson(answers));
    if(full) body += "," + Pair("done", DoneJson());
@@ -495,12 +726,14 @@ void Sync()
    string wanted = "";
    if(full) { dealsSent = deals; resend = false; }
    else if(deals > 1 && StringToInteger(part[1]) == 0 && !first) resend = (MathRand() % 100 == 0);   // the server lost its copy: send it again now and then
-   int count = 0;
+   int count = 0, looks = 0;
    for(int i = 1; i < n; i++)
    {
       int fields = StringSplit(lines[i], '|', part);
       if(fields == 2 && part[0] == "Q") { wanted = part[1]; hurry = true; continue; }
+      if(fields == 2 && part[0] == "W" && looks < 8) { looks++; ArrayResize(eyes, looks); eyes[looks - 1] = part[1]; continue; }
       if(fields == 12 && part[0] == "O") { Act(part); continue; }
+      if(fields == 13 && part[0] == "P") { ActBot(part); continue; }
       if(fields < 9 || part[0] != "C") continue;
       count++;
       ArrayResize(calls, count, 16);
@@ -515,6 +748,7 @@ void Sync()
       Announce(calls[count - 1]);
    }
    ArrayResize(calls, count, 16);
+   ArrayResize(eyes, looks);
    asked = wanted;
    first = false;
 }
@@ -596,7 +830,7 @@ void Panel()
 {
    color ink = (color)ChartGetInteger(0, CHART_COLOR_FOREGROUND), up = C'46,160,110', down = C'224,86,86';
    bool on = (status == "Connected");
-   Label("title", 0, on ? (Blocked() == "" ? "Fidxtrade  Trading on" : "Fidxtrade  Connected") : "Fidxtrade  Not connected", ink, 10);
+   Label("title", 0, on ? (BotBlocked() == "" ? "Fidxtrade  Trading on, bot on" : Blocked() == "" ? "Fidxtrade  Trading on" : "Fidxtrade  Connected") : "Fidxtrade  Not connected", ink, 10);
    int here = -1, n = on ? ArraySize(calls) : 0;
    for(int i = 0; i < n; i++) if(calls[i].symbol == _Symbol) { here = i; break; }
    double gap = 0.0;

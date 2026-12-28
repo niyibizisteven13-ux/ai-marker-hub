@@ -7,6 +7,7 @@ export * from './market.js';
 export * from './symbols.js';
 export * from './stockHours.js';
 export * from './newsTags.js';
+export * from './releases.js';
 export * from './hyperliquid.js';
 export * from './kraken.js';
 export * from './binance.js';

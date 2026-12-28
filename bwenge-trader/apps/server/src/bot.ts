@@ -2,6 +2,8 @@ import { specOf } from '@bwenge/data';
 import type { Signal } from '@bwenge/engine';
 import type { Outlook } from './predict.js';
 import type { PaperOrder } from './paper.js';
+import { DEFAULT_BREAKOUT, type BreakoutConfig } from './breakout.js';
+import type { Mode } from './pending.js';
 import { CHAMPION, pickSide, type Variant } from './shadow.js';
 
 /**
@@ -11,11 +13,13 @@ import { CHAMPION, pickSide, type Variant } from './shadow.js';
  *            (enter at the close, stop 1.5 ATR, target 1.5R, out after 48 bars).
  *  - engine: follows the rules engine's own signals (its entry, stop and target).
  * Every trade still passes the same limits: market open, fresh data, no big news, one trade per brain per market, a daily loss stop, and the
- * trade memory's warning when trades like it have mostly lost. Paper money only: no real order is ever placed.
+ * trade memory's warning when trades like it have mostly lost.
+ * There are two ways in. `market` is the one above, on paper money only. `stops` waits outside a quiet range with a buy stop and a sell stop
+ * (breakout.ts decides, pending.ts carries it out), on paper money or, when the owner chose and confirmed it, at their own broker.
  */
 export type Brain = 'model' | 'engine';
-export interface BotConfig { on: boolean; riskPercent: number; dailyLossR: number; brains: Record<Brain, boolean> }
-export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true } };
+export interface BotConfig { on: boolean; riskPercent: number; dailyLossR: number; brains: Record<Brain, boolean>; entry: 'market' | 'stops'; mode: Mode; stops: BreakoutConfig }
+export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true }, entry: 'market', mode: 'paper', stops: DEFAULT_BREAKOUT };
 /** The rules the move book (the model's training data) used, so the model's numbers mean what they say. */
 export const MODEL_RULES = { stopAtr: 1.5, rr: 1.5, maxBars: 48 } as const;
 
@@ -32,16 +36,16 @@ export type Decision =
 const r2 = (n: number, d = 2) => { const f = 10 ** d; return Math.round(n * f) / f; };
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/** What holds for both ways in: a reason not to trade this market at all now, or null. */
+export function gate(v: Pick<MarketView, 'symbol' | 'open' | 'dataProblem' | 'newsBlock'>, cfg: BotConfig, todayR: number): string | null {
+  if (!cfg.on) return 'The bot is switched off.'; if (!v.open) return `${specOf(v.symbol).name} is closed.`; if (v.dataProblem) return v.dataProblem;
+  if (todayR <= -cfg.dailyLossR) return `Daily loss stop: ${r2(todayR)}R today (limit -${cfg.dailyLossR}R). Trading again tomorrow (UTC).`; return v.newsBlock ?? null;
+}
 /** What the bot would do on this market right now. Pure: the caller executes the trades and logs the skips. */
 /** What the learning loop adds: the champion variant whose rules the real demo account trades, and the rulebook's size multiplier for a trade. */
 export interface Learned { champion: Variant; sizeMult: (direction: 'long' | 'short') => number }
 export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR: number, warn: (direction: 'long' | 'short', why: string) => string | null, learned: Learned = { champion: CHAMPION, sizeMult: () => 1 }): Decision[] {
-  const name = specOf(v.symbol).name;
-  if (!cfg.on) return [{ brain: 'all', skip: 'The bot is switched off.' }];
-  if (!v.open) return [{ brain: 'all', skip: `${name} is closed.` }];
-  if (v.dataProblem) return [{ brain: 'all', skip: v.dataProblem }];
-  if (todayR <= -cfg.dailyLossR) return [{ brain: 'all', skip: `Daily loss stop: ${r2(todayR)}R today (limit -${cfg.dailyLossR}R). Trading again tomorrow (UTC).` }];
-  if (v.newsBlock) return [{ brain: 'all', skip: v.newsBlock }];
+  const no = gate(v, cfg, todayR); if (no) return [{ brain: 'all', skip: no }];
   const cau = v.caution ?? NORMAL; if (cau.level === 'severe') return [{ brain: 'all', skip: cautionText(cau) }];
   const against = (dir: 'long' | 'short') => (cau.lean && ((cau.lean === 'up') !== (dir === 'long')) ? `News caution: the news leans ${cau.lean}, so the bot will not trade ${dir === 'long' ? 'long' : 'short'} against it (${cau.reasons.join(', ')}).` : null);
   const live = (b: Brain) => mine.some((o) => (o.status === 'pending' || o.status === 'open') && o.tag === b);

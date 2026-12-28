@@ -78,3 +78,7 @@
 @media (max-width: 370px) { .ph-state { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #6b6b6b; color: transparent; font-size: 0; } .ph-head { padding: 0 14px; } }
 .m5-quotes .calls { height: 44px; padding-left: 20px; border: 0; } .m5-quotes .calls li button { height: 44px; font-size: 15px; box-shadow: none; } .m5-quotes .calls-all { height: 44px; font-size: 15px; } .m5-quotes .calls + .mk { padding-top: 4px; }
 .m5-quotes .mk-views { margin-top: 10px; }
+
+/* The bar steps aside while someone reads on. */
+.mt5-nav { transition: transform .34s cubic-bezier(.32, .72, 0, 1), opacity .2s; } .mt5.away .mt5-nav { transform: translateY(calc(100% + 24px + env(safe-area-inset-bottom))); opacity: 0; } .mt5.away .mt5-nav:has(:focus-visible) { transform: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .mt5-nav { transition: none; } }

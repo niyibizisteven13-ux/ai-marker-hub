@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode
 import { clampDock, dock, useDock, type DockTab } from '../../lib/dock.js';
 import { ToolIcon } from '../chart/ToolIcon.js';
 
-export const DOCK_TABS: Array<[DockTab, string]> = [['pine', 'Pine editor'], ['tester', 'Strategy tester']];
+export const DOCK_TABS: Array<[DockTab, string]> = [['pine', 'Pine editor'], ['tester', 'Script results']];
 /** The panel under the chart. On a phone it covers the screen. */
 export function Dock({ phone, children }: { phone: boolean; children: (tab: DockTab) => ReactNode }) {
   const { tab, h } = useDock(), box = useRef<HTMLElement>(null), [big, setBig] = useState(false); if (!tab) return null;

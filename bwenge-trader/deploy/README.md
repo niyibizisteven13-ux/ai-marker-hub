@@ -67,8 +67,25 @@ The server keeps watching even when no browser is open. When a candle closes it 
 
 * The data key never reaches the browser; the server asks the vendor at most once per candle per timeframe, however many people visit, and serves the last good data if the vendor is down.
 * `/api` routes are rate limited per visitor. Security headers and a strict content policy are on every response.
-* The server is analysis only: it has no order or broker code (`pnpm run ci` enforces this).
+* The server never holds broker passwords. Orders start only from a confirmed ticket or from the owner's bot, and only the MetaTrader add-on sends them (`pnpm run ci` enforces this).
 
 ## Everyone with a Bwenge account, paying with Bwenge credits
 
 On the server, put the **same** 32+ character `TRADER_SSO_SECRET` in `/opt/nexus/.env` (main app) and `/opt/nexus/bwenge-trader/.env`. Leave `TRADER_ALLOWED_EMAILS` empty to let every Bwenge account in (or list emails to limit it). Each AI answer is checked against, and charged to, that user's plan and credits on the main site (`/api/internal/trader/*`, reachable only with a key derived from the secret). Set `TRADER_BILLING=off` to turn charging off, and `BWENGE_INTERNAL_URL` to the main app's own address (on the same machine: `http://127.0.0.1:5000`; the public address may redirect, which breaks the check). If the main site cannot be reached, the AI stays off instead of being free.
+
+## Getting paid
+
+Plans are priced in dollars and paid on the site. The money goes straight to your own Flutterwave or Binance account; this server never holds it. Change prices, the text for payments by hand and the rate for francs in `/admin`, under Prices.
+
+0. **You, the admin.** Put `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` and restart. Sign in with *Password* on the front page. That account lands on `/admin`, controls the bot and has no limits. To keep the password itself out of the file, run `node scripts/admin-password.mjs` and paste the line it gives. A new password signs everyone out once.
+   What `/admin` does: **Money** (what is left each month, payments, money given back, costs, ways to pay, a spreadsheet to download), **People**, **Ads** (accept, start, pause, change), **Prices** and free uses, **Bot**, **Controls** (close the site, new accounts, AI on your key, ads, new broker orders, backtests, and one line for everybody), **Activity** (who changed what) and **System**. Switches work at once and never stop you. They are kept in `data/control.json`. *Given back* only writes it down: send the money back yourself at Flutterwave, Binance or your bank.
+1. **Who may enter.** `TRADER_ALLOWED_EMAILS=*` lets anyone sign up and shows the front page. `BOT_ADMINS=you@example.com` opens `/admin` for you after you sign in with that address.
+2. **Cards and mobile money.** Open a Flutterwave business account, finish its checks and add the bank account or wallet it pays out to. Put `FLW_SECRET_KEY` in `.env`. Invent a long random text, put it in `FLW_SECRET_HASH`, and enter the same text in Flutterwave's webhook settings with the address `https://YOUR-SITE/pay/hook/flutterwave`. Start with the test key and a test card.
+3. **Binance Pay.** Apply for a Binance merchant account. Once approved, put `BINANCE_PAY_KEY` and `BINANCE_PAY_SECRET` in `.env` and give Binance the address `https://YOUR-SITE/pay/hook/binance`.
+4. **By hand.** Works with no account at all: write your MoMo number or bank details in `/admin`, under Prices. Each payment waits in Money until you press Yes.
+5. **Google sign-in.** In Google Cloud create an OAuth client for a web application with the return address `https://YOUR-SITE/login/google/back`, then set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+6. **Email codes** need `RESEND_API_KEY` (or SMTP) and a verified sending domain.
+
+A way to pay appears on the site only when its key is set. A plan starts only after the server has asked Flutterwave or Binance itself and the amount, currency and reference match. Read `/terms` and `/privacy` before you take money: they are a starting text, not legal advice.
+
+Back up the `data` folder (`TRADER_DATA`): accounts, plans and the record of payments live there.

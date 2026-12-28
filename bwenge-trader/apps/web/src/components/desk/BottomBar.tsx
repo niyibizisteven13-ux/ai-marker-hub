@@ -1,8 +1,7 @@
 import { dock, useDock } from '../../lib/dock.js';
-import { DOCK_TABS } from '../pine/Dock.js';
 
 /** The tools under the chart, and one line to ask the AI. */
-export function BottomBar({ onScreener }: { onScreener?: () => void }) {
+export function BottomBar({ onScreener, onBacktest, testing }: { onScreener?: () => void; onBacktest?: () => void; /** The backtest is open. */ testing?: boolean }) {
   const { tab } = useDock();
-  return <div className="bb-tabs" role="group" aria-label="Tools">{onScreener && <button onClick={onScreener} title="Screener (E)">Screener</button>}{DOCK_TABS.map(([k, t]) => <button key={k} aria-expanded={tab === k} onClick={() => dock.flip(k)}>{t}</button>)}</div>;
+  return <div className="bb-tabs" role="group" aria-label="Tools">{onScreener && <button onClick={onScreener} title="Screener (E)">Screener</button>}{onBacktest && <button aria-expanded={testing} onClick={onBacktest}>Backtest</button>}<button aria-expanded={tab !== null} onClick={() => (tab ? dock.close() : dock.open('pine'))}>Pine editor</button></div>;
 }

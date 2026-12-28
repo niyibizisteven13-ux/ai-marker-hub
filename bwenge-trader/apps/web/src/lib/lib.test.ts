@@ -45,7 +45,7 @@ describe('drawing layout', () => {
     const items = layoutSignal(s, conv, 60 * 900_000); const rects = items.filter((i) => i.kind === 'rect') as Array<{ y1: number; y2: number; fill: string }>;
     expect(rects).toHaveLength(2); expect(rects[0]!.fill).toContain('62,207,142'); expect(rects[1]!.fill).toContain('255,107,107');
     expect(items.some((i) => i.kind === 'text' && /BUY 2308\.00 · RR 2\.0/.test(i.text))).toBe(true);
-    expect(layoutSignal({ ...s, status: 'hit_tp' }, conv, 60 * 900_000).filter((i) => i.kind === 'rect')[0]).toMatchObject({ fill: expect.stringContaining('0.064') });
+    expect(layoutSignal({ ...s, status: 'hit_tp' }, conv, 60 * 900_000).filter((i) => i.kind === 'rect')[0]).toMatchObject({ fill: expect.stringContaining('0.036') });
   });
 });
 
@@ -156,7 +156,7 @@ describe('trend lines, Fibonacci, markers and notes on the chart', () => {
   });
   it('draws a vertical marker (only when on screen) and a note with a background', () => {
     const v = layoutDrawings([{ type: 'vline', id: 'ai-v0', ...base, time: 30 * B, label: 'Open' }, { type: 'vline', id: 'ai-v1', ...base, time: 500 * B, label: 'Far' }], conv, new Set()); expect(v.filter((i) => i.kind === 'vline')).toHaveLength(1);
-    const n = layoutDrawings([{ type: 'note', id: 'ai-n0', ...base, time: 90 * B, price: 2310, text: 'Wait for a close above' }], conv, new Set()).find((i) => i.kind === 'text') as any; expect(n).toMatchObject({ text: 'Wait for a close above', x: 720, y: 100 }); expect(n.bg).toBeTruthy();
+    const n = layoutDrawings([{ type: 'note', id: 'ai-n0', ...base, time: 90 * B, price: 2310, text: 'Wait for a close above' }], conv, new Set()).find((i) => i.kind === 'text') as any; expect(n).toMatchObject({ text: 'Wait for a close above', x: 720, y: 100 }); expect(n.bg).toBeUndefined();
   });
 });
 
@@ -204,7 +204,7 @@ describe('signal labels on the chart', () => {
   const B = 900_000, mk = (status: 'pending' | 'hit_tp', tps: number[]) => ({ id: 's1', symbol: 'XAUUSD', timeframe: 'M15', time: 50 * B, direction: 'long', entryPrice: 2400, stopLoss: 2394, takeProfits: tps, riskPercent: 1, riskReward: 1.5, confidence: 70, reasons: [], tags: [], invalidationLevel: 2392, expiresAt: 80 * B, status } as never);
   const conv = (width: number): Conv => ({ lastPrice: 2400, width, height: 400, firstTime: 0, lastTime: 99 * B, barMs: B, timeToX: (ms) => (ms / B) * (width / 100), priceToY: (p) => (2420 - p) * 10 });
   it('puts the labels at the right end of the box as pills, so they never print over the candles', () => {
-    const t = layoutSignal(mk('pending', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'text') as any[]; expect(t.length).toBe(4); for (const x of t) { expect(x.align).toBe('right'); expect(x.bg).toBeTruthy(); expect(x.x).toBeGreaterThan(400); }
+    const t = layoutSignal(mk('pending', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'text') as any[]; expect(t.length).toBe(4); for (const x of t) { expect(x.align).toBe('right'); expect(x.bg).toBeUndefined(); expect(x.x).toBeGreaterThan(400); }
   });
   it('shows no text on a finished signal, and only the entry, stop and first target on a narrow screen', () => {
     expect(layoutSignal(mk('hit_tp', [2409]), conv(800), 60 * B).filter((i) => i.kind === 'text')).toHaveLength(0); expect(layoutSignal(mk('hit_tp', [2409, 2415]), conv(800), 60 * B).filter((i) => i.kind === 'line' && i.dashed)).toHaveLength(1);

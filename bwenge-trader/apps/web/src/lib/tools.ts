@@ -117,23 +117,23 @@ export function render(d: UserDrawing, v: View, selected = false): Prim[] {
     }
     case 'long': case 'short': {
       const s = positionStats(d), e = pts[0]!, st = pts[1]!, tg = pts[2]!, x1 = Math.min(e.x, st.x), x2 = Math.max(e.x, st.x, x1 + 8);
-      out.push({ k: 'rect', x1, y1: Math.min(e.y, tg.y), x2, y2: Math.max(e.y, tg.y), fill: 'rgba(62,207,142,0.2)', stroke: 'rgba(62,207,142,0.8)', width: 1 });
-      out.push({ k: 'rect', x1, y1: Math.min(e.y, st.y), x2, y2: Math.max(e.y, st.y), fill: 'rgba(255,107,107,0.2)', stroke: 'rgba(255,107,107,0.8)', width: 1 });
-      seg(x1, e.y, x2, e.y, '#ffffff', 1, 'solid');
+      out.push({ k: 'rect', x1, y1: Math.min(e.y, tg.y), x2, y2: Math.max(e.y, tg.y), fill: 'rgba(62,207,142,0.1)', stroke: 'rgba(62,207,142,0.45)', width: 1 });
+      out.push({ k: 'rect', x1, y1: Math.min(e.y, st.y), x2, y2: Math.max(e.y, st.y), fill: 'rgba(255,107,107,0.1)', stroke: 'rgba(255,107,107,0.45)', width: 1 });
+      seg(x1, e.y, x2, e.y, 'rgba(255,255,255,0.6)', 1, 'solid');
       const cx = (x1 + x2) / 2, up = d.tool === 'long';
-      out.push({ k: 'text', x: cx, y: up ? tg.y - 6 : tg.y + 15, text: `Target ${fmt(s.target, v.digits)} (${s.rewardPct.toFixed(2)}%) ${s.reward >= 0 ? '+' : ''}${fmt(s.reward, v.digits)}`, color: '#fff', bg: 'rgba(62,207,142,0.9)', align: 'center', size: 11 });
-      out.push({ k: 'text', x: cx, y: up ? st.y + 15 : st.y - 6, text: `Stop ${fmt(s.stop, v.digits)} (${s.riskPct.toFixed(2)}%) ${fmt(-s.risk, v.digits)}`, color: '#fff', bg: 'rgba(255,107,107,0.9)', align: 'center', size: 11 });
-      out.push({ k: 'text', x: cx, y: e.y + (up ? 15 : -6), text: `${up ? 'Long' : 'Short'} ${fmt(s.entry, v.digits)} · R:R ${s.valid ? s.rr.toFixed(2) : '–'}`, color: '#000000', bg: 'rgba(255,255,255,0.92)', align: 'center', size: 11, bold: true });
+      out.push({ k: 'text', x: cx, y: up ? tg.y - 6 : tg.y + 15, text: `Target ${fmt(s.target, v.digits)} (${s.rewardPct.toFixed(2)}%) ${s.reward >= 0 ? '+' : ''}${fmt(s.reward, v.digits)}`, color: '#3ecf8e', align: 'center', size: 11 });
+      out.push({ k: 'text', x: cx, y: up ? st.y + 15 : st.y - 6, text: `Stop ${fmt(s.stop, v.digits)} (${s.riskPct.toFixed(2)}%) ${fmt(-s.risk, v.digits)}`, color: '#ff6b6b', align: 'center', size: 11 });
+      out.push({ k: 'text', x: cx, y: e.y + (up ? 15 : -6), text: `${up ? 'Long' : 'Short'} ${fmt(s.entry, v.digits)} · R:R ${s.valid ? s.rr.toFixed(2) : '–'}`, color: '#ffffff', align: 'center', size: 11, bold: true });
       break;
     }
     case 'measure': {
       const p1 = d.pts[0]!, p2 = d.pts[1]!, dp = p2.p - p1.p, up = dp >= 0, col = up ? '#ffffff' : '#ff6b6b', bars = Math.round((p2.t - p1.t) / v.barMs);
-      out.push({ k: 'rect', x1: Math.min(a.x, b!.x), y1: Math.min(a.y, b!.y), x2: Math.max(a.x, b!.x), y2: Math.max(a.y, b!.y), fill: alpha(col, 0.18) });
+      out.push({ k: 'rect', x1: Math.min(a.x, b!.x), y1: Math.min(a.y, b!.y), x2: Math.max(a.x, b!.x), y2: Math.max(a.y, b!.y), fill: alpha(col, 0.1) });
       const mx = (a.x + b!.x) / 2; seg(mx, a.y, mx, b!.y, col, 1, 'solid'); out.push({ k: 'head', x: mx, y: b!.y, angle: up ? -Math.PI / 2 : Math.PI / 2, color: col, size: 8 });
-      out.push({ k: 'text', x: mx, y: up ? Math.min(a.y, b!.y) - 8 : Math.max(a.y, b!.y) + 18, text: `${up ? '+' : ''}${fmt(dp, v.digits)} (${((dp / p1.p) * 100).toFixed(2)}%) · ${bars} bars, ${duration(p2.t - p1.t)}`, color: '#fff', bg: alpha(col, 0.92), align: 'center', size: 11 });
+      out.push({ k: 'text', x: mx, y: up ? Math.min(a.y, b!.y) - 8 : Math.max(a.y, b!.y) + 18, text: `${up ? '+' : ''}${fmt(dp, v.digits)} (${((dp / p1.p) * 100).toFixed(2)}%) · ${bars} bars, ${duration(p2.t - p1.t)}`, color: col, align: 'center', size: 11 });
       break;
     }
-    case 'text': out.push({ k: 'text', x: a.x, y: a.y, text: d.text || 'Text', color: '#fff', bg: alpha(c, 0.9), size: 12 + (d.style.width - 2) * 2 }); break;
+    case 'text': out.push({ k: 'text', x: a.x, y: a.y, text: d.text || 'Text', color: c, size: 12 + (d.style.width - 2) * 2 }); break;
   }
   return out;
 }

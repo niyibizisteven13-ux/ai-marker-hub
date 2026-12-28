@@ -1,21 +1,45 @@
-import { useEffect, useState } from 'react';
-import { newsLabels, newsMatters, specOf, untilText, type SymbolId } from '@bwenge/data';
-import { ago, useMarkSeen, type News } from '../lib/markets.js';
-import { AdLine } from './Access.js';
+import { useEffect, useState, type ReactNode } from 'react';
+import { isSymbolId, newsLabels, newsMatters, specOf, untilText, type SymbolId } from '@bwenge/data';
+import { Icon } from '@bwenge/ui';
+import { ago, sidePct, useMarkSeen, type MarketRow, type News, type NewsEvent, type NewsItem } from '../lib/markets.js';
 import { mdHm } from '../lib/tz.js';
+import { AdLine } from './Access.js';
+import { Moves, ReleaseCard } from './ReleaseCard.js';
 
-/** Headlines as the server gets them, and the scheduled events that move this market. */
-export function NewsPanel({ news, symbol }: { news: News | null; symbol: SymbolId }) {
-  const [mine, setMine] = useState(false), [now, setNow] = useState(Date.now()), sp = specOf(symbol); useMarkSeen(news?.items[0]?.time);
+const HOUR = 3_600_000;
+/** The release worth showing in full: one that just came out, else the biggest one of the next days. */
+export const mainRelease = (events: NewsEvent[], now: number): NewsEvent | null => {
+  const known = events.filter((e) => e.about), out = known.filter((e) => e.time <= now && e.time > now - 18 * HOUR && e.about!.rank === 1 && (e.about!.actual !== undefined || e.time > now - HOUR / 2)).sort((a, b) => b.time - a.time)[0], soon = known.filter((e) => e.time > now);
+  return out ?? [1, 2, 3].flatMap((r) => soon.filter((e) => e.about!.rank === r).sort((a, b) => a.time - b.time))[0] ?? null;
+};
+
+const Day = ({ v }: { v: number[] }) => { const lo = Math.min(...v), hi = Math.max(...v); return <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden><path d={v.map((n, i) => `${i ? 'L' : 'M'}${((i / (v.length - 1)) * 100).toFixed(1)} ${(28 - ((n - lo) / (hi - lo || 1)) * 26).toFixed(1)}`).join('')} fill="none" stroke="#fff" strokeWidth="1.4" vectorEffect="non-scaling-stroke" /></svg>; };
+/** The story's own picture. Without one, the market it is about: its real line of the last day. */
+function Picture({ x, rows, big }: { x: NewsItem; rows: MarketRow[] | null; big?: boolean }) {
+  const [gone, setGone] = useState(false), id = x.tags.find((t): t is SymbolId => isSymbolId(t)), row = id && rows?.find((r) => r.id === id && r.spark.length > 5);
+  if (x.pic && !gone) return <span className="ns-pic"><img src={`/api/news/pic/${encodeURIComponent(x.id)}`} alt="" loading={big ? 'eager' : 'lazy'} decoding="async" onError={() => setGone(true)} /></span>;
+  return row && !big ? <span className="ns-pic chart"><b>{specOf(row.id).name}</b><Day v={row.spark} />{row.change !== null && <small className={row.change >= 0 ? 'up' : 'down'}>{sidePct(row.change)}</small>}</span> : null;
+}
+/** What the AI expects a story to do, in one line. */
+const Read = ({ x }: { x: NewsItem }) => (x.read?.moves.length ? <span className="ns-read" title="Read by AI. It can be wrong."><Icon name="ai" size={13} /><Moves moves={x.read.moves} />{x.read.why && <em>{x.read.why}</em>}</span> : null);
+const Open = ({ x, className, children }: { x: NewsItem; className: string; children: ReactNode }) => (x.url ? <a className={className} href={x.url} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <div className={className}>{children}</div>);
+
+/** Headlines as the server gets them, with their pictures and what they may move, and the scheduled numbers markets wait for. */
+export function NewsPanel({ news, symbol, rows }: { news: News | null; symbol: SymbolId; rows: MarketRow[] | null }) {
+  const [mine, setMine] = useState(false), [now, setNow] = useState(Date.now()), [pick, setPick] = useState<string | null>(null), sp = specOf(symbol); useMarkSeen(news?.items[0]?.time);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
-  if (!news) return <div className="mk" data-testid="news"><p className="mk-note">News needs the live server.</p></div>;
-  const events = news.events.filter((e) => e.time > now - 10 * 60_000 && (mine ? sp.events.includes(e.country) : e.impact === 'high')).slice(0, 4), items = news.items.filter((x) => !mine || newsMatters(x.tags, sp)).slice(0, 80);
+  if (!news) return <div className="mk" data-testid="news"><p className="mk-note">No news yet.</p></div>;
+  const key = (e: NewsEvent) => `${e.time}${e.title}`, events = news.events.filter((e) => e.time > now - 18 * HOUR && (mine ? sp.events.includes(e.country) : e.impact === 'high' || !!e.about)), main = events.find((e) => key(e) === pick && e.about) ?? mainRelease(events, now), next = events.filter((e) => e !== main && e.time > now - 10 * 60_000).slice(0, 4);
+  const items = news.items.filter((x) => !mine || newsMatters(x.tags, sp)).slice(0, 80), lead = items.slice(0, 6).find((x) => x.pic && x.level === 3) ?? items.slice(0, 6).find((x) => x.pic) ?? null, list = items.filter((x) => x !== lead);
+  const foot = (x: NewsItem) => <small className="ns-foot"><time dateTime={new Date(x.time).toISOString()}>{ago(x.time, now)}</time><span>{x.source}</span>{!x.read?.moves.length && newsLabels(x.tags).slice(0, 2).map((t) => <span key={t.label}>{t.label}</span>)}</small>;
+  const story = (x: NewsItem) => <li key={x.id}><Open x={x} className="ns"><span className="ns-text"><span className={x.level === 3 ? 'ns-t big' : 'ns-t'}>{x.title}</span><Read x={x} />{foot(x)}</span><Picture x={x} rows={rows} /></Open></li>;
   return (
-    <div className="mk" data-testid="news">
+    <div className="mk nws" data-testid="news">
       <div className="mk-views" role="group" aria-label="Show"><button className={!mine ? 'on' : ''} aria-pressed={!mine} onClick={() => setMine(false)}>All</button><button className={mine ? 'on' : ''} aria-pressed={mine} onClick={() => setMine(true)}>{sp.name}</button></div>
-      {events.length > 0 && <ul className="nw-ev">{events.map((e) => <li key={`${e.time}${e.title}`} title={mdHm(e.time)}><b>{e.country}</b><span>{e.title}</span><small>{e.time > now ? untilText(e.time - now) : 'now'}</small></li>)}</ul>}
-      <AdLine />
-      {items.length === 0 ? <p className="mk-note">{mine ? `No ${sp.name} headlines yet.` : 'No headlines yet.'}</p> : <ul className="nw">{items.map((x) => { const tags = newsLabels(x.tags).slice(0, 3).map((t) => t.label), body = <><span className={x.level === 3 ? 'nw-t big' : 'nw-t'}>{x.title}</span><small><time dateTime={new Date(x.time).toISOString()}>{ago(x.time, now)}</time><span>{x.source}</span>{tags.length > 0 && <span>{tags.join(', ')}</span>}</small></>; return <li key={x.id}>{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer nofollow">{body}</a> : <div>{body}</div>}</li>; })}</ul>}
+      {lead && <Open x={lead} className="ns-lead"><Picture x={lead} rows={rows} big /><h2>{lead.title}</h2><Read x={lead} />{foot(lead)}</Open>}
+      {(main || next.length > 0) && <section className="ns-cal" aria-label="Coming up">{main && <ReleaseCard key={key(main)} e={main} now={now} />}
+        {next.length > 0 && <ul>{next.map((e) => { const inside = <><b>{e.country}</b><span>{e.about?.name ?? e.title}</span><small title={mdHm(e.time)}>{e.time > now ? untilText(e.time - now) : 'now'}</small></>; return <li key={key(e)}>{e.about ? <button onClick={() => setPick(key(e))}>{inside}</button> : <div>{inside}</div>}</li>; })}</ul>}</section>}
+      {items.length === 0 ? <><AdLine big /><p className="mk-note">{mine ? `No ${sp.name} headlines yet.` : 'No headlines yet.'}</p></> : <><ul className="nsl">{list.slice(0, 3).map(story)}</ul><AdLine big /><ul className="nsl">{list.slice(3).map(story)}</ul></>}
     </div>
   );
 }

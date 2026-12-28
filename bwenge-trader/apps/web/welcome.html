@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="description" content="Live charts, signals and AI for forex, gold, crypto and stocks. See your stop, your size and your risk before you trade." />
+    <meta property="og:title" content="Trade like a pro" />
+    <meta property="og:description" content="Live charts, signals and AI for forex, gold, crypto and stocks." />
+    <meta property="og:image" content="/welcome/desk.webp" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <title>Fidxtrade</title>
+    <style>html{background:#000}</style>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="name" href="/" aria-label="Fidxtrade"><svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true"><path fill="#fff" d="M27 2H43V16H90L74 40H12V16H27Z M12 53H67L51 77H43V98H27V77H12Z" /></svg>Fidxtrade</a>
+      <a class="in" href="/login">Sign in</a>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="say">
+          <h1>Trade like a pro.</h1>
+          <p id="lead">Fidxtrade is here to help: your stop, your size and your risk, before every trade.</p>
+          <div class="sign" id="sign" data-ways="">
+            <form class="byemail" method="post" action="/login/email"><label class="field"><input name="email" type="email" inputmode="email" autocomplete="email" placeholder="Your email" aria-label="Your email" required /><button class="go" type="submit">Start free</button></label></form>
+            <form class="bypass" method="post" action="/login" hidden><label class="field"><input name="email" type="email" inputmode="email" autocomplete="username" placeholder="Your email" aria-label="Email" required /></label><label class="field"><input name="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required /><button class="go" type="submit">Sign in</button></label></form>
+            <a class="go only" href="/login">Start free</a>
+            <div class="also">
+              <a class="way google" href="/login/google"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.6h3.2c1.9-1.8 3-4.3 3-7.5ZM12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1a5.9 5.9 0 0 1-5.5-4.1H3.2v2.6A10 10 0 0 0 12 22ZM6.5 14a6 6 0 0 1 0-3.9V7.5H3.2a10 10 0 0 0 0 9L6.5 14ZM12 5.9c1.5 0 2.8.5 3.9 1.5l2.9-2.9A10 10 0 0 0 3.2 7.5L6.5 10A5.9 5.9 0 0 1 12 5.9Z" /></svg>Google</a>
+              <a class="way bwenge" href="/login#bwenge">Bwenge</a>
+              <a class="quiet password" id="swap" href="/login?owner">Password</a>
+            </div>
+          </div>
+        </div>
+        <div class="live" id="live" hidden>
+          <nav id="picks" aria-label="Market"></nav>
+          <div class="stage"><canvas id="chart" aria-hidden="true"></canvas><input id="stop" type="range" min="-100" max="100" value="-45" aria-label="Move the stop" /><p id="read" aria-live="polite"></p></div>
+        </div>
+      </section>
+
+      <section class="show">
+        <img class="wide" src="/welcome/desk.webp" width="2880" height="1620" alt="Fidxtrade on a computer: the gold chart, the markets and a signal" loading="lazy" decoding="async" />
+        <div class="lines">
+          <p><b>Signals that say where they are wrong.</b> Entry, stop, target, and the record so far.</p>
+          <p><b>Ask the chart.</b> The AI reads the candles and draws what it sees.</p>
+        </div>
+      </section>
+
+      <section class="bot">
+        <div><h2>It waits on both sides.</h2><p>The AI bot sets a buy stop above a quiet range and a sell stop below it. One fills, the other goes. Watch it work on paper money, wins and losses.</p></div>
+        <canvas id="wait" role="img" aria-label="How it works: price moves in a narrow range between a buy stop and a sell stop, breaks upward, fills the buy stop, and the sell stop is taken off."></canvas>
+      </section>
+
+      <section class="next" id="next" hidden></section>
+
+      <section class="phone">
+        <img src="/welcome/phone.webp" width="1170" height="2532" alt="Fidxtrade on a phone" loading="lazy" decoding="async" />
+        <div>
+          <h2>Your broker, your account, your tap.</h2>
+          <p>Connect the MetaTrader 5 you already use. See what you lose at the stop, then confirm. We never ask for your broker password.</p>
+          <p>No broker yet? Practise on the same live prices.</p>
+        </div>
+      </section>
+
+      <section class="cost" id="cost">
+        <h2>Free to start.</h2>
+        <ul id="plans"><li><b>Free</b><span>$0</span><p>Every chart, alerts, news and a paper account. One signal and one AI answer.</p></li></ul>
+        <a class="go" href="/login">Start free</a>
+      </section>
+    </main>
+    <footer>
+      <nav><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/advertise">Advertise</a></nav>
+      <p>Tools, not financial advice. Most people lose money trading with leverage. Only trade what you can afford to lose.</p>
+    </footer>
+    <script type="module" src="/src/welcome.ts"></script>
+  </body>
+</html>

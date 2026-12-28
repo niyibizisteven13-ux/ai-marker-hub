@@ -30,3 +30,9 @@ export function snapshot(placed: Placed[], pos: number, price: number, start: nu
   const risk = open ? Math.abs(open.entry - open.stop) : 0;
   return { closed, open, wins, sumR, equity: n ? closed[n - 1]!.eq : start, floatingR: open && risk > 0 ? ((price - open.entry) * open.dir) / risk : null };
 }
+
+/** The account over the whole test as a line 40 high: one step for each closed trade. */
+export function track(placed: Placed[], from: number, to: number, start: number): { pts: Array<{ pos: number; y: number }>; base: number } {
+  const v = [start, ...placed.map((t) => t.eq)], lo = Math.min(...v), hi = Math.max(...v), y = (n: number) => 30 - ((n - lo) / (hi - lo || 1)) * 26;
+  return { pts: [{ pos: from, y: y(start) }, ...placed.map((t) => ({ pos: Math.min(to, Math.max(from, t.outPos)), y: y(t.eq) }))], base: y(start) };
+}

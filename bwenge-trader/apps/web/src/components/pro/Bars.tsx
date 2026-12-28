@@ -29,13 +29,14 @@ export function SaveMenu({ onShot, onCopyShot, onCsv, onKeep }: { onShot: () => 
 /** Replay on real history, with practice trades. */
 /** The days people replay from. */
 const starts = (now = new Date()): Array<[string, number]> => { const y = now.getUTCFullYear(), back = (n: number) => Date.UTC(y - n, now.getUTCMonth(), now.getUTCDate()); return [[`January ${y}`, Date.UTC(y, 0, 1)], ['1 year ago', back(1)], ['2 years ago', back(2)], ['5 years ago', back(5)]]; };
-export function ReplayBar({ r, from }: { r: ReplayCtl; from: (t: number) => void }) {
+export function ReplayBar({ r, from, scripts, onScripts }: { r: ReplayCtl; from: (t: number) => void; /** The indicators are on the chart. Undefined when there are none. */ scripts?: boolean; onScripts?: () => void }) {
   const last: Candle | undefined = r.shown[r.shown.length - 1], open = r.practice.side ? (r.practice.side * (r.price - r.practice.at) * 100) / r.practice.at : null, all = r.practice.done.reduce((a, b) => a + b, 0) + (open ?? 0), show = r.practice.side !== 0 || r.practice.done.length > 0;
   return <div className="replay live" data-testid="live-replay">
     <button onClick={() => r.step(-1)} aria-label="Back one candle" title="Back"><ToolIcon name="replay" size={16} /></button>
     <button onClick={() => r.play(!r.playing)} aria-label={r.playing ? 'Pause' : 'Play'} title={r.playing ? 'Pause' : 'Play'}><Icon name={r.playing ? 'pause' : 'play'} size={16} /></button>
     <button onClick={() => r.step(1)} aria-label="Next candle" title="Next"><Icon name="step" size={16} /></button>
     <input type="range" min={20} max={r.total} value={Math.min(r.n, r.total)} onChange={(e) => r.seek(Number(e.target.value) - 1)} aria-label="Position in history" />
+    {scripts !== undefined && <button className={scripts ? 'on' : ''} onClick={onScripts} aria-pressed={scripts} aria-label="Indicators" title={scripts ? 'Candles only' : 'Show indicators'}><ToolIcon name="fx" size={16} /></button>}
     <Menu label="Replay from" trigger={<span className="rwhen">{last ? full(last.time).slice(0, 16) : r.loading ? '…' : 'Replay from'}</span>}>
       {starts().map(([k, t]) => <button key={k} className="mrow" data-close onClick={() => from(t)}><span>{k}</span></button>)}
       <label className="mrow rdate"><span>A day</span><input type="date" aria-label="Replay from a day" min="2015-01-01" max={new Date().toISOString().slice(0, 10)} onChange={(e) => { const t = Date.parse(e.target.value); if (Number.isFinite(t) && t > Date.UTC(2015, 0, 1) && t < Date.now()) from(t); }} /></label>

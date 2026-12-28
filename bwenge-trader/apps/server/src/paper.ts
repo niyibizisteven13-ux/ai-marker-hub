@@ -11,7 +11,10 @@ export interface PaperOrder {
   status: 'pending' | 'open' | 'closed' | 'cancelled'; outcome?: 'tp' | 'sl' | 'expired' | 'cancelled' | 'manual' | 'timeout'; closedAt?: number; /** Result in R after costs. */ rNet?: number; pnl?: number; note?: string;
   /** The market when it was made (for the trade memory). */ ctx?: TradeContext; /** Best price after the fill (for a buy the highest, for a sell the lowest). */ best?: number; /** While waiting: the closest the price came to the entry. */ nearest?: number; /** Why it ended this way, in plain words. */ why?: string;
   /** Which of the bot's brains made it (model or engine). */ tag?: string; /** Closed at the candle's close after this many candles open (the bot's model was trained that way). */ maxBars?: number; barsOpen?: number;
+  /** A buy stop or sell stop of the bot, settled price by price. */ stop?: StopOrder;
 }
+/** How a buy stop or sell stop lives: it waits until the price reaches it, and fills at the price that is there, spread and slippage included. */
+export interface StopOrder { /** The plan it belongs to. */ setup: string; /** When it fills, the other order of the same plan is cancelled. */ oco: boolean; expires: number; /** Closed at the market after this time. */ until: number; holdMs: number; spread: number; slip: number; /** The level asked for; the fill can be worse. */ level: number; /** The last price that was looked at. */ seen: number; filledAt?: number; exit?: number }
 export interface PaperAccount { start: number; riskPercent: number; autoFollow: { engine: boolean; ai: boolean }; orders: PaperOrder[]; lastPlan?: { plan: CheckedPlan; at: number; symbol?: string; ctx?: TradeContext }; /** Orders that could not be opened (a refused Confirm, an AI plan the account could not follow), newest last. */ refusals?: Array<{ at: number; text: string }>; createdAt: number }
 export interface Stats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
 export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null }; score: { ai: Stats; engine: Stats; manual: Stats; bot: Stats; all: Stats } }
@@ -77,6 +80,7 @@ export class PaperBook {
   /** Takes a waiting order off, or closes an open trade at `price` (its real result, costs included). */
   cancel(user: string, id: string, prices?: Prices): boolean {
     const o = this.account(user).orders.find((x) => x.id === id); if (!o || (o.status !== 'pending' && o.status !== 'open')) return false; const price = prices === undefined ? undefined : priceFor(prices, symbolOf(o));
+    if (o.stop && o.status === 'open') { if (price === undefined || price === null) return false; const s = o.signal.direction === 'long' ? 1 : -1; this.leave(o, price - (s * o.stop.spread) / 2 - s * o.stop.slip, 'manual', this.now()); this.save(); this.ended(user, [o]); return true; }
     if (o.status === 'open' && price !== undefined && price !== null && Number.isFinite(price)) {
       const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), gross = risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : 0, cost = risk > 0 ? this.cost(symbolOf(o)) / risk : 0, r = r2(gross - cost);
       Object.assign(o, { status: 'closed', outcome: 'manual', closedAt: this.now(), rNet: r, pnl: r2(r * o.riskAmount), note: `Closed by you at ${px(price, symbolOf(o))}` });
@@ -93,6 +97,52 @@ export class PaperBook {
     const id = `${o.source}-m${this.now()}-${Math.round(o.entry * 10 ** specOf(symbol).decimals)}-${a.orders.length}`;
     const signal: Signal = Object.freeze({ ...digitsOf(symbol), id, symbol, timeframe: 'M15', time: lastCandleTime, direction: o.direction, entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: o.rr, confidence: 0, reasons: Object.freeze([o.source === 'bot' ? (o.why ?? 'Opened by the AI bot') : o.source === 'ai' ? 'Proposed by the AI, confirmed by you' : 'Opened by you']), tags: Object.freeze([o.source === 'bot' ? 'bot' : o.source === 'ai' ? 'ai' : 'manual']), invalidationLevel: o.stop, expiresAt: Number.MAX_SAFE_INTEGER, status: 'triggered' }) as Signal;
     const order: PaperOrder = { id, source: o.source, signal, lots, riskAmount, createdAt: this.now(), lastTime: lastCandleTime, status: 'open', ...(ctx ? { ctx } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.maxBars ? { maxBars: o.maxBars, barsOpen: 0 } : {}) }; a.orders.push(order); this.save(); this.opened(user, order); return order;
+  }
+  /** A buy stop or sell stop for the bot's account. Nothing is bought yet. Sized by `lots`, or by the risk setting times `mult`. */
+  waitStop(user: string, o: { side: 'buy' | 'sell'; entry: number; stop: number; target: number; lots?: number; mult?: number; symbol: string; timeframe: Signal['timeframe']; why: string; tag: string; setup: string; oco: boolean; expires: number; holdMs: number; spread: number; slip: number }, at: number, ctx?: TradeContext): PaperOrder | 'full' | 'too_big' | 'duplicate' {
+    const a = this.account(user), id = `bot-${o.setup}-${o.side}`; if (a.orders.some((x) => x.id === id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full'; const bal = this.balance(a), long = o.side === 'buy', contract = lotValue(o.symbol, o.entry), risk = Math.abs(o.entry - o.stop);
+    const fit = o.lots !== undefined ? { lots: o.lots, tooBig: false } : suggestedLots(bal, a.riskPercent * (o.mult ?? 1), o.entry, o.stop, { contractSize: contract, lotStep: specOf(o.symbol).lotStep }), riskAmount = r2(fit.lots * risk * contract); if (fit.tooBig || !(fit.lots > 0) || riskAmount > bal * 0.05 + 1e-6) return 'too_big';
+    const signal: Signal = Object.freeze({ ...digitsOf(o.symbol), id, symbol: o.symbol, timeframe: o.timeframe, time: at, direction: long ? 'long' : 'short', entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: r2(Math.abs(o.target - o.entry) / risk), confidence: 0, reasons: Object.freeze([o.why]), tags: Object.freeze(['bot']), invalidationLevel: o.stop, expiresAt: o.expires, status: 'pending' }) as Signal;
+    const order: PaperOrder = { id, source: 'bot', signal, lots: fit.lots, riskAmount, createdAt: this.now(), lastTime: at, status: 'pending', tag: o.tag, ...(ctx ? { ctx } : {}), stop: { setup: o.setup, oco: o.oco, expires: o.expires, until: 0, holdMs: o.holdMs, spread: o.spread, slip: o.slip, level: o.entry, seen: at } }; a.orders.push(order); this.save(); this.opened(user, order); return order;
+  }
+  /** Closes a stop order's trade at a price that was really there. */
+  private leave(o: PaperOrder, exit: number, outcome: 'tp' | 'sl' | 'manual' | 'timeout', at: number) {
+    const sym = symbolOf(o), out = px(exit, sym), pnl = r2((out - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1) * o.lots * lotValue(sym, o.signal.entryPrice)); o.stop!.exit = out;
+    Object.assign(o, { status: 'closed', outcome, closedAt: at, pnl, rNet: o.riskAmount > 0 ? r2(pnl / o.riskAmount) : 0, note: `Closed at ${out}`, signal: Object.freeze({ ...o.signal, status: outcome === 'tp' ? 'hit_tp' : outcome === 'sl' ? 'hit_sl' : 'expired' }) }); if (outcome !== 'manual') this.settle(o);
+  }
+  private drop(o: PaperOrder, outcome: 'expired' | 'cancelled', at: number, note: string) { Object.assign(o, { status: outcome === 'expired' ? 'closed' : 'cancelled', outcome, closedAt: at, rNet: 0, pnl: 0, note }); if (outcome === 'expired') this.settle(o); }
+  private ended(user: string, list: PaperOrder[], alone = false) { for (const o of list) { if (alone) try { this.opts.onClose?.(user, o); } catch { /* a failed alert never breaks the book */ } try { this.opts.onExit?.(user, o); } catch { /* ignore */ } } }
+  /** Takes a waiting stop order off, with the reason. False when it is no longer waiting. */
+  takeOff(user: string, id: string, note: string): boolean { const o = this.account(user).orders.find((x) => x.id === id && x.stop && x.status === 'pending'); if (!o) return false; this.drop(o, 'cancelled', this.now(), note); this.save(); this.ended(user, [o]); return true; }
+  /** One price of one market, for every stop order on it. `mid` is between bid and ask. Returns the orders that changed. */
+  tick(symbol: string, mid: number, at: number, spread?: number): PaperOrder[] {
+    const all: PaperOrder[] = []; if (!(mid > 0)) return all;
+    for (const [user, a] of Object.entries(this.accounts)) {
+      const mine = a.orders.filter((o) => o.stop && (o.status === 'pending' || o.status === 'open') && symbolOf(o) === symbol); if (!mine.length) continue; const done: PaperOrder[] = [], moved: PaperOrder[] = [];
+      for (const o of mine) {
+        const s = o.stop!, long = o.signal.direction === 'long', half = Math.max(s.spread, spread ?? 0) / 2, bid = mid - half, ask = mid + half; if (at < s.seen) continue; s.seen = at; if (o.status !== 'pending' && o.status !== 'open') continue;
+        if (o.status === 'pending') {
+          if (at >= s.expires) { this.drop(o, 'expired', at, 'It expired before the price came'); done.push(o); continue; }
+          if (o.nearest === undefined || Math.abs(mid - s.level) < Math.abs(o.nearest - s.level)) o.nearest = px(mid, symbol); if (long ? ask < s.level : bid > s.level) continue;
+          const fill = px(long ? Math.max(s.level, ask) + s.slip : Math.min(s.level, bid) - s.slip, symbol); s.filledAt = at; s.until = at + s.holdMs; o.status = 'open'; o.riskAmount = r2(o.lots * Math.abs(fill - o.signal.stopLoss) * lotValue(symbol, fill)); o.best = px(mid, symbol);
+          o.signal = Object.freeze({ ...o.signal, entryPrice: fill, status: 'triggered', riskReward: r2(Math.abs(o.signal.takeProfits[0]! - fill) / Math.abs(fill - o.signal.stopLoss)) }); moved.push(o);
+          if (s.oco) for (const x of mine) if (x !== o && x.stop!.setup === s.setup && x.status === 'pending') { this.drop(x, 'cancelled', at, 'The other order filled'); done.push(x); }
+          continue;
+        }
+        o.best = o.best === undefined ? px(mid, symbol) : long ? Math.max(o.best, px(mid, symbol)) : Math.min(o.best, px(mid, symbol)); const sl = o.signal.stopLoss, tp = o.signal.takeProfits[0]!;
+        if (long ? bid <= sl : ask >= sl) { this.leave(o, long ? Math.min(sl, bid) - s.slip : Math.max(sl, ask) + s.slip, 'sl', at); done.push(o); } else if (long ? bid >= tp : ask <= tp) { this.leave(o, tp, 'tp', at); done.push(o); } else if (at >= s.until) { this.leave(o, long ? bid - s.slip : ask + s.slip, 'timeout', at); done.push(o); }
+      }
+      if (done.length || moved.length) { this.save(); this.ended(user, done.filter((o) => o.outcome !== 'cancelled'), true); this.ended(user, done.filter((o) => o.outcome === 'cancelled')); all.push(...moved, ...done); }
+    }
+    return all;
+  }
+  /** Candles for the time no price came in (a restart, a lost line). Only whole candles nobody saw are used. When one candle touches the stop and the target, the stop counts. */
+  private missed(o: PaperOrder, candles: Candle[], barMs: number): void {
+    const symbol = symbolOf(o);
+    for (const c of candles) {
+      if (!o.stop || (o.status !== 'pending' && o.status !== 'open') || c.time < o.stop.seen) continue; const at = c.time, long = o.signal.direction === 'long';
+      this.tick(symbol, c.open, at); const first = o.status === 'open' ? (long ? [c.low, c.high] : [c.high, c.low]) : c.close >= c.open ? [c.low, c.high] : [c.high, c.low]; for (const p of first) { const was = o.status; this.tick(symbol, p, at + Math.floor(barMs / 2)); if (was === 'pending' && (o.status as string) === 'open') this.tick(symbol, long ? c.low : c.high, at + Math.floor(barMs / 2)); } this.tick(symbol, c.close, at + barMs - 1);
+    }
   }
   /** Remembers why an order could not be opened, so the person and the agent can see it later. */
   noteRefusal(user: string, text: string, notify = false) { const a = this.account(user); a.refusals = [...(a.refusals ?? []), { at: this.now(), text: text.slice(0, 200) }].slice(-5); this.save(); try { this.opts.onRefused?.(user, text); } catch { /* ignore */ } if (notify) try { this.opts.onRefuse?.(user, text); } catch { /* ignore */ } }
@@ -114,7 +164,7 @@ export class PaperBook {
   advance(candles: Candle[], symbol = 'XAUUSD'): number {
     let changed = 0; const finished: Array<[string, PaperOrder]> = [];
     for (const [user, a] of Object.entries(this.accounts)) for (const o of a.orders) {
-      if ((o.status !== 'pending' && o.status !== 'open') || symbolOf(o) !== symbol) continue;
+      if ((o.status !== 'pending' && o.status !== 'open') || symbolOf(o) !== symbol) continue; if (o.stop) { const ms = candles.length > 1 ? Math.min(...candles.slice(1).map((c, i) => c.time - candles[i]!.time)) : 0; if (ms > 0) this.missed(o, candles, ms); continue; }
       const long = o.signal.direction === 'long', e = o.signal.entryPrice;
       for (const c of candles) {
         if (c.time <= o.lastTime) continue; o.lastTime = c.time;
@@ -143,7 +193,7 @@ export class PaperBook {
   /** One account as the app shows it. `price` is the latest close, used for the floating result of open trades. */
   snapshot(user: string, prices: Prices): PaperSnapshot {
     const a = this.account(user), balance = this.balance(a);
-    const open = a.orders.filter((o) => o.status === 'pending' || o.status === 'open').map((o) => { const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), price = priceFor(prices, symbolOf(o)), fr = o.status === 'open' && price !== null && risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : null; return { ...o, floatingR: fr === null ? null : r2(fr), floatingPnl: fr === null ? null : r2(fr * o.riskAmount) }; });
+    const open = a.orders.filter((o) => o.status === 'pending' || o.status === 'open').map((o) => { const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), mid = priceFor(prices, symbolOf(o)), price = mid !== null && o.stop ? mid - ((o.signal.direction === 'long' ? 1 : -1) * o.stop.spread) / 2 : mid, fr = o.status === 'open' && price !== null && risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : null; return { ...o, floatingR: fr === null ? null : r2(fr), floatingPnl: fr === null ? null : r2(fr * o.riskAmount) }; });
     const floating = r2(open.reduce((s, o) => s + (o.floatingPnl ?? 0), 0)), closed = a.orders.filter((o) => o.status === 'closed' || o.status === 'cancelled').slice(-60).reverse();
     return { balance, equity: r2(balance + floating), floating, start: a.start, riskPercent: a.riskPercent, autoFollow: a.autoFollow, open, closed, ideas: { plan: a.lastPlan?.plan ?? null }, score: { ai: statsOf(a.orders.filter((o) => o.source === 'ai')), engine: statsOf(a.orders.filter((o) => o.source === 'engine')), manual: statsOf(a.orders.filter((o) => o.source === 'manual')), bot: statsOf(a.orders.filter((o) => o.source === 'bot')), all: statsOf(a.orders) } };
   }
