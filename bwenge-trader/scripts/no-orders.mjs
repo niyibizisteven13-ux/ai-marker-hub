@@ -1,5 +1,6 @@
 // Safety check. Analysis, AI and signals must never be able to trade, and no broker credentials may live here.
-// Orders start in two ways only, and only the person's own MetaTrader add-on, with trading turned on there, carries them out:
+// Orders start in two ways only. The person's own MetaTrader add-on, with trading turned on there, carries them out, or for the first kind
+// alone, the connector for the account they signed in to at cTrader with the permission to trade (ctrader.ts):
 // 1. A person confirms in the ticket and the order route takes it.
 // 2. The AI bot's buy stops and sell stops, through pending.ts alone, after the owner chose real money and confirmed, and with AllowBot turned on in the add-on.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -40,5 +41,10 @@ need(/input bool\s+AllowBot\s*= false;/.test(mq), 'the add-on must come with the
 need(/^string BotBlocked\(\)\s*\{\s*string why = Blocked\(\);/m.test(mq), 'the bot may trade only where trading is on');
 const setup = read('apps/web/public/Fidxtrade-Setup.cmd'), filler = read('apps/web/src/lib/addon.ts'); need(!/AllowBot/.test(setup + filler), 'setting up must never switch the bot on'); need(/if \(reach === 'trade'\)[^;]*AllowTrading/.test(filler) && (filler.match(/AllowTrading/g) ?? []).length === 1, 'trading may be on in a download only when the person chose it');
 need(!/WebRequest\w*\s*=|AllowDllImport|Password=|Login=/i.test(setup), 'the setup must leave MetaTrader\'s own permission for the address, and the sign-in, to the person');
+// cTrader: one file may send there, from one place, only what broker.ts handed over, and never for the bot.
+const CT = 'apps/server/src/ctrader.ts', WIRE = 'apps/server/src/ctraderWire.ts', ct = read(CT); for (const p of all) { const t = read(p); if (p !== CT && p !== WIRE && /ctraderWire|PT\.(enter|exit|protect)\b/.test(t)) hits.push(`${p}: only ${CT} may speak to cTrader`); if (/\bcreateCtrader\(/.test(t) && p !== CT && p !== 'apps/server/src/index.ts') hits.push(`${p}: only the server's start may make the cTrader connector`); }
+need((ct.match(/\.say\(/g) ?? []).length === 1 && !/\b(ask|send)\(PT\.enter/.test(ct.replace(/r = await send\(PT\.enter, /, '')) && !/ask\(PT\.(enter|exit|protect)/.test(ct), 'cTrader orders must leave through one place only'); need((ct.match(/\bact\(p\)/g) ?? []).length === 1 && /p\[0\] === 'O' && p\[1\] && !acted\.has\(p\[1\]\)\) \{ acted\.add/.test(ct), 'a cTrader order must come from broker.ts and be carried out once');
+need(/async function act\([^]{0,400}why = blocked\(\)[^]{0,120}if \(why && what !== 'close'\) return no\(id, why\); if \(!o\.may\) return no\(id, why\); if \(to !== mark\)/.test(ct), 'the cTrader connector must check that trading is allowed before every order'); need(/slAway: away\(stop\)/.test(ct), 'a cTrader order must carry its stop');
+need(/bot: false/.test(ct) && !/=== 'P'/.test(ct), 'the bot must have no way into cTrader'); need(/scope: trade \? 'trading' : 'accounts'/.test(ct), 'cTrader must be asked for permission to trade only when the person chose it'); need(/box: lock\(/.test(ct) && !/JSON\.stringify\(\{[^}]*(access|refresh)/.test(ct), 'cTrader permissions must be kept sealed');
 if (hits.length) { console.error('The rules for orders are broken:\n' + hits.join('\n')); process.exit(1); }
-console.log('ok: only a confirmed ticket or the owner’s own bot can start an order, both are off by default in the add-on, and there are no broker credentials');
+console.log('ok: only a confirmed ticket or the owner’s own bot can start an order, both are off until the person turns them on, and no broker password is kept');

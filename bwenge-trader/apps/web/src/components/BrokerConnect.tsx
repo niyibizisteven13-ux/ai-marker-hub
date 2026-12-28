@@ -1,25 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Mark } from '@bwenge/ui';
-import { BROKERS, brokerOf, findBrokers, machine, type Pick } from '../lib/brokers.js';
+import { BROKERS, ONE_TAP, brokerOf, findBrokers, machine, keepPick, type Pick } from '../lib/brokers.js';
 import type { Reach } from '../lib/addon.js';
 import { brokerMoney, type BrokerAccount, type useBroker } from '../lib/useBroker.js';
 
 /** A broker's logo; its first letter when there is none. */
-export function BrokerLogo({ id, name, size = 28 }: { id?: string; name: string; size?: number }) { const [gone, setGone] = useState(false); return <span className="bklogo" style={{ width: size, height: size, borderRadius: size * .28, fontSize: size * .46 }} aria-hidden="true">{id && !gone ? <img src={`/brokers/${id}.png`} alt="" width={size} height={size} onError={() => setGone(true)} /> : name[0]}</span>; }
+export function BrokerLogo({ id, name, size = 28 }: { id?: string; name: string; size?: number }) { const [gone, setGone] = useState(false); return <span className="bklogo" style={{ width: size, height: size, borderRadius: size * .28, fontSize: size * .46 }} aria-hidden="true">{id && !gone ? <img src={`/brokers/${id}.png`} alt="" width={size} height={size} onError={() => setGone(true)} /> : name === 'cT' ? name : name[0]}</span>; }
 
 /** The list of brokers, to tap one. */
-export function BrokerList({ onPick }: { onPick: (name: string) => void }) {
-  const [q, setQ] = useState(''), found = findBrokers(q);
+export function BrokerList({ onPick, one }: { onPick: (name: string) => void; /** This site can sign in at cTrader. */ one?: boolean }) {
+  const [q, setQ] = useState(''), found = findBrokers(q), quick = (id: string) => !!one && ONE_TAP.includes(id), list = one && !q ? [...found].sort((a, b) => Number(quick(b.id)) - Number(quick(a.id))) : found, tap = <small>Just sign in</small>;
   return <>
     <input className="bkfind" type="search" aria-label="Find your broker" placeholder="Find your broker" value={q} onChange={(e) => setQ(e.target.value)} />
-    <div className="bklist" role="group" aria-label="Brokers">{found.map((b) => <button key={b.id} onClick={() => onPick(b.name)}><BrokerLogo id={b.id} name={b.name} />{b.name}</button>)}<button onClick={() => onPick('Another')}><BrokerLogo name="+" />Another</button></div>
-    <p className="tiny">Any broker with MetaTrader 5 works. Logos belong to their owners, who are not partners of Fidxtrade.</p>
+    <div className="bklist" role="group" aria-label="Brokers">{list.map((b) => <button key={b.id} onClick={() => onPick(b.name)}><BrokerLogo id={b.id} name={b.name} /><span>{b.name}{quick(b.id) && tap}</span></button>)}{one && (!q || 'ctrader'.includes(q.trim().toLowerCase())) && <button onClick={() => onPick('cTrader')}><BrokerLogo name="cT" /><span>Any cTrader{tap}</span></button>}<button onClick={() => onPick('Another')}><BrokerLogo name="+" />Another</button></div>
+    <p className="tiny">Any broker with MetaTrader 5{one ? ' or cTrader' : ''} works. Logos belong to their owners, who are not partners of Fidxtrade.</p>
   </>;
 }
 
 /** The two logos and the line between them: still, looking for each other, or joined. */
 function Link({ id, name, state }: { id?: string; name: string; state: 'still' | 'busy' | 'on' }) {
-  return <div className={`bklink ${state}`} aria-hidden="true"><BrokerLogo id={id} name={name === 'Another' ? '+' : name} size={56} /><span className="bkwire">{state === 'on' ? <i className="bktick"><Icon name="check" size={14} /></i> : <><i /><i /><i /></>}</span><span className="bkself"><Mark size={28} /></span></div>;
+  return <div className={`bklink ${state}`} aria-hidden="true"><BrokerLogo id={id} name={name === 'Another' ? '+' : name === 'cTrader' ? 'cT' : name} size={56} /><span className="bkwire">{state === 'on' ? <i className="bktick"><Icon name="check" size={14} /></i> : <><i /><i /><i /></>}</span><span className="bkself"><Mark size={28} /></span></div>;
 }
 
 /** The one place in MetaTrader the person has to change, drawn as it looks there. */
@@ -33,16 +33,21 @@ function Copy({ text, label, children, className }: { text: string; label: strin
 
 /** What follows a tap on a broker: choose what Fidxtrade may do, finish in MetaTrader, connected. One screen at a time. */
 export function BrokerConnect({ broker, pick, setPick, onBack, onDone }: { broker: ReturnType<typeof useBroker>; pick: Pick; setPick: (p: Pick) => void; onBack: () => void; onDone: () => void }) {
-  const { view, busy } = broker, { name, reach } = pick, mine = BROKERS.find((b) => b.name === name), who = mine ? name : 'your broker', on = machine(), site = location.origin, top = useRef<HTMLHeadingElement>(null);
+  const { view, busy } = broker, { name, reach } = pick, mine = BROKERS.find((b) => b.name === name), ct = name === 'cTrader', who = mine ? name : ct ? 'cTrader' : 'your broker', [mt5, setMt5] = useState(false), one = !!view?.ctrader && !mt5 && (ct || ONE_TAP.includes(mine?.id ?? '')), on = machine(), site = location.origin, top = useRef<HTMLHeadingElement>(null);
   // Joined once an account has spoken since this key was made. An older account that is still listed does not count.
-  const joined = (pick.went || on === 'phone') && view?.since && view.since !== (pick.before ?? null) ? view.accounts.find((a) => a.live && a.at >= view.since!) : undefined, stage = joined ? 'on' : pick.went ? 'go' : 'choose';
+  const joined = (pick.went || (on === 'phone' && !one)) && view?.since && view.since !== (pick.before ?? null) ? view.accounts.find((a) => a.live && a.at >= view.since!) : undefined, stage = joined ? 'on' : pick.went ? 'go' : 'choose';
   useEffect(() => { top.current?.focus({ preventScroll: true }); top.current?.scrollIntoView?.({ block: 'nearest' }); }, [stage]);
-  const [late, setLate] = useState(false); useEffect(() => { setLate(false); if (stage !== 'go') return; const t = setTimeout(() => setLate(true), 120_000); return () => clearTimeout(t); }, [stage]);
+  const [late, setLate] = useState(false); useEffect(() => { setLate(false); if (stage !== 'go') return; const t = setTimeout(() => setLate(true), pick.went === 'ctrader' ? 25_000 : 120_000); return () => clearTimeout(t); }, [stage]);
   const go = async (what: 'setup' | 'addon') => { const before = view?.since ?? null; if (await broker.download(what, reach, mine?.find)) setPick({ ...pick, went: what, before }); };
   if (joined) return <Joined a={joined} onDone={onDone} top={top} />;
+  const sign = (r: Reach) => void broker.signIn(r === 'trade', () => keepPick({ ...pick, reach: r, went: 'ctrader', before: view?.since ?? null }));
   const choice = (id: Reach, title: string, text: string) => <button role="radio" aria-checked={reach === id} className={reach === id ? 'on' : ''} onClick={() => setPick({ ...pick, reach: id })}><i /><span><b>{title}</b>{text}</span></button>;
   const back = <button className="bkback" onClick={onBack}><Icon name="chevron" size={16} />All brokers</button>;
 
+  if (stage === 'go' && pick.went === 'ctrader') return <div className="bkflow" data-stage="go">
+    {back}<Link id={mine?.id} name={name} state="busy" />
+    <h3 ref={top} tabIndex={-1}>{late ? 'Still connecting' : 'Connecting'}</h3><p className="bksub" role="status">{late ? 'cTrader is slow to answer. You can leave this page.' : 'Reading your account. This takes a few seconds.'}</p>
+  </div>;
   if (stage === 'go') return <div className="bkflow" data-stage="go">
     {back}<Link id={mine?.id} name={name} state="busy" />
     <h3 ref={top} tabIndex={-1}>Finish in MetaTrader</h3><p className="bksub" role="status">Waiting for {who}. It connects by itself.</p>
@@ -58,8 +63,11 @@ export function BrokerConnect({ broker, pick, setPick, onBack, onDone }: { broke
 
   return <div className="bkflow" data-stage="choose">
     {back}<Link id={mine?.id} name={name} state="still" />
-    <h3 ref={top} tabIndex={-1}>Connect {who}</h3><p className="bksub">Your password stays with {mine ? name : 'them'}.</p>
-    {on === 'phone' ? <Phone name={name} id={mine?.id} who={who} /> : <>
+    <h3 ref={top} tabIndex={-1}>Connect {who}</h3><p className="bksub">Your password stays with {mine || ct ? name : 'them'}.</p>
+    {one ? <>
+      <div className="bkways go" role="group" aria-label="Sign in with cTrader to">{([['trade', 'Trade', view?.real ? 'Place orders here. You confirm each one' : 'Place orders here, demo accounts for now'], ['watch', 'Watch', 'See your trades and results here']] as const).map(([r, title, text]) => <button key={r} disabled={busy} onClick={() => sign(r)}><span><b>{title}</b>{text}</span><Icon name="chevron" size={18} /></button>)}</div>
+      <p className="bkmid">Then sign in at cTrader and press Allow. That's all.</p>
+      {!ct && <button className="bktext bkother" onClick={() => setMt5(true)}>Use MetaTrader 5 instead</button>}</> : on === 'phone' ? <Phone name={name} id={mine?.id} who={who} /> : <>
       <div className="bkways" role="radiogroup" aria-label="What Fidxtrade may do">{choice('watch', 'Watch', 'See your trades and results here')}{choice('trade', 'Trade', 'Place orders from here. You confirm each one')}</div>
       {reach === 'trade' && <p className="tiny">{view?.real ? 'Demo and real accounts. ' : 'Demo accounts only for now. '}Turns on Algo Trading for every add-on in that MetaTrader.</p>}
       <button className="bkmain" disabled={busy} onClick={() => void go(on === 'mac' ? 'addon' : 'setup')}>{busy ? 'One moment' : 'Connect'}</button>

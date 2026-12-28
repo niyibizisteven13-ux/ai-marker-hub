@@ -87,7 +87,7 @@ export interface AppOptions {
   /** The person who runs the site, with a password of their own. */ admin?: Admin; /** The admin's switches, notice, costs and log. */ control?: import('./control.js').Control;
   /** The AI bot, and the emails allowed to control it (the owner's password login always can). */ bot?: BotApi; botAdmins?: string[];
   runlog?: RunLog; paper?: PaperApi; /** The latest price, for the run log. */ price?: () => number | null;
-  /** Each person's own MetaTrader 5, through the add-on. */ broker?: import('./broker.js').BrokerApi; /** Who may send orders to a real account. */ realMoney?: 'off' | 'owner' | 'all';
+  /** Each person's own MetaTrader 5, through the add-on. */ broker?: import('./broker.js').BrokerApi; /** Signing in at cTrader, when the site has an app there. */ ctrader?: Pick<import('./ctrader.js').Ctrader, 'start' | 'finish' | 'status' | 'forget'>; /** Who may send orders to a real account. */ realMoney?: 'off' | 'owner' | 'all';
   /** The weekly brief, the edge table and the news, for the Brief tab. */
   brain?: BrainApi;
   /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
@@ -464,7 +464,9 @@ export function createApp(opts: AppOptions) {
     // The only way an order starts: this person, signed in, confirmed it here. No AI chat or signal calls this; the bot has its own path, pending.ts.
     if (path === '/api/broker/order') { if (!['open', 'close', 'change'].includes(body?.do) || body?.confirm !== true) return json(res, 400, { error: 'Bad request.' }); if (body.do === 'open' && !allows('orders', whoIs(req))) return json(res, 503, { error: 'New orders are paused. You can still close and change what is open.' }); const r = opts.broker.order(user, account, { do: body.do, name: typeof body.name === 'string' ? body.name.slice(0, 32) : undefined, long: body.long, lots: body.lots, sl: body.sl, tp: body.tp, price: body.price, ticket: typeof body.ticket === 'string' ? body.ticket.slice(0, 20) : undefined }, realFor(req), whoIs(req)?.e); return typeof r === 'string' ? json(res, 409, { error: r }) : json(res, 200, { order: r }); }
     if (path === '/api/broker/connect') return json(res, 200, { key: opts.broker.connect(user) }, { 'Cache-Control': 'no-store' });
-    if (path === '/api/broker/disconnect') { opts.broker.disconnect(user); return json(res, 200, { ok: true }); }
+    // Ends on cTrader's own page, where the person signs in and ticks their accounts. The cookie ties the way back to this browser.
+    if (path === '/api/broker/ctrader') { if (!opts.ctrader || !sessionKey) return json(res, 503, { error: 'Not available.' }); const s = opts.ctrader.start(user, body?.trade === true), secure = req.headers['x-forwarded-proto'] === 'https'; return json(res, 200, { url: s.url }, { 'Cache-Control': 'no-store', 'Set-Cookie': note({ c: s.state }) + (secure ? '; Secure' : '') }); }
+    if (path === '/api/broker/disconnect') { opts.ctrader?.forget(user); opts.broker.disconnect(user); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: 'Not found.' });
   }
   const testHits = new Map<string, number[]>();
@@ -545,6 +547,7 @@ export function createApp(opts: AppOptions) {
       if (req.method === 'POST' && path.startsWith('/api/bot/')) return await botRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/ai/')) return await aiRoute(req, res, path);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
+      if (path === '/broker/ctrader/back' && opts.ctrader && opts.broker) { const q = url.searchParams, mine = readNote(req)?.c, code = q.get('code'), how = q.has('error') || !code ? 'no' : typeof mine !== 'string' || busy(req, 1, 'work') ? 'late' : await opts.ctrader.finish(whoIs(req)?.u ?? 'local', mine, q.get('state'), code); return send(res, 303, '', 'text/plain; charset=utf-8', { Location: `/?open=broker&ct=${how}`, 'Set-Cookie': 'fx_sign=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0', 'Cache-Control': 'no-store' }); }
       if (path.startsWith('/api/')) {
         // A chart that is already in memory costs nothing, and many phones on one mobile network share an address: it has its own, wider limit.
         const sp = url.searchParams, ready = path === '/api/history' && !sp.has('before') && TFS.has(sp.get('tf') ?? '') && isSymbolId(sp.get('symbol') ?? 'XAUUSD') && !!opts.held?.((sp.get('symbol') ?? 'XAUUSD') as SymbolId, sp.get('tf') as Timeframe, FETCH_LIMIT);
@@ -563,7 +566,7 @@ export function createApp(opts: AppOptions) {
           const r = opts.charts.list(whoIs(req)?.u ?? 'local', f); return json(res, 200, { ...r, charts: r.charts.map(({ candles, drawings, ...c }) => ({ ...c, bars: candles.length, marks: drawings.length })) });
         }
         if (path.startsWith('/api/charts/')) { const c = opts.charts?.get(whoIs(req)?.u ?? 'local', path.slice('/api/charts/'.length).slice(0, 40)); return c ? json(res, 200, c) : json(res, 404, { error: 'Not found.' }); }
-        if (path === '/api/broker') return json(res, 200, opts.broker ? { ...opts.broker.view(whoIs(req)?.u ?? 'local'), real: realFor(req) } : { linked: false, off: true, since: null, accounts: [] });
+        if (path === '/api/broker') return json(res, 200, opts.broker ? { ...opts.broker.view(whoIs(req)?.u ?? 'local'), real: realFor(req), ...(opts.ctrader && sessionKey ? { ctrader: opts.ctrader.status(whoIs(req)?.u ?? 'local') } : {}) } : { linked: false, off: true, since: null, accounts: [] });
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);
         if (path === '/api/agent/runs') return json(res, 200, { runs: opts.runlog ? opts.runlog.list(whoIs(req)?.u ?? 'local', Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 30) || 30))) : [] });
         if (path === '/api/outlook') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); if (sym !== 'XAUUSD' && opts.warm) await opts.warm(sym, async (tf) => (await candles(tf, sym)).candles).catch(() => {}); return json(res, 200, { outlook: (await opts.outlook?.(sym)) ?? null }); }
