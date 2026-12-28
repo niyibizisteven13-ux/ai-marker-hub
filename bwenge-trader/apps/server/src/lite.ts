@@ -4,7 +4,7 @@ import { findLessons } from './liteLessons.js';
 /** One finished line of a conversation. */
 export interface LiteTurn { role: 'user' | 'assistant'; text: string }
 export interface LiteAsk {
-  user: string; question: string; history: LiteTurn[]; /** What is true now, in words. Every price Lite may write is in here. */ facts: string;
+  user: string; question: string; /** How much answer it wants. */ depth?: 'short' | 'normal' | 'deep'; history: LiteTurn[]; /** What is true now, in words. Every price Lite may write is in here. */ facts: string;
   /** Prices in a piece of text that nobody gave, or a claim that is false. `before` is what was already written. */ wrong: (text: string, before?: string) => string[];
   onText?: (piece: string) => void; onStep?: (step: string) => void; signal?: AbortSignal;
 }
@@ -122,9 +122,9 @@ export function createLite(o: LiteOptions) {
       try {
         leave = await enter(a.signal, () => a.onStep?.('Waiting for a place'));
         const before = a.history.at(-1), back = before?.role === 'assistant' && a.question.split(/\s+/).length <= 12 && /\b(?:that|this|it|last|again|simpl\w+|shorter|you said|why)\b/i.test(a.question) ? before : null;
-        const learned = findLessons(a.question), last = `FACTS:\n${a.facts}${learned.length ? `\n\nTRUE EXPLANATION (build the answer on it, and never say the opposite):\n${learned.map((x) => `- ${x}`).join('\n')}` : ''}${back ? `\n\nYOUR LAST MESSAGE, which the question points to:\n${back.text.slice(0, 1500)}` : ''}\n\nQUESTION: ${a.question}`;
+        const learned = findLessons(a.question), last = `FACTS:\n${a.facts}${learned.length ? `\n\nTRUE EXPLANATION (build the answer on it, and never say the opposite):\n${learned.map((x) => `- ${x}`).join('\n')}` : ''}${back ? `\n\nYOUR LAST MESSAGE, which the question points to:\n${back.text.slice(0, 1500)}` : ''}\n\nQUESTION: ${a.question}${a.depth === 'short' ? '\nLENGTH: one or two short sentences. Only what was asked.' : a.depth === 'deep' ? '\nLENGTH: a full answer of 100 to 200 words. Take every part of the question in turn, give the reason for each, and end with what would change your mind.' : ''}`;
         const messages = [{ role: 'system', content: LITE_SYSTEM }, ...fitTurns(a.history, room - words - size(LITE_SYSTEM) - size(last) - 200).map((t) => ({ role: t.role, content: t.text })), { role: 'user', content: last }];
-        const most = LONG.test(a.question) ? Infinity : 110; let r = await write(messages, a, undefined, most); const spent = { ...r.spent };
+        const most = a.depth === 'deep' || LONG.test(a.question) ? Infinity : a.depth === 'short' ? 80 : 110; let r = await write(messages, a, undefined, most); const spent = { ...r.spent };
         if (r.bad.length) { // It wrote a price nobody gave. Once more, told which.
           a.onStep?.('Checking the prices'); const again = await write([...messages.slice(0, -1), { role: 'user', content: `${last}\n\nDo not write ${r.bad.join(' or ')}: FACTS does not have it. Use only prices in FACTS, or none.` }], a, undefined, most); spent.input += again.spent.input; spent.output += again.spent.output; r = again;
         }

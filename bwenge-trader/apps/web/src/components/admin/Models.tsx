@@ -10,7 +10,9 @@ interface Point { day: number; score: number; base: number; of: number }
 interface Market { symbol: string; name: string; n: number; at: number; score: number | null; better: number; note?: string }
 interface Brain { id: string; on: boolean; size?: number; grown?: number; n: number; at: number; score: number | null; base: number; better: number; lessons: number; line: Point[]; markets?: Market[] }
 interface Step { at: number; id: string; market: string | null; score: number | null; base: number; n: number; better: boolean }
-interface View { at: number; mails: boolean; ai: Record<Which, One>; brains: Brain[]; rules: { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> } | null; steps: Step[] }
+interface Day { day: number; open?: boolean; say: string[]; markets: Array<{ symbol: string; name: string; pct: number; times: number | null; why?: string }>; news: { stories: number; measured: number; effects: string[] }; learned: Array<{ id: string; lessons: number; better: number; score: number | null; was: number | null }>; ai: { answers: number; failed: number }; trades: Record<'bot' | 'people' | 'drawn', { n: number; won: number; r: number }>; candles: Array<{ name: string; n: number; right: number }> }
+interface Chance { symbol: string; name: string; made: number; n: number; own: number | null; plain: number | null; side: number | null; test: { n: number; own: number; plain: number }; lessons: number; kept: number }
+interface View { at: number; days?: Day[]; chances?: Chance[]; mails: boolean; ai: Record<Which, One>; brains: Brain[]; rules: { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> } | null; steps: Step[] }
 
 const NAME: Record<string, string> = { patterns: 'Patterns', trend: 'Trend', price: 'Price', news: 'News' };
 const ABOUT: Record<string, { what: string; score: string; base: string; studied: string; none: string }> = {
@@ -42,6 +44,29 @@ function BrainCard({ b }: { b: Brain }) {
   </section>;
 }
 
+/** One day: what the markets did, what the news did, and what was learned. */
+function Report({ days }: { days: Day[] }) {
+  const [i, setI] = useState(0), d = days[Math.min(i, days.length - 1)]!, sum = d.trades, sign = (n: number) => `${n > 0 ? '+' : ''}${n}`, closed = ([['bot', 'Bot'], ['people', 'People, on paper'], ['drawn', 'Drawn on charts']] as const).filter(([k]) => sum[k].n);
+  return <section className="md-card" data-testid="day-report">
+    <div className="md-top"><div><h3>{d.open ? 'Today so far' : dayName(d.day)}</h3></div><div className="md-days"><button className="ax-alt" disabled={i >= days.length - 1} onClick={() => setI(i + 1)}>Earlier</button><button className="ax-alt" disabled={!i} onClick={() => setI(i - 1)}>Later</button></div></div>
+    {d.say.map((s) => <p key={s} className="md-say">{s}</p>)}
+    <dl className="ad-facts"><div><dt>Stories read</dt><dd>{d.news.stories.toLocaleString('en-US')}</dd></div><div><dt>Effects measured</dt><dd>{d.news.measured.toLocaleString('en-US')}</dd></div><div><dt>AI answers</dt><dd>{d.ai.answers}{d.ai.failed ? `, ${d.ai.failed} failed` : ''}</dd></div>{closed.map(([k, n]) => <div key={k}><dt>{n}</dt><dd>{sum[k].won} of {sum[k].n} won, {sign(sum[k].r)}R</dd></div>)}</dl>
+    {d.markets.length > 0 && <details className="md-all" open><summary>Markets</summary><div className="md-scroll"><table><thead><tr><th scope="col">Market</th><th scope="col">Move</th><th scope="col">Range</th></tr></thead><tbody>{d.markets.map((m) => <tr key={m.symbol} title={m.why}><th scope="row">{m.name}</th><td>{sign(m.pct)}%</td><td>{m.times === null ? '–' : `${m.times} × usual`}</td></tr>)}</tbody></table></div></details>}
+    {d.learned.length > 0 && <details className="md-all"><summary>Lessons</summary><div className="md-scroll"><table><thead><tr><th scope="col">Model</th><th scope="col">Before</th><th scope="col">Now</th><th scope="col">Kept</th></tr></thead><tbody>{d.learned.map((l) => <tr key={l.id}><th scope="row">{NAME[l.id] ?? l.id}</th><td>{l.was === null ? '–' : pct(l.was)}</td><td>{l.score === null ? '–' : pct(l.score)}</td><td>{l.better} of {l.lessons}</td></tr>)}</tbody></table></div></details>}
+    {d.news.effects.length > 0 && <details className="md-all"><summary>What news does</summary><ul className="ad-list">{d.news.effects.map((e) => <li key={e}><div><small>{e}</small></div></li>)}</ul></details>}
+  </section>;
+}
+
+/** The chances of the next day: how they did on old candles they had not seen, and how they do live. A smaller error is better. */
+function Chances({ list }: { list: Chance[] }) {
+  const verdict = (own: number, plain: number) => (own < plain - 0.01 ? 'Ahead' : own > plain + 0.01 ? 'Behind' : 'Same');
+  return <section className="md-card" data-testid="chances">
+    <div className="md-top"><div><h3>Next 24 hours</h3><p>Gives the chances of up, down and quiet. Writes each one down, and is judged a day later.</p></div></div>
+    <div className="md-all"><div className="md-scroll"><table><thead><tr><th scope="col">Market</th><th scope="col">In the test</th><th scope="col">Live</th><th scope="col">Right side, live</th><th scope="col">Judged</th></tr></thead><tbody>{list.map((c) => <tr key={c.symbol}><th scope="row">{c.name}</th><td title={`Error ${c.test.own}, averages ${c.test.plain}, ${c.test.n} moments`}>{verdict(c.test.own, c.test.plain)}</td><td title={c.own === null ? undefined : `Error ${c.own.toFixed(3)}, averages ${c.plain!.toFixed(3)}`}>{c.own === null ? 'After 30' : verdict(c.own, c.plain!)}</td><td>{c.side === null ? '–' : pct(c.side)}</td><td>{c.n} of {c.made}</td></tr>)}</tbody></table></div></div>
+    <p className="ad-note">Ahead means a smaller error than the plain averages. It learns after 200 results.</p>
+  </section>;
+}
+
 const SETUP = 'bash bwenge-trader/deploy/update.sh lite';
 function Answer({ w, a, ask }: { w: Which; a: One; ask: (w: Which) => void }) {
   const l = a.last, state = a.now ? 'wait' : !a.set ? 'off' : l?.ok === false || a.live?.up === false ? 'warn' : l ? 'on' : 'wait', word = { wait: a.now ? `Writing, ${secs(a.now.ms)}` : 'Not asked yet', off: 'Not set up', warn: 'Not answering', on: 'Answering' }[state];
@@ -63,6 +88,8 @@ export function Models({ fail }: { fail: (e: string | null) => void }) {
   if (!v) return lost ? <Head title="Models"><p>The server did not answer. Trying again.</p></Head> : <div className="ax-wait" aria-busy />;
   const can = (['lite', 'main'] as const).filter((w) => v.ai[w].set && v.ai[w].last?.ok && v.ai[w].live?.up !== false).length, set = v.ai.lite.set || v.ai.main.set;
   return <><Head title={can ? 'The AI is answering' : !set ? 'No AI is set up' : v.ai.lite.last || v.ai.main.last ? 'The AI is not answering' : 'Checking the AI'}><p>{lost ? 'The server did not answer. Trying again.' : `Checked every hour.${v.mails && v.ai.lite.set ? ' You get an email if the free AI stops.' : ''}`}</p></Head>
+    {v.days?.length ? <Report days={v.days} /> : null}
+    {v.chances?.length ? <Chances list={v.chances} /> : null}
     <Answer w="lite" a={v.ai.lite} ask={(w) => void ask(w)} /><Answer w="main" a={v.ai.main} ask={(w) => void ask(w)} />
     <div className="md-head"><h2>Learning</h2><p className="ad-note">Scores come from candles the model had not studied. Patterns and Trend keep a new version only when it is better.</p></div>
     {v.brains.map((b) => <BrainCard key={b.id} b={b} />)}

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { advanceSignal, resultR, type Candle, type Signal } from '@bwenge/engine';
-import { planToSignal, suggestedLots, type CheckedPlan } from '@bwenge/core';
+import { planToSignal, suggestedLots, type CheckedOrder, type CheckedPlan } from '@bwenge/core';
 import { lotValue, specOf } from '@bwenge/data';
 import { explainOutcome, type TradeContext } from './lessons.js';
 
@@ -19,6 +19,8 @@ export interface PaperAccount { start: number; riskPercent: number; autoFollow: 
 export interface Stats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
 export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; teach: boolean; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null }; score: { ai: Stats; engine: Stats; manual: Stats; bot: Stats; all: Stats } }
 
+/** How long an order the person set waits for its price. */
+const WAIT_MS = 72 * 3_600_000;
 const MAX_OPEN = 6, MAX_KEEP = 500, MIN_TRADES = 30;
 const wilson = (w: number, n: number): [number, number] => { if (!n) return [0, 0]; const z = 1.96, p = w / n, d = 1 + (z * z) / n, c = p + (z * z) / (2 * n), m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n)); return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)]; };
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -59,9 +61,9 @@ export class PaperBook {
   private openCount(a: PaperAccount) { return a.orders.filter((o) => o.status === 'pending' || o.status === 'open').length; }
 
   /** Starts following a signal. Returns the order, or a reason it was not taken. */
-  follow(user: string, source: PaperSource, signal: Signal, lastCandleTime: number, ctx?: TradeContext, tag?: string): PaperOrder | 'duplicate' | 'full' | 'too_big' {
+  follow(user: string, source: PaperSource, signal: Signal, lastCandleTime: number, ctx?: TradeContext, tag?: string, lots?: number): PaperOrder | 'duplicate' | 'full' | 'too_big' {
     const a = this.account(user); if (a.orders.some((o) => o.signal.id === signal.id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full';
-    const sym = signal.symbol || 'XAUUSD', contract = lotValue(sym, signal.entryPrice), lot = suggestedLots(this.balance(a), a.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: contract, lotStep: specOf(sym).lotStep }); if (lot.tooBig) return 'too_big';
+    const sym = signal.symbol || 'XAUUSD', contract = lotValue(sym, signal.entryPrice), lot = suggestedLots(this.balance(a), a.riskPercent, signal.entryPrice, signal.stopLoss, { contractSize: contract, lotStep: specOf(sym).lotStep }); if (lots) { if (lots * Math.abs(signal.entryPrice - signal.stopLoss) * contract > this.balance(a) * 0.05 + 1e-6) return 'too_big'; lot.lots = lots; } else if (lot.tooBig) return 'too_big';
     const o: PaperOrder = { id: `${source}-${signal.id}`, source, signal, lots: lot.lots, riskAmount: r2(lot.lots * Math.abs(signal.entryPrice - signal.stopLoss) * contract), createdAt: this.now(), lastTime: lastCandleTime, status: 'pending', ...(ctx ? { ctx } : {}), ...(tag ? { tag } : {}) };
     a.orders.push(o); if (a.orders.length > MAX_KEEP) a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open').concat(a.orders.filter((x) => x.status !== 'pending' && x.status !== 'open').slice(-MAX_KEEP)); this.save(); this.opened(user, o); return o;
   }
@@ -73,6 +75,12 @@ export class PaperBook {
     if (!lastCandle) { this.noteRefusal(user, `${what} was not followed: no market data.`, true); return 'nodata'; }
     const r = this.follow(user, 'ai', aiSignal(plan, lastCandle.time, tf, barMs, symbol), lastCandle.time, ctx);
     if (r === 'full' || r === 'too_big') this.noteRefusal(user, `${what} was not followed: ${REASON[r]}`, true); return r;
+  }
+  /** An order the person confirmed that waits for its price: a pullback (limit), or a break (stop, with one on the other side if there is a pair). It ends by itself at the stop or the target. */
+  waitFor(user: string, o: CheckedOrder & { source: 'manual' | 'ai'; symbol: string }, last: Candle, tf: Parameters<typeof planToSignal>[2], barMs: number, ctx?: TradeContext): PaperOrder | 'duplicate' | 'full' | 'too_big' {
+    const spec = specOf(o.symbol), t = this.now(); if (o.wait === 'limit') return this.follow(user, o.source, { ...aiSignal({ direction: o.direction, entry: o.entry, stop: o.stop, targets: [o.target], rr: o.rr, reason: 'You asked for it' } as CheckedPlan, last.time, tf, barMs, o.symbol), expiresAt: t + WAIT_MS }, last.time, ctx, undefined, o.lots);
+    const setup = `${o.source}-${t}`, leg = (long: boolean, x: { entry: number; stop: number; target: number }) => this.waitStop(user, { side: long ? 'buy' : 'sell', ...x, ...(o.lots ? { lots: o.lots } : {}), symbol: o.symbol, timeframe: tf, why: 'You asked for it', tag: 'stops', setup, oco: !!o.pair, expires: t + WAIT_MS, holdMs: 8 * 86_400_000, spread: spec.spread, slip: spec.slippage, source: o.source }, t, ctx);
+    const one = leg(o.direction === 'long', o); if (typeof one === 'string' || !o.pair) return one; const two = leg(o.direction !== 'long', o.pair); if (typeof two === 'string') { this.takeOff(user, one.id, 'The other order could not be made.'); return two; } return one;
   }
   /** The market of the latest AI plan, so the caller can pass that market's candle to followLastPlan. */
   lastPlanSymbol(user: string): string { return this.account(user).lastPlan?.symbol ?? 'XAUUSD'; }
@@ -99,11 +107,11 @@ export class PaperBook {
     const order: PaperOrder = { id, source: o.source, signal, lots, riskAmount, createdAt: this.now(), lastTime: lastCandleTime, status: 'open', ...(ctx ? { ctx } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.maxBars ? { maxBars: o.maxBars, barsOpen: 0 } : {}) }; a.orders.push(order); this.save(); this.opened(user, order); return order;
   }
   /** A buy stop or sell stop for the bot's account. Nothing is bought yet. Sized by `lots`, or by the risk setting times `mult`. */
-  waitStop(user: string, o: { side: 'buy' | 'sell'; entry: number; stop: number; target: number; lots?: number; mult?: number; symbol: string; timeframe: Signal['timeframe']; why: string; tag: string; setup: string; oco: boolean; expires: number; holdMs: number; spread: number; slip: number; part?: number }, at: number, ctx?: TradeContext): PaperOrder | 'full' | 'too_big' | 'duplicate' {
-    const a = this.account(user), id = `bot-${o.setup}-${o.side}`; if (a.orders.some((x) => x.id === id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full'; const bal = this.balance(a), long = o.side === 'buy', contract = lotValue(o.symbol, o.entry), risk = Math.abs(o.entry - o.stop);
+  waitStop(user: string, o: { side: 'buy' | 'sell'; entry: number; stop: number; target: number; lots?: number; mult?: number; symbol: string; timeframe: Signal['timeframe']; why: string; tag: string; setup: string; oco: boolean; expires: number; holdMs: number; spread: number; slip: number; part?: number; source?: PaperSource }, at: number, ctx?: TradeContext): PaperOrder | 'full' | 'too_big' | 'duplicate' {
+    const a = this.account(user), source = o.source ?? 'bot', id = `${source}-${o.setup}-${o.side}`; if (a.orders.some((x) => x.id === id)) return 'duplicate'; if (this.openCount(a) >= MAX_OPEN) return 'full'; const bal = this.balance(a), long = o.side === 'buy', contract = lotValue(o.symbol, o.entry), risk = Math.abs(o.entry - o.stop);
     const fit = o.lots !== undefined ? { lots: o.lots, tooBig: false } : suggestedLots(bal, a.riskPercent * (o.mult ?? 1), o.entry, o.stop, { contractSize: contract, lotStep: specOf(o.symbol).lotStep }), riskAmount = r2(fit.lots * risk * contract); if (fit.tooBig || !(fit.lots > 0) || riskAmount > bal * 0.05 + 1e-6) return 'too_big';
-    const signal: Signal = Object.freeze({ ...digitsOf(o.symbol), id, symbol: o.symbol, timeframe: o.timeframe, time: at, direction: long ? 'long' : 'short', entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: r2(Math.abs(o.target - o.entry) / risk), confidence: 0, reasons: Object.freeze([o.why]), tags: Object.freeze(['bot']), invalidationLevel: o.stop, expiresAt: o.expires, status: 'pending' }) as Signal;
-    const order: PaperOrder = { id, source: 'bot', signal, lots: fit.lots, riskAmount, createdAt: this.now(), lastTime: at, status: 'pending', tag: o.tag, ...(ctx ? { ctx } : {}), stop: { setup: o.setup, oco: o.oco, expires: o.expires, until: 0, holdMs: o.holdMs, spread: o.spread, slip: o.slip, level: o.entry, seen: at, ...(o.part && o.part !== 1 ? { part: o.part } : {}) } };
+    const signal: Signal = Object.freeze({ ...digitsOf(o.symbol), id, symbol: o.symbol, timeframe: o.timeframe, time: at, direction: long ? 'long' : 'short', entryPrice: o.entry, stopLoss: o.stop, takeProfits: Object.freeze([o.target]), riskReward: r2(Math.abs(o.target - o.entry) / risk), confidence: 0, reasons: Object.freeze([o.why]), tags: Object.freeze([source]), invalidationLevel: o.stop, expiresAt: o.expires, status: 'pending' }) as Signal;
+    const order: PaperOrder = { id, source, signal, lots: fit.lots, riskAmount, createdAt: this.now(), lastTime: at, status: 'pending', tag: o.tag, ...(ctx ? { ctx } : {}), stop: { setup: o.setup, oco: o.oco, expires: o.expires, until: 0, holdMs: o.holdMs, spread: o.spread, slip: o.slip, level: o.entry, seen: at, ...(o.part && o.part !== 1 ? { part: o.part } : {}) } };
     if (a.orders.length > MAX_KEEP) { const old = this.now() - 2 * 86_400_000; a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open' || (x.closedAt ?? 0) > old || !!x.pnl); } // orders that never filled made nothing, so the balance stays right
     a.orders.push(order); this.save(); this.opened(user, order); return order;
   }

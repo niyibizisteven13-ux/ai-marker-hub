@@ -19,7 +19,7 @@ export interface ModelsOptions {
   file: string; brains: () => BrainFacts[]; /** What the trade lessons came to. */ rules?: () => { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> };
   /** Asks one real question, the same way a person's question goes. Missing: that AI is not set up. */ ask: Partial<Record<Which, (onText: (t: string) => void) => Promise<string>>>;
   /** What the AI is. */ name: Partial<Record<Which, string>>; live?: () => { up: boolean; running: number; waiting: number } | null;
-  runs: () => Array<{ at: number; ms: number; error?: string; user: string; usage?: { model: string } }>; /** The free AI stopped answering, or is back. */ onChange?: (ok: boolean, why: string) => void; /** An email can reach the owner. */ mails?: boolean; now?: () => number; log?: (m: string) => void;
+  runs: () => Array<{ at: number; ms: number; error?: string; user: string; usage?: { model: string } }>; /** The free AI stopped answering, or is back. */ onChange?: (ok: boolean, why: string) => void; /** An email can reach the owner. */ mails?: boolean; /** How the chances of the next day did. */ chances?: () => ReturnType<import('./marketMind.js').MarketMind['record']>; /** The days, newest first. */ days?: () => import('./dayReport.js').DayReport[]; now?: () => number; log?: (m: string) => void;
 }
 export type Models = ReturnType<typeof createModels>;
 
@@ -51,11 +51,11 @@ export function createModels(o: ModelsOptions) {
     return days.map((d) => { while (i < mine.length && dayOf(mine[i]!.at) <= d) { at.set(mine[i]!.id, mine[i]!); i++; } const v = [...at.values()], mean = (k: 'score' | 'base') => r3(v.reduce((a, p) => a + p[k]!, 0) / v.length); return { day: d, score: mean('score'), base: mean('base'), of: v.length }; });
   };
   return {
-    note, check, tick, last,
+    note, check, tick, last, steps: () => s.steps,
     view() {
       const one = (w: Which) => { const day = answered(w), good = day.filter((r) => !r.error); return { set: !!o.ask[w], name: o.name[w] ?? '', answers: good.length, failed: day.length - good.length, usual: good.length ? good.map((r) => r.ms).sort((a, b) => a - b)[good.length >> 1]! : null, last: last(w), now: busy[w] ? { ...busy[w]!, ms: now() - busy[w]!.at } : null, ...(w === 'lite' ? { live: o.live?.() ?? null } : {}) }; };
       const brains = o.brains().map((b) => { const mine = s.steps.filter((p) => p.id === b.id || p.id.startsWith(`${b.id}:`)), marks = b.markets?.map((m) => ({ ...m, score: m.score === null ? null : r3(m.score), name: specOf(m.symbol as SymbolId).name, better: mine.filter((p) => p.id === `${b.id}:${m.symbol}` && p.better).length })); const drawn = line(b.id), end = drawn.at(-1), score = end?.score ?? b.score; return { ...b, score: score === null ? null : r3(score), base: r3(end?.base ?? b.base), ...(marks ? { markets: marks } : {}), better: mine.filter((p) => p.better).length, lessons: mine.length, line: drawn }; });
-      return { at: now(), mails: !!o.mails, ai: { lite: one('lite'), main: one('main') }, brains, rules: o.rules?.() ?? null, steps: s.steps.slice(-40).reverse().map((p) => { const [id, sym] = p.id.split(':'); return { ...p, id: id!, market: sym ? specOf(sym as SymbolId).name : null }; }) };
+      return { at: now(), days: o.days?.() ?? [], chances: o.chances?.() ?? [], mails: !!o.mails, ai: { lite: one('lite'), main: one('main') }, brains, rules: o.rules?.() ?? null, steps: s.steps.slice(-40).reverse().map((p) => { const [id, sym] = p.id.split(':'); return { ...p, id: id!, market: sym ? specOf(sym as SymbolId).name : null }; }) };
     },
   };
 }

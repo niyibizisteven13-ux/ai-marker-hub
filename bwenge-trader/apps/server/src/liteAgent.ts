@@ -1,6 +1,6 @@
 import { alternate, clusterLevels, findSwings, TF_MS, type Candle, type Signal, type Timeframe } from '@bwenge/engine';
 import { marketIn, SYMBOL_IDS, specOf, takeMarket, type SymbolId } from '@bwenge/data';
-import { asksView, EASY, explainApp, readApp, type AiMark, type AppAct, type RunState } from '@bwenge/core';
+import { asksView, depthOf, EASY, explainApp, noAddress, readApp, type AiMark, type AppAct, type RunState } from '@bwenge/core';
 import { findLessons } from './liteLessons.js';
 export { marketIn };
 
@@ -12,9 +12,9 @@ export { marketIn };
 export interface Job { tool: string; input: Record<string, unknown> }
 export interface Route { jobs: Job[]; /** The results say it all: no model is needed to answer. */ exact: boolean }
 /** Tools whose result is already the answer. */
-const EXACT = new Set(['clear_drawings', 'set_watch', 'open_market', 'set_view', 'draw_levels', 'draw_trend', 'draw_fib', 'draw_marks', 'position_size', 'paper_order', 'auto_trade', 'plan_trade', 'signal_now', 'scan_markets', 'run_backtest', 'ask_price', 'why_move', 'news_effect', 'research', 'use_app', 'app_help', 'market_now']);
+const EXACT = new Set(['clear_drawings', 'set_watch', 'open_market', 'set_view', 'draw_levels', 'draw_trend', 'draw_fib', 'draw_marks', 'position_size', 'paper_order', 'auto_trade', 'plan_trade', 'signal_now', 'scan_markets', 'run_backtest', 'ask_price', 'market_state', 'why_move', 'news_effect', 'research', 'use_app', 'app_help', 'market_now', 'entry_alert', 'mail_signals', 'wait_trade', 'stop_pair', 'about_me', 'no_answer', 'forget', 'my_plan', 'write_first', 'other_market']);
 /** These answer a "why" by themselves. */
-const FOUND = new Set(['ask_price', 'why_move', 'news_effect', 'research']);
+const FOUND = new Set(['ask_price', 'market_state', 'why_move', 'news_effect', 'research']);
 
 const TF_WORDS: Array<[RegExp, Timeframe]> = [[/\b(?:daily|day chart|1 ?d|d1|one day)\b/i, 'D1'], [/\b(?:weekly chart|week chart|w1|1 ?w)\b/i, 'W1'], [/\b(?:hourly|one hour|an hour)\b/i, 'H1']];
 export function tfIn(text: string): Timeframe | null {
@@ -25,7 +25,7 @@ export function tfIn(text: string): Timeframe | null {
 const num = (s: string) => Number(s.replace(/,/g, ''));
 /** Prices a person typed that belong to this market: not a timeframe, a count of days, a sum of money or a percent. */
 export function pricesIn(text: string, price: number): number[] {
-  return [...text.matchAll(/(?<![\w$.])(\d[\d,]*(?:\.\d+)?)(k)?(?![\w%])(?!\s*(?:lots?|days?|candles?|bars?|min|h(?:ours?)?\b|percent|dollars?|usd\b))/gi)].map((m) => num(m[1]!) * (m[2] ? 1000 : 1)).filter((n) => price > 0 && n > price * 0.5 && n < price * 2);
+  return [...text.matchAll(/(?<![\w$.@])(\d[\d,]*(?:\.\d+)?)(k)?(?![\w%@])(?!\s*(?:lots?|days?|candles?|bars?|min|h(?:ours?)?\b|percent|dollars?|usd\b))/gi)].map((m) => num(m[1]!) * (m[2] ? 1000 : 1)).filter((n) => price > 0 && n > price * 0.5 && n < price * 2);
 }
 const TEACH = /^(?:so |and |ok |please )?(?:what(?:'s| is| are| does)|how (?:does|do|is|are)|explain|define|difference|teach|why (?:do|does|is|are) (?!the (?:price|market)|gold|it ))/i;
 /** A question about what a word means, and not about this chart. */
@@ -33,7 +33,8 @@ export const isLesson = (q: string) => TEACH.test(q.trim()) && findLessons(q).le
 const WHY = /\b(?:why|explain|think|opinion|analy[sz]e|reasons?|tell me (?:about|more)|what do(?:es)? (?:it|they|that) mean|and then what)\b/i;
 
 /** What a request needs, found by plain rules. Null: the rules do not know. */
-export function route(q: string, at: { symbol: SymbolId; price: number }): Route | null {
+export function route(typedText: string, at: { symbol: SymbolId; price: number }): Route | null {
+  const q = noAddress(typedText);
   if (explainApp(q) || asksView(q)) return { jobs: [{ tool: 'app_help', input: { about: q } }], exact: true };
   const app = readApp(q, takeMarket), one = app.acts[0]; if (one?.do === 'market' && app.acts.length === 1 && !app.rest) return { jobs: [one.symbol ? { tool: 'open_market', input: { symbol: one.symbol, ...(one.tf ? { timeframe: one.tf } : {}) } } : { tool: 'set_view', input: { timeframe: one.tf } }], exact: true };
   if (app.acts.length && !app.rest) return { jobs: [{ tool: 'use_app', input: { acts: app.acts } }], exact: true };
@@ -46,13 +47,32 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
     if (rsi) add('set_watch', { kind: down || (!up && Number(rsi[1]) < 50) ? 'rsi_below' : 'rsi_above', price: Number(rsi[1]), ...(tf ? { tf } : {}) });
     else if (ema) add('set_watch', { kind: down ? 'ema_below' : 'ema_above', price: Number(ema[1] ?? ema[2]), ...(tf ? { tf } : {}) });
     else if (typed.length) for (const p of typed.slice(0, 3)) jobs.push({ tool: 'set_watch', input: { kind: `${shut ? 'close_' : ''}${p >= at.price ? 'above' : 'below'}`, price: p, ...(tf ? { tf } : {}) } });
-    else if (has(/\b(?:entry|support|resistance|demand|supply|zone)\b/)) add('set_watch', { at: /\bentry\b/.test(t) ? 'entry' : /\b(?:resistance|supply)\b/.test(t) ? 'resistance' : 'support' });
+    else if (has(/\bentry\b/) || (has(/\b(?:plan|setup)\b/) && has(/\b(?:set|make|give|find|show)\b/))) add('entry_alert');
+    else if (has(/\b(?:signals?|setups?|entries|opportunit\w+)\b/) || has(/\b(?:send|get|put|set|turn on|give)\b.*\balerts?\b.*\b(?:e-?mail|inbox)\b/)) add('mail_signals');
+    else if (has(/\b(?:support|resistance|demand|supply|zone)\b/)) add('set_watch', { at: /\b(?:resistance|supply)\b/.test(t) ? 'resistance' : 'support' });
     else add('ask_price');
+  }
+  // Two questions a small model likes to answer with a guess: who wins, and a price of years ago.
+  if (has(/\bwill (?:this|the|my|that|it) ?(?:trade|signal|setup|position|order)? ?(?:win|lose|work out|be a winner|make (?:me )?money)\b/)) return { jobs: [{ tool: 'no_answer', input: { about: 'win' } }], exact: true };
+  { const y = /\b(19\d\d|20[0-3]\d)\b/.exec(t); if (y && has(/\b(?:price|cost|worth|trading at|high|low)\b/) && has(/\b(?:was|were|did|in|back in)\b/) && has(/^(?:so |ok |and |hey )*(?:what|how much|tell me|where)\b/) && has(new RegExp(`\\b(?:in|of|during|since) (?:\\w+ )?${y[1]}\\b`)) && Number(y[1]) < new Date().getFullYear()) return { jobs: [{ tool: 'no_answer', input: { about: 'past' } }], exact: true }; }
+  if (has(/^(?:so |ok |and )?(?:what|which things|tell me what) (?:do|did|have) you (?:know|remember|kept?|noted?) (?:about|of|on) me\b|^(?:show|list) (?:me )?my notes\b/)) return { jobs: [{ tool: 'about_me', input: {} }], exact: true };
+  const off = /^(?:please |can you |now )*forget (?:that |about )?(?:my |the )?(.{2,60})$/.exec(t.replace(/[.!?]+$/, '')); if (off) return { jobs: [{ tool: 'forget', input: { what: /^(?:everything|all)\b/.test(off[1]!) ? '*' : /^i /.test(off[1]!) ? off[1]!.slice(2) : off[1]! } }], exact: true };
+  if (has(/\b(?:stop|don'?t|do not|no more|never)\b.{0,14}\b(?:writ\w+|messag\w+|text\w*|talk\w*|start\w*)\b.{0,12}\b(?:me )?first\b/)) return { jobs: [{ tool: 'write_first', input: { on: false } }], exact: true };
+  if (has(/\b(?:write|message|text|talk to) me first\b|\bstart the (?:chat|conversation)\b/)) return { jobs: [{ tool: 'write_first', input: { on: true } }], exact: true };
+  if (has(/^(?:so |and |ok )?(?:how(?:'s| is| are|s)|what about|what is happening (?:with|to)|check|show me|update on|any update on) (?:my|our|the) (?:planned |waiting )?(?:plan|entry|setup)\b|\bis (?:my|our) (?:plan|entry|setup) still\b|^(?:should i|do i|do we) still (?:buy|sell|wait|enter)\b/)) return { jobs: [{ tool: 'my_plan', input: {} }], exact: true };
+  // Orders that wait: "sell when it reaches 3600", "buy stop at 3610", or a buy stop and a sell stop around a range.
+  const orders = has(/\b(?:buy|sell)[- ]?(?:stops?|limits?)\b|\bstraddle\b|\bbreakout orders?\b/), told = has(/^(?:please |pls |can you |could you |will you |ok |now |then |i want (?:you )?(?:to )?|let'?s )*(?:set|place|put|make|give|do|open|add|prepare|create|buy|sell|when|once|if|as soon as)\b/);
+  if (!watch && !teach && told && !has(/\b(?:why|difference|explain|bot|signals?|should|back ?test|will|would)\b/)) {
+    const flat = t.replace(/\b(buy|sell)[- ]?(?:stop|limit)s?\b/g, '$1'), at1 = (re: string) => { const m = new RegExp(String.raw`\b(?:${re})\b\D{0,12}?(\d[\d,]*(?:\.\d+)?)`).exec(flat); return m ? num(m[1]!) : 0; }, stop = at1('stop(?: ?loss)?|sl'), target = at1('target|tp|take ?profit'), entry = typed.find((x) => x !== stop && x !== target) ?? 0, sell = /\b(?:sell|short)\b/.test(t), buy = /\b(?:buy|long)\b/.test(t), lots = /(\d*\.?\d+)\s*lots?\b/.exec(t);
+    if (orders && !typed.length) return { jobs: [{ tool: 'stop_pair', input: { sides: buy && !sell ? 'buy' : sell && !buy ? 'sell' : 'both' } }], exact: true };
+    if (entry && buy !== sell && (orders || has(/\b(?:when|once|if|as soon as|at|reach\w*|hits?|touch\w*|breaks?|above|below)\b/)) && Math.abs(entry - at.price) > at.price * 0.0002) return { jobs: [{ tool: 'wait_trade', input: { direction: sell ? 'short' : 'long', entry, how: 'typed', ...(stop ? { stop } : {}), ...(target ? { target } : {}), ...(lots ? { lots: num(lots[1]!) } : {}) } }], exact: true };
   }
   // The question everybody asks most is answered from the numbers, at once.
   if (!other && !watch && t.split(' ').length <= 11 && !has(/\b(?:why|should|when|how|if .* (?:above|below)|rsi|macd|ema|signal|buy|sell|entry|draw|line|news|and|or not|reverse|change|continue|mean|strong|weak|yesterday|tomorrow|will|next)\b/) && has(/^(?:so |ok |and |please |hey |hi |tell me |can you tell me )*(?:what(?:'s| is| s)? (?:is )?(?:the |gold'?s? |current )*(?:trend|price|direction)\b|(?:if )?(?:is )?(?:the )?(?:trend|gold|market|it|price|this)(?: is)? (?:up|down|open|closed|bullish|bearish|sideways|going (?:up|down)|trending)\b|which way (?:is|are) (?:it|gold|the market|the trend|price|the price|this|we)\b|which way now\b|trend\b|price\b|(?:how much is|where is) (?:gold|it|the price|price)\b)/)) return { jobs: [{ tool: 'market_now', input: tf ? { tf } : {} }], exact: true };
   /** "What's the target?" asks for this signal, not for a lesson. */
   const bare = has(/^(?:please |so |ok )*(?:what(?:'s| is| s)|where(?:'s| is| s)|tell me|give me|show me) (?:the |its )(?:entry|stop(?: loss)?|sl|(?:first )?target|tp|take profit)(?: price| level)?[?.! ]*$/);
+  // "Is this a pullback or a reversal", "what are the chances it goes up", "will gold rise tomorrow": the state of the market, with tested chances.
+  if (!watch && !has(/^(?:what (?:is|are) (?:a|an)\b|how (?:do|does|can|to)\b|explain|define)|\b(?:difference|my|draw|buy|sell|signal|bot|plan|win|news|when|what happens|reach|hit|touch|you (?:said|told))\b|\d{3,}/) && (has(/\b(?:pull ?back|reversal|revers(?:e|ing)|turning|turn(?:ed)? (?:up|down|around)|chang(?:e|ed|ing) (?:its |the )?(?:direction|trend)|trend(?:ing)? or (?:a )?rang\w+|rang(?:e|ing) or (?:a )?trend\w*|market (?:state|regime|shift\w*)|regime|which way (?:next|now|will|is))\b/) || (has(/\b(?:chances?|probabilit\w+|odds|likely|likelihood|will|gonna|going to|predict\w*|forecast)\b/) && has(/\b(?:up|down|rise|fall|drop|higher|lower|direction|move|next (?:24 hours|day)|tomorrow|today|market)\b/)))) return { jobs: [{ tool: 'market_state', input: { symbol: market ?? at.symbol } }], exact: true };
   if (teach && !bare) return { jobs: [], exact: false };
   const verb = has(/^(?:please |pls |can you |could you |now |ok |then )*(?:show|open|go|switch|load|take me|display|change|set|move|put)\b/), shape = has(/\b(?:levels?|zones?|supports?|resistances?|supply|demand|trend ?lines?|fib\w*)\b/);
   if (!watch && verb && market && !shape && !has(/\b(?:order|trade|position|news|signal|setup)\b/)) add('open_market', { symbol: market, ...(tf ? { timeframe: tf } : {}) }); else if (!watch && verb && tf && !shape) add('set_view', { timeframe: tf });
@@ -71,7 +91,7 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
   if (!acted && !has(/\b(?:this|the) market\b/) && has(/\b(?:which|what|best|all|every|other)\b.*\bmarkets?\b|\bscan\b|\bbest (?:setup|trade|signal)|\banything (?:else )?to (?:buy|sell|trade)\b|\b(?:live|all|any other) signals\b/)) add('scan_markets');
   else if (!acted && !other && has(/^(?:please |can you |just |so )*(?:give|show|send|tell|what)\b/) && has(/\bentry\b/) && has(/\b(?:stops?|sl|targets?|tp)\b/) && !has(/\bplan\b/)) add('signal_now');
   else if (!acted && !has(/\b(?:my|why|explain|move|change|set|draw|mark|should|if|when|mean|plan)\b/) && ((!other && has(/\b(?:entry|stop(?: loss)?|sl|targets?|tp|take profit|side|direction)(?: price| level)? (?:of|for|on) (?:the|this|that) (?:live )?(?:signal|trade)\b/)) || bare)) add('signal_now');
-  else if (!acted && has(/\b(?:plan|give|suggest|find|show|make|set)\b.*\b(?:trade|entry|position|setup)\b|\bwhere (?:do|should|can|could) i (?:enter|get in|buy|sell)\b/)) add('plan_trade');
+  else if (!acted && has(/\b(?:plan|give|suggest|find|show|make|set)\b.*\b(?:trade|entry|position|setup)\b|^(?:please |can you |now )*(?:plan|find|suggest) (?:me )?(?:a |the )?(?:buy|sell|long|short)\b|\bwhere (?:do|should|can|could) i (?:enter|get in|buy|sell)\b/)) add('plan_trade', has(/\b(?:buy|long)\b/) === has(/\b(?:sell|short)\b/) ? {} : { direction: has(/\b(?:buy|long)\b/) ? 'long' : 'short' });
   else if (!acted && !other && has(/\bwhat (?:should|can|do) i (?:buy|sell|trade|do)\b|\bbuy or (?:a )?sell\b|\b(?:any|is there a|got a|give me a?) ?(?:live )?signals?\b|\bshould i (?:buy|sell|trade|enter)\b|\b(?:good|right) time to (?:buy|sell)\b/)) add('signal_now');
   // "why did bitcoin fall" is about this market now; "why do prices fall" is a lesson and went out above.
   if (!acted && has(/\b(?:why|what (?:made|caused|moved|drove|pushed|sent|is (?:moving|driving|pushing|happening (?:to|with))|happened))\b/) && has(/\b(?:drop\w*|fall\w*|fell|dump\w*|crash\w*|down|ris(?:e|es|ing|en)|rose|up|pump\w*|jump\w*|rall\w+|spik\w+|mov\w+|tank\w*|surg\w+|soar\w*|plung\w*|sell(?:ing)? ?off|slid\w*|sank|happen\w+|red|green|low|high)\b/) && !has(/\b(?:trend|signal|rsi|macd|my|you|bot|dollar|levels?|stop|target|order|usually|normally)\b/)) add('why_move', { symbol: market ?? at.symbol });
@@ -85,7 +105,7 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
   if (has(/\b(?:yesterday you|you (?:said|told)|last time|earlier you|we (?:talk|spoke|discuss|agree)\w*|remind me (?:what|of))\b/)) add('past_conversations', { query: q });
   if (has(/\b(?:what (?:really )?work(?:s|ed)|win rate|track record|past results|how (?:good|accurate) (?:are|is))\b/) && !acted) add('trade_memory');
   if (other && !jobs.length && !isEnglish(q)) return null; // in another language the verb is unknown here
-  if (other && !jobs.some((j) => ['open_market', 'news_brief', 'why_move', 'news_effect', 'research'].includes(j.tool))) add('read_candles', { symbol: other, timeframe: tf ?? 'H1' });
+  if (other && !jobs.some((j) => ['open_market', 'news_brief', 'market_state', 'why_move', 'news_effect', 'research'].includes(j.tool))) add('read_candles', { symbol: other, timeframe: tf ?? 'H1' });
   else if (!jobs.length && has(/\banaly[sz]|\btechnicals?\b|\boverview\b|\boutlook\b|\bwhat do you (?:see|think)\b|\b(?:rsi|macd|adx|momentum|volatility|structure)\b|\bsummar/)) { if (tf) add('read_candles', { timeframe: tf }); add('technical_read'); }
   if (!jobs.length) return (/^(?:so |and |but |ok )?(?:why|what|is|are|where|when|how|does|do|should|will|can|could)\b/.test(t) && /\b(?:signal|setup|entry|stop|target|trend|price|support|resistance|risk|wait|closed?|open)\b/.test(t)) || (t.split(' ').length < 3 && (isEnglish(q) || /^(?:hello|hi|hey|thanks|ok|yes|no)\b/.test(t))) ? { jobs: [], exact: false } : null;
   return { jobs: jobs.slice(0, 5), exact: jobs.every((j) => EXACT.has(j.tool)) && (!WHY.test(t) || jobs.every((j) => FOUND.has(j.tool))) && !(needsMore(q) && jobs.some((j) => FOUND.has(j.tool) && j.tool !== 'ask_price')) };
@@ -94,8 +114,8 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
 /** What the model may name when the rules are not sure. Switching auto trading and ordering are not in it: those need the person's own plain words. */
 const TOOLS: Array<[name: string, what: string]> = [
   ['draw_levels', 'draw support, resistance and zones on the chart'], ['draw_trend', 'draw a trend line'], ['draw_fib', 'draw a Fibonacci'], ['clear_drawings', 'remove drawings'], ['open_market', 'open another market (market, timeframe)'], ['set_view', 'change the timeframe (timeframe)'],
-  ['set_watch', 'alert the person when a price is reached (price)'], ['plan_trade', 'plan one trade with entry, stop and target'], ['signal_now', 'the live signal here: what to buy or sell'], ['scan_markets', 'the best signals on every market'], ['position_size', 'how many lots for a risk'], ['run_backtest', 'test the strategy on the past'],
-  ['technical_read', 'full analysis of this chart'], ['read_candles', 'how another market is moving (market, timeframe)'], ['news_brief', 'news and events'], ['why_move', 'why a price went up or down (market)'], ['news_effect', 'how much a kind of news moves the price (market)'], ['research', 'search the news about a person, a country or a company'], ['weekly_brief', 'this week in numbers'], ['pattern_read', 'chart patterns now'], ['my_orders', 'the person\'s paper trades and balance'], ['chart_memory', 'their past trades and what failed'], ['past_conversations', 'what was said before'], ['trade_memory', 'what has worked and failed for the app'], ['bot_status', 'the trading bot'],
+  ['set_watch', 'alert the person when a price is reached (price)'], ['entry_alert', 'plan an entry and alert the person there'], ['mail_signals', 'email the person new signals'], ['plan_trade', 'plan one trade with entry, stop and target'], ['signal_now', 'the live signal here: what to buy or sell'], ['scan_markets', 'the best signals on every market'], ['position_size', 'how many lots for a risk'], ['run_backtest', 'test the strategy on the past'],
+  ['technical_read', 'full analysis of this chart'], ['read_candles', 'how another market is moving (market, timeframe)'], ['news_brief', 'news and events'], ['market_state', 'is the market rising, falling, sideways or turning, and the chances of the next day (market)'], ['why_move', 'why a price went up or down (market)'], ['news_effect', 'how much a kind of news moves the price (market)'], ['research', 'search the news about a person, a country or a company'], ['weekly_brief', 'this week in numbers'], ['pattern_read', 'chart patterns now'], ['my_orders', 'the person\'s paper trades and balance'], ['chart_memory', 'their past trades and what failed'], ['past_conversations', 'what was said before'], ['trade_memory', 'what has worked and failed for the app'], ['bot_status', 'the trading bot'],
   ['use_app', 'do something in the app: open a page, add or remove an indicator, change the chart type, replay, compare, star, layout, screenshot. Write it in "do" as a short English command'], ['app_help', 'where something is in the app, or how to do it here'],
 ];
 /** The lessons in being an agent: a request, and the right tools for it. Add a line to teach it more. */
@@ -126,7 +146,7 @@ export function cleanPlan(text: string, q: string, at: { symbol: SymbolId; price
   const elsewhere = (said ?? market ?? at.symbol) !== at.symbol && (said !== null || !isEnglish(q)), jobs = names.filter((n) => n !== 'read_candles' || elsewhere || names.length === 1).flatMap((tool): Job[] => {
     if (tool === 'open_market') return market ?? said ? [{ tool, input: { symbol: said ?? market, ...(tf ? { timeframe: tf } : {}) } }] : [];
     if (tool === 'read_candles') return [{ tool, input: { symbol: said ?? market ?? at.symbol, timeframe: tf ?? 'H1' } }];
-    if (tool === 'why_move' || tool === 'news_effect') return [{ tool, input: { symbol: said ?? at.symbol } }]; if (tool === 'research') return [{ tool, input: { query: searchWords(q) } }];
+    if (tool === 'market_state' || tool === 'why_move' || tool === 'news_effect') return [{ tool, input: { symbol: said ?? at.symbol } }]; if (tool === 'research') return [{ tool, input: { query: searchWords(q) } }];
     if (tool === 'app_help') return [{ tool, input: { about: q } }]; if (tool === 'use_app') { const acts = safeActs(typeof j.do === 'string' ? j.do : '', q); return acts.length ? [{ tool, input: { acts } }] : []; }
     if (tool === 'set_view') return tf ? [{ tool, input: { timeframe: tf } }] : [];
     if (tool === 'set_watch') { const p = typed.includes(Number(j.price)) ? Number(j.price) : typed[0]; return [p ? { tool, input: { kind: p >= at.price ? 'above' : 'below', price: p } } : { tool: 'ask_price', input: {} }]; }
@@ -138,9 +158,9 @@ export function cleanPlan(text: string, q: string, at: { symbol: SymbolId; price
   return { jobs, exact: jobs.length > 0 && jobs.every((x) => EXACT.has(x.tool)) && (!WHY.test(q) || jobs.every((x) => FOUND.has(x.tool))) && !(needsMore(q) && jobs.some((x) => FOUND.has(x.tool) && x.tool !== 'ask_price')) && isEnglish(q) };
 }
 /** Tools that only read: these it may add by itself while it works. */
-export const READS = new Set(['technical_read', 'read_candles', 'news_brief', 'why_move', 'news_effect', 'research', 'weekly_brief', 'pattern_read', 'trade_memory', 'signal_now', 'scan_markets', 'chart_memory', 'my_orders']);
+export const READS = new Set(['technical_read', 'read_candles', 'news_brief', 'market_state', 'why_move', 'news_effect', 'research', 'weekly_brief', 'pattern_read', 'trade_memory', 'signal_now', 'scan_markets', 'chart_memory', 'my_orders']);
 /** Questions one look does not answer: they ask for a judgement, or for several things. */
-export const needsMore = (q: string) => q.split(/\s+/).length >= 8 && /\b(?:should|worth|safe|risky|everything|deep|compare|better|decide|recommend|would you|what next|will it|going to|and (?:then|what|why|should|is|will|tell|say))\b/i.test(q);
+export const needsMore = (q: string) => depthOf(q) === 'deep' || q.split(/\s+/).length >= 8 && /\b(?:should|worth|safe|risky|everything|deep|compare|better|decide|recommend|would you|what next|will it|going to|and (?:then|what|why|should|is|will|tell|say))\b/i.test(q);
 export const moreText = (q: string, jobs: Job[], done: string[]) => `${q.slice(0, 500)}\n\nALREADY DONE:\n${jobs.map((j, i) => `${j.tool}: ${(done[i] ?? '').replace(/\s+/g, ' ').slice(0, 260)}`).join('\n')}\nName only tools that are still needed to answer and are not done. Usually none are: then the list is empty.`;
 const ASKING = new Set('please pls can could you me my i want to do does did a an the some is are was be been being about on for of in at it this that what whats who which how why when where tell give show find out research search google look up into investigate news latest lately recent recently today now and or if whether know need help deep more information info saying said says'.split(' '));
 /** What to type in a news search: the names in the request, without the asking. */
@@ -169,14 +189,14 @@ export function fibMark(c: Candle[], atr: number): Extract<AiMark, { kind: 'fib'
 }
 export interface Idea { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; reason: string }
 /** One waiting trade at the nearest good place on the side of the bigger trend. A sentence instead when there is no good one: that is an answer too. */
-export function ideaFrom(o: { signal?: Signal; bias?: string; places: { below: Place[]; above: Place[] }; price: number; atr: number; say: (n: number) => string }): Idea | string {
+export function ideaFrom(o: { signal?: Signal; /** The side they asked for, whatever the trend. */ want?: 'long' | 'short'; bias?: string; places: { below: Place[]; above: Place[] }; price: number; atr: number; say: (n: number) => string }): Idea | string {
   if (o.signal) return { direction: o.signal.direction, entry: o.signal.entryPrice, stop: o.signal.stopLoss, targets: o.signal.takeProfits.slice(0, 2), reason: o.signal.reasons[0] ?? 'The live signal' };
-  const { below, above } = o.places, side = o.bias === 'up' ? 'long' : o.bias === 'down' ? 'short' : null;
+  const { below, above } = o.places, side = o.want ?? (o.bias === 'up' ? 'long' : o.bias === 'down' ? 'short' : null), fits = !o.want || (o.want === 'long') === (o.bias === 'up');
   if (!side) return `No trade now. The bigger trend is sideways, so neither side has an edge.${below[0] && above[0] ? ` Watch ${o.say(below[0].high)} below and ${o.say(above[0].low)} above.` : ''}`;
-  const long = side === 'long', sign = long ? 1 : -1, mine = long ? below : above, theirs = long ? above : below, spot = mine.find((p) => Math.abs((long ? p.high : p.low) - o.price) <= 1.5 * o.atr); if (!spot) return `No good place near the price. The trend is ${long ? 'up' : 'down'}, but the next ${long ? 'support' : 'resistance'} is ${mine[0] ? `at ${o.say(long ? mine[0].high : mine[0].low)}, too far to plan from here` : 'not clear yet'}.`;
+  const long = side === 'long', sign = long ? 1 : -1, mine = long ? below : above, theirs = long ? above : below, spot = mine.find((p) => Math.abs((long ? p.high : p.low) - o.price) <= 3 * o.atr); if (!spot) return `No good place to ${long ? 'buy' : 'sell'} near the price. ${fits ? `The trend is ${long ? 'up' : 'down'}, but the` : 'The'} next ${long ? 'support' : 'resistance'} is ${mine[0] ? `at ${o.say(long ? mine[0].high : mine[0].low)}, too far away to plan yet. Say "alert me at the entry" and I tell you when it gets there` : 'not clear yet'}.`;
   const entry = long ? Math.min(spot.high, o.price) : Math.max(spot.low, o.price), stop = long ? Math.min(spot.low - 0.3 * o.atr, entry - 0.7 * o.atr) : Math.max(spot.high + 0.3 * o.atr, entry + 0.7 * o.atr), risk = Math.abs(entry - stop), edge = (p: Place) => (long ? p.low : p.high), way = theirs.map(edge).filter((x) => sign * (x - entry) > 0);
-  if (way[0] !== undefined && Math.abs(way[0] - entry) < 1.5 * risk) return `No good trade now. A ${long ? 'buy' : 'sell'} at ${o.say(entry)} fits the trend, but ${o.say(way[0])} is in the way and leaves less than 1.5 times the risk.`;
+  if (way[0] !== undefined && Math.abs(way[0] - entry) < 1.5 * risk) return `No good ${long ? 'buy' : 'sell'} now. ${fits ? `One at ${o.say(entry)} fits the trend` : `It could start at ${o.say(entry)}`}, but ${o.say(way[0])} is in the way and leaves less than 1.5 times the risk.`;
   const first = way.find((x) => Math.abs(x - entry) <= 4 * risk) ?? entry + sign * 2 * risk;
-  return { direction: side, entry, stop, targets: [first], reason: `${spot.zone ? spot.label : long ? 'Support' : 'Resistance'} with the ${long ? 'rising' : 'falling'} trend` };
+  return { direction: side, entry, stop, targets: [first], reason: `${spot.zone ? spot.label : long ? 'Support' : 'Resistance'} ${fits ? `with the ${long ? 'rising' : 'falling'} trend` : 'close by'}` };
 }
 export const nameOf = (id: SymbolId) => specOf(id).name;

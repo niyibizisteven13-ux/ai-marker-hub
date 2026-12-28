@@ -8,3 +8,4 @@ export * from './pine.js';
 export * from './position.js';
 export * from './aiplan.js';
 export * from './appMap.js';
+export * from './talk.js';

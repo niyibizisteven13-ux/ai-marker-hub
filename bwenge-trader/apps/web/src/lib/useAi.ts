@@ -4,14 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
 import type { Drawing, Timeframe } from '@bwenge/engine';
-import { asksView, explainApp, marksToDrawings, readApp, viewLine, type AppAct, type AppView } from '@bwenge/core';
+import { asksView, explainApp, marksToDrawings, readApp, smallTalk, viewLine, type AppAct, type AppView } from '@bwenge/core';
 import { isSymbolId, takeMarket } from '@bwenge/data';
 import { asWall, loadAccess, openWall, peekAccess, type Wall } from './access.js';
 import { reloadMarkets } from './markets.js';
 import { mergeDrawings, parseDrawCommand } from './drawcmd.js';
 export interface AiLayer { drawings: Drawing[]; plan: CheckedPlan | null }
 export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
-export interface AiMessage { /** The small AI wrote it. `more`: they also have the main one. */ lite?: { more: boolean; /** Why the main one did not answer. */ why?: string }; /** The person pressed Stop: what was written so far. */ stopped?: boolean; /** Set on an answer that Auto mode asked for (a new signal appeared). */ auto?: boolean; /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string; /** What to open to go on. */ wall?: Wall }
+export interface AiMessage { /** The AI wrote first, about something that was planned. */ first?: boolean; /** The small AI wrote it. `more`: they also have the main one. */ lite?: { more: boolean; /** Why the main one did not answer. */ why?: string }; /** The person pressed Stop: what was written so far. */ stopped?: boolean; /** Set on an answer that Auto mode asked for (a new signal appeared). */ auto?: boolean; /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { reason: string }) | null; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string; /** What to open to go on. */ wall?: Wall }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
 /** What the AI drew stays on the chart (per market, on this device) until it is cleared or replaced, and for at most a week. */
@@ -35,10 +35,20 @@ export function useAi(symbol: string = 'XAUUSD') {
   /** The page's hands: how a command is done, and what is on the screen. */
   const app = useRef<{ run: (acts: AppAct[], typed: boolean) => Promise<Array<{ ok: boolean; text: string }>>; view: () => AppView } | null>(null);
   useEffect(() => { fetch('/api/alerts/status').then((r) => r.json()).then((j) => { writeSaved('ai', !!j.ai); setAvailable(!!j.ai); }).catch(() => setAvailable(readSaved<boolean>('ai') === true)); refresh(); }, [refresh]);
+  const heard = useRef(0); /** The AI wrote first, and nobody has seen it yet. */ const [news, setNews] = useState(0);
+  // The conversation goes on where it stopped, after a reload and on another device.
+  useEffect(() => { let on = true; fetch('/api/charts/chat').then((r) => (r.ok ? r.json() : null)).then((j) => { if (on && Number.isFinite(j?.at)) heard.current = j.at; if (on && Array.isArray(j?.turns) && j.turns.length) setMessages((m) => (m.length ? m : j.turns.filter((t: AiMessage) => (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: AiMessage) => ({ role: t.role, text: t.text, ...(t.first ? { first: true } : {}), unverified: [] })))); }).catch(() => {}); return () => { on = false; }; }, []);
+  // The AI follows what was planned and may write first: looked for every half minute while the page is in front, and when it comes back.
+  useEffect(() => {
+    const look = () => { if (document.hidden || !heard.current) return; fetch(`/api/charts/chat?after=${heard.current}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (!Number.isFinite(j?.at)) return; heard.current = j.at; const said: AiMessage[] = (Array.isArray(j.turns) ? j.turns : []).filter((t: { first?: boolean; text?: unknown }) => t.first && typeof t.text === 'string').map((t: { text: string }) => ({ role: 'assistant' as const, text: t.text, first: true, fresh: true, unverified: [] })); if (!said.length) return; setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), ...said]); setNews((n) => n + said.length); }).catch(() => {}); };
+    const t = setInterval(look, 30_000); document.addEventListener('visibilitychange', look); return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); };
+  }, []);
   /** `auto` is Auto mode asking on the person's behalf: it uses the agent whatever the chat mode, adds no question to the chat, and marks the answer as Auto's. */
   const ask = useCallback(async (question: string, opts?: { auto?: boolean; /** The same question again, for the main AI. */ main?: boolean }) => {
     const q = question.trim(); if (q.length < 2 || busy) return; const auto = !!opts?.auto, viaAgent = agentMode || auto;
-    const said = log.current.filter((m) => !m.error), history = (opts?.main ? said.slice(0, -2) : said).slice(peekAccess()?.liteReady ? -40 : -6).map((m) => ({ role: m.role, text: m.text.slice(0, 6000) }));
+    const said = log.current.filter((m) => !m.error), history = (opts?.main ? said.slice(0, -2) : said).slice(-40).map((m) => ({ role: m.role, text: m.text.slice(0, 6000) }));
+    // Hello, thanks, okay: no market report, no steps, no credit.
+    const prev = said.at(-1), hello = auto || opts?.main ? null : smallTalk(q, prev?.role === 'assistant' ? prev.text : ''); if (hello) { setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), { role: 'user', text: q }, { role: 'assistant', fresh: true, text: hello, unverified: [] }]); return; }
     // A command for the app ("add RSI", "replay from January") is done here at once, and "where is the screener" is answered from the map of the app.
     const at = app.current; if (at && !auto && !opts?.main) {
       const v = asksView(q) ? viewLine(at.view(), isSymbolId) : '', tell = v ? `On your screen: ${v}.` : explainApp(q)?.replace(at.view().phone ? /^- Computer: .*\n/m : /^- Phone: .*(?:\n|$)/m, '').replace(/^- (?:Computer|Phone): (.*)$/m, (_, w: string) => `Where: ${w}.`) ?? null, cmd = tell ? null : readApp(q, takeMarket);
@@ -71,7 +81,7 @@ export function useAi(symbol: string = 'XAUUSD') {
     try { const r = await fetch('/api/ai/analyse', { method: 'POST', headers: H, body: JSON.stringify({ symbol }) }); const j = await r.json().catch(() => ({})); void loadAccess(); if (r.ok) void reloadMarkets(); if (asWall(j.wall)) { openWall(asWall(j.wall)!); return; } if (r.ok) { setAgent({ verdict: j.verdict, headline: j.headline, answer: j.answer, signalId: j.signalId, marketClosed: j.marketClosed, credits: typeof j.credits === 'number' ? j.credits : undefined }); refresh(); } else { setAgentError(r.status === 402 ? 'Out of credits' : j.error || 'Could not analyse'); setAgentLink(r.status === 402 && typeof j.upgradeUrl === 'string' ? j.upgradeUrl : null); } }
     catch { setAgentError('Could not reach the server'); } finally { setAgentBusy(false); }
   }, [agentBusy, refresh, symbol]);
-  return { agentLink, drawCtx, uiHandler, app, liveSteps, liveText, stop, layer, clearLayer: () => setLayer(EMPTY_LAYER), /** Puts drawings, and a plan if there is one, on the AI layer. */ drawOn: (add: Drawing[], plan: CheckedPlan | null) => setLayer({ drawings: mergeDrawings(layerRef.current.drawings, add), plan: plan ?? layerRef.current.plan }), agentMode, setAgentMode, agent, agentBusy, agentError, analyse, dismissAgent: () => setAgent(null), account, available, messages, busy, ask, clear: () => setMessages([]) };
+  return { agentLink, drawCtx, uiHandler, app, liveSteps, liveText, stop, layer, clearLayer: () => setLayer(EMPTY_LAYER), /** Puts drawings, and a plan if there is one, on the AI layer. */ drawOn: (add: Drawing[], plan: CheckedPlan | null) => setLayer({ drawings: mergeDrawings(layerRef.current.drawings, add), plan: plan ?? layerRef.current.plan }), agentMode, setAgentMode, agent, agentBusy, agentError, analyse, dismissAgent: () => setAgent(null), account, available, messages, busy, ask, news, seen: () => setNews(0), clear: () => { setMessages([]); void fetch('/api/charts/newchat', { method: 'POST', headers: H, body: '{}' }).catch(() => {}); } };
 }
 
 /** Reads a normal JSON answer, or a stream of lines (`{step}` as they happen, then `{final, status}`), and reports each step. */

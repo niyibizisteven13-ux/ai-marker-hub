@@ -1,0 +1,49 @@
+import { chancesOf, forecastFeatures, logLoss, outcomeAfter, prepare, stateAt, type Candle, type Case, type Chances, type ForecastModel, type MarketState, type Timeframe } from '@bwenge/engine';
+import { readWhole, writeWhole } from './file.js';
+import type { Told } from './newsMind.js';
+
+/**
+ * Reads the state of a market, gives the chances of the next day, writes every prediction down, looks a day later at what came, and learns from it.
+ * A newly learned model is used only when it was better on predictions it had not learned from. Chances exist only for markets that were tested.
+ */
+const HOUR = 3_600_000, DAY = 24 * HOUR, EVERY = 4 * HOUR, LEARN = 200;
+export interface Guess { symbol: string; t: number; x: number[]; p: Chances; price: number; unit: number; regime: string; /** What came: 0 up, 1 down, 2 quiet. */ y?: 0 | 1 | 2 }
+export interface Reading { at: number; state: MarketState; price: number; unit: number; chances: Chances | null }
+export interface MarketMindOptions { file: string; models: Record<string, ForecastModel>; sets: (symbol: string, later: boolean) => Promise<Partial<Record<Timeframe, Candle[]>>>; open: (symbol: string) => boolean; name: (symbol: string) => string; digits: (symbol: string) => number; /** News that matters now, in one sentence. */ news?: (symbol: string) => string | null; now?: () => number; log?: (s: string) => void }
+/** After a 15 minute break against the four hour trend, how often the four hour chart turned too, by how straight that trend was (marketLab.ts, 2021 to 2026). */
+export const TURNED: Record<string, [choppy: number, between: number, straight: number]> = { XAUUSD: [55, 48, 42], BTCUSD: [60, 51, 45] };
+const WAY = { up: 'up', down: 'down', range: 'sideways' } as const, TF = { D1: 'Day', H4: '4 hours', H1: '1 hour', M15: '15 minutes' } as const, clock = (t: number) => `${new Date(t).toISOString().slice(11, 16)} UTC`;
+/** The reading in the words of a person: what it is, what may change, the chances, and whether to stay out. */
+export function sayState(symbol: string, name: string, r: Reading, say: (n: number) => string, test?: ForecastModel['test'], news?: string | null): string {
+  const s = r.state, turn = s.shift?.dir, main = s.trends.H4 ?? 'range', head = s.regime === 'ranging' ? 'sideways, no clear direction' : s.regime === 'transition' ? `${main === 'up' ? 'rising' : 'falling'}, and it may be turning ${turn}` : s.regime === 'bullish' ? 'rising' : 'falling', out = [`**${name}: ${head}**`, `- ${(['D1', 'H4', 'H1', 'M15'] as const).filter((k) => s.trends[k]).map((k) => `${TF[k]} ${WAY[s.trends[k]!]}`).join(', ')}`];
+  if (s.shift) { const h = s.shift, t = TURNED[symbol]?.[s.straight < 0.15 ? 0 : s.straight < 0.35 ? 1 : 2]; out.push(`- The 15 minutes broke ${say(h.level)} going ${h.dir} at ${clock(h.at)}${h.confirmed === 'held' ? ', came back and held' : h.confirmed === 'ran' ? ', and ran on' : ', not confirmed yet'}${h.agrees ? '. The hour agrees' : '. The hour does not agree yet'}`); if (h.weak || h.swept) out.push(`- Before it, ${[h.weak ? 'the old trend was losing strength' : '', h.swept ? `stops ${h.dir === 'up' ? 'below' : 'above'} were taken` : ''].filter(Boolean).join(' and ')}`); if (t) out.push(`- After such a break the 4 hours turned ${t} times in 100. ${t >= 58 ? 'So a real turn is a little more likely than a pullback' : t <= 45 ? 'So a pullback is more likely than a real turn' : 'That is a coin toss between a pullback and a real turn'}`); }
+  else if (s.regime === 'bullish' || s.regime === 'bearish') out.push(`- No sign of a turn. ${main === 'up' ? (s.below ? `It would start with a close below ${say(s.below)}` : '') : s.above ? `It would start with a close above ${say(s.above)}` : ''}`.trim());
+  if (s.regime === 'ranging' && s.above && s.below) out.push(`- It leaves the range above ${say(s.above)} or below ${say(s.below)}`);
+  if (news) out.push(`- ${news}`);
+  if (r.chances) { const [u, d, q] = r.chances.map((x) => Math.round(x * 100)) as Chances, gap = Math.abs(u - d); out.push(`\n**Next 24 hours**\n- Up ${u}%, down ${d}%, quiet ${100 - u - d}%\n- Up means ${say(r.unit)} higher before ${say(r.unit)} lower. Quiet means neither`, `\n${q >= 45 ? 'It will likely be quiet. I would wait.' : gap < 10 ? 'Expect a move, but the side is open. I would not trade the direction alone.' : `The ${u > d ? 'up' : 'down'} side is ahead, by little. Keep the risk small.`}${test ? ` Tested on ${test.n.toLocaleString('en-US')} moments it had not seen: good at saying when it stays quiet, barely better than a coin at the side.` : ''}`); }
+  else out.push('\nI give no chances here, because I have not tested them on this market.'); return out.join('\n');
+}
+/** Goes on learning from where the model stands. */
+export function tune(m: ForecastModel, cases: Case[], rounds = 60, rate = 0.1): ForecastModel { const w = m.w.map((v) => [...v]), n = cases.length; for (let r = 0; r < rounds; r++) { const g = w.map((v) => v.map(() => 0)); for (const c of cases) { const p = chancesOf({ ...m, w }, c.x); for (let y = 0; y < 3; y++) { const d = p[y]! - (c.y === y ? 1 : 0); g[y]![0]! += d; c.x.forEach((v, i) => { g[y]![i + 1]! += d * ((v - m.mean[i]!) / m.dev[i]!); }); } } w.forEach((v, y) => v.forEach((_, i) => { v[i]! -= rate * (g[y]![i]! / n + (i ? 0.1 * (v[i]! - m.w[y]![i]!) : 0)); })); } return { ...m, w }; }
+export function createMarketMind(o: MarketMindOptions) {
+  interface Saved { guesses: Guess[]; models: Record<string, { m: ForecastModel; at: number }>; lessons: Array<{ at: number; symbol: string; kept: boolean; was: number; own: number; /** Results known at that time. */ of: number }> } const now = o.now ?? Date.now, had = readWhole<Saved>(o.file, o.log ?? (() => {})), s: Saved = { guesses: had?.guesses ?? [], models: had?.models ?? {}, lessons: had?.lessons ?? [] }, held = new Map<string, Reading>(); let busy = false;
+  const save = () => { try { writeWhole(o.file, JSON.stringify(s)); } catch (e) { o.log?.(`market mind not saved: ${String(e)}`); } }, model = (sym: string) => s.models[sym]?.m ?? o.models[sym];
+  const read = async (sym: string, later = false): Promise<Reading | null> => {
+    const h = held.get(sym), t = now(); if (h && t - h.at < 60_000) return h; const sets = await o.sets(sym, later), p = prepare(sets), state = stateAt(p, t); if (!state) return null; const m = model(sym), last = sets.M15!.at(-1)!, f = m && t - last.time < 3 * HOUR ? forecastFeatures(p, t, state) : null, i = p.H4!.atr.length - 1;
+    const r: Reading = { at: t, state, price: last.close, unit: f?.unit ?? p.H4!.atr[i]!, chances: f && m ? chancesOf(m, f.x) : null }; held.set(sym, r); if (f && r.chances && o.open(sym) && !s.guesses.some((g) => g.symbol === sym && Math.floor(g.t / EVERY) === Math.floor(t / EVERY))) { s.guesses = [...s.guesses, { symbol: sym, t, x: f.x.map((v) => Math.round(v * 1e4) / 1e4), p: r.chances, price: f.price, unit: f.unit, regime: state.regime }].slice(-6000); save(); } settle(sym, sets.M15 ?? []); return r;
+  };
+  const settle = (sym: string, c: Candle[]) => { let any = false; for (const g of s.guesses) if (g.symbol === sym && g.y === undefined && c.length && c[0]!.time <= g.t) { const y = outcomeAfter(c, 0, Math.ceil(g.t / 900_000) * 900_000, g.price, g.unit, g.t + DAY, now()); if (y !== null) { g.y = y; any = true; } } if (any) { learn(sym); save(); } };
+  /** Every fifty new results: learn from the older ones, judge on the newest it did not learn from, and keep the better of the two. */
+  const learn = (sym: string) => {
+    const m = model(sym), done = s.guesses.filter((g) => g.symbol === sym && g.y !== undefined); if (!m || done.length < LEARN || done.length - (s.lessons.filter((l) => l.symbol === sym).at(-1)?.of ?? 0) < 50) return; const cut = Math.floor(done.length * 0.7), edge = done[cut]!.t, first = done.slice(0, cut).filter((g) => g.t < edge - DAY), late = done.slice(cut), err = (q: ForecastModel) => logLoss(late.map((g) => ({ p: chancesOf(q, g.x), y: g.y! })));
+    const next = tune(m, first.map((g) => ({ x: g.x, y: g.y!, t: g.t }))), was = err(m), own = err(next), kept = own < was - 0.005; if (kept) s.models[sym] = { m: next, at: now() }; s.lessons = [...s.lessons, { at: now(), symbol: sym, kept, was, own, of: done.length }].slice(-200); o.log?.(`market mind: ${sym} ${kept ? 'learned' : 'kept the old model'}, ${was.toFixed(4)} to ${own.toFixed(4)}`);
+  };
+  return {
+    read, held: (sym: string) => { const h = held.get(sym); return h && now() - h.at < HOUR ? h : null; },
+    async tick() { if (busy) return; busy = true; try { for (const sym of Object.keys(o.models)) await read(sym, true).catch((e) => o.log?.(`market mind: ${sym}, ${(e as Error).message}`)); } finally { busy = false; } },
+    async told(sym: string): Promise<Told> { const r = await read(sym), x = (t: string) => ({ fact: t, say: t }), d = o.digits(sym); if (!r) return x('There are not enough candles to read this market yet.'); return x(sayState(sym, o.name(sym), r, (n) => n.toFixed(d), model(sym)?.test, o.news?.(sym))); },
+    /** How its own live predictions did. Nothing is said before there are thirty. */
+    record() { return Object.keys(o.models).map((symbol) => { const g = s.guesses.filter((x) => x.symbol === symbol && x.y !== undefined), side = g.filter((x) => x.y! < 2), m = o.models[symbol]!; return { symbol, name: o.name(symbol), made: s.guesses.filter((x) => x.symbol === symbol).length, n: g.length, own: g.length >= 30 ? logLoss(g.map((x) => ({ p: x.p, y: x.y! }))) : null, plain: g.length >= 30 ? logLoss(g.map((x) => ({ p: m.base, y: x.y! }))) : null, side: side.length >= 30 ? side.filter((x) => (x.p[0] > x.p[1]) === (x.y === 0)).length / side.length : null, test: m.test, lessons: s.lessons.filter((l) => l.symbol === symbol).length, kept: s.lessons.filter((l) => l.symbol === symbol && l.kept).length }; }); },
+  };
+}
+export type MarketMind = ReturnType<typeof createMarketMind>;
