@@ -17,6 +17,6 @@ export function TrendCard({ t, on, can, set }: { t: TrendStatus; on: boolean; ca
     <div className="tr-sum"><div><span>Paper money</span><b>{t.equity === null ? '–' : usd(t.equity)}</b></div><div><span>Result</span><b className={gain === null ? '' : tone(gain)}>{gain === null ? '–' : pc(gain)}</b></div><div><span>Just holding</span><b>{held === null ? '–' : pc(held)}</b></div></div>
     {t.curve.length > 1 && <Lines t={t} />}
     {rows.length ? <table><thead><tr><th scope="col">Coin</th><th scope="col">Trend</th><th scope="col">Next week</th><th scope="col">Holds</th><th scope="col">Result</th></tr></thead><tbody>{rows.map((c) => <tr key={c.symbol} title={c.stop ? `Emergency stop ${px(c.symbol, c.stop)}` : undefined}><th scope="row">{specOf(c.symbol).name}</th><td>{WAY(c.vote)}</td><td>{c.week === null ? '–' : `±${(c.week * 100).toFixed(0)}%`}</td><td>{c.value ? usd(c.value) : '–'}</td><td className={c.pnl ? tone(c.pnl) : ''}>{c.pnl === undefined || c.pnl === null ? '–' : sign(c.pnl)}</td></tr>)}</tbody></table> : <p className="tiny">{t.on ? 'Reading the coins.' : 'Off.'}</p>}
-    <p className="be-why">{t.days < 90 ? `Day ${t.days}. Give it 90 before you judge it.` : `${t.days} days. ${t.won} of ${t.trades} trades won.`}</p>
+    <p className="be-why">{t.days < 90 ? `Day ${t.days}. Give it 90 before you judge it.` : `${t.days} days. ${t.won} of ${t.trades} trades won.`}{t.model.better ? ` Improved itself ${t.model.better} times.` : ''}</p>
   </section>;
 }

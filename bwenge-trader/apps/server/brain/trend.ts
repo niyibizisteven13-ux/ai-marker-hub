@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { SYMBOL_IDS, specOf } from '@bwenge/data';
 import type { Candle } from '@bwenge/engine';
-import { DAY, RULES, daysOf, equityOf, holdOf, newTrendBook, rebalance, signs, stopOut, viewOf, voteOf, type DayBar, type MoveModel, type View } from '../src/trend.js';
+import { DAY, RULES, daysOf, equityOf, holdOf, newTrendBook, fitMoves, improve, rebalance, rowsOf, sayMove, stopOut, viewOf, voteOf, type MoveModel, type MoveRow, type View } from '../src/trend.js';
 
 const [dir, out] = process.argv.slice(2) as [string, string?], yearOf = (day: number) => new Date(day * DAY).getUTCFullYear();
 const coins = SYMBOL_IDS.filter((s) => specOf(s).group === 'crypto' && existsSync(`${dir}/${specOf(s).short}.bin`));
@@ -15,19 +15,17 @@ const read = (name: string): Candle[] => { const raw = readFileSync(`${dir}/${na
 const bars = new Map(coins.map((s) => [s, read(specOf(s).short)]));
 const days = new Map([...bars].map(([s, c]) => [s, daysOf(c)]));
 const mine = new Set(coins.map((s) => days.get(s)!)), all = [...mine, ...readdirSync(dir).filter((f) => f.endsWith('.bin') && !coins.some((s) => f === `${specOf(s).short}.bin`)).map((f) => daysOf(read(f.slice(0, -4))))];
-interface Row { /** One of the app's coins. */ ours: boolean; day: number; x: number[]; y: number; plain: number }
-const rows: Row[] = all.flatMap((d: DayBar[]) => d.flatMap((b, i) => { const x = signs(d, i), end = d[i + 7]; if (!x || !end || end.day - b.day !== 7) return []; let s = 0; for (let k = 1; k <= 7; k++) s += d[i + k]!.move ** 2; return s > 0 ? [{ ours: mine.has(d), day: b.day, x, y: Math.log(Math.sqrt(s / 7)), plain: x[3]! }] : []; }));
-/** Least squares, with a light pull to zero on everything but the constant. */
-function fit(r: Row[]): number[] {
-  const n = r[0]!.x.length, A = Array.from({ length: n }, () => new Array<number>(n + 1).fill(0)); for (const { x, y } of r) for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) A[i]![j]! += x[i]! * x[j]!; A[i]![n]! += x[i]! * y; } for (let i = 1; i < n; i++) A[i]![i]! += 1;
-  for (let i = 0; i < n; i++) { let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(A[k]![i]!) > Math.abs(A[p]![i]!)) p = k; [A[i], A[p]] = [A[p]!, A[i]!]; for (let k = 0; k < n; k++) if (k !== i) { const f = A[k]![i]! / A[i]![i]!; for (let j = i; j <= n; j++) A[k]![j]! -= f * A[i]![j]!; } }
-  return A.map((a, i) => a[n]! / a[i]!);
-}
-const say = (w: number[], x: number[]) => x.reduce((s, v, k) => s + v * w[k]!, 0), last = Math.max(...rows.map((r) => r.day)), years: number[] = []; for (let y = 2020; y <= yearOf(last); y++) years.push(y);
+type Row = MoveRow & { /** One of the app's coins. */ ours: boolean; plain: number };
+const rows: Row[] = all.flatMap((d) => rowsOf(d).map((r) => ({ ...r, ours: mine.has(d), plain: r.x[3]! }))), fit = fitMoves, say = sayMove;
+const last = Math.max(...rows.map((r) => r.day)), years: number[] = []; for (let y = 2020; y <= yearOf(last); y++) years.push(y);
 const model = (w: number[]): MoveModel => ({ w, trainedAt: 0, samples: 0, score: 0, plain: 0 }), byYear = new Map<number, MoveModel>(); let se = 0, sp = 0; const seen: number[] = [];
 for (const y of years) { const from = Math.floor(Date.UTC(y, 0, 1) / DAY), w = fit(rows.filter((r) => r.day + 7 < from)); byYear.set(y, model(w)); for (const r of rows) if (r.ours && yearOf(r.day) === y && y >= 2021) { se += (say(w, r.x) - r.y) ** 2; sp += (r.plain - r.y) ** 2; seen.push(r.y); } }
 const mean = seen.reduce((a, b) => a + b, 0) / seen.length, tot = seen.reduce((a, b) => a + (b - mean) ** 2, 0), score = 1 - se / tot, plain = 1 - sp / tot;
 console.log(`Coins ${coins.length}. Move forecast on ${seen.length} unseen weeks since 2021: explains ${(score * 100).toFixed(0)}%, last month alone ${(plain * 100).toFixed(0)}%.`);
+
+// Improving itself on the way, once a week from 2021, against the one that stands still for a year and one that never learns again.
+{ const by = [...rows].filter((r) => r.ours).sort((a, b) => a.day - b.day), start = Math.floor(Date.UTC(2021, 0, 1) / DAY), first = fit(by.filter((r) => r.day + 7 < start)); let w = first, took = 0, e0 = 0, e1 = 0; for (let day = start; day <= last; day += 7) { const got = improve(w, by.filter((r) => r.day + 7 <= day)); if (got) { w = got; took++; } for (const r of by) if (r.day > day && r.day <= day + 7) { e0 += (say(first, r.x) - r.y) ** 2; e1 += (say(w, r.x) - r.y) ** 2; } }
+  console.log(`Improving itself each week since 2021: ${took} better versions, explains ${((1 - e1 / tot) * 100).toFixed(1)}%. Never learning again: ${((1 - e0 / tot) * 100).toFixed(1)}%.`); }
 
 /** Runs the brain day by day over the past, with `rules` in place of its own. */
 function past(name: string, o: { from?: number; stop?: boolean; late?: number; cost?: number; sells?: boolean; vote?: 'yes' | 'random' } = {}) {

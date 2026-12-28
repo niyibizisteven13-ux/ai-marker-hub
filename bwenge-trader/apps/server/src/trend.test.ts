@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Candle, Timeframe } from '@bwenge/engine';
-import { DAY, RULES, daysOf, equityOf, newTrendBook, rebalance, signs, stopOut, viewOf, voteOf, type View } from './trend.js';
+import { DAY, RULES, daysOf, equityOf, newTrendBook, fitMoves, improve, rebalance, signs, stopOut, type MoveRow, viewOf, voteOf, type View } from './trend.js';
 import { TrendDesk, readMoves } from './trendDesk.js';
 
 const H4 = 14_400_000, M15 = 900_000, T0 = Date.UTC(2026, 0, 1), model = readMoves(resolve(__dirname, '../brain/trend.json'))!;
@@ -33,6 +33,14 @@ describe('the trend brain', () => {
     const b = newTrendBook(10_000, 0); let now = 100; const p = () => now; rebalance(b, 1, { A: view(1) }, p, 1, 1); now = 90; rebalance(b, 2, { A: view(1, 1, 0.2) }, p, 2, 1); expect(b.held.A!.stop).toBeCloseTo(70);
     expect(stopOut(b, 'A', 71, 3)).toBeNull(); now = 65; expect(stopOut(b, 'A', 65, 3)).toMatchObject({ exit: 65, why: 'stopped' }); rebalance(b, 3, { A: view(1) }, p, 4, 1); expect(b.held.A).toBeUndefined(); rebalance(b, 4, { A: view(-1) }, p, 5, 1); rebalance(b, 5, { A: view(1) }, p, 6, 1); expect(b.held.A).toBeDefined();
   });
+});
+
+describe('the trend brain improves itself', () => {
+  /** Days that follow `w`, with some noise. */
+  const lessons = (w: number[], n = 3000, seed = 5): MoveRow[] => { let s = seed; const r = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648 - 0.5; }; return Array.from({ length: n }, (_, i) => { const x = [1, r() - 3, r() - 3, r() - 3, Math.max(0, r() / 5)]; return { day: Math.floor(i / 5), x, y: x.reduce((a, v, k) => a + v * w[k]!, 0) + r() * 0.4 }; }); };
+  const truth = [-0.6, 0.2, 0.2, 0.4, 0];
+  it('takes the new forecast when the market has changed, and keeps its own when it has not', () => { const w = improve([0, 0.1, 0.1, 0.1, 0], lessons(truth))!; w.slice(0, 4).forEach((v, i) => expect(v).toBeCloseTo(truth[i]!, 0)); expect(improve(truth, lessons(truth))).toBeNull(); expect(improve(truth, lessons(truth, 300))).toBeNull(); });
+  it('learns more from what is new', () => { const old = lessons([0, 0.1, 0.1, 0.1, 0], 3000), now = lessons(truth, 3000, 9).map((r) => ({ ...r, day: r.day + 600 })), all = [...old, ...now]; expect(Math.abs(fitMoves(all, { days: 60, now: 1200 })[3]! - 0.4)).toBeLessThan(Math.abs(fitMoves(all)[3]! - 0.4)); });
 });
 
 describe('the trend desk', () => {

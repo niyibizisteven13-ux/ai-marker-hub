@@ -12,7 +12,7 @@ export interface LiteOptions {
   /** Where the model answers: a llama.cpp server on this machine. */ url: string; key?: string;
   /** How much one conversation can hold, in tokens. */ room?: number; /** The longest answer, in tokens. */ words?: number;
   /** How many answers are written at once. */ slots?: number; /** How many people may wait behind them. */ line?: number; /** Answers a day for one person. */ perDay?: number;
-  /** Silence for this long means it has stopped. */ quietMs?: number; checkMs?: number; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void;
+  /** Silence for this long means it has stopped. */ quietMs?: number; /** Before its first word it reads everything, which a slow server needs longer for. */ readMs?: number; checkMs?: number; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void;
 }
 export type Lite = ReturnType<typeof createLite>;
 
@@ -64,7 +64,7 @@ const whole = (t: string) => /^[\s\S]*[.!?](?=\s|$)/.exec(t)?.[0].trim() ?? '';
  * It has no tools, so it cannot open, change or close anything.
  */
 export function createLite(o: LiteOptions) {
-  const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), room = o.room ?? 16_384, words = o.words ?? 4_096, slots = Math.max(1, o.slots ?? 1), line = o.line ?? 8, perDay = o.perDay ?? 100, quiet = o.quietMs ?? 90_000, base = o.url.replace(/\/+$/, '');
+  const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), room = o.room ?? 16_384, words = o.words ?? 4_096, slots = Math.max(1, o.slots ?? 1), line = o.line ?? 8, perDay = o.perDay ?? 100, quiet = o.quietMs ?? 90_000, reading = o.readMs ?? Math.max(quiet, o.quietMs ? 0 : 300_000), base = o.url.replace(/\/+$/, '');
   const head = { 'content-type': 'application/json', ...(o.key ? { authorization: `Bearer ${o.key}` } : {}) }, mine = new Set<string>(), queue: Array<() => void> = []; let up = false, running = 0, day = '', used = new Map<string, number>();
   const check = async () => { let ok = false; try { ok = (await f(`${base}/health`, { headers: head, signal: AbortSignal.timeout(5_000) })).ok; } catch { /* down */ } if (ok !== up) { up = ok; log(up ? 'lite: ready' : 'lite: not answering, everything else goes on without it'); } return up; };
   void check(); const timer = setInterval(() => void check(), o.checkMs ?? 20_000); timer.unref?.();
@@ -78,15 +78,15 @@ export function createLite(o: LiteOptions) {
   };
   /** One try. `bad` holds the prices it was stopped for. */
   const write = async (messages: Array<{ role: string; content: string }>, a: LiteAsk): Promise<{ text: string; bad: string[]; spent: Spent }> => {
-    const halt = new AbortController(), stop = () => halt.abort(); a.signal?.addEventListener('abort', stop, { once: true }); if (a.signal?.aborted) stop(); let still: ReturnType<typeof setTimeout> | undefined, silent = false, round = -1; const alive = () => { clearTimeout(still); still = setTimeout(() => { silent = true; stop(); }, quiet); };
+    const halt = new AbortController(), stop = () => halt.abort(); a.signal?.addEventListener('abort', stop, { once: true }); if (a.signal?.aborted) stop(); let still: ReturnType<typeof setTimeout> | undefined, silent = false, round = -1, begun = false; const alive = () => { clearTimeout(still); still = setTimeout(() => { silent = true; stop(); }, begun ? quiet : reading); };
     const gate = wordGate(a.wrong, (t) => a.onText?.(t)), spent: Spent = { input: 0, output: 0 }; alive();
     try {
-      const r = await f(`${base}/v1/chat/completions`, { method: 'POST', headers: head, redirect: 'error', signal: halt.signal, body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, max_tokens: words, temperature: 0.3, top_p: 0.9, top_k: 20, presence_penalty: 0.4, cache_prompt: true, chat_template_kwargs: { enable_thinking: false } }) });
+      const r = await f(`${base}/v1/chat/completions`, { method: 'POST', headers: head, redirect: 'error', signal: halt.signal, body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, return_progress: true, max_tokens: words, temperature: 0.3, top_p: 0.9, top_k: 20, presence_penalty: 0.4, cache_prompt: true, chat_template_kwargs: { enable_thinking: false } }) });
       if (!r.ok || !r.body) { log(`lite ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`); void check(); throw new AiError('FAILED', 'Lite could not answer right now.'); }
-      const take = (l: string) => { if (!l.startsWith('data:')) return; const raw = l.slice(5).trim(); if (!raw || raw === '[DONE]') return; let j: any; try { j = JSON.parse(raw); } catch { return; } if (j.usage) { spent.input = Number(j.usage.prompt_tokens) || 0; spent.output = Number(j.usage.completion_tokens) || 0; } const t = j.choices?.[0]?.delta?.content; if (typeof t === 'string') gate.push(t); };
+      const take = (l: string) => { if (!l.startsWith('data:')) return; const raw = l.slice(5).trim(); if (!raw || raw === '[DONE]') return; let j: any; try { j = JSON.parse(raw); } catch { return; } if (j.usage) { spent.input = Number(j.usage.prompt_tokens) || 0; spent.output = Number(j.usage.completion_tokens) || 0; } const t = j.choices?.[0]?.delta?.content; if (typeof t === 'string' && t) { begun = true; gate.push(t); } };
       // fetch can lose the stop signal once the answer has begun, so the reader is stopped by hand too.
       const rd = r.body.getReader(), dec = new TextDecoder(), cut = () => { void rd.cancel().catch(() => {}); }; halt.signal.addEventListener('abort', cut, { once: true }); if (halt.signal.aborted) cut(); let buf = '';
-      for (;;) { const { value, done } = await rd.read(); if (done) break; alive(); buf += dec.decode(value, { stream: true }); const parts = buf.split(/\r?\n/); buf = parts.pop() ?? ''; parts.forEach(take); round = loopAt(gate.sent); if (gate.bad.length || round > 0) { stop(); break; } }
+      for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const parts = buf.split(/\r?\n/); buf = parts.pop() ?? ''; parts.forEach(take); alive(); round = loopAt(gate.sent); if (gate.bad.length || round > 0) { stop(); break; } }
       if (a.signal?.aborted || silent) throw new Error('cut off'); take(buf); gate.end();
     } catch (e) {
       if (e instanceof AiError) throw e; if (a.signal?.aborted) throw new AiError('STOPPED', 'Stopped.', spent);

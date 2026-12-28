@@ -220,6 +220,12 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 - **Honest verdict.** Under 30 finished trades it says "too early to judge"; after that it gives the result with its uncertainty. A simulated profit is not proof of a real one.
 - **Control.** `GET /api/bot`; `POST /api/bot/control | look | drop | fund | train` (header `X-Requested-With: bwenge`). With a login on, only the owner (password login) or `ADMIN_EMAIL` or the emails in `BOT_ADMINS` (default: `TRADER_ALLOWED_EMAILS`) can change it; everyone signed in can watch. `BOT=off` stops it. State lives in `data/bot.json`, the account in the paper book under the user `bot`. The agent's `bot_status` tool answers "how is the bot doing?".
 
+## Updating the server
+
+`bash bwenge-trader/deploy/update.sh` on the server gets the newest main, builds, restarts, and then asks the running site which version it is. `update.sh lite` installs Lite too. It never deletes changes made on the server: it stops and names them. From outside, `/healthz` says the version and whether Lite is ready (`null` means it is not set up).
+
+How the brains think and learn is shown to the owner only, in Admin > Bot. Other people see the results.
+
 ## Trend brain (coins, over weeks)
 
 Once a day it looks at every coin's last 1, 4 and 13 weeks and buys a little of each one that points up. It stays out of the rest and never sells short. It has $10,000 of paper money in a book of its own (`trend.json` in the data folder) and no way to a broker, whichever way in the bot uses. The bot's switch and its own switch stop it; `TREND_BRAIN=off` removes it.
@@ -227,6 +233,7 @@ Once a day it looks at every coin's last 1, 4 and 13 weeks and buys a little of 
 - **Size and stops come from a trained forecast of the move** (`apps/server/brain/trend.json`): how far a coin usually moves over the next week. A wilder coin gets less money, and the emergency stop sits three expected weekly moves away. On weeks it never saw since 2021 it explains 52% of the differences on the app's coins; last month alone explains 41%. The other brains keep the stops they were trained with.
 - **On the past** (15 coins, January 2021 to December 2026, 0.1% on every change, each year forecast from the years before): 19% a year, Sharpe 1.33, worst fall 18%. Holding the same coins: 39% a year, Sharpe 0.81, worst fall 87%. A coin toss in place of the trend loses money. By year: +93%, -8%, +18%, +26%, +2%, +3%.
 - **Read this with care.** Most of the gain is from 2021. Coins that are known today were chosen, which flatters the past. "Buy only" was chosen after seeing that selling short did worse (Sharpe 0.85).
+- **It improves itself.** Once a week it learns the move forecast again from about five years of candles, the newest counting most, and keeps the result only when it is clearly better on the last nine weeks, which the new one never saw. On the past this gave 52.4% against 52.2%: a small gain, mostly a guard against a market that changes. The rule for buying does not change by itself.
 - **Training it again:** put 4-hour candles of each coin in a folder and run `tsx brain/trend.ts <folder> brain/trend.json` in `apps/server`. It prints the test above, using the live bot's own code.
 
 ## IFA brain (candles and chart patterns)
@@ -235,7 +242,7 @@ A neural network of 4.8 million numbers with the body of the IFA language model 
 
 - **What it knows.** `packages/engine/src/chartPatterns.ts` finds the 20 classic shapes from numbered turning points (triangles, wedges, rectangles, flags, pennants, cups, head and shoulders, double and triple tops). The network learned those, and what a buy and a sell on each candle came to (stop 1.5 ATR, target 1.5R, 48 candles).
 - **In the bot.** A third brain beside the model and the rules. Paper money only. It trades a quarter of the size until it has beaten guessing on newer candles.
-- **It keeps learning.** Once a day, from every fourth finished candle, from its own trades, and from the moments people open paper trades. For those it keeps the market and the candle, never who, and the market decides how they ended. At most 20 a day from one person. A person switches it off with **Teach the AI** in the paper account, and the privacy page says so.
+- **It keeps learning.** Once a day for every market, one market each twenty minutes, whether or not anybody looks (`IFA_LEARN=off` stops it): from every fourth finished candle, from its own trades, and from the moments people open paper trades. For those it keeps the market and the candle, never who, and the market decides how they ended. At most 20 a day from one person. A person switches it off with **Teach the AI** in the paper account, and the privacy page says so.
 - **It grows.** Lessons add neurons, 8 at a time up to 64 a side. A change is kept only when it is clearly better on newer candles.
 - **It proposes.** On the 15-minute chart, `/api/ifa` offers a clear shape; **Draw** puts it on the chart. The AI agent reads the same through `pattern_read`. Neither can place an order.
 - **How good it is.** Trained for 12,000 steps on a Colab GPU. Final test on 492,864 candles from March 2026 on that taught nothing (0.50 is guessing, 1.00 is perfect): shapes 0.85 on average, from 0.79 (head and shoulders) to 0.95 (bull pennant); buy 0.502 and sell 0.502, which is guessing. An earlier brain (2,600 steps) had 0.78 on the same candles. So it finds and draws shapes, and gives no buy or sell lean until its own record on a market earns one.

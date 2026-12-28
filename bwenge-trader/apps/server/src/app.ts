@@ -65,6 +65,7 @@ type MemInfo = { size: number; wins: number; builtAt: number; building: boolean;
 export interface MemoryApi { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves', symbol?: SymbolId): string; /** The book of every possible buy and sell. */ moves?: { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation } }
 export interface AppOptions {
   /** The IFA brain's idea for a market, or null. */
+  /** What /healthz says this is, so an update can be checked from outside. */ version?: string;
   ifa?: (symbol: SymbolId) => Promise<import('./ifaBrain.js').IfaIdea | null>;
   /** Where the candle cache is kept between restarts, so the chart is instant even right after one (the first answer is the saved candles; fresh ones follow). */
   cacheFile?: string;
@@ -502,7 +503,7 @@ export function createApp(opts: AppOptions) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? '/', 'http://local'); const path = decodeURIComponent(url.pathname);
-      if (path === '/healthz') return json(res, 200, { ok: true });
+      if (path === '/healthz') return json(res, 200, { ok: true, ...(opts.version ? { version: opts.version } : {}), lite: opts.lite ? opts.lite.ready() : null });
       // Chart pictures for alerts. The address itself is the credential (an HMAC), so notifications and email clients can load it without a login.
       const snap = /^\/snap\/([A-Za-z0-9_.-]{10,400})\.png$/.exec(path);
       if (snap && opts.alerts) {
@@ -570,7 +571,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
         /** What the IFA brain would draw on this market. The shape is for everyone; the trade follows the same lock as signals. */
         if (path === '/api/ifa') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); const idea = await opts.ifa?.(sym) ?? null; return json(res, 200, { idea: idea?.plan && await locked(whoIs(req)?.u ?? 'local', '') ? { ...idea, plan: null } : idea }); }
-        if (path === '/api/bot') { if (!opts.bot) return json(res, 200, { off: true }); const s = opts.bot.status(canControlBot(req) ? whoIs(req)?.u ?? 'local' : null) as any, shut = await locked(whoIs(req)?.u ?? 'local', ''); return json(res, 200, { ...s, ...(shut ? { account: { ...s.account, open: [] }, activity: [], ...(s.trend ? { trend: { ...s.trend, coins: [] } } : {}), ...(s.stops ? { stops: { ...s.stops, setups: [] } } : {}) } : {}), canControl: canControlBot(req) }); }
+        if (path === '/api/bot') { if (!opts.bot) return json(res, 200, { off: true }); const s = opts.bot.status(canControlBot(req) ? whoIs(req)?.u ?? 'local' : null) as any, shut = await locked(whoIs(req)?.u ?? 'local', ''); if (!canControlBot(req)) for (const k of ['models', 'learning', 'trend', 'ifa']) delete s[k]; /* how the brains work and learn stays on the server: only the owner sees it */ return json(res, 200, { ...s, ...(shut ? { account: { ...s.account, open: [] }, activity: [], ...(s.stops ? { stops: { ...s.stops, setups: [] } } : {}) } : {}), canControl: canControlBot(req) }); }
         if (path === '/api/access') { if (!opts.access) return json(res, 200, null); const u = whoIs(req)?.u ?? 'local'; await opts.access.learn(u, url.searchParams.has('fresh') ? 5_000 : undefined); return json(res, 200, accessFor(req, u)); }
         if (path === '/api/ads') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { ad: opts.ads && on('ads') && opts.access?.view(u).ads ? opts.ads.next(PLACES.includes(url.searchParams.get('place') as Place) ? (url.searchParams.get('place') as Place) : 'app') : null }, { 'Cache-Control': 'no-store' }); }
         if (path === '/api/ads/all') return canControlBot(req) ? json(res, 200, opts.ads?.desk() ?? { ads: [] }) : json(res, 403, { error: 'Only the owner can see this.' });

@@ -34,7 +34,7 @@ export function Controls({ d, send }: { d: Desk; send: Send }) {
 }
 
 /** The same bot as in the app, with everything it can do. */
-export function BotPage() { const bot = useBot(), broker = useBroker(true, true); return <div className="ad-bot"><BotPanel bot={bot} broker={broker} /></div>; }
+export function BotPage() { const bot = useBot(), broker = useBroker(true, true); return <div className="ad-bot"><BotPanel bot={bot} broker={broker} inside /></div>; }
 
 export function Activity({ d }: { d: Desk }) {
   const log = d.control?.log ?? []; let day = '';

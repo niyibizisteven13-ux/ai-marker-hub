@@ -21,10 +21,29 @@ export function signs(d: DayBar[], i: number): number[] | null {
   if (i < 30 || d[i]!.day - d[i - 30]!.day !== 30) return null; const rms = (n: number) => { let s = 0; for (let k = i - n + 1; k <= i; k++) s += d[k]!.move ** 2; return Math.sqrt(s / n); };
   const x = [d[i]!.move, rms(7), rms(30)]; return x.every((v) => v > 0) ? [1, ...x.map(Math.log), Math.max(0, -Math.log(d[i]!.close / d[i - 7]!.close))] : null;
 }
+/** One lesson for the forecast: what was known on a day, and the size of the days in the week after it. */
+export interface MoveRow { day: number; x: number[]; y: number }
+export const rowsOf = (d: DayBar[]): MoveRow[] => d.flatMap((b, i) => { const x = signs(d, i), end = d[i + 7]; if (!x || !end || end.day - b.day !== 7) return []; let s = 0; for (let k = 1; k <= 7; k++) s += d[i + k]!.move ** 2; return s > 0 ? [{ day: b.day, x, y: Math.log(Math.sqrt(s / 7)) }] : []; });
+export const sayMove = (w: number[], x: number[]) => x.reduce((s, v, k) => s + v * w[k]!, 0);
+/** Least squares, with a light pull to zero on everything but the constant. With `half`, a lesson counts half as much for every so many days before `now`. */
+export function fitMoves(r: MoveRow[], half?: { days: number; now: number }): number[] {
+  const n = r[0]!.x.length, A = Array.from({ length: n }, () => new Array<number>(n + 1).fill(0)); for (const { x, y, day } of r) { const g = half ? 0.5 ** ((half.now - day) / half.days) : 1; for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) A[i]![j]! += g * x[i]! * x[j]!; A[i]![n]! += g * x[i]! * y; } } for (let i = 1; i < n; i++) A[i]![i]! += 1;
+  for (let i = 0; i < n; i++) { let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(A[k]![i]!) > Math.abs(A[p]![i]!)) p = k; [A[i], A[p]] = [A[p]!, A[i]!]; for (let k = 0; k < n; k++) if (k !== i) { const f = A[k]![i]! / A[i]![i]!; for (let j = i; j <= n; j++) A[k]![j]! -= f * A[i]![j]!; } }
+  return A.map((a, i) => a[n]! / a[i]!);
+}
+/** How the forecast improves itself: it learns again with the newest year counting most, and the last nine weeks, which the new one has not seen, decide. */
+export const IMPROVE = { half: 365, test: 63, every: 7 } as const;
+/** The weights to use from now on, or null when the ones in use are as good. The new one must win by more than luck. */
+export function improve(w: number[], rows: MoveRow[]): number[] | null {
+  if (!rows.length) return null; const last = rows.reduce((a, r) => Math.max(a, r.day), 0), cut = last - IMPROVE.test, teach = rows.filter((r) => r.day + 7 <= cut), test = rows.filter((r) => r.day > cut); if (teach.length < 2000 || test.length < 200) return null;
+  const next = fitMoves(teach, { days: IMPROVE.half, now: cut }), weeks = new Map<number, number[]>(); for (const r of test) { const k = Math.floor((r.day - cut) / 7), gain = (sayMove(w, r.x) - r.y) ** 2 - (sayMove(next, r.x) - r.y) ** 2; weeks.set(k, [...(weeks.get(k) ?? []), gain]); }
+  const g = [...weeks.values()].map((v) => v.reduce((a, b) => a + b, 0) / v.length), mean = g.reduce((a, b) => a + b, 0) / g.length, err = Math.sqrt(g.reduce((a, b) => a + (b - mean) ** 2, 0) / (g.length * (g.length - 1)));
+  return mean > err ? fitMoves(rows, { days: IMPROVE.half, now: last }) : null;
+}
 /** The trained forecast. */
 export interface MoveModel { w: number[]; trainedAt: number; samples: number; /** How much of the difference between weeks it explains on weeks it never saw, next to simply repeating last month. */ score: number; plain: number }
 /** The size of a usual day over the next week, as a part of the price. */
-export const forecast = (m: MoveModel, x: number[]) => Math.min(0.5, Math.max(0.002, Math.exp(x.reduce((s, v, k) => s + v * m.w[k]!, 0))));
+export const forecast = (m: MoveModel, x: number[]) => Math.min(0.5, Math.max(0.002, Math.exp(sayMove(m.w, x))));
 /** From -1 (every look points down) to 1 (every look points up). */
 export function voteOf(d: DayBar[], i: number): number | null { const far = RULES.looks[RULES.looks.length - 1]!; if (i < far || d[i]!.day - d[i - far]!.day !== far) return null; return RULES.looks.reduce((s, n) => s + Math.sign(d[i]!.close - d[i - n]!.close), 0) / RULES.looks.length; }
 export interface View { vote: number; /** Usual daily move over the next week. */ daily: number; /** Usual weekly move. */ week: number; /** Part of the coin's equal share, signed. Zero is out. */ size: number }
