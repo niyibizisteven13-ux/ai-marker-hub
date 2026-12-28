@@ -54,6 +54,14 @@ Add `ANTHROPIC_API_KEY=...` to `bwenge-trader/.env` (the same key your main Bwen
 grep '^ANTHROPIC_API_KEY=' /opt/nexus/.env >> /opt/nexus/bwenge-trader/.env && systemctl restart bwenge-trader
 ```
 
+## Lite, the free AI on this server
+
+```bash
+bash bwenge-trader/deploy/setup-lite.sh
+```
+
+Run it after `setup-vps.sh`. It needs 9.5 GB of free memory for the 4B model (4.2 GB for the 2B, picked by itself when there is less) and 6 GB of disk. With less than that it stops and changes nothing. `systemctl status fidx-lite` shows it; `bash bwenge-trader/deploy/setup-lite.sh off` switches it off. More in the main README.
+
 ## Alerts
 
 The server keeps watching even when no browser is open. When a candle closes it runs the engine and sends, once each: **a new signal**, **price reached the entry**, **target hit**, **stop hit** (set `ALERT_EVENTS` to change; `expired` is off by default). Each alert has direction, entry, stop, targets, reward:risk and a chart picture. Channels: web push to every device that pressed the bell icon, and email.

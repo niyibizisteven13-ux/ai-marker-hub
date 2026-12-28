@@ -16,6 +16,7 @@ import type { PaperSnapshot } from './paper.js';
 import { isSymbolId, marketStatus, releaseOf, specOf, statusFor, type SymbolId } from '@bwenge/data';
 import type { CheckedPlan } from '@bwenge/core';
 import { BT_TFS, normalizeParams } from './backtester.js';
+import type { Lite } from './lite.js';
 import { AiError, ownBrain, type Analyst, type AiTurn } from './ai.js';
 import { providerOf } from './providers.js';
 import { PLACES, readAd, type Place } from './ads.js';
@@ -54,15 +55,17 @@ export interface ChartsApi {
   /** Every AI answer: kept as a conversation, and as a chart when it drew or planned something. */
   answered(user: string, symbol: SymbolId, kind: string, question: string, r: { answer: string; drawings?: Drawing[]; plan?: ChartSnap['plan']; verdict?: string }): void;
 }
-export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
+export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; /** May the AI learn from when this person trades? */ teach?(user: string, on: boolean): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
 /** What the owner may change on the bot. Moving to another account, or away from orders that wait, needs `confirm`. */
-export interface BotAsk { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean }; entry?: 'market' | 'stops'; mode?: 'paper' | 'real'; account?: string; confirm?: boolean; stops?: unknown }
+export interface BotAsk { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean; ifa?: boolean }; entry?: 'market' | 'stops'; mode?: 'paper' | 'real'; account?: string; confirm?: boolean; stops?: unknown }
 /** The AI bot. `user` is the owner who asks, or null for anyone else: what happens at the owner's broker is told to them alone. */
 export interface BotApi { status(user?: string | null): object; control(p: BotAsk, user: string | null): object; /** Looks for a setup now. */ look(user: string | null): Promise<object>; /** Takes the waiting orders off. */ drop(user: string | null): object; fund(amount: number): { ok: boolean; error?: string }; train(): object }
 /** The signal memory: how similar past setups ended, and a CSV of every stored signal. */
 type MemInfo = { size: number; wins: number; builtAt: number; building: boolean; bySource?: Record<string, number> };
 export interface MemoryApi { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves', symbol?: SymbolId): string; /** The book of every possible buy and sell. */ moves?: { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation } }
 export interface AppOptions {
+  /** The IFA brain's idea for a market, or null. */
+  ifa?: (symbol: SymbolId) => Promise<import('./ifaBrain.js').IfaIdea | null>;
   /** Where the candle cache is kept between restarts, so the chart is instant even right after one (the first answer is the saved candles; fresh ones follow). */
   cacheFile?: string;
   /** Keep the candles of the charts people have looked at lately fresh in the background, one request every few seconds, so opening the chart never waits for the data vendor. */
@@ -94,7 +97,7 @@ export interface AppOptions {
   /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
   /** The numbers behind NFP, CPI and the like. */ macro?: import('./macro.js').Macro; /** The pictures of the stories. */ pictures?: import('./pictures.js').Pictures; /** What a headline may do to prices, by the AI. */ reads?: import('./newsread.js').NewsReader;
   /** People, signing in by email and Google, and money. */ accounts?: import('./accounts.js').Accounts; google?: FrontOptions['google']; sendCode?: FrontOptions['sendCode']; pay?: import('./pay.js').Pay; business?: FrontOptions['business']; health?: DeskOptions['health'];
-  billing?: Billing; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads; /** Told when a sponsor asks, and when the owner says yes. */ onAd?: (what: 'asked' | 'agreed' | 'started', ad: import('./ads.js').Ad) => void;
+  billing?: Billing; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ /** A small model on our own server, free for everyone. Without it nothing changes. */ lite?: Lite; aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads; /** Told when a sponsor asks, and when the owner says yes. */ onAd?: (what: 'asked' | 'agreed' | 'started', ad: import('./ads.js').Ad) => void;
   /** Told each time someone comes in through their Bwenge account. */ onSignIn?: (user: string, email: string, fresh: boolean) => void;
   /** The site's main address. A page opened on an older address goes there; add-ons and devices set up earlier keep working where they are. */ mainUrl?: string; oldHosts?: string[];
   /** Real-history backtests. Undefined = no data key. */
@@ -270,18 +273,23 @@ export function createApp(opts: AppOptions) {
   const readJson = (req: IncomingMessage, max = 8192): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > max) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });
   async function aiRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
-    const brain = opts.ai ?? opts.aiOwn; if (!brain || (!opts.ai && !opts.access)) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
+    const brain = opts.ai ?? opts.aiOwn, small = opts.lite?.ready() && brain?.lite && (path === '/api/ai/chat' || path === '/api/ai/agent') ? opts.lite : null; if (!brain || (!opts.ai && !opts.access && !small)) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
     const ip = caller(req); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
-    let body: any; try { body = await readJson(req, path === '/api/ai/pine' ? 260_000 : undefined); } catch { return json(res, 400, { error: 'Bad request.' }); }
+    let body: any; try { body = await readJson(req, path === '/api/ai/pine' ? 260_000 : path === '/api/ai/chat' || path === '/api/ai/agent' ? 400_000 : undefined); } catch { return json(res, 400, { error: 'Bad request.' }); }
     // A Bwenge account pays for each answer from its own plan and credits; the owner's password session uses the server's own key.
     const me = whoIs(req), who = me?.u ?? 'local', gate = opts.access; if (gate) await gate.learn(who); const own = gate?.ownAi(who) ?? null, src = gate?.source(who), free = src === 'free' || src === 'plan', rests = !own && !allows('ai', me), paying = !!opts.billing && !!me && !isAdmin(me) && !own && (gate ? src === 'bwenge' : true);
-    if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' }); if (rests) return json(res, 503, { error: 'The AI is resting. Try again later, or use your own key.' });
-    if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
+    if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
+    // Lite answers whoever chose it, and whoever would be turned away. `main` means the person asked for the main AI, so then they are told why they cannot have it.
+    const main = body?.main === true, lite = small && !main ? (more: boolean) => aiAnswer(req, res, path, body, { me, ip, paying: false, brain, held: null, own: false, lite: { use: small, more } }) : null;
+    if (lite && gate?.view(who).lite) return await lite(!!own || (!!opts.ai && !rests && gate.hasAi(who)));
+    if (lite && !own && (rests || !opts.ai || (free && !gate!.hasAi(who)))) return await lite(false);
+    if (rests) return json(res, 503, { error: 'The AI is resting. Try again later, or use your own key.' });
+    if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok?.ok && lite) return await lite(false); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
     if (!own && !opts.ai) return json(res, 402, { error: 'Add your own AI key to use the AI.', wall: 'key' });
     const held = free ? gate!.holdAi(who) : null; if (free && !held) return json(res, 402, { error: src === 'plan' ? 'Your AI answers for this month are used.' : 'Your free answer is used.', wall: 'ai' });
     try { await (own ? ownBrain.run(own, () => aiAnswer(req, res, path, body, { me, ip, paying, brain, held, own: !!own })) : aiAnswer(req, res, path, body, { me, ip, paying, brain, held, own: false })); } finally { held?.(false); }
   }
-  async function aiAnswer(req: IncomingMessage, res: ServerResponse, path: string, body: any, { me, ip, paying, brain, held, own }: { me: Who | null; ip: string; paying: boolean; brain: Analyst; /** The free answer, counted once something was answered. */ held: ((used: boolean) => void) | null; own: boolean }) {
+  async function aiAnswer(req: IncomingMessage, res: ServerResponse, path: string, body: any, { me, ip, paying, brain, held, own, lite }: { /** Lite answers. `more`: this person also has a stronger AI. */ lite?: { use: Lite; more: boolean }; me: Who | null; ip: string; paying: boolean; brain: Analyst; /** The free answer, counted once something was answered. */ held: ((used: boolean) => void) | null; own: boolean }) {
     const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD' && opts.warm) {
       // The agent reads the same cached candles the chart just loaded (no second burst of vendor calls). If there are none at all, say so plainly instead of letting the agent answer blind.
       try { await opts.warm(symbol, async (tf) => (await candles(tf, symbol)).candles); }
@@ -296,6 +304,11 @@ export function createApp(opts: AppOptions) {
     try {
       const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson'), line = (o: object) => { if (res.writableEnded || res.destroyed) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify(o)}\n`); };
       const live = { signal: gone.signal, ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
+      if (lite) {
+        const history = (Array.isArray(body?.history) ? body.history.slice(-60) : []).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role as AiTurn['role'], text: String(t.text).slice(0, 8000) }));
+        asked = String(body?.question ?? ''); const beat = wantsStream ? setInterval(() => line({ wait: 1 }), 10_000) : undefined; // a long wait must not look like a dead line to a proxy
+        try { return await finish({ ...await brain.lite(lite.use, asked, history, symbol, user, { ...live, ...(wantsStream ? { onStep: (step: string) => line({ step }) } : {}), sees: (id) => !opts.access || opts.access.sees(user, id) }), lite: { more: lite.more } } as Awaited<ReturnType<Analyst['chat']>>, 'chat'); } finally { clearInterval(beat); }
+      }
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
         asked = String(body?.question ?? ''); return await finish(await brain.chat(asked, history, ip, symbol, live), 'chat');
@@ -348,7 +361,7 @@ export function createApp(opts: AppOptions) {
     if (!canControlBot(req)) return json(res, 403, { error: 'Only the owner can control the bot.' });
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
     const me = whoIs(req)?.u ?? 'local'; if (path === '/api/bot/look') { if (busy(req, 3, 'look')) return json(res, 429, { error: 'Wait a minute.' }); const r = await opts.bot.look(me); return json(res, 'error' in r ? 409 : 200, r); } if (path === '/api/bot/drop') return json(res, 200, opts.bot.drop(me));
-    if (path === '/api/bot/control') { const r = opts.bot.control({ entry: body?.entry === 'market' || body?.entry === 'stops' ? body.entry : undefined, mode: body?.mode === 'paper' || body?.mode === 'real' ? body.mode : undefined, account: typeof body?.account === 'string' ? body.account.slice(0, 20) : undefined, confirm: body?.confirm === true ? true : undefined, stops: body?.stops, on: typeof body?.on === 'boolean' ? body.on : undefined, riskPercent: body?.riskPercent === undefined ? undefined : Number(body.riskPercent), dailyLossR: body?.dailyLossR === undefined ? undefined : Number(body.dailyLossR), brains: body?.brains && typeof body.brains === 'object' ? { model: typeof body.brains.model === 'boolean' ? body.brains.model : undefined, engine: typeof body.brains.engine === 'boolean' ? body.brains.engine : undefined } : undefined }, me); if (!('error' in r) && typeof body?.on === 'boolean') wrote(req, `Switched the bot ${body.on ? 'on' : 'off'}`); if (!('error' in r) && body?.confirm === true && body?.mode) wrote(req, `Bot moved to ${body.mode === 'real' ? 'a broker account' : 'paper money'}`); return json(res, 'error' in r ? 409 : 200, r); }
+    if (path === '/api/bot/control') { const r = opts.bot.control({ entry: body?.entry === 'market' || body?.entry === 'stops' ? body.entry : undefined, mode: body?.mode === 'paper' || body?.mode === 'real' ? body.mode : undefined, account: typeof body?.account === 'string' ? body.account.slice(0, 20) : undefined, confirm: body?.confirm === true ? true : undefined, stops: body?.stops, on: typeof body?.on === 'boolean' ? body.on : undefined, riskPercent: body?.riskPercent === undefined ? undefined : Number(body.riskPercent), dailyLossR: body?.dailyLossR === undefined ? undefined : Number(body.dailyLossR), brains: body?.brains && typeof body.brains === 'object' ? { model: typeof body.brains.model === 'boolean' ? body.brains.model : undefined, engine: typeof body.brains.engine === 'boolean' ? body.brains.engine : undefined, ifa: typeof body.brains.ifa === 'boolean' ? body.brains.ifa : undefined } : undefined }, me); if (!('error' in r) && typeof body?.on === 'boolean') wrote(req, `Switched the bot ${body.on ? 'on' : 'off'}`); if (!('error' in r) && body?.confirm === true && body?.mode) wrote(req, `Bot moved to ${body.mode === 'real' ? 'a broker account' : 'paper money'}`); return json(res, 'error' in r ? 409 : 200, r); }
     if (path === '/api/bot/fund') { const r = opts.bot.fund(Number(body?.amount)); return json(res, r.ok ? 200 : 400, r); }
     if (path === '/api/bot/train') return json(res, 200, opts.bot.train());
     return json(res, 404, { error: 'Not found.' });
@@ -373,7 +386,7 @@ export function createApp(opts: AppOptions) {
   const locked = async (user: string, signalId: string) => { if (!opts.access) return false; await opts.access.learn(user); return !opts.access.sees(user, signalId); };
   /** The markets as this person may see them: a signal they have not opened says only that it is there. Its side and prices are never sent. */
   const rowsFor = async (user: string) => { const rows = opts.board!.rows(); if (!opts.access) return rows; await opts.access.learn(user); return rows.map((r) => (r.signal && !opts.access!.sees(user, r.signal.id) ? { ...r, signal: null, locked: true } : r)); };
-  const accessFor = (req: IncomingMessage, u: string) => ({ ...opts.access!.view(u), ...(on('ads') ? {} : { ads: false }), notice: opts.control?.notice() ?? null, aiReady: !!opts.ai && allows('ai', whoIs(req)), admin: canControlBot(req), /** Their account is less than 30 days old. */ fresh: now() - (opts.accounts?.get(u)?.at ?? 0) < 30 * 86_400_000, pays: !!opts.pay?.ways(canControlBot(req)).length, terms: !!opts.business });
+  const accessFor = (req: IncomingMessage, u: string) => ({ ...opts.access!.view(u), ...(on('ads') ? {} : { ads: false }), notice: opts.control?.notice() ?? null, liteReady: !!opts.lite?.ready(), aiReady: !!opts.ai && allows('ai', whoIs(req)), admin: canControlBot(req), /** Their account is less than 30 days old. */ fresh: now() - (opts.accounts?.get(u)?.at ?? 0) < 30 * 86_400_000, pays: !!opts.pay?.ways(canControlBot(req)).length, terms: !!opts.business });
   const keyTries = new Map<string, number[]>();
   /** Opening the free signal, a person's own AI key, and the owner's sponsors. */
   async function accessRoute(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -404,7 +417,7 @@ export function createApp(opts: AppOptions) {
       try { await a.setKey(u, p.id, key); } catch (e) { return json(res, e instanceof AiError && e.code === 'KEY' ? 400 : 502, { error: e instanceof AiError ? e.message : 'The key could not be saved.' }); }
       return told();
     }
-    if (path === '/api/access/use') { const p = body?.provider === null ? null : providerOf(body?.provider)?.id; return p !== undefined && a.useKey(u, p) ? told() : json(res, 400, { error: 'Add that key first.' }); }
+    if (path === '/api/access/use') { if (body?.provider === 'lite') { if (!opts.lite?.ready()) return json(res, 503, { error: 'Lite is not running right now.' }); a.useLite(u); return told(); } const p = body?.provider === null ? null : providerOf(body?.provider)?.id; return p !== undefined && a.useKey(u, p) ? told() : json(res, 400, { error: 'Add that key first.' }); }
     if (path === '/api/access/model') { const p = providerOf(body?.provider)?.id; return p && a.setModel(u, p, String(body?.model ?? '')) ? told() : json(res, 400, { error: 'This key does not offer that model.' }); }
     if (path === '/api/access/forget') { const p = providerOf(body?.provider)?.id; if (p) a.dropKey(u, p); return told(); }
     return json(res, 404, { error: 'Not found.' });
@@ -443,6 +456,7 @@ export function createApp(opts: AppOptions) {
     if (path === '/api/paper/open') { const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v)); const r = await ps.order(user, { direction: body?.direction, lots: num(body?.lots), stop: Number(body?.stop), target: num(body?.target), from: body?.from === 'ai' ? 'ai' : 'manual', symbol: isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD' }); return json(res, r.result === 'ok' ? 200 : 409, r); }
     if (path === '/api/paper/cancel') return json(res, 200, { ok: ps.cancel(user, String(body?.id ?? '').slice(0, 200)) });
     if (path === '/api/paper/auto') { ps.auto(user, { engine: typeof body?.engine === 'boolean' ? body.engine : undefined, ai: typeof body?.ai === 'boolean' ? body.ai : undefined }); return json(res, 200, { ok: true }); }
+    if (path === '/api/paper/teach') { if (typeof body?.on !== 'boolean') return json(res, 400, { error: 'Bad request.' }); ps.teach?.(user, body.on); return json(res, 200, { ok: true }); }
     if (path === '/api/paper/reset') { ps.reset(user); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: 'Not found.' });
   }
@@ -554,6 +568,8 @@ export function createApp(opts: AppOptions) {
         if (ready ? busy(req, 10, 'chart') : path === '/api/history' && sp.has('before') ? false /* counted below, by itself */ : busy(req)) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
         if (path === '/api/me') { const w = whoIs(req); const acct = w && w.u !== 'owner' && opts.billing ? await opts.billing.me(w.u).catch(() => null) : null; return json(res, 200, { owner: w?.u === 'owner', admin: canControlBot(req), email: w?.e ?? '', credits: acct }); }
         if (path === '/api/watches') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { active: (opts.watches?.active(u) ?? []).map((w) => ({ id: w.id, symbol: w.symbol, email: w.email ?? null, text: describeWatch(w), kind: w.kind, price: w.price, tf: w.tf, note: w.note, expiresAt: w.expiresAt, recheck: w.recheck })), recent: (opts.watches?.recent(u, 8) ?? []).filter((w) => w.status !== 'active').map((w) => ({ id: w.id, symbol: w.symbol, text: describeWatch(w), status: w.status, firedAt: w.firedAt, firedPrice: w.firedPrice })) }); }
+        /** What the IFA brain would draw on this market. The shape is for everyone; the trade follows the same lock as signals. */
+        if (path === '/api/ifa') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); const idea = await opts.ifa?.(sym) ?? null; return json(res, 200, { idea: idea?.plan && await locked(whoIs(req)?.u ?? 'local', '') ? { ...idea, plan: null } : idea }); }
         if (path === '/api/bot') { if (!opts.bot) return json(res, 200, { off: true }); const s = opts.bot.status(canControlBot(req) ? whoIs(req)?.u ?? 'local' : null) as any, shut = await locked(whoIs(req)?.u ?? 'local', ''); return json(res, 200, { ...s, ...(shut ? { account: { ...s.account, open: [] }, activity: [], ...(s.stops ? { stops: { ...s.stops, setups: [] } } : {}) } : {}), canControl: canControlBot(req) }); }
         if (path === '/api/access') { if (!opts.access) return json(res, 200, null); const u = whoIs(req)?.u ?? 'local'; await opts.access.learn(u, url.searchParams.has('fresh') ? 5_000 : undefined); return json(res, 200, accessFor(req, u)); }
         if (path === '/api/ads') { const u = whoIs(req)?.u ?? 'local'; return json(res, 200, { ad: opts.ads && on('ads') && opts.access?.view(u).ads ? opts.ads.next(PLACES.includes(url.searchParams.get('place') as Place) ? (url.searchParams.get('place') as Place) : 'app') : null }, { 'Cache-Control': 'no-store' }); }
@@ -582,7 +598,7 @@ export function createApp(opts: AppOptions) {
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); const btf = url.searchParams.get('tf'); try { return json(res, 200, { bars: await bt.candles(Number(url.searchParams.get('days')) || 30, BT_TFS.find((t) => t === btf)) }, { 'Cache-Control': 'private, max-age=300' }); } catch { return json(res, 502, { error: 'The data provider is not answering.' }); } }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }
         if (path === '/api/status') return json(res, 200, { ...(oldHost ? { home: opts.mainUrl } : {}), live: !!opts.history, ticks: opts.ticks?.XAUUSD?.status().state ?? 'off', feeds: Object.fromEntries(Object.entries(opts.ticks ?? {}).map(([k, v]) => [k, v!.status().state])) });
-        if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai || !!(opts.access && opts.aiOwn) });
+        if (path === '/api/alerts/status') return json(res, 200, { push: !!opts.alerts?.publicKey, key: opts.alerts?.publicKey ?? null, email: !!opts.alerts?.email, kinds: opts.alerts?.kinds ?? [], ai: !!opts.ai || !!(opts.access && opts.aiOwn) || !!opts.lite?.ready() });
         if (path === '/api/live/stream') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); return sseOpen(req, res, sym); }
         if (path === '/api/book/stream') return bookOpen(req, res, url.searchParams.get('symbol') ?? '');
         if (path === '/api/prices/stream') return pricesOpen(req, res);

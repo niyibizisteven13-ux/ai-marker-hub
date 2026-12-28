@@ -8,14 +8,14 @@ import { createOwnAi, modelsFor, PROVIDERS, providerOf, type ProviderId } from '
 /** What a person without a plan gets, once, to see what the app does. */
 export const FREE = { ai: 1, signals: 1 } as const;
 interface OwnKey { provider: ProviderId; model: string; models: string[]; last4: string; /** The key itself, sealed. */ box: string; /** The company stopped accepting it. */ bad?: boolean }
-interface Person { /** Has had the first letter. */ met?: boolean; /** One of the owner's own addresses. */ owner?: boolean; ai: number; opened: string[]; paid?: boolean; plan?: string; planAt?: number; /** One key for each company, each on its own. */ keys?: Partial<Record<ProviderId, OwnKey>>; /** The key in use. None means our own AI. */ use?: ProviderId; /** Answers of our own AI this month, on a plan. */ month?: { of: string; n: number } }
+interface Person { /** Has had the first letter. */ met?: boolean; /** One of the owner's own addresses. */ owner?: boolean; ai: number; opened: string[]; paid?: boolean; plan?: string; planAt?: number; /** One key for each company, each on its own. */ keys?: Partial<Record<ProviderId, OwnKey>>; /** The key in use. None means our own AI. */ use?: ProviderId; /** Chose Lite, whatever else they have. */ lite?: boolean; /** Answers of our own AI this month, on a plan. */ month?: { of: string; n: number } }
 export interface KeyView { provider: ProviderId; name: string; model: string; models: string[]; last4: string; bad: boolean; on: boolean }
 /** Who pays for an answer: their own key, their Fidxtrade plan, their Bwenge plan, the free try, or nobody (the owner). */
 export type Source = 'open' | 'key' | 'plan' | 'bwenge' | 'free';
 export interface AccessView {
   /** True when free uses are counted for this person. */ limited: boolean; plan: string | null; ads: boolean;
   aiLeft: number | null; /** Of how many a month, on a plan. */ aiOf: number | null; /** When a plan bought here ends. */ until: number | null; signalsLeft: number | null; opened: string[]; /** Set for someone whose plan is a Bwenge one. */ upgradeUrl: string | null;
-  /** The key in use. */ key: KeyView | null; keys: KeyView[];
+  /** The key in use. */ key: KeyView | null; keys: KeyView[]; /** Chose Lite. */ lite: boolean;
   providers: Array<{ id: ProviderId; name: string; keys: string }>;
 }
 export type Access = ReturnType<typeof createAccess>;
@@ -53,8 +53,8 @@ export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; /
     /** The owner's own accounts (BOT_ADMINS) are never counted. */
     trust(u: string) { const p = of(u); if (!p.owner) { p.owner = true; save(); } },
     view(u: string): AccessView {
-      const p = people.get(u), lim = limited(u), m = plan(u), keys = PROVIDERS.flatMap(({ id, name }) => { const k = p?.keys?.[id]; return k ? [{ provider: id, name, model: k.model, models: k.models, last4: k.last4, bad: !!k.bad, on: p!.use === id }] : []; });
-      return { limited: lim, plan: counted(u) ? m?.name ?? (p?.paid ? p.plan ?? 'Bwenge' : 'Free') : null, ads: counted(u) && !m && !p?.paid, aiLeft: m ? left(u) : lim ? Math.max(0, free().ai - (p?.ai ?? 0)) : null, aiOf: m?.ai ?? null, until: m?.until ?? null, signalsLeft: lim ? Math.max(0, free().signals - (p?.opened.length ?? 0)) : null, opened: p?.opened ?? [], upgradeUrl: counted(u) && !m && p?.paid ? o.upgradeUrl : null, key: keys.find((k) => k.on) ?? null, keys, providers: PROVIDERS.map(({ id, name, keys }) => ({ id, name, keys })) };
+      const p = people.get(u), lim = limited(u), m = plan(u), keys = PROVIDERS.flatMap(({ id, name }) => { const k = p?.keys?.[id]; return k ? [{ provider: id, name, model: k.model, models: k.models, last4: k.last4, bad: !!k.bad, on: p!.use === id && !p!.lite }] : []; });
+      return { limited: lim, plan: counted(u) ? m?.name ?? (p?.paid ? p.plan ?? 'Bwenge' : 'Free') : null, ads: counted(u) && !m && !p?.paid, aiLeft: m ? left(u) : lim ? Math.max(0, free().ai - (p?.ai ?? 0)) : null, aiOf: m?.ai ?? null, until: m?.until ?? null, signalsLeft: lim ? Math.max(0, free().signals - (p?.opened.length ?? 0)) : null, opened: p?.opened ?? [], upgradeUrl: counted(u) && !m && p?.paid ? o.upgradeUrl : null, key: keys.find((k) => k.on) ?? null, keys, lite: !!p?.lite, providers: PROVIDERS.map(({ id, name, keys }) => ({ id, name, keys })) };
     },
     /** May this person see this live signal? */
     sees: (u: string, signalId: string) => !limited(u) || !!people.get(u)?.opened.includes(signalId),
@@ -72,9 +72,13 @@ export function createAccess(o: { file: string; billing?: Pick<Billing, 'me'>; /
     /** The person's own AI, from the key they chose, or null. */
     ownAi(u: string): Claude | null { const k = inUse(u); if (!k || k.bad) return null; const key = open(k.box, u); if (!key) { k.bad = true; save(); return null; } return createOwnAi(k.provider, key, k.model, { ...(o.fetcher ? { fetcher: o.fetcher } : {}), log }); },
     /** Saves a key that works and starts using it. The keys of other companies stay as they are. */
-    async setKey(u: string, provider: ProviderId, key: string): Promise<void> { const m = await modelsFor(provider, key, o.fetcher), p = of(u); p.keys = { ...p.keys, [provider]: { provider, model: m.model, models: m.models, last4: key.slice(-4), box: lock(key, u) } }; p.use = provider; save(); },
+    async setKey(u: string, provider: ProviderId, key: string): Promise<void> { const m = await modelsFor(provider, key, o.fetcher), p = of(u); p.keys = { ...p.keys, [provider]: { provider, model: m.model, models: m.models, last4: key.slice(-4), box: lock(key, u) } }; p.use = provider; delete p.lite; save(); },
     /** Chooses which key answers, or our own AI with null. */
-    useKey(u: string, provider: ProviderId | null): boolean { const p = of(u); if (provider && !p.keys?.[provider]) return false; if (provider) p.use = provider; else delete p.use; save(); return true; },
+    useKey(u: string, provider: ProviderId | null): boolean { const p = of(u); if (provider && !p.keys?.[provider]) return false; if (provider) p.use = provider; else delete p.use; delete p.lite; save(); return true; },
+    /** From now on Lite answers. The keys stay as they are. */
+    useLite(u: string) { of(u).lite = true; save(); },
+    /** Is there an answer of the main AI left for them? */
+    hasAi: (u: string): boolean => (plan(u) ? left(u) > 0 : !limited(u) || (people.get(u)?.ai ?? 0) < free().ai),
     setModel(u: string, provider: ProviderId, model: string): boolean { const k = people.get(u)?.keys?.[provider]; if (!k || !k.models.includes(model)) return false; k.model = model; save(); return true; },
     dropKey(u: string, provider: ProviderId) { const p = people.get(u); if (!p?.keys?.[provider]) return; delete p.keys[provider]; if (p.use === provider) delete p.use; save(); },
     /** The company said no to the key in use. Only that key stops. */

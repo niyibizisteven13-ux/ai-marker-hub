@@ -4,6 +4,7 @@ import { openWall } from '../lib/access.js';
 import { AiMark, Icon } from '@bwenge/ui';
 import { useAi, type AiMessage } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
+import { LiteLine, LiveAnswer, WorkWord } from './Working.js';
 
 const AGENT_SUGGESTIONS: string[] = ['Draw the key levels', 'What should I buy or sell now?', 'Plan a trade for me'];
 const SUGGESTIONS: string[] = ['Why this setup?', 'What would make it fail?'];
@@ -19,7 +20,9 @@ export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { sym
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
   useEffect(() => { if (seed && ai.available && sent.current !== seed) { sent.current = seed; void ai.ask(seed); onSeedUsed(); } if (!seed) sent.current = null; }, [seed, ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [ai.messages.length, ai.busy, ai.liveText]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [ai.messages.length, ai.busy]);
+  // Follows the words as they come, unless the person has scrolled up to read.
+  useEffect(() => { const b = end.current?.parentElement; if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 90) end.current!.scrollIntoView({ block: 'end' }); }, [ai.liveText]);
   if (ai.available === false) return <div className="empty" data-testid="ai-off"><span className="emptyicon"><Icon name="ai" size={26} /></span><h3>AI analyst is off</h3><p className="tiny" style={{ justifyContent: 'center' }}>The server needs an Anthropic key (ANTHROPIC_API_KEY) to turn it on.</p></div>;
   const send = () => { const q = text; setText(''); if (box.current) box.current.style.height = 'auto'; void ai.ask(q); };
   return (
@@ -46,6 +49,7 @@ export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { sym
                 {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
               </div>}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
+              {m.lite && i === ai.messages.length - 1 && !ai.busy && <LiteLine more={m.lite.more} onMain={() => void ai.ask(ai.messages[i - 1]?.text ?? '', { main: true })} />}
               {m.wall && <button className="upgrade" onClick={() => openWall(m.wall!)}>{m.wall === 'key' ? 'AI key' : 'Continue'}</button>}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Renew credits</a>}
               {(m.credits !== undefined || (m.unverified && m.unverified.length > 0)) && (
@@ -57,8 +61,8 @@ export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { sym
             </div>
           </div>
         ))}
-        {ai.busy && ai.liveText && <div className="row assistant"><div className="msg assistant" data-testid="live-answer"><RichText text={ai.liveText} /></div></div>}
-        {ai.busy && !ai.liveText && <div className="row assistant"><div className="thinking" role="status"><AiMark size={18} busy /><span>{ai.liveSteps.length ? `${ai.liveSteps[ai.liveSteps.length - 1]}…` : 'Thinking'}</span></div></div>}
+        {ai.busy && ai.liveText && <div className="row assistant"><div className="msg assistant" data-testid="live-answer"><LiveAnswer text={ai.liveText} /></div></div>}
+        {ai.busy && !ai.liveText && <div className="row assistant"><div className="thinking" role="status"><AiMark size={18} busy /><WorkWord step={ai.liveSteps[ai.liveSteps.length - 1]} /></div></div>}
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>

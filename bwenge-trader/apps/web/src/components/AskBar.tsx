@@ -4,6 +4,8 @@ import { AiMark, Icon } from '@bwenge/ui';
 import type { useAi } from '../lib/useAi.js';
 import { AgentTools, type AgentToolsProps } from './AgentCard.js';
 import { RichText } from '../lib/richtext.js';
+import { tidy } from '../lib/typer.js';
+import { LiteLine, WorkWord } from './Working.js';
 
 const QUICK: Array<[label: string, question: string]> = [
   ['Why this move?', 'Why did price move like this? Name the key prices.'],
@@ -26,7 +28,8 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools, left, quiet }: { /** A
       {!chatOpen && open && (ai.busy || answer) && (
         <div className={`ab-answer${answer?.error ? ' err' : ''}`} role="status" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
           <AiMark size={18} busy={ai.busy} />
-          <div className="ab-text">{answer ? (answer.error ? answer.text : <RichText text={answer.text} />) : ai.liveText ? <RichText text={ai.liveText} /> : step ?? 'Thinking'}
+          <div className="ab-text">{answer ? (answer.error ? answer.text : <RichText text={answer.text} />) : ai.liveText ? <RichText text={tidy(ai.liveText)} /> : <WorkWord step={step} />}
+            {answer?.lite && <LiteLine more={answer.lite.more} onMain={() => void ai.ask(ai.messages[ai.messages.length - 2]?.text ?? '', { main: true })} />}
             {answer?.wall && <button className="upgrade" onClick={() => openWall(answer.wall!)}>{answer.wall === 'key' ? 'AI key' : 'Continue'}</button>}
             {answer?.link && <a className="upgrade" href={answer.link} target="_blank" rel="noopener noreferrer">Renew credits</a>}
             {answer?.unverified && answer.unverified.length > 0 && <span className="flag" title={`Not levels from the engine: ${answer.unverified.join(', ')}`}><Icon name="info" size={12} /> check prices</span>}
@@ -42,7 +45,7 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools, left, quiet }: { /** A
             <input ref={input} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Ask about this chart" aria-label="Ask about this chart" />
             {ai.busy ? <button type="button" onClick={ai.stop} aria-label="Stop" title="Stop"><i className="stopdot" aria-hidden /></button> : <button type="submit" disabled={text.trim().length < 2} aria-label="Ask" title="Ask"><Icon name="up" size={15} /></button>}
           </form>
-          {near && !ai.busy && !text && <div className="ab-quick">{QUICK.map(([label, q]) => <button key={label} onMouseDown={(e) => e.preventDefault()} onClick={() => { send(q); setNear(false); }} disabled={ai.busy}>{label}</button>)}</div>}
+          {near && !ai.busy && !text && !answer && <div className="ab-quick">{QUICK.map(([label, q]) => <button key={label} onMouseDown={(e) => e.preventDefault()} onClick={() => { send(q); setNear(false); }} disabled={ai.busy}>{label}</button>)}</div>}
         </div>}
         <AgentTools {...tools} />
       </div>
