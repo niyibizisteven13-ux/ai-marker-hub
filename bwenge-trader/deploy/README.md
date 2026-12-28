@@ -12,6 +12,14 @@ git pull && bash bwenge-trader/deploy/setup-vps.sh
 
 It checks Node and DNS, installs and builds, asks for a site password and an alert email at the prompt, makes the push keys, sets up HTTPS with **Caddy** (if the server has it, as nexus-1 does) or nginx plus certbot, runs the app as a **systemd** service called `bwenge-trader`, and checks it. Use `SKIP_PROXY=1` if a Cloudflare Tunnel publishes the site, or `USE_PM2=1` to use PM2 instead of systemd. Check it later with `systemctl status bwenge-trader` and `journalctl -u bwenge-trader -n 50`. Later updates only need the **Deploy trader** workflow. The manual steps are below if you prefer them.
 
+## Set up the AI, emails and brokers
+
+```bash
+bash bwenge-trader/deploy/setup.sh
+```
+
+It asks only for what is missing (admin sign-in, emails, cTrader, the main AI), hides keys while they are typed, asks Resend and Anthropic whether theirs work, restarts, and shows what works. If the site does not start, the old settings come back. `setup.sh check` asks nothing and changes nothing.
+
 ## One-time setup (on the VPS, over SSH)
 
 1. **DNS:** add an `A` record `trader` for `bwenge.space` pointing to the VPS address (same as `www`). If the site is behind Cloudflare, add it there.
