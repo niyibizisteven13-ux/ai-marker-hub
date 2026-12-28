@@ -11,7 +11,7 @@ def spread(v, blocks):
     """Mean of v and its standard error, with every two-day block of one market counted as one."""
     u, k = np.unique(blocks, return_inverse=True); s, n = np.bincount(k, v), np.bincount(k); m = v.mean(); return float(m), float(np.sqrt(((s - m * n) ** 2).sum()) / len(v))
 
-markets = [Market(f) for f in sorted(Path(sys.argv[1]).glob('*.x'))]; model = Brain(); model.load_state_dict(torch.load(sys.argv[2], map_location='cpu', weights_only=True)); began = time.time()
+markets = [Market(f) for f in sorted(Path(sys.argv[1]).glob('*.x'))]; model = Brain(); model.load_state_dict(torch.load(sys.argv[2], map_location='cpu', weights_only=True)); model.to('cuda' if torch.cuda.is_available() else 'cpu'); began = time.time()
 k, i, t, r, h, b = look(model, markets, START, 9e15, amp=True); when_ = np.array([markets[a].t[c] for a, c in zip(k, i)]); block = (when_ // (4 * BARS * 900_000)).astype(np.int64) * 100 + k; out = {'candles': int(len(k)), 'sides': {}, 'markets': {}, 'shapes': {}, 'patterns': {}}
 for d, side in enumerate(('buy', 'sell')):
     ok = ~np.isnan(r[:, d]); p, y, v, z = sig(t[ok, d]), r[ok, d] > COST, r[ok, d] - COST, block[ok]; top = p >= np.quantile(p, 0.9); low = p <= np.quantile(p, 0.1); m, e = spread(v[top], z[top]); a, ae = spread(v, z)

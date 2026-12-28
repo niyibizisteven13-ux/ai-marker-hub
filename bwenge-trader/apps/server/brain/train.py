@@ -73,13 +73,13 @@ def auc(p, y):
 @torch.inference_mode()
 def look(model, markets, a, b, step=WINDOW - FIRST, most=None, bs=64, amp=None):
     """Every candle of a time span once: what the brain said, what a buy and a sell came to, and the shapes."""
-    model.eval(); out = []
+    model.eval(); out = []; dev = next(model.parameters()).device
     for k, m in enumerate(markets):
         i, j = m.range(a, b); starts = list(range(i - FIRST, j - WINDOW, step)); starts = starts if not most or len(starts) <= most else starts[::max(1, len(starts) // most)]
         for q in range(0, len(starts), bs):
             part = starts[q:q + bs]; x, r, s = batch([window(m, z) for z in part])
-            with torch.autocast('cpu', torch.bfloat16, enabled=bool(amp)): t, h = model(x)
-            idx = np.stack([np.arange(z + FIRST, z + WINDOW) for z in part]); f = lambda u: u[:, FIRST:].float().reshape(-1, u.shape[-1]).numpy(); out.append((np.full(idx.size, k), idx.ravel(), f(t), f(r), f(h), f(s)))
+            with torch.autocast(dev.type, torch.float16 if dev.type == 'cuda' else torch.bfloat16, enabled=bool(amp)): t, h = model(x.to(dev))
+            idx = np.stack([np.arange(z + FIRST, z + WINDOW) for z in part]); f = lambda u: u[:, FIRST:].float().cpu().reshape(-1, u.shape[-1]).numpy(); out.append((np.full(idx.size, k), idx.ravel(), f(t), f(r), f(h), f(s)))
     model.train(); return [np.concatenate(z) for z in zip(*out)]
 
 def main():
@@ -87,26 +87,27 @@ def main():
     p.add_argument('--teach-until', default='2025-07-01'); p.add_argument('--choose-until', default='2026-03-01'); p.add_argument('--from', dest='source'); p.add_argument('--resume', help='a last.pt to go on from'); p.add_argument('--at', type=int, default=0, help='the step it was saved at, if it does not say'); p.add_argument('--every', type=int, default=500); p.add_argument('--seed', type=int, default=7); a = p.parse_args()
     torch.manual_seed(a.seed); rng = np.random.default_rng(a.seed); out = Path(a.out); out.mkdir(parents=True, exist_ok=True); gap = BARS * 900_000
     markets = [Market(f) for f in sorted(Path(a.lessons).glob('*.x'))]; t1, t2 = when(a.teach_until), when(a.choose_until); spans = [m.range(0, t1 - gap) for m in markets]; sizes = np.array([max(0, j - i - WINDOW) for i, j in spans], float)
-    model = Brain(a.layers, a.drop); print('parameters', sum(q.numel() for q in model.parameters()), 'candles to learn from', int(sizes.sum()), flush=True)
+    dev = 'cuda' if torch.cuda.is_available() else 'cpu'; model = Brain(a.layers, a.drop).to(dev); print('on', torch.cuda.get_device_name() if dev == 'cuda' else 'the processor', flush=True); print('parameters', sum(q.numel() for q in model.parameters()), 'candles to learn from', int(sizes.sum()), flush=True)
     if a.source: print('layers started from the IFA text model:', start_from(model, a.source), flush=True)
-    amp = 'amx_bf16' in Path('/proc/cpuinfo').read_text() or 'avx512_bf16' in Path('/proc/cpuinfo').read_text()
-    decay = [q for q in model.parameters() if q.ndim > 1]; rest = [q for q in model.parameters() if q.ndim < 2]; opt = torch.optim.AdamW([{'params': decay, 'weight_decay': 0.1}, {'params': rest, 'weight_decay': 0}], lr=a.lr, betas=(0.9, 0.95))
+    amp = dev == 'cuda' or 'amx_bf16' in Path('/proc/cpuinfo').read_text() or 'avx512_bf16' in Path('/proc/cpuinfo').read_text()
+    decay = [q for q in model.parameters() if q.ndim > 1]; rest = [q for q in model.parameters() if q.ndim < 2]; opt = torch.optim.AdamW([{'params': decay, 'weight_decay': 0.1}, {'params': rest, 'weight_decay': 0}], lr=a.lr, betas=(0.9, 0.95)); scale = torch.amp.GradScaler('cuda', enabled=dev == 'cuda')
     rate = lambda s: a.lr * min(1, (s + 1) / 300) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * s / a.steps))); best, seen, began = -1.0, [0.0, 0.0], time.time(); log = []; first = 0
     if a.resume:
-        z = torch.load(a.resume, weights_only=True, map_location='cpu'); full = 'model' in z; model.load_state_dict(z['model'] if full else z); first = z['step'] if full else a.at; best = z['best'] if full else best
-        if full: opt.load_state_dict(z['opt'])
+        z = torch.load(a.resume, weights_only=True, map_location=dev); full = 'model' in z; model.load_state_dict(z['model'] if full else z); first = z['step'] if full else a.at; best = z['best'] if full else best
+        if full: opt.load_state_dict(z['opt']); log = z.get('log', [])
+        if full and z.get('scale'): scale.load_state_dict(z['scale'])
         rng = np.random.default_rng([a.seed, first]); print('goes on from step', first, flush=True)
     for s in range(first, a.steps):
         for g in opt.param_groups: g['lr'] = rate(s) * min(1, (s - first + 1) / 50)
-        ks = rng.choice(len(markets), a.batch, p=sizes / sizes.sum()); x, r, b = batch([window(markets[k], int(rng.integers(spans[k][0] - FIRST, spans[k][1] - WINDOW)), rng.random() < 0.5) for k in ks]); r, b = r[:, FIRST:], b[:, FIRST:]
-        with torch.autocast('cpu', torch.bfloat16, enabled=amp): t, h = model(x)
+        ks = rng.choice(len(markets), a.batch, p=sizes / sizes.sum()); x, r, b = batch([window(markets[k], int(rng.integers(spans[k][0] - FIRST, spans[k][1] - WINDOW)), rng.random() < 0.5) for k in ks]); x, r, b = x.to(dev), r[:, FIRST:].to(dev), b[:, FIRST:].to(dev)
+        with torch.autocast(dev, torch.float16 if dev == 'cuda' else torch.bfloat16, enabled=amp): t, h = model(x)
         t, h = t[:, FIRST:].float(), h[:, FIRST:].float(); ok = ~torch.isnan(r); trade = F.binary_cross_entropy_with_logits(t[ok], (r[ok] > COST).float()); shape = F.binary_cross_entropy_with_logits(h, b); loss = trade + 2 * shape
-        opt.zero_grad(set_to_none=True); loss.backward(); nn.utils.clip_grad_norm_(model.parameters(), 1); opt.step(); seen[0] += trade.item(); seen[1] += shape.item()
+        opt.zero_grad(set_to_none=True); scale.scale(loss).backward(); scale.unscale_(opt); nn.utils.clip_grad_norm_(model.parameters(), 1); scale.step(opt); scale.update(); seen[0] += trade.item(); seen[1] += shape.item()
         if (s + 1) % 100 == 0: print(s + 1, 'trade %.4f shape %.4f  %.0f s' % (seen[0] / 100, seen[1] / 100, time.time() - began), flush=True); seen = [0.0, 0.0]
         if (s + 1) % a.every == 0 or s + 1 == a.steps:
             _, _, tr, rr, hh, bb = look(model, markets, t1, t2 - gap, most=40, amp=amp); okk = ~np.isnan(rr[:, 0]); q = [auc(tr[okk, d], rr[okk, d] > COST) for d in (0, 1)]; w = [auc(hh[:, d], bb[:, d]) for d in range(SHAPES)]; score = sum(q) / 2; log.append({'step': s + 1, 'buy': q[0], 'sell': q[1], 'shapes': float(np.mean(w))})
             print('  newer candles: buy %.4f sell %.4f shapes %.3f%s' % (*q, np.mean(w), '  best' if score > best else ''), flush=True)
             if score > best: best = score; torch.save(model.state_dict(), out / 'best.pt')
-            torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'step': s + 1, 'best': best}, out / 'last.new'); (out / 'last.new').replace(out / 'last.pt')
+            torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'step': s + 1, 'best': best, 'log': log, 'scale': scale.state_dict()}, out / 'last.new'); (out / 'last.new').replace(out / 'last.pt')
     (out / 'log.json').write_text(json.dumps(log))
 if __name__ == '__main__': main()
