@@ -1,0 +1,43 @@
+import { Duplex } from 'node:stream';
+import { frames, pack, PT, unpack, type Msg } from '../src/ctraderWire.js';
+
+/** A stand-in for cTrader's own server: it speaks the same messages and keeps an account. For tests and for trying the site without a broker. */
+export function pretendCtrader(o: { live?: boolean; trade?: boolean; accounts?: Array<{ id: number; live: boolean }> } = {}) {
+  const S = { bid: 4030.1, ask: 4030.3, balance: 1_000_000, access: 'access-1', refresh: 'refresh-1', trade: o.trade ?? true, accounts: o.accounts ?? [{ id: 7, live: !!o.live }], positions: new Map<number, Msg>(), deals: [] as Msg[], got: [] as Array<{ type: number; body: Msg; side: string }>, conns: new Set<Duplex>(), seen: { apps: 0 }, mode: 'fill' as 'fill' | 'silent' | 'refuse' | 'part' | 'nostop' | 'cut' | 'moved', kind: 0, rights: 0, limited: false, next: 500, mute: false };
+  const SYMBOLS = [{ id: 41, name: 'XAUUSD', on: true, base: 1, quote: 2 }, { id: 1, name: 'EURUSD', on: true, base: 3, quote: 2 }, { id: 9, name: 'Odd|Name', on: true, base: 3, quote: 2 }, { id: 60, name: 'GER40', on: true, base: 4, quote: 3 }], KINDS: Record<number, Msg> = { 41: { id: 41, digits: 2, least: 100, step: 100, most: 1_000_000, lot: 10_000, slGap: 10, gapIn: 1 }, 1: { id: 1, digits: 5, least: 100_000, step: 100_000, most: 1_000_000_000, lot: 10_000_000 }, 60: { id: 60, digits: 1, least: 10, step: 10, most: 100_000, lot: 100 } };
+  const subs = new Map<Duplex, Set<number>>(), price = (id: number) => (id === 41 ? [S.bid, S.ask] : id === 1 ? [1.1, 1.1001] : [20_000, 20_001]) as [number, number];
+  const all = (type: number, body: Msg) => { for (const c of S.conns) c.push(pack(type, body)); };
+  const profit = (p: Msg) => { const long = p.data.side === 1; return Math.round((long ? S.bid - p.price : p.price - S.ask) * (p.data.volume / 100) * 100); };
+  const dial = (host: string) => {
+    const side = host.startsWith('live') ? 'live' : 'demo', signed = new Set<number>(); let app = false;
+    const c: Duplex = new Duplex({ read() {}, write(d, _e, cb) { cut(d as Buffer); cb(); }, destroy(e, cb) { S.conns.delete(c); subs.delete(c); cb(e); } }); S.conns.add(c); subs.set(c, new Set());
+    const say = (type: number, body: Msg = {}, id?: string) => { if (!c.destroyed) c.push(pack(type, body, id)); };
+    const cut = frames((f) => { const m = unpack(Buffer.from(f)); if (m.type === PT.beat) return; S.got.push({ ...m, side }); setImmediate(() => { if (!S.mute) answer(m.type, m.body, m.id); }); });
+    const answer = (type: number, b: Msg, id?: string) => {
+      const a = b.account as number, bad = (code: string) => say(PT.wrong, { ...(a ? { account: a } : {}), code }, id); if (type === PT.app) { S.seen.apps++; if (b.secret !== 'top-secret') return bad('CH_CLIENT_AUTH_FAILURE'); app = true; return say(PT.appOk, {}, id); } if (!app) return bad('CH_CLIENT_NOT_AUTHENTICATED');
+      if (type === PT.owned) return b.access === S.access ? say(PT.ownedOk, { scope: S.trade ? 1 : 0, list: S.accounts.map((x) => ({ id: x.id, live: x.live, login: 9_000_000 + x.id, broker: 'Pepperstone' })) }, id) : bad('CH_ACCESS_TOKEN_INVALID');
+      if (type === PT.renew) { if (b.refresh !== S.refresh) return bad('ACCESS_DENIED'); S.access += '+'; S.refresh += '+'; return say(PT.renewOk, { access: S.access, refresh: S.refresh, seconds: 2_600_000 }, id); }
+      if (type === PT.sign) { if (b.access !== S.access) return bad('CH_ACCESS_TOKEN_INVALID'); if (!S.accounts.some((x) => x.id === a && x.live === (side === 'live'))) return bad('CANT_ROUTE_REQUEST'); signed.add(a); return say(PT.signOk, { account: a }, id); } if (!signed.has(a)) return bad('INVALID_REQUEST');
+      if (type === PT.signOut) { signed.delete(a); return say(PT.signOutOk, { account: a }, id); }
+      if (type === PT.trader) return say(PT.traderOk, { account: a, trader: { id: a, balance: S.balance, rights: S.rights, asset: 2, leverage: 50_000, login: 9_000_000 + a, kind: S.kind, broker: 'pepperstone', since: Date.now() - 20 * 86_400_000, limited: S.limited, digits: 2 } }, id);
+      if (type === PT.assets) return say(PT.assetsOk, { account: a, list: [{ id: 1, name: 'XAU' }, { id: 2, name: 'USD' }, { id: 3, name: 'EUR' }, { id: 4, name: 'GER40' }] }, id); if (type === PT.symbols) return say(PT.symbolsOk, { account: a, list: SYMBOLS }, id); if (type === PT.symbol) return say(PT.symbolOk, { account: a, list: (b.ids as number[]).flatMap((x) => KINDS[x] ?? []) }, id);
+      if (type === PT.chain) return say(PT.chainOk, { account: a, list: [SYMBOLS[1]!] }, id); if (type === PT.now) return say(PT.nowOk, { account: a, positions: [...S.positions.values()], waiting: [] }, id); if (type === PT.pnl) return say(PT.pnlOk, { account: a, digits: 2, list: [...S.positions.values()].map((p) => ({ id: p.id, gross: profit(p), net: profit(p) })) }, id);
+      if (type === PT.deals) { if (b.to - b.from > 604_800_000) return bad('INCORRECT_BOUNDARIES'); return say(PT.dealsOk, { account: a, more: false, list: S.deals.filter((d) => d.time >= b.from && d.time <= b.to) }, id); }
+      if (type === PT.watch) { say(PT.watchOk, { account: a }, id); for (const x of b.ids as number[]) { subs.get(c)?.add(x); const [bid, ask] = price(x); say(PT.spot, { account: a, symbol: x, bid: Math.round(bid * 1e5), ask: Math.round(ask * 1e5) }); } return; } if (type === PT.unwatch) return say(PT.unwatchOk, { account: a }, id);
+      if (type === PT.protect) { const p = S.positions.get(b.position as number); if (!p) return say(PT.refused, { account: a, code: 'POSITION_NOT_FOUND' }, id); p.sl = b.sl; if (b.tp) p.tp = b.tp; else delete p.tp; return say(PT.done, { account: a, what: 4, position: p }, id); }
+      if (type === PT.exit) { const p = S.positions.get(b.position as number); if (!p) return say(PT.refused, { account: a, code: 'POSITION_NOT_FOUND' }, id); const long = p.data.side === 1, at = long ? S.bid : S.ask, gross = profit(p); S.positions.delete(p.id); S.balance += gross - 7; const d = { id: S.next++, order: S.next++, position: p.id, filled: b.volume, symbol: p.data.symbol, time: Date.now(), price: at, side: long ? 2 : 1, status: 2, closed: { entry: p.price, gross, swap: 0, commission: -7, balance: S.balance, volume: b.volume, digits: 2 } }; S.deals.push(d); say(PT.done, { account: a, what: 2, order: { id: d.order, data: p.data, kind: 1, status: 1 } }, id); return say(PT.done, { account: a, what: 3, order: { id: d.order, data: p.data, kind: 1, status: 2 }, position: { ...p, status: 2 }, deal: d }, id); }
+      if (type === PT.enter) {
+        const long = b.side === 1, at = long ? S.ask : S.bid, data = { symbol: b.symbol, volume: b.volume, side: b.side, opened: Date.now(), label: b.label, comment: b.comment }, oid = S.next++, order = { id: oid, data, kind: b.kind, status: 1, mine: b.mine }; if (S.mode === 'cut') return c.destroy(); if (S.mode === 'refuse') return say(PT.refused, { account: a, code: 'NOT_ENOUGH_MONEY', text: 'x' }, id);
+        say(PT.done, { account: a, what: 2, order }, id); if (S.mode === 'silent') return; if (S.mode === 'moved') return say(PT.done, { account: a, what: 6, order: { ...order, status: 4 } });
+        const pid = S.next++, away = (n: number) => n / 1e5, vol = S.mode === 'part' ? b.volume / 2 : b.volume, p: Msg = { id: pid, data: { ...data, volume: vol }, status: 1, price: at, margin: 8060, digits: 2, ...(S.mode === 'nostop' ? {} : { sl: at + (long ? -1 : 1) * away(b.slAway) }), ...(b.tpAway ? { tp: at + (long ? 1 : -1) * away(b.tpAway) } : {}) }; S.positions.set(pid, p);
+        const d = { id: S.next++, order: oid, position: pid, filled: vol, symbol: b.symbol, time: Date.now(), price: at, side: b.side, status: 2 }; say(PT.done, { account: a, what: S.mode === 'part' ? 11 : 3, order, position: p, deal: d }); if (S.mode === 'part') say(PT.done, { account: a, what: 7, order }); return;
+      }
+      bad('UNSUPPORTED_MESSAGE');
+    };
+    return c;
+  };
+  const quote = (bid: number, ask: number) => { S.bid = bid; S.ask = ask; for (const [c, l] of subs) if (l.has(41)) c.push(pack(PT.spot, { account: S.accounts[0]!.id, symbol: 41, bid: Math.round(bid * 1e5), ask: Math.round(ask * 1e5) })); };
+  /** The page that swaps the code for the keys. */
+  const fetcher = (async (u: string | URL | Request) => { const q = new URL(String(u)).searchParams; S.got.push({ type: -1, body: Object.fromEntries(q), side: 'web' }); return new Response(JSON.stringify(q.get('code') === 'good-code' && q.get('client_secret') === 'top-secret' ? { accessToken: S.access, refreshToken: S.refresh, expiresIn: 2_600_000, tokenType: 'bearer', errorCode: null } : { errorCode: 'INVALID_GRANT' })); }) as typeof fetch;
+  return { S, dial, all, quote, fetcher };
+}

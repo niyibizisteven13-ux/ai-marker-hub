@@ -73,6 +73,19 @@ The server keeps watching even when no browser is open. When a candle closes it 
 
 On the server, put the **same** 32+ character `TRADER_SSO_SECRET` in `/opt/nexus/.env` (main app) and `/opt/nexus/bwenge-trader/.env`. Leave `TRADER_ALLOWED_EMAILS` empty to let every Bwenge account in (or list emails to limit it). Each AI answer is checked against, and charged to, that user's plan and credits on the main site (`/api/internal/trader/*`, reachable only with a key derived from the secret). Set `TRADER_BILLING=off` to turn charging off, and `BWENGE_INTERNAL_URL` to the main app's own address (on the same machine: `http://127.0.0.1:5000`; the public address may redirect, which breaks the check). If the main site cannot be reached, the AI stays off instead of being free.
 
+## Quick broker sign-in (cTrader)
+
+People at a broker with cTrader sign in on cTrader's own page and their account appears. No file, no computer, works on a phone. You set it up once:
+
+1. Sign in at `https://openapi.ctrader.com` with a cTrader ID and add an application. Give it the return address `https://YOUR-SITE/broker/ctrader/back`, exactly. cTrader reviews it; wait until it says Active.
+2. Put its two values in `.env` as `CTRADER_CLIENT_ID` and `CTRADER_CLIENT_SECRET`, and restart. Those brokers then show *Just sign in*.
+3. Try it with a demo account first: watch, one small order, close it, disconnect.
+
+The server needs to reach `openapi.ctrader.com` (443), `demo.ctraderapi.com` and `live.ctraderapi.com` (5035).
+
+* The permission is kept in `data/ctrader.json`, sealed with the key in `data/ctrader.seal`. Whoever has both files can use it, so guard the `data` folder and its backups. Permission to place orders is asked for only when the person taps Trade. *Disconnect* deletes it here; a person can also end it in their cTrader ID.
+* Orders follow the same rules as with MetaTrader: a person confirms each one, a stop is required, `REAL_MONEY` decides who may use a real account. The AI bot cannot trade here.
+
 ## Getting paid
 
 Plans are priced in dollars and paid on the site. The money goes straight to your own Flutterwave or Binance account; this server never holds it. Change prices, the text for payments by hand and the rate for francs in `/admin`, under Prices.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { specOf, type SymbolId } from '@bwenge/data';
 import { post } from '../lib/access.js';
 import { levelProblem, openTicket, shiftPlan, sizeFor, useTicket, type Order, type Quote, type Ticket } from '../lib/trade.js';
-import { brokerMoney, type BrokerAccount, type useBroker } from '../lib/useBroker.js';
+import { brokerMoney, programOf, type BrokerAccount, type useBroker } from '../lib/useBroker.js';
 import { Dialog } from './pro/Dialog.js';
 import { Spark } from './Spark.js';
 import '../trade.css';
@@ -14,7 +14,7 @@ const toNum = (s: string) => { const n = Number(s.replace(',', '.')); return s.t
 export function TradeDialog({ broker }: { broker: Broker }) {
   const t = useTicket(); if (!t) return null; const close = () => { openTicket(null); void broker.reload(); };
   const can = (broker.view?.accounts ?? []).filter((a) => a.live && a.trade && (!t.trade || a.id === t.trade.account));
-  return can.length ? <Sheet key={`${t.symbol}${t.trade?.now.id ?? ''}`} t={t} broker={broker} accounts={can} onClose={close} /> : <Dialog title="Trade" onClose={close}><div className="tk"><h3>MetaTrader is not ready</h3><p>{broker.view?.accounts.find((a) => a.live)?.why || 'Start MetaTrader 5 with the Fidxtrade add-on, then try again.'}</p><button className="ax-go" data-first onClick={close}>Close</button></div></Dialog>;
+  return can.length ? <Sheet key={`${t.symbol}${t.trade?.now.id ?? ''}`} t={t} broker={broker} accounts={can} onClose={close} /> : <Dialog title="Trade" onClose={close}><div className="tk"><h3>{broker.view?.accounts[0]?.via ? 'Not ready' : 'MetaTrader is not ready'}</h3><p>{broker.view?.accounts.find((a) => a.live)?.why || (broker.view?.accounts[0]?.via ? 'Not connected to cTrader right now. Try again in a minute.' : 'Start MetaTrader 5 with the Fidxtrade add-on, then try again.')}</p><button className="ax-go" data-first onClick={close}>Close</button></div></Dialog>;
 }
 
 function Sheet({ t, broker, accounts, onClose }: { t: Ticket; broker: Broker; accounts: BrokerAccount[]; onClose: () => void }) {
@@ -42,10 +42,10 @@ function Sheet({ t, broker, accounts, onClose }: { t: Ticket; broker: Broker; ac
 
   if (mine) {
     const s = order?.state ?? 'waiting', wait = s === 'waiting' || s === 'sent';
-    return shell(name, <div className="tk-end" role="status">{wait ? <><Spark size={26} /><h3>With MetaTrader</h3></> : <h3 className={s === 'unknown' ? 'warn' : ''}>{s === 'done' ? 'Done' : s === 'unknown' ? 'Not known' : 'Not sent'}</h3>}{!wait && <p>{order?.note}</p>}
+    return shell(name, <div className="tk-end" role="status">{wait ? <><Spark size={26} /><h3>With {programOf(a)}</h3></> : <h3 className={s === 'unknown' ? 'warn' : ''}>{s === 'done' ? 'Done' : s === 'unknown' ? 'Not known' : 'Not sent'}</h3>}{!wait && <p>{order?.note}</p>}
       {!wait && <div className="tk-row">{(s === 'late' || s === 'refused') && <button className="ax-alt" onClick={() => { setMine(null); setSure(null); }}>Back</button>}<button className="ax-go" onClick={onClose}>Close</button></div>}</div>);
   }
-  if (blocked && !trade) return shell(name, <><h3>Demo only for now</h3><p>Real accounts are not open on this site yet. Sign in to a demo account in MetaTrader to trade here.</p>{from}</>);
+  if (blocked && !trade) return shell(name, <><h3>Demo only for now</h3><p>Real accounts are not open on this site yet. {a.via ? 'Connect a demo account to trade here.' : 'Sign in to a demo account in MetaTrader to trade here.'}</p>{from}</>);
   if (trade?.do === 'close') return shell(`Close ${trade.now.name}`, <><p className="tk-say">Close your {trade.now.side === 'long' ? 'buy' : 'sell'} of <b>{trade.now.lots}</b> at the market price. Now: <b className={trade.now.profit < 0 ? 'down' : 'up'}>{brokerMoney(trade.now.profit, cur)}</b></p>{from}<button className="ax-go tk-main" data-first disabled={busy} onClick={() => void send({ do: 'close', ticket: trade.now.id })}>{busy ? 'Sending' : a.demo ? 'Close trade' : 'Close real trade'}</button></>);
   const levels = <div className="tk-two"><label className="ax-field"><span>Stop</span><input inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)} /></label><label className="ax-field"><span>Target, if any</span><input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} /></label></div>;
   if (trade) return shell(`Change ${trade.now.name}`, <><p className="tk-say">{trade.now.side === 'long' ? 'Buy' : 'Sell'} of <b>{trade.now.lots}</b> from {f(trade.now.entry)}. Price now {q ? f(trade.now.side === 'long' ? q.bid : q.ask) : '–'}.</p>{levels}{wrong && <p className="tk-hint">{wrong}</p>}{from}<button className="ax-go tk-main" disabled={busy || !q || !!wrong} onClick={() => void send({ do: 'change', ticket: trade.now.id, sl, tp })}>{busy ? 'Sending' : 'Move them'}</button></>);
