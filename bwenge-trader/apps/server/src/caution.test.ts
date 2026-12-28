@@ -35,4 +35,10 @@ describe('news caution', () => {
     expect(decide(view({ caution: cautionOf({ symbol: 'XAUUSD', radar: radar('hot', 'none'), eventMin: 10 }) }), DEFAULT_BOT, [], 0, () => null)).toEqual([{ brain: 'all', skip: expect.stringMatching(/Standing aside/) }]);
     expect(decide(view({ caution: NORMAL }), DEFAULT_BOT, [], 0, () => null)[0]).toMatchObject({ direction: 'long', mult: 1, stop: 2394 });
   });
+  it('news of a kind that was measured can only add care', () => {
+    const up = { label: 'Fed and rates', size: 2.4, way: 'up' as const, n: 31 }, one = cautionOf({ symbol: 'XAUUSD', eventMin: null, learned: up }); expect(one).toMatchObject({ level: 'careful', lean: 'up', sizeMult: 0.6 }); expect(one.reasons[0]).toContain('31 cases');
+    expect(decide(view({ caution: one }), DEFAULT_BOT, [], 0, () => null).some((d) => 'signal' in d && d.signal)).toBe(false);
+    expect(cautionOf({ symbol: 'XAUUSD', eventMin: null, learned: { ...up, size: 1.3, way: null } }).level).toBe('normal');
+    for (const heat of ['calm', 'active', 'hot'] as const) for (const tilt of ['up', 'down', 'none'] as const) for (const eventMin of [null, 200, 60, 10]) for (const atrRatio of [1, 1.5, 2]) { const i = { symbol: 'XAUUSD' as const, radar: radar(heat, tilt), eventMin, atrRatio }, a = cautionOf(i), b = cautionOf({ ...i, learned: { ...up, way: 'down' } }); expect(b.sizeMult).toBeLessThanOrEqual(a.sizeMult); if (b.level !== 'severe') expect(b.extraEdge).toBeGreaterThanOrEqual(a.extraEdge); if (a.lean) expect(b.lean).toBe(a.lean); }
+  });
 });
