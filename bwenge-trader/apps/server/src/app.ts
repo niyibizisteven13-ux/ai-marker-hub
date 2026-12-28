@@ -11,6 +11,7 @@ import { cleanSubscription, type PushSubscription, type SendResult } from '@bwen
 import type { BacktestApi } from './btHistory.js';
 import type { Models } from './models.js';
 import type { RunLog } from './runlog.js';
+import type { DrawnEnd, DrawnIn } from './drawnPositions.js';
 import { recentTurns } from './talkMemory.js';
 import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
@@ -54,6 +55,7 @@ export interface ChartsApi {
   remove(user: string, id: string): boolean;
   remember(user: string, text: string): PersonNote | null;
   forget(user: string, text: string): number;
+  /** Longs and shorts that are drawn on the chart: the server follows them and says which have ended. */ drawn?(user: string, symbol: SymbolId, list: DrawnIn[], gone: string[]): Promise<DrawnEnd[]>;
   /** The conversation so far, and starting a new one. What was said before stays in the memory. */ chat?(user: string, after?: number): Array<AiTurn & { at: number; first?: true }>; newChat?(user: string): void;
   /** Every AI answer: kept as a conversation, and as a chart when it drew or planned something. */
   answered(user: string, symbol: SymbolId, kind: string, question: string, r: { answer: string; drawings?: Drawing[]; plan?: ChartSnap['plan']; verdict?: string }): void;
@@ -406,6 +408,11 @@ export function createApp(opts: AppOptions) {
     }
     if (path === '/api/charts/delete') return json(res, 200, { ok: cs.remove(user, String(body?.id ?? '').slice(0, 40)) });
     if (path === '/api/charts/remember') { const n = cs.remember(user, String(body?.text ?? '')); return json(res, n ? 200 : 400, n ? { ok: true, note: n } : { error: 'Write a note of at least 3 letters (or it is already kept).' }); }
+    if (path === '/api/charts/drawn') {
+      if (!isSymbolId(body?.symbol)) return json(res, 400, { error: 'Unknown symbol.' }); const id = (v: unknown) => (typeof v === 'string' && /^[\w:.-]{1,60}$/.test(v) ? v : '');
+      const list: DrawnIn[] = (Array.isArray(body?.list) ? body.list.slice(0, 40) : []).flatMap((d: any) => (id(d?.id) && (d.side === 'long' || d.side === 'short') ? [{ id: id(d.id), side: d.side, entry: Number(d.entry), stop: Number(d.stop), target: Number(d.target), at: Number(d.at) }] : []));
+      return json(res, 200, { ended: await cs.drawn?.(user, body.symbol, list, (Array.isArray(body?.gone) ? body.gone.slice(0, 40) : []).map(id).filter(Boolean)) ?? [] });
+    }
     if (path === '/api/charts/newchat') { cs.newChat?.(user); return json(res, 200, { ok: true }); }
     if (path === '/api/charts/forget') return json(res, 200, { ok: true, removed: cs.forget(user, String(body?.text ?? '').slice(0, 300)) });
     return json(res, 404, { error: 'Not found.' });

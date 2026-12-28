@@ -28,6 +28,11 @@ import { createPendingDesk, type Setup as StopSetup, type Where } from './pendin
 import { createApp, type BotAsk, type AlertsApi, type BotApi, type ChartsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
 import { createPlanTalk, type Planned } from './planTalk.js';
+import { createDrawn } from './drawnPositions.js';
+import { createDayReport } from './dayReport.js';
+import { createMarketMind } from './marketMind.js';
+import { FORECAST_MODELS } from './forecastModels.js';
+import { setsOf as candleSets } from './marketLab.js';
 import { PaperBook, replayPlan, statsOf, symbolOf, type PaperOrder } from './paper.js';
 import { TradeJournal, alignmentOf, contextOf, sessionOf } from './lessons.js';
 import { Learning, lessonOf } from './learning.js';
@@ -203,7 +208,7 @@ const mind = wire && market && env.NEWS_MIND !== 'off' ? createNewsMind({
   onMove: (m) => void mailAlerts?.moved(m), searches: Math.max(0, Number(env.NEWS_SEARCHES || 80)),
 }) : undefined;
 const deepM15 = (id: SymbolId): Candle[] => (id === 'XAUUSD' ? scanner?.allSets()?.M15 : board?.sets(id)?.M15) ?? [];
-const analyst = createAnalyst({ ...(mind ? { getWhy: mind.why, getNewsFacts: mind.facts, lookup: mind.lookup } : {}), person: personApi, getIfa: async (sym) => { if (!ifa) return undefined; const idea = await ifaIdea(sym as SymbolId), v = ifa.view(sym); return v ? ifaText(sym as SymbolId, v, idea) : 'The pattern brain needs more candles of this market.'; }, getBot: () => botText(), ensureData: (sym) => desk.warm(sym as SymbolId), dataNote: (sym) => [desk.note(sym), market ? 'DATA SOURCE: live public order books (Hyperliquid). Stocks, indices, metals, oil and currencies there are contracts that follow the real price, so levels can differ slightly from a broker.' : undefined].filter(Boolean).join('\n') || undefined, setAutoTrade: (u, p) => { book.setAuto(u, p); const f = book.account(u).autoFollow; log(`auto-trade for ${u}: engine ${f.engine ? 'on' : 'off'}, ai ${f.ai ? 'on' : 'off'}`); return `DONE. Auto-trading for this person's paper account: engine signals ${f.engine ? 'ON (gold and bitcoin signals are entered the moment they appear)' : 'OFF'}; AI plans ${f.ai ? 'ON (each accepted plan becomes an order at once)' : 'OFF'}. Risk ${book.account(u).riskPercent}% per trade.`; }, getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY?.trim() || 'none', model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now(), specOf(sym).decimals)?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now(), specOf(sym).decimals) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => briefOf(sym)?.text, getEdge: (sym) => (!sym || sym === 'XAUUSD' ? store.load().edge?.text : sym === 'BTCUSD' ? btcEdge?.text : undefined), getRecall: (sym) => recallNow((sym as SymbolId) ?? 'XAUUSD')?.text, getRecallLine: (sym) => recallNow((sym as SymbolId) ?? 'XAUUSD')?.line, getBoard: (sees) => board?.text(sees), getNews: (sym) => newsText(Date.now(), sym), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), getBars: (sym, tf) => (history ? history(tf, 300, sym) : Promise.resolve([])), runBacktest: (p, sym) => { const bt = backtestOf(sym); return bt ? bt.run(p) : Promise.reject(new Error('Backtests for this market need the live data key on this server.')); }, multiMarket: btcOn });
+const analyst = createAnalyst({ ...(history ? { getState: (sym: SymbolId) => states.told(sym) } : {}), ...(mind ? { getWhy: mind.why, getNewsFacts: mind.facts, lookup: mind.lookup } : {}), person: personApi, getIfa: async (sym) => { if (!ifa) return undefined; const idea = await ifaIdea(sym as SymbolId), v = ifa.view(sym); return v ? ifaText(sym as SymbolId, v, idea) : 'The pattern brain needs more candles of this market.'; }, getBot: () => botText(), ensureData: (sym) => desk.warm(sym as SymbolId), dataNote: (sym) => [desk.note(sym), market ? 'DATA SOURCE: live public order books (Hyperliquid). Stocks, indices, metals, oil and currencies there are contracts that follow the real price, so levels can differ slightly from a broker.' : undefined].filter(Boolean).join('\n') || undefined, setAutoTrade: (u, p) => { book.setAuto(u, p); const f = book.account(u).autoFollow; log(`auto-trade for ${u}: engine ${f.engine ? 'on' : 'off'}, ai ${f.ai ? 'on' : 'off'}`); return `DONE. Auto-trading for this person's paper account: engine signals ${f.engine ? 'ON (gold and bitcoin signals are entered the moment they appear)' : 'OFF'}; AI plans ${f.ai ? 'ON (each accepted plan becomes an order at once)' : 'OFF'}. Risk ${book.account(u).riskPercent}% per trade.`; }, getAccount: (u) => { const mine = journal.forUser(u, 6).filter((e) => !book.account(u).orders.some((o) => o.id === e.id)); return `${book.describe(u, priceOf)}${mine.length ? `\nAlso in the trade memory (rebuilt from earlier plans):\n${mine.map((e) => `- ${specOf(e.symbol).short} ${e.direction} ${e.entry}, stop ${e.stop}: ${e.why}`).join('\n')}` : ''}`; }, getLessons: (sym) => journal.lessons(sym, ctxNow(sym)), memoryWarn: (sym, dir, why) => journal.warnFor(sym, dir, ctxNow(sym, why)), apiKey: env.ANTHROPIC_API_KEY?.trim() || 'none', model: env.AI_MODEL, baseUrl: env.ANTHROPIC_BASE_URL, getRun: (sym) => desk.run(sym), dailyLimit: Number(env.AI_DAILY_LIMIT || 300), getTechnical: (sym) => { const sets = desk.sets(sym); return sets ? technicalRead(sets, Date.now(), specOf(sym).decimals)?.text : undefined; }, getTechLine: (sym) => { const sets = desk.sets(sym), t = sets ? technicalRead(sets, Date.now(), specOf(sym).decimals) : null; return t ? `TECH: bias ${t.bias.label} (${t.bias.score}), regime ${t.regime}${t.invalidation !== null ? `, invalidation ${t.invalidation}` : ''}.` : undefined; }, getBrief: (sym) => briefOf(sym)?.text, getEdge: (sym) => (!sym || sym === 'XAUUSD' ? store.load().edge?.text : sym === 'BTCUSD' ? btcEdge?.text : undefined), getRecall: (sym) => recallNow((sym as SymbolId) ?? 'XAUUSD')?.text, getRecallLine: (sym) => recallNow((sym as SymbolId) ?? 'XAUUSD')?.line, getBoard: (sees) => board?.text(sees), getNews: (sym) => newsText(Date.now(), sym), getNewsLine: newsLine, newsBlock, getCandles: (tf, sym) => (sym && sym !== 'XAUUSD' ? desk.sets(sym)?.[tf] ?? [] : scanner?.latest(tf) ?? []), getBars: (sym, tf) => (history ? history(tf, 300, sym) : Promise.resolve([])), runBacktest: (p, sym) => { const bt = backtestOf(sym); return bt ? bt.run(p) : Promise.reject(new Error('Backtests for this market need the live data key on this server.')); }, multiMarket: btcOn });
 /** The small model on this machine (deploy/setup-lite.sh). Left out, everything is as before. */
 const lite = env.LITE_URL?.trim() ? createLite({ url: env.LITE_URL.trim(), ...(env.LITE_KEY?.trim() ? { key: env.LITE_KEY.trim() } : {}), room: Number(env.LITE_ROOM) || undefined, words: Number(env.LITE_WORDS) || undefined, slots: Number(env.LITE_SLOTS) || undefined, perDay: Number(env.LITE_PER_DAY) || undefined, warm: [PLAN_SYSTEM], log }) : undefined;
 /** Our own AI, when this server has a key. Without one, `analyst` still answers people who brought theirs. */
@@ -268,6 +273,13 @@ const desk = {
 };
 // Every AI run is written down, and every person gets a simulated account that follows the engine's signals and the agent's plans, on gold and bitcoin.
 const dataDir = resolve(env.TRADER_DATA || resolve(here, '../../../data'));
+/** The state of a market over its timeframes, with the chances that were tested. The big candles are built from hours, as they were in the test. */
+const states = createMarketMind({
+  file: resolve(dataDir, 'market-mind.json'), models: FORECAST_MODELS, log, open: (sym) => statusFor(sym as SymbolId, Date.now()).open, name: (sym) => specOf(sym as SymbolId).name, digits: (sym) => specOf(sym as SymbolId).decimals,
+  sets: async (sym, later) => { const get = later ? bgHistory : history; if (!get) return {}; const work = (c: Candle[]) => (sym === 'XAUUSD' ? c.filter((x) => ![0, 6].includes(new Date(x.time).getUTCDay())) : c), [m, h] = await Promise.all([get('M15', 700, sym as SymbolId), get('H1', 1500, sym as SymbolId)]); return { ...candleSets(work(h)), M15: work(m) }; },
+  news: (sym) => { const e = news?.upcoming(5, Date.now(), specOf(sym as SymbolId).events)[0], min = e ? Math.round((e.time - Date.now()) / 60_000) : 999, f = mind?.fresh(sym); return f ? `News is out (${f.label}), so this move may be the news and not the chart` : e && min <= 240 ? `${e.title} comes in ${min < 90 ? `${min} minutes` : `${Math.round(min / 60)} hours`}. It can undo all of this` : null; },
+});
+if (bgHistory) { setTimeout(() => void states.tick(), 60_000); setInterval(() => void states.tick(), 10 * 60_000); }
 const runlog = new RunLog(resolve(dataDir, 'agent-runs.jsonl'));
 /** The trade memory: every finished paper trade with the conditions at entry and why it ended that way. */
 const journal = new TradeJournal(resolve(dataDir, 'trade-memory.json'));
@@ -325,14 +337,29 @@ const onRefused = (user: string, text: string) => { if (!keepsMemory(user)) retu
 const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1, onClose, onOpen, onExit, onRefused, onRefuse: (u, text) => void notifyUser(u, 'Fidxtrade · order not opened', text, `refused-${Date.now()}`, { title: 'Order not opened', rows: [{ label: 'Account', value: 'Paper' }], words: text }) });
 // Finished trades from before the memory existed are learned once.
 { let n = 0; for (const u of book.users()) for (const o of book.account(u).orders) if (o.status === 'closed' && o.outcome && o.outcome !== 'cancelled' && !journal.has(o.id) && remember(u, o)) n++; if (n) log(`trade memory: ${n} earlier trade${n > 1 ? 's' : ''} learned`); }
+/** Longs and shorts people draw on the chart: followed, ended at the stop or the target, and kept. */
+/** The newest candles there are, with the one that is being made: from the stream, or fetched while the stream is not ready. */
+const justNow = new Map<string, { at: number; c: Candle[] }>(), streamed = (sym: string) => candleStore?.get(sym as SymbolId, entryTf, 200) ?? [];
+const freshOf = (sym: string): Candle[] => { const b = streamed(sym); if (b.length) return b; const a = candlesOf(sym), f = justNow.get(sym)?.c ?? []; return f.length && f.at(-1)!.time >= (a.at(-1)?.time ?? 0) ? f : a; };
+const freshen = async (sym: string) => { if (!bgHistory || streamed(sym).length || Date.now() - (justNow.get(sym)?.at ?? 0) < 15_000 || !statusFor(sym as SymbolId, Date.now()).open) return; try {
+  // History may hold closed candles only: the one that is being made is put together from minutes.
+  const get = history ?? bgHistory, [c, m] = await Promise.all([get(entryTf, 100, sym as SymbolId), get('M1', 30, sym as SymbolId)]), from = (c.at(-1)?.time ?? 0) + barMs, now = m.filter((x) => x.time >= from); justNow.set(sym, { at: Date.now(), c: now.length ? [...c, { time: Math.floor(now[0]!.time / barMs) * barMs, open: now[0]!.open, high: Math.max(...now.map((x) => x.high)), low: Math.min(...now.map((x) => x.low)), close: now.at(-1)!.close, volume: now.reduce((n, x) => n + (x.volume ?? 0), 0) }] : c });
+} catch { /* the next look tries again */ } };
+const drawn = createDrawn({ file: resolve(dataDir, 'drawn.json'), candles: freshOf, barMs, log, onEnd: (u, d, e) => {
+  const sp = specOf(d.symbol), how = e.how === 'target' ? `reached the target, +${e.r}R` : e.how === 'stop' ? `hit the stop, ${e.r}R` : `taken off by you at ${e.r > 0 ? '+' : ''}${e.r}R`, title = `The ${d.side} you drew on ${sp.name} ${how}`;
+  people.add({ user: u, kind: 'exit', symbol: d.symbol as SymbolId, tf: entryTf, price: priceOf(d.symbol), title, candles: candlesOf(d.symbol), trade: { orderId: `drawn-${d.id}`, direction: d.side, entry: d.entry, stop: d.stop, target: d.target, time: d.at, source: 'drawn', outcome: e.how === 'target' ? 'tp' : e.how === 'stop' ? 'sl' : 'manual', r: e.r } });
+  if (e.how === 'removed') return; const text = `${title}. I took it off the chart and kept it in Memory.`; people.talk(u, { symbol: d.symbol as SymbolId, question: '', answer: text, chat: true, first: true }); void notifyUser(u, `Fidxtrade · ${sp.name}`, text, `drawn-${d.id}`);
+} });
+setInterval(() => void Promise.all(drawn.symbols().map(freshen)).then(() => drawn.tick()), 20_000);
 /** What somebody planned: the orders that wait or are open, and the last plan of the AI when no order follows it. */
 const plansOf = (u: string): Planned[] => {
   const a = book.account(u), out: Planned[] = a.orders.filter((x) => (x.status === 'pending' || x.status === 'open') && x.source !== 'bot').map((x) => { const sym = symbolOf(x), long = x.signal.direction === 'long'; return { id: x.id, symbol: sym, name: specOf(sym).name, side: long ? 'long' as const : 'short' as const, entry: x.signal.entryPrice, stop: x.signal.stopLoss, target: x.signal.takeProfits[0]!, state: x.status === 'open' ? 'open' as const : 'waiting' as const, ...(x.stop ? { breakout: true } : {}), at: x.createdAt }; });
   const l = a.lastPlan, p = l?.plan; if (l && p && Date.now() - l.at < 86_400_000 && !a.orders.some((x) => x.createdAt >= l.at - 60_000 && x.signal.direction === p.direction && Math.abs(x.signal.entryPrice - p.entry) < 1e-9)) { const sym = l.symbol ?? 'XAUUSD'; out.push({ id: `plan-${l.at}`, symbol: sym, name: specOf(sym).name, side: p.direction, entry: p.entry, stop: p.stop, target: p.targets[0]!, state: 'idea', at: l.at }); }
+  for (const d of drawn.of(u)) out.push({ id: `drawn-${d.id}`, symbol: d.symbol, name: specOf(d.symbol).name, side: d.side, entry: d.entry, stop: d.stop, target: d.target, state: d.state, drawn: true, ...(d.breakout ? { breakout: true } : {}), at: d.made });
   return out;
 };
 /** The AI follows those plans and writes first, in the chat and on the phone. */
-planTalk = createPlanTalk({ file: resolve(dataDir, 'plantalk.json'), users: () => book.users().filter(keepsMemory), plans: plansOf, candles: candlesOf, ...(bgHistory ? { history: (sym) => bgHistory('M15', 3000, sym as SymbolId) } : {}), barMs, digits: (sym) => specOf(sym).decimals, log, speak: (u, p, w) => {
+planTalk = createPlanTalk({ shift: (sym) => states.held(sym)?.state.shift ?? null, file: resolve(dataDir, 'plantalk.json'), users: () => [...new Set([...book.users(), ...drawn.users()])].filter(keepsMemory), ...(mind ? { news: (sym: string) => mind.fresh(sym) } : {}), plans: plansOf, candles: candlesOf, ...(bgHistory ? { history: (sym) => bgHistory('M15', 3000, sym as SymbolId) } : {}), barMs, digits: (sym) => specOf(sym).decimals, log, speak: (u, p, w) => {
   people.talk(u, { symbol: p.symbol as SymbolId, question: '', answer: w.text, chat: true, first: true }); if (w.loud) void notifyUser(u, `Fidxtrade · ${p.name}`, w.text.replace(/\*\*[^]*?\n\n/, '').replace(/\s+/g, ' ').slice(0, 280), `plan-${p.id}`);
 } });
 setInterval(() => planTalk?.tick(), 20_000);
@@ -392,7 +419,7 @@ const refreshFeed = async (sym: string) => {
 };
 /** Bitcoin (and any other market) orders: settled from that market's candles while it has unfinished orders. */
 const otherMarkets = async () => {
-  const want = new Set<string>(); for (const u of book.users()) for (const o of book.account(u).orders) if ((o.status === 'pending' || o.status === 'open') && symbolOf(o) !== 'XAUUSD') want.add(symbolOf(o));
+  const want = new Set<string>(); for (const u of book.users()) for (const o of book.account(u).orders) if ((o.status === 'pending' || o.status === 'open') && symbolOf(o) !== 'XAUUSD') want.add(symbolOf(o)); for (const sym of drawn.symbols()) if (sym !== 'XAUUSD') want.add(sym);
   for (const sym of want) { try { await refreshFeed(sym); } catch (e) { log(`paper feed ${sym} failed: ${(e as Error).message}`); } }
 };
 
@@ -650,7 +677,7 @@ const charts: ChartsApi = {
   remove: (u, id) => people.remove(u, id),
   remember: (u, t) => people.remember(u, t),
   chat: (u, after) => people.chat(u, after), newChat: (u) => people.newChat(u),
-  forget: (u, t) => people.forget(u, t),
+  forget: (u, t) => people.forget(u, t), drawn: async (u, sym, list, gone) => { if (list.length) await freshen(sym); return drawn.sync(u, sym, list, gone); },
   answered: (u, sym, kind, question, r) => {
     if (!r.answer && !r.plan) return; people.talk(u, { symbol: sym, question: question || kind, answer: r.answer ?? '', ...(kind === 'chat' || kind === 'agent' ? { chat: true } : {}) });
     if (kind === 'explain' || (!r.plan && !r.drawings?.length)) return; // only answers that drew or planned something are kept as charts
@@ -691,7 +718,14 @@ function ifaStep(s: string, at?: number) { const i = ifa!.info(s); models.note({
 function newsStep() { const n = mind!.status(); if (n.judged) models.note({ id: 'news', score: n.score, base: 0.5, n: n.judged, better: false }); }
 const CHECK = 'Which way is gold going now?';
 /** Every model for the owner: does it answer, and does it get better. */
-const models = createModels({
+const dayReport = createDayReport({
+  file: resolve(dataDir, 'days.json'), log, markets: () => SYMBOL_IDS.filter((s) => market?.sourceOf(s)).map((s) => ({ symbol: s, name: specOf(s).name, main: s === 'XAUUSD' || s === 'BTCUSD', candles: [candlesOf(s), boardRef.m15?.(s) ?? []].sort((a, b) => b.length - a.length)[0]! })),
+  moves: () => (mind?.moves(100, 3 * 86_400_000) ?? []).map((m) => ({ symbol: m.symbol, at: m.at, size: m.size, why: m.cause ? m.cause.why || m.cause.title : null })), news: () => { const n = mind?.status(); return n ? { stories: n.stories, measured: n.measured, effects: mind!.lessons(5) } : null; },
+  steps: () => models.steps(), runs: () => runlog.all(), candles: () => (planTalk?.odds() ?? []).map((x) => ({ name: specOf(x.symbol).name, n: x.n, right: x.right })), name: (id) => ({ patterns: 'Patterns', trend: 'Trend', price: 'Price', news: 'News' })[id] ?? id,
+  ended: () => [...book.users().flatMap((u) => book.account(u).orders.filter((x) => x.status === 'closed' && x.closedAt && x.rNet !== undefined && x.outcome !== 'expired').map((x) => ({ at: x.closedAt!, r: x.rNet!, who: u === 'bot' ? 'bot' as const : 'people' as const }))), ...drawn.ended().map((e) => ({ at: e.at, r: e.r, who: 'drawn' as const }))],
+});
+setTimeout(() => dayReport.tick(), 90_000); setInterval(() => dayReport.tick(), 5 * 60_000);
+const models = createModels({ chances: () => states.record(), days: () => dayReport.view(),
   mails: !!mail && emailTo.length > 0,
   file: resolve(dataDir, 'models.json'), log, runs: () => runlog.all(), name: { lite: 'Qwen3.5, on this server', ...(ai ? { main: env.AI_MODEL || 'Your API key' } : {}) }, live: () => (lite ? lite.view() : null),
   ask: { ...(lite ? { lite: async (onText: (t: string) => void) => (await analyst.lite(lite, CHECK, [], 'XAUUSD', 'check', { onText })).answer } : {}), ...(ai ? { main: async (onText: (t: string) => void) => (await ai.chat(CHECK, [], 'check', 'XAUUSD', { onText })).answer } : {}) },

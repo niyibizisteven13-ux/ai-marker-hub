@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { atr as atrOf, patternsAt, type Candle } from '@bwenge/engine';
+import { atr as atrOf, patternsAt, type Candle, type Shift } from '@bwenge/engine';
 
 /**
  * The AI follows what somebody planned, candle by candle, and writes first when a candle says something about it.
  * The words come from the candle itself, so nothing is made up. A candle is a hint: how often such a candle was right on this market is counted and told.
  */
-export interface Planned { id: string; symbol: string; name: string; side: 'long' | 'short'; entry: number; stop: number; target: number; /** idea: planned, and no order waits. */ state: 'idea' | 'waiting' | 'open'; /** Waits for a break and not for a pullback. */ breakout?: boolean; at: number }
-export interface Say { key: 'near' | 'with' | 'against' | 'missed' | 'over' | 'in' | 'half'; text: string; /** Worth a notification. */ loud: boolean }
+export interface Planned { id: string; symbol: string; name: string; side: 'long' | 'short'; entry: number; stop: number; target: number; /** idea: planned, and no order waits. */ state: 'idea' | 'waiting' | 'open'; /** Waits for a break and not for a pullback. */ breakout?: boolean; /** Drawn on the chart by the person. */ drawn?: boolean; at: number }
+export interface Say { key: 'near' | 'with' | 'against' | 'missed' | 'over' | 'in' | 'half' | 'news' | 'shift'; text: string; /** Worth a notification. */ loud: boolean }
 export interface Odds { n: number; right: number }
 
 /** What a closed candle shows: who won it, and in which words. Null for an ordinary one. */
@@ -44,7 +44,17 @@ export function readPlan(p: Planned, c: Candle[], barMs: number, say: (n: number
   return at || far <= 0.6 * a ? { key: 'near', loud: true, text: `${head}${p.name} is near your ${verb} entry: ${say(x.close)}, and you wait for ${say(p.entry)}. ${p.breakout ? `I want a candle that closes ${s > 0 ? 'above' : 'below'} it.` : `I want to see a candle that turns ${s > 0 ? 'up' : 'down'} there.`}${tail}` } : null;
 }
 
-export interface PlanTalkOptions { file: string; users: () => string[]; plans: (user: string) => Planned[]; candles: (symbol: string) => Candle[]; history?: (symbol: string) => Promise<Candle[]>; barMs: number; digits: (symbol: string) => number; speak: (user: string, p: Planned, s: Say) => void; now?: () => number; log?: (s: string) => void }
+/** What fresh news means for a plan, from what the same kind of news did here before. */
+export function newsSays(p: Planned, e: { label: string; size: number; way: 'up' | 'down' | null; n: number }): string {
+  const with_ = e.way && (e.way === 'up') === (p.side === 'long'); return `News is out: ${e.label}. In ${e.n} earlier cases it moved ${p.name} ${e.size} times an ordinary hour, ${e.way ? `mostly ${e.way}. That is ${with_ ? 'with' : 'against'} your ${p.side === 'long' ? 'buy' : 'sell'}` : 'both ways'}. ${p.state === 'open' ? 'Prices can jump over a stop now.' : 'I would wait an hour before a new entry.'}`;
+}
+
+/** The market is turning against a plan: worth saying once, before the stop says it. */
+export function shiftSays(p: Planned, s: Shift, say: (n: number) => string): Say | null {
+  if ((s.dir === 'up') === (p.side === 'long') || s.stage < 4) return null; const buy = p.side === 'long' ? 'buy' : 'sell';
+  return { key: 'shift', loud: true, text: `${p.name} may be turning ${s.dir}, against your ${buy}. The 15 minutes broke ${say(s.level)} and ${s.confirmed === 'held' ? 'the break held' : 'price ran on'}${s.agrees ? ', and the hour turned too' : ', but the hour has not turned yet'}. Often it is only a pullback. ${p.state === 'open' ? `Your stop at ${say(p.stop)} decides.` : 'I would wait before I enter.'}` };
+}
+export interface PlanTalkOptions { /** A change of direction that is under way. */ shift?: (symbol: string) => Shift | null; file: string; users: () => string[]; plans: (user: string) => Planned[]; candles: (symbol: string) => Candle[]; history?: (symbol: string) => Promise<Candle[]>; /** Fresh news of a kind that was measured to move this market. */ news?: (symbol: string) => { label: string; size: number; way: 'up' | 'down' | null; n: number } | null; barMs: number; digits: (symbol: string) => number; speak: (user: string, p: Planned, s: Say) => void; now?: () => number; log?: (s: string) => void }
 const DAY = 86_400_000, GAP = 45 * 60_000, MOST = 8;
 export function createPlanTalk(o: PlanTalkOptions) {
   type Saved = { said: Record<string, { at: number; keys: string[]; state: string }>; sent: Record<string, number[]>; quiet: Record<string, true> }; const now = o.now ?? Date.now; let s: Saved = { said: {}, sent: {}, quiet: {} }; const done = new Map<string, number>(), odds = new Map<string, { at: number; v?: Odds }>();
@@ -58,14 +68,17 @@ export function createPlanTalk(o: PlanTalkOptions) {
         const id = `${u}|${p.id}`, was = s.said[id], c = closed(p.symbol), last = c.at(-1); if (!last || t - last.time > 3 * o.barMs) continue; learn(p.symbol); const sent = (s.sent[u] ?? []).filter((x) => t - x < DAY);
         const tell = (w: Say) => { o.speak(u, p, w); s.sent[u] = [...sent, t]; s.said[id] = { at: t, keys: [...(was?.state === p.state ? was.keys : []), w.key], state: p.state }; any = true; };
         if (!was) { s.said[id] = { at: t, keys: [], state: p.state }; any = true; done.set(id, last.time); continue; } // first sight: nothing to say about what they just did
-        if (p.state === 'open' && was.state !== 'open') { tell({ key: 'in', loud: true, text: `Your ${p.name} ${p.side === 'long' ? 'buy' : 'sell'} is open at ${sayer(p.symbol)(p.entry)}. It closes by itself at ${sayer(p.symbol)(p.target)} or at ${sayer(p.symbol)(p.stop)}. I keep watching.` }); done.set(id, last.time); continue; }
+        if (p.state === 'open' && was.state !== 'open') { tell({ key: 'in', loud: true, text: `${p.drawn ? `Price reached the ${p.side} you drew on ${p.name},` : `Your ${p.name} ${p.side === 'long' ? 'buy' : 'sell'} is open`} at ${sayer(p.symbol)(p.entry)}. It ends at ${sayer(p.symbol)(p.target)} or at ${sayer(p.symbol)(p.stop)}. I keep watching.` }); done.set(id, last.time); continue; }
+        const fresh = o.news?.(p.symbol); if (fresh && !(was.state === p.state && was.keys.includes('news')) && sent.length < MOST) { tell({ key: 'news', loud: true, text: newsSays(p, fresh) }); continue; }
         if (done.get(id) === last.time) continue; done.set(id, last.time); if (last.time + o.barMs <= p.at) continue; // only candles that closed after the plan was made
-        if (sent.length >= MOST || (sent.length && t - sent.at(-1)! < GAP)) continue; const w = readPlan(p, c, o.barMs, sayer(p.symbol), odds.get(p.symbol)?.v); if (w && !(was.state === p.state && (was.keys.includes(w.key) || was.keys.includes('over') || was.keys.includes('missed')))) tell(w);
+        if (sent.length >= MOST || (sent.length && t - sent.at(-1)! < GAP)) continue; const turn = o.shift?.(p.symbol), w = (turn && turn.at > p.at && !(was.state === p.state && was.keys.includes('shift')) ? shiftSays(p, turn, sayer(p.symbol)) : null) ?? readPlan(p, c, o.barMs, sayer(p.symbol), odds.get(p.symbol)?.v); if (w && !(was.state === p.state && (was.keys.includes(w.key) || was.keys.includes('over') || was.keys.includes('missed')))) tell(w);
       } }
       for (const [k, v] of Object.entries(s.said)) if (t - v.at > 30 * DAY) { delete s.said[k]; any = true; } if (any) save();
     },
     /** The plans of this person on a market as they stand, in words. */
     view(user: string, symbol?: string): string { const f = o.plans(user).filter((p) => !symbol || p.symbol === symbol); return f.map((p) => { const c = closed(p.symbol), say = sayer(p.symbol), x = c.at(-1), a = atrOf(c, 14).at(-1) ?? 0, sign = x ? candleSays(c, a, say) : null; return `**${p.side === 'long' ? 'Buy' : 'Sell'} ${p.name}**, ${p.state === 'open' ? `open from ${say(p.entry)}` : p.state === 'waiting' ? `waiting at ${say(p.entry)}` : `planned at ${say(p.entry)}, no order waits`}\n- Stop ${say(p.stop)}\n- Target ${say(p.target)}${x ? `\n- Price ${say(x.close)}, ${say(Math.abs(x.close - p.entry))} from the entry` : ''}${x ? `\n\n${sign ? `The last candle ${sign.text}. That ${sign.side === p.side ? 'fits' : 'is against'} the plan.${oddsText(odds.get(p.symbol)?.v)}` : 'The last candle says nothing special.'}` : ''}`; }).join('\n\n'); },
+    /** How often candles were right, for each market it follows. */
+    odds: () => [...odds].flatMap(([symbol, v]) => (v.v && v.v.n >= 100 ? [{ symbol, ...v.v }] : [])),
     quiet(user: string, on: boolean) { if (on) s.quiet[user] = true; else delete s.quiet[user]; save(); },
   };
 }

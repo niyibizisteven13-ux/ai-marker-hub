@@ -20,6 +20,7 @@ import { BotPanel } from './components/BotPanel.js';
 import { MemoryPanel } from './components/MemoryPanel.js';
 import { saveChart } from './lib/useCharts.js';
 import { useUserDrawings } from './lib/useUserDrawings.js';
+import { useDrawn } from './lib/useDrawn.js';
 import { useStudyList } from './lib/useStudyList.js';
 import { StudyDialogs } from './components/chart/StudyDialogs.js';
 import { Dock as Under, DOCK_TABS } from './components/pine/Dock.js';
@@ -209,6 +210,7 @@ export function App() {
   const view = { drawings: [...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: false, markers: false, swift: [] };
   /** Keeps the chart on screen in the person's chart memory, with what is drawn on it and the AI plan. */
   const draw = useUserDrawings(symbol), rail = !phone && !mt5, studies = useStudyList(), under = useDock(), chartId = chartKey(symbol, settings.entryTf), runs = usePineRuns();
+  useDrawn(draw, spec.name, live && !replay.on && !b.old, say);
   // While candles replay, the chart shows candles only. The indicators come back with one button, or when the replay ends.
   const [scripts, setScripts] = useState(false), bare = useMemo(() => ({ ...studies, list: [] }), [studies]); useEffect(() => { if (!replay.on) setScripts(false); }, [replay.on]);
   usePine(studies.list, replay.shown, symbol, settings.entryTf, live && !replay.on && !b.old);
