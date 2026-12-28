@@ -51,7 +51,9 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
   }
   // The question everybody asks most is answered from the numbers, at once.
   if (!other && !watch && t.split(' ').length <= 11 && !has(/\b(?:why|should|when|how|if .* (?:above|below)|rsi|macd|ema|signal|buy|sell|entry|draw|line|news|and|or not|reverse|change|continue|mean|strong|weak|yesterday|tomorrow|will|next)\b/) && has(/^(?:so |ok |and |please |hey |hi |tell me |can you tell me )*(?:what(?:'s| is| s)? (?:is )?(?:the |gold'?s? |current )*(?:trend|price|direction)\b|(?:if )?(?:is )?(?:the )?(?:trend|gold|market|it|price|this)(?: is)? (?:up|down|open|closed|bullish|bearish|sideways|going (?:up|down)|trending)\b|which way (?:is|are) (?:it|gold|the market|the trend|price|the price|this|we)\b|which way now\b|trend\b|price\b|(?:how much is|where is) (?:gold|it|the price|price)\b)/)) return { jobs: [{ tool: 'market_now', input: tf ? { tf } : {} }], exact: true };
-  if (teach) return { jobs: [], exact: false };
+  /** "What's the target?" asks for this signal, not for a lesson. */
+  const bare = has(/^(?:please |so |ok )*(?:what(?:'s| is| s)|where(?:'s| is| s)|tell me|give me|show me) (?:the |its )(?:entry|stop(?: loss)?|sl|(?:first )?target|tp|take profit)(?: price| level)?[?.! ]*$/);
+  if (teach && !bare) return { jobs: [], exact: false };
   const verb = has(/^(?:please |pls |can you |could you |now |ok |then )*(?:show|open|go|switch|load|take me|display|change|set|move|put)\b/), shape = has(/\b(?:levels?|zones?|supports?|resistances?|supply|demand|trend ?lines?|fib\w*)\b/);
   if (!watch && verb && market && !shape && !has(/\b(?:order|trade|position|news|signal|setup)\b/)) add('open_market', { symbol: market, ...(tf ? { timeframe: tf } : {}) }); else if (!watch && verb && tf && !shape) add('set_view', { timeframe: tf });
   if (!watch && other && has(/\b(?:next to (?:this|it)|side by side|alongside|on (?:the same|one|this|my) chart|on top of (?:this|it)|together with (?:this|it))\b/)) return { jobs: [{ tool: 'use_app', input: { acts: [{ do: 'compare', symbol: other, on: true }] } }], exact: true };
@@ -68,6 +70,7 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
   const acted = jobs.length > 0;
   if (!acted && !has(/\b(?:this|the) market\b/) && has(/\b(?:which|what|best|all|every|other)\b.*\bmarkets?\b|\bscan\b|\bbest (?:setup|trade|signal)|\banything (?:else )?to (?:buy|sell|trade)\b|\b(?:live|all|any other) signals\b/)) add('scan_markets');
   else if (!acted && !other && has(/^(?:please |can you |just |so )*(?:give|show|send|tell|what)\b/) && has(/\bentry\b/) && has(/\b(?:stops?|sl|targets?|tp)\b/) && !has(/\bplan\b/)) add('signal_now');
+  else if (!acted && !has(/\b(?:my|why|explain|move|change|set|draw|mark|should|if|when|mean|plan)\b/) && ((!other && has(/\b(?:entry|stop(?: loss)?|sl|targets?|tp|take profit|side|direction)(?: price| level)? (?:of|for|on) (?:the|this|that) (?:live )?(?:signal|trade)\b/)) || bare)) add('signal_now');
   else if (!acted && has(/\b(?:plan|give|suggest|find|show|make|set)\b.*\b(?:trade|entry|position|setup)\b|\bwhere (?:do|should|can|could) i (?:enter|get in|buy|sell)\b/)) add('plan_trade');
   else if (!acted && !other && has(/\bwhat (?:should|can|do) i (?:buy|sell|trade|do)\b|\bbuy or (?:a )?sell\b|\b(?:any|is there a|got a|give me a?) ?(?:live )?signals?\b|\bshould i (?:buy|sell|trade|enter)\b|\b(?:good|right) time to (?:buy|sell)\b/)) add('signal_now');
   // "why did bitcoin fall" is about this market now; "why do prices fall" is a lesson and went out above.
