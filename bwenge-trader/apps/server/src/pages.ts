@@ -40,8 +40,9 @@ ${part('Plans and payment', 'Prices are in US dollars. A plan runs for the time 
 ${part('Your own AI key', 'If you add a key from an AI company, your questions go to that company and it charges you by its own terms.')}
 ${part('Ads', 'Ads are always marked. A sponsor is not a recommendation.')}
 ${part('Limits', 'The service is given as it is. As far as the law allows, we are not responsible for trading losses, missed trades, or time when the service is down.')}${reach(b)}`, { wide: true, css: PROSE });
-export const privacyPage = (b: Business) => page('Privacy', `<h1>Privacy</h1><p class="day">27 December 2026. ${esc(b.name)} runs this site.</p>
+export const privacyPage = (b: Business) => page('Privacy', `<h1>Privacy</h1><p class="day">28 December 2026. ${esc(b.name)} runs this site.</p>
 ${part('What we keep', 'Your email and, if Google gave it, your name. Your settings, saved charts, paper trades, alerts and AI questions. What you paid, when and how. If you connect MetaTrader 5: your account number, broker, balance, open trades and orders.')}
+${part('How our AI learns', 'When you open a paper trade, our own AI notes the market and the time, and studies how the market moved after. Your name, account and money are not kept with it. Turn this off with Teach the AI in your paper account.')}
 ${part('What we never have', 'Your card number, your broker password, or a password for Fidxtrade.')}
 ${part('Who else sees it', 'Flutterwave or Binance Pay handle payments. Our email company delivers letters. AI companies receive the questions you ask, the market data on your chart and the notes needed to answer. Google or Bwenge confirm who you are if you sign in with them. We do not sell your data.')}
 ${part('Cookies', 'One cookie keeps you signed in. No advertising or tracking cookies. Ads count how often they are shown and pressed, not by whom.')}

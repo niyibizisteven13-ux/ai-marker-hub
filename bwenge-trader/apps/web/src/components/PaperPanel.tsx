@@ -56,6 +56,7 @@ export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnTy
         <div className="ptoggles">
           <button className={`modechip ${snap.autoFollow.ai ? 'on' : ''}`} aria-pressed={snap.autoFollow.ai} disabled={busy} onClick={() => void act('auto', { ai: !snap.autoFollow.ai })} title="Follow every plan the AI agent makes">AI plans</button>
           <button className={`modechip ${snap.autoFollow.engine ? 'on' : ''}`} aria-pressed={snap.autoFollow.engine} disabled={busy} onClick={() => void act('auto', { engine: !snap.autoFollow.engine })} title="Follow every new signal from the rules engine">Engine signals</button>
+          {snap.teach !== undefined && <button className={`modechip ${snap.teach ? 'on' : ''}`} aria-pressed={snap.teach} disabled={busy} onClick={() => void act('teach', { on: !snap.teach })} title="Our AI learns from the market and time of your paper trades. Your name is not kept.">Teach the AI</button>}
         </div>
         <p className="tiny">Simulated money. Risk {snap.riskPercent}% per trade, spread and slippage included. No real order is ever placed.</p>
         {msg && <p className="tiny" role="alert" style={{ color: '#d4d4d4' }}>{msg}</p>}

@@ -220,6 +220,17 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 - **Honest verdict.** Under 30 finished trades it says "too early to judge"; after that it gives the result with its uncertainty. A simulated profit is not proof of a real one.
 - **Control.** `GET /api/bot`; `POST /api/bot/control | look | drop | fund | train` (header `X-Requested-With: bwenge`). With a login on, only the owner (password login) or `ADMIN_EMAIL` or the emails in `BOT_ADMINS` (default: `TRADER_ALLOWED_EMAILS`) can change it; everyone signed in can watch. `BOT=off` stops it. State lives in `data/bot.json`, the account in the paper book under the user `bot`. The agent's `bot_status` tool answers "how is the bot doing?".
 
+## IFA brain (candles and chart patterns)
+
+A neural network of 4.8 million numbers with the body of the IFA language model (GPT style, 256 wide, 8 heads), reading candles in place of words. It runs on the server in its own thread; without `apps/server/brain/ifa-brain.bin`, or with `IFA_BRAIN=off`, everything else works as before.
+
+- **What it knows.** `packages/engine/src/chartPatterns.ts` finds the 20 classic shapes from numbered turning points (triangles, wedges, rectangles, flags, pennants, cups, head and shoulders, double and triple tops). The network learned those, and what a buy and a sell on each candle came to (stop 1.5 ATR, target 1.5R, 48 candles).
+- **In the bot.** A third brain beside the model and the rules. Paper money only. It trades a quarter of the size until it has beaten guessing on newer candles.
+- **It keeps learning.** Once a day, from every fourth finished candle, from its own trades, and from the moments people open paper trades. For those it keeps the market and the candle, never who, and the market decides how they ended. At most 20 a day from one person. A person switches it off with **Teach the AI** in the paper account, and the privacy page says so.
+- **It grows.** Lessons add neurons, 8 at a time up to 64 a side. A change is kept only when it is clearly better on newer candles.
+- **It proposes.** On the 15-minute chart, `/api/ifa` offers a clear shape; **Draw** puts it on the chart. The AI agent reads the same through `pattern_read`. Neither can place an order.
+- **Training it again.** In `apps/server/brain`: `lessons.ts` turns candles into lessons, `train.py` trains, `judge.py` gives the final exam on candles it never saw, `export.py` writes the file. `train.py --from <folder>` starts from trained IFA text weights.
+
 ## Learning loop (the bot learns from its losses)
 
 Losing is expected; repeating the same loss is not. The bot keeps a **lesson** for every finished trade and learns three ways. It learns from the paper trades of the market entry.

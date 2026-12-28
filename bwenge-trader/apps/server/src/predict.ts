@@ -23,14 +23,18 @@ function fit(rows: MemRecord[], lambda = 2, iters = 250, lr = 0.3): Model | null
 const score = (m: Model, vec: number[]) => { let z = m.b; for (let k = 0; k < m.w.length; k++) z += m.w[k]! * ((vec[k]! - m.mean[k]!) / m.sd[k]!); return sigmoid(z); };
 function auc(p: number[], y: number[]) { const idx = p.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]); let rankSum = 0, pos = 0; idx.forEach(([, i], rank) => { if (y[i] === 1) { rankSum += rank + 1; pos++; } }); const neg = y.length - pos; return pos && neg ? (rankSum - (pos * (pos + 1)) / 2) / (pos * neg) : 0.5; }
 
+/** How good these chances were, against what happened (1 = it ended in profit). `base` is the usual rate, the guess to beat. */
+export function rate(p: number[], y: number[], base: number): Quality {
+  const a = auc(p, y), brier = p.reduce((q, v, i) => q + (v - y[i]!) ** 2, 0) / p.length, baseBrier = y.reduce((q, v) => q + (base - v) ** 2, 0) / y.length;
+  const order = p.map((v, i) => [v, i] as const).sort((u, v) => u[0] - v[0]), third = Math.floor(order.length / 3), won = (part: ReadonlyArray<readonly [number, number]>) => part.reduce((q, [, i]) => q + y[i]!, 0) / Math.max(1, part.length), spread = won(order.slice(-third)) - won(order.slice(0, third));
+  const useful = a >= 0.55 && spread >= 0.08 && brier < baseBrier;
+  return { verdict: useful ? 'useful' : 'weak', auc: r2(a), testSize: p.length, spread: r2(spread), brier: r2(brier), baseBrier: r2(baseBrier), text: useful ? `On ${p.length} newer moments it never saw, its best third won ${Math.round(spread * 100)} points more often than its worst third (AUC ${r2(a)}).` : `On ${p.length} newer moments it never saw it was barely better than guessing (AUC ${r2(a)}). Treat the numbers as a rough guide only.` };
+}
 /** Trains on the oldest 70% and judges on the newest 30%, which it never saw. Says plainly whether it is better than guessing the base rate. */
 function judge(rows: MemRecord[]): Quality {
   const s = [...rows].sort((a, b) => a.time - b.time), cut = Math.floor(s.length * 0.7), train = s.slice(0, cut), test = s.slice(cut), m = fit(train);
   if (!m || test.length < 100) return { verdict: 'too_few', auc: 0.5, testSize: test.length, spread: 0, brier: 0, baseBrier: 0, text: 'Not enough history to test the model yet.' };
-  const p = test.map((t) => score(m, t.vec)), y: number[] = test.map((t) => (t.r > 0 ? 1 : 0)), a = auc(p, y), brier = p.reduce((q, v, i) => q + (v - y[i]!) ** 2, 0) / p.length, baseBrier = y.reduce((q, v) => q + (m.base - v) ** 2, 0) / y.length;
-  const order = p.map((v, i) => [v, i] as const).sort((u, v) => u[0] - v[0]), third = Math.floor(order.length / 3), rate = (part: ReadonlyArray<readonly [number, number]>) => part.reduce((q, [, i]) => q + y[i]!, 0) / Math.max(1, part.length), spread = rate(order.slice(-third)) - rate(order.slice(0, third));
-  const useful = a >= 0.55 && spread >= 0.08 && brier < baseBrier;
-  return { verdict: useful ? 'useful' : 'weak', auc: r2(a), testSize: test.length, spread: r2(spread), brier: r2(brier), baseBrier: r2(baseBrier), text: useful ? `On ${test.length} newer moments it never saw, its best third won ${Math.round(spread * 100)} points more often than its worst third (AUC ${r2(a)}).` : `On ${test.length} newer moments it never saw it was barely better than guessing (AUC ${r2(a)}). Treat the numbers as a rough guide only.` };
+  return rate(test.map((t) => score(m, t.vec)), test.map((t) => (t.r > 0 ? 1 : 0)), m.base);
 }
 
 /** The model behind the Outlook card. Refit when the move book changes; judged honestly each time. */

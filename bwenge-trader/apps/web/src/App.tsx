@@ -47,6 +47,7 @@ import { AgentCard } from './components/AgentCard.js';
 import { AskBar } from './components/AskBar.js';
 import { Header } from './components/Header.js';
 import { TechCard } from './components/TechCard.js';
+import { ideaDrawings, ideaPlan, useIfa } from './lib/useIfa.js';
 import { OutlookCard } from './components/OutlookCard.js';
 import { ChartTypeDialog, TypeIcon } from './components/ChartTypeMenu.js';
 import type { RingTool } from './components/chart/RadialMenu.js';
@@ -202,6 +203,7 @@ export function App() {
   const railTabs = tabs.filter(([k]) => DAILY.has(k) || k === tab);
 
   /** Candles, and only what the person put on them: what they asked the AI to draw, technical analysis they switched on, their bot's open trades. */
+  const ifa = useIfa(symbol, live && !replay.on && !b.old && settings.entryTf === 'M15');
   const view = { drawings: [...ai.layer.drawings, ...(taOn && tech ? tech.drawings : [])], signals: [...(planSig ? [{ signal: planSig, seenAt: last?.time ?? 0, source: 'live' as const }] : []), ...botSigs], showEma: false, markers: false, swift: [] };
   /** Keeps the chart on screen in the person's chart memory, with what is drawn on it and the AI plan. */
   const draw = useUserDrawings(symbol), rail = !phone && !mt5, studies = useStudyList(), under = useDock(), chartId = chartKey(symbol, settings.entryTf), runs = usePineRuns();
@@ -255,6 +257,7 @@ export function App() {
           {box?.k === 'tools' && <ToolSheet onTool={draw.setTool} onClose={closeBox} actions={[...(mt5 ? [] : [['fx', 'Indicators', () => studies.setPicker(true)]] as Act[]), ['code', 'Pine editor', () => dock.open('pine')], ['pricerange', 'Backtest', () => (mt5 ? setM5sub('backtest') : openTab('backtest'))], ...(live ? [['plus', 'Compare', () => setBox({ k: 'compare' })], ...(mt5 ? [] : [['bell', 'Alert', () => setBox({ k: 'alert' })]] as Act[]), ['list', 'Screener', () => setBox({ k: 'screener' })]] as Act[] : []), ...(r || mt5 ? [] : [['replay', 'Replay', () => (replay.on ? replay.stop() : replay.start())]] as Act[]), ['layers', 'Objects', () => setBox({ k: 'objects' })], ['undo', 'Undo', draw.undo], ['camera', 'Save image', onShot], ...(live ? [['save', 'Save chart', () => void saveNow()]] as Act[] : [])]} />}
           <div className="aidock">
           <AgentCard agent={ai.agent} busy={ai.agentBusy} error={ai.agentError} errorLink={ai.agentLink} signal={activeSig} auto={auto} onAuto={toggleAuto} onRun={() => void ai.analyse()} onClose={ai.dismissAgent} canRun={ai.available === true} docked={rail || mt5} />
+          {ifa.idea && <div className="layerbar" data-testid="ifa" title={ifa.idea.proven ? 'Proven on newer candles' : 'Still learning'}><Icon name="ai" size={13} /><span>{ifa.idea.shape[0]!.toUpperCase() + ifa.idea.shape.slice(1)}</span><button onClick={() => { const i = ifa.idea!; ai.drawOn(ideaDrawings(i), ideaPlan(i)); ifa.answer(i); }}>Draw</button><button onClick={() => ifa.answer(ifa.idea!)} aria-label="Dismiss" title="Dismiss">×</button></div>}
           {(ai.layer.plan || ai.layer.drawings.length > 0) && <div className="layerbar"><Icon name="ai" size={13} /><span>AI layer</span><button onClick={ai.clearLayer} aria-label="Clear AI layer" title="Remove">×</button></div>}
           </div>
           </div>

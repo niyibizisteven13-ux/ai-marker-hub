@@ -7,29 +7,33 @@ import type { Mode } from './pending.js';
 import { CHAMPION, pickSide, type Variant } from './shadow.js';
 
 /**
- * The AI bot: trades a demo account on its own, with two "brains" kept apart so their results can be compared honestly.
+ * The AI bot: trades a demo account on its own, with three "brains" kept apart so their results can be compared honestly.
  *  - model:  the logistic-regression model trained on every possible entry of the last year; it trades only when that model, tested on newer
  *            data it never saw, is better than guessing AND sees an edge now. It uses exactly the rules the model learned
  *            (enter at the close, stop 1.5 ATR, target 1.5R, out after 48 bars).
  *  - engine: follows the rules engine's own signals (its entry, stop and target).
+ *  - ifa:    the IFA brain (ifaBrain.ts), a network of about five million numbers that reads the candles themselves and the twenty chart patterns. Until
+ *            it has beaten guessing on newer candles it only practises: paper money, a quarter of the size.
  * Every trade still passes the same limits: market open, fresh data, no big news, one trade per brain per market, a daily loss stop, and the
  * trade memory's warning when trades like it have mostly lost.
  * There are two ways in. `market` is the one above, on paper money only. `stops` waits outside a quiet range with a buy stop and a sell stop
  * (breakout.ts decides, pending.ts carries it out), on paper money or, when the owner chose and confirmed it, at their own broker.
  */
-export type Brain = 'model' | 'engine';
+export type Brain = 'model' | 'engine' | 'ifa';
 export interface BotConfig { on: boolean; riskPercent: number; dailyLossR: number; brains: Record<Brain, boolean>; entry: 'market' | 'stops'; mode: Mode; stops: BreakoutConfig }
-export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true }, entry: 'market', mode: 'paper', stops: DEFAULT_BREAKOUT };
+export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true, ifa: true }, entry: 'market', mode: 'paper', stops: DEFAULT_BREAKOUT };
 /** The rules the move book (the model's training data) used, so the model's numbers mean what they say. */
 export const MODEL_RULES = { stopAtr: 1.5, rr: 1.5, maxBars: 48 } as const;
+/** How much of the usual size the IFA brain practises with, and how far above its usual rate a chance has to be. */
+export const PRACTICE = { size: 0.25, edge: 0.05 } as const;
 
 export interface MarketView {
   symbol: string; price: number; /** ATR(14) of the M15 candles, as in training. */ atr: number; open: boolean; /** A reason not to trade on this data (stale, delayed, missing). */ dataProblem?: string;
-  newsBlock?: string | null; /** How careful to be because of news and volatility. */ caution?: Caution; outlook: Outlook | null; /** Why the model cannot be used yet, when there is no outlook. */ modelNote?: string; engineSignal?: Signal;
+  newsBlock?: string | null; /** How careful to be because of news and volatility. */ caution?: Caution; outlook: Outlook | null; /** Why the model cannot be used yet, when there is no outlook. */ modelNote?: string; /** What the IFA brain makes of this candle, or why it cannot say. */ ifa?: { outlook: Outlook; sees: string[] } | string; engineSignal?: Signal;
 }
 import { cautionText, NORMAL, type Caution } from './caution.js';
 export type Decision =
-  | { brain: 'model'; direction: 'long' | 'short'; entry: number; stop: number; target: number; rr: number; maxBars: number; /** Size multiplier from the learned rulebook (1 = normal). */ mult: number; why: string }
+  | { brain: 'model' | 'ifa'; direction: 'long' | 'short'; entry: number; stop: number; target: number; rr: number; maxBars: number; /** Size multiplier from the learned rulebook (1 = normal). */ mult: number; why: string }
   | { brain: 'engine'; signal: Signal; mult: number; why: string }
   | { brain: Brain | 'all'; skip: string };
 
@@ -65,6 +69,18 @@ export function decide(v: MarketView, cfg: BotConfig, mine: PaperOrder[], todayR
         const side = dir === 'long' ? o.buy : o.sell, d = dir === 'long' ? 1 : -1, risk = v.atr * ch.stopAtr, entry = r2(v.price), stop = r2(v.price - d * risk), target = r2(v.price + d * risk * ch.rr);
         const q = dir === 'long' ? o.quality.buy : o.quality.sell, why = `Model: ${dir === 'long' ? 'buy' : 'sell'} chance ${pct(side.chance)} vs typical ${pct(side.base)}, expected ${side.expectedR}R; tested on newer data: ${q.text}${ch.id === 'champion' && (ch.stopAtr !== MODEL_RULES.stopAtr || ch.rr !== MODEL_RULES.rr || ch.maxBars !== MODEL_RULES.maxBars) ? ` Trading the learned champion rules: ${ch.stopAtr} ATR stop, ${ch.rr}R target.` : ''}`;
         const w = against(dir) ?? warn(dir, why); if (w) out.push({ brain: 'model', skip: w }); else out.push({ brain: 'model', direction: dir, entry, stop, target, rr: ch.rr, maxBars: ch.maxBars, mult: +(learned.sizeMult(dir) * cau.sizeMult).toFixed(3), why: cau.level === 'normal' ? why : `${why} ${cautionText(cau)}` });
+      }
+    }
+  }
+  if (cfg.brains.ifa && v.ifa) {
+    const say = (skip: string) => { out.push({ brain: 'ifa', skip }); };
+    if (typeof v.ifa === 'string') say(v.ifa); else if (live('ifa')) say('Already in a trade of its own on this market.'); else if (!(v.atr > 0) || !(v.price > 0)) say('No ATR or price to size the stop.');
+    else {
+      const o = v.ifa.outlook, sure = o.lean !== 'none', eb = o.buy.chance - o.buy.base, es = o.sell.chance - o.sell.base, dir = sure ? (o.lean === 'buy' ? 'long' as const : 'short' as const) : Math.max(eb, es) >= PRACTICE.edge + cau.extraEdge ? (eb >= es ? 'long' as const : 'short' as const) : null, seen = v.ifa.sees.length ? ` It sees: ${v.ifa.sees.join(', ')}.` : '';
+      if (!dir) say(`No edge: buy ${pct(o.buy.chance)} vs usual ${pct(o.buy.base)}, sell ${pct(o.sell.chance)} vs usual ${pct(o.sell.base)}.${seen}`);
+      else {
+        const d = dir === 'long' ? 1 : -1, side = dir === 'long' ? o.buy : o.sell, risk = v.atr * MODEL_RULES.stopAtr * cau.stopMult, entry = r2(v.price, 5), stop = r2(v.price - d * risk, 5), target = r2(v.price + d * risk * MODEL_RULES.rr, 5), why = `IFA brain: ${dir === 'long' ? 'buy' : 'sell'} chance ${pct(side.chance)} vs usual ${pct(side.base)}.${seen}${sure ? '' : ' Practice, a quarter of the size: it has not beaten guessing on newer candles yet.'}`, w = against(dir) ?? warn(dir, why);
+        if (w) say(w); else out.push({ brain: 'ifa', direction: dir, entry, stop, target, rr: MODEL_RULES.rr, maxBars: MODEL_RULES.maxBars, mult: +(cau.sizeMult * (sure ? 1 : PRACTICE.size)).toFixed(3), why });
       }
     }
   }
