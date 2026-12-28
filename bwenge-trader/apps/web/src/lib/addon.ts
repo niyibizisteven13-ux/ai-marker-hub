@@ -10,7 +10,7 @@ export function fillAddon(source: string, address: string, key: string, reach: R
 }
 
 /** One file for Windows that puts the filled add-on into MetaTrader, builds it and starts it. Windows needs its own line ends. */
-export function fillSetup(setup: string, addon: string, address: string, reach: Reach): string {
-  if (!/^https?:\/\/[\w.:-]+$/.test(address)) throw new Error('Bad address.'); if (/^#(?:PS|MQ)#/m.test(addon) || !/^__ADDON__$/m.test(setup.replace(/\r/g, ''))) throw new Error('The setup file is not as expected.');
-  return setup.replace(/\r/g, '').replace('__ADDRESS__', () => address).replace('__TRADE__', reach === 'trade' ? 'yes' : 'no').replace('__ADDON__', () => addon.replace(/\r/g, '')).replace(/\n/g, '\r\n');
+export function fillSetup(setup: string, addon: string, address: string, reach: Reach, broker = ''): string {
+  if (!/^https?:\/\/[\w.:-]+$/.test(address)) throw new Error('Bad address.'); if (!/^[A-Za-z0-9 ]{0,30}$/.test(broker)) throw new Error('Bad broker.'); if (/^#(?:PS|MQ)#/m.test(addon) || !/^__ADDON__$/m.test(setup.replace(/\r/g, ''))) throw new Error('The setup file is not as expected.');
+  return setup.replace(/\r/g, '').replace('__ADDRESS__', () => address).replace('__BROKER__', broker).replace('__TRADE__', reach === 'trade' ? 'yes' : 'no').replace('__ADDON__', () => addon.replace(/\r/g, '')).replace(/\n/g, '\r\n');
 }

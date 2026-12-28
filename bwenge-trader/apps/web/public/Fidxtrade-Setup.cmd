@@ -10,7 +10,7 @@ if not defined FIDX_YES pause
 exit /b %FIDX_CODE%
 #PS#
 $ErrorActionPreference = 'Stop'
-$site = '__ADDRESS__'; $trade = '__TRADE__' -eq 'yes'; $quiet = [bool]$env:FIDX_YES
+$site = '__ADDRESS__'; $trade = '__TRADE__' -eq 'yes'; $want = '__BROKER__'; $quiet = [bool]$env:FIDX_YES
 function Say($text, $color = 'White') { Write-Host "  $text" -ForegroundColor $color }
 function Stop-Here($text) { Write-Host ''; Say $text 'Yellow'; Write-Host ''; exit 1 }
 function Read-Text($file) { try { [IO.File]::ReadAllText($file) } catch { '' } }
@@ -28,6 +28,9 @@ try {
   } | Sort-Object Used -Descending)
   if (-not $found.Count) { Stop-Here 'No MetaTrader 5 found. Install it, open it once, sign in to your broker, then open this file again.' }
 
+  # The broker picked on the site, found by the name of its MetaTrader or of its server
+  $here = @($found | Where-Object { $m = $_; $want -and @(@($m.Name, $m.Server) | Where-Object { ("$_" -replace '[^A-Za-z0-9]', '') -match ('(?<![A-Za-z])' + [regex]::Escape($want)) }).Count }); $signin = $want -and -not $here.Count
+  if ($here.Count) { $found = $here } elseif ($want) { Say "$want was not found on this computer. Here is what is:" 'Yellow'; Write-Host '' }
   $mt = $found[0]
   if ($found.Count -gt 1 -and -not $quiet) {
     Say 'Which broker?'; Write-Host ''
@@ -68,6 +71,7 @@ try {
   try { Set-Clipboard -Value $site } catch { }
   Write-Host ''; Say 'One last step, in MetaTrader. It asks you to do this yourself, once.'; Write-Host ''
   Say '1  Press Ctrl+O and open Expert Advisors'; Say '2  Tick Allow WebRequest'; Say "3  Double-click the empty line, paste $site and press OK"
+  if ($signin) { Write-Host ''; Say "Not signed in to $want yet? File, Open an Account, type $want, and sign in there. Never here." 'Yellow' }
   Write-Host ''; Say 'The address is already copied. Then look at Fidxtrade: your account appears by itself.'; Say 'You can delete this file now.' 'DarkGray'; Write-Host ''
 } catch { Stop-Here "It stopped: $($_.Exception.Message)" }
 #MQ#

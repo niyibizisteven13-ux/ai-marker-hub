@@ -5,6 +5,7 @@ import { useAccess } from '../lib/access.js';
 import { useMarkets } from '../lib/markets.js';
 import '../trade.css';
 import { Icon } from '@bwenge/ui';
+import { BROKERS, findBrokers } from '../lib/brokers.js';
 import type { Reach } from '../lib/addon.js';
 import { brokerMoney, reviewText, type BrokerAccount, type BrokerTrade, type useBroker } from '../lib/useBroker.js';
 import { px } from '../lib/markets.js';
@@ -16,21 +17,28 @@ import { Spark } from './Spark.js';
 const signed = (n: number, cur: string) => `${n > 0 ? '+' : ''}${brokerMoney(n, cur)}`, tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 const Side = ({ long }: { long: boolean }) => <span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span>;
 
+/** A broker's logo; its first letter when there is none. */
+function Logo({ id, name }: { id?: string; name: string }) { const [gone, setGone] = useState(false); return <span className="bklogo" aria-hidden="true">{id && !gone ? <img src={`/brokers/${id}.png`} alt="" width={28} height={28} loading="lazy" onError={() => setGone(true)} /> : name[0]}</span>; }
+
 function Steps({ broker }: { broker: ReturnType<typeof useBroker> }) {
-  const [copied, setCopied] = useState(false), [reach, setReach] = useState<Reach>('watch'), site = location.origin, windows = /Windows/.test(navigator.userAgent), again = broker.view?.linked;
+  const [copied, setCopied] = useState(false), [reach, setReach] = useState<Reach>('watch'), [name, setName] = useState(''), [q, setQ] = useState(''), mine = BROKERS.find((b) => b.name === name), site = location.origin, windows = /Windows/.test(navigator.userAgent), again = broker.view?.linked;
   const address = <button className="bkaddr" onClick={() => { void navigator.clipboard?.writeText(site).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }).catch(() => {}); }} aria-label="Copy the address"><code>{site}</code><Icon name={copied ? 'check' : 'copy'} size={14} /></button>;
   const pick = (id: Reach, name: string, text: string) => <button role="radio" aria-checked={reach === id} className={reach === id ? 'on' : ''} onClick={() => setReach(id)}><b>{name}</b><span>{text}</span></button>;
   return (
     <>
-      <div className="bkreach" role="radiogroup" aria-label="What Fidxtrade may do">{pick('watch', 'Watch', 'See your trades here')}{pick('trade', 'Trade', 'You confirm every order')}</div>
+      {name ? <div className="bkmine"><Logo id={mine?.id} name={name} /><b>{name === 'Another' ? 'Another broker' : name}</b><button className="linkbtn" onClick={() => setName('')}>Change</button></div> : <>
+        <input className="bkfind" type="search" aria-label="Find your broker" placeholder="Find your broker" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="bklist" role="group" aria-label="Brokers">{findBrokers(q).map((b) => <button key={b.id} onClick={() => setName(b.name)}><Logo id={b.id} name={b.name} />{b.name}</button>)}<button onClick={() => setName('Another')}><Logo name="+" />Another</button></div>
+        <p className="tiny">Any broker with MetaTrader 5 works. Logos belong to their owners, who are not partners of Fidxtrade.</p></>}
+      {name && <><div className="bkreach" role="radiogroup" aria-label="What Fidxtrade may do">{pick('watch', 'Watch', 'See your trades here')}{pick('trade', 'Trade', 'You confirm every order')}</div>
       {reach === 'trade' && <p className="tiny">{broker.view?.real ? 'Works with demo and real accounts. ' : 'Demo accounts only for now. '}Turns on Algo Trading for every add-on in that MetaTrader.</p>}
       <ol className="bksteps">
-        <li><b>Open the setup</b><p>{windows ? 'Windows may ask first, because the file is new to it.' : 'On your Windows computer, where MetaTrader is.'} Your key is inside, so don't share it.</p><button className="bkgo" disabled={broker.busy} onClick={() => void broker.download('setup', reach)}><Icon name="down" size={15} />{again ? 'Download again' : 'Download'}</button></li>
-        <li><b>Pick your broker</b><p>It lists the ones on your computer and does the rest.</p></li>
+        <li><b>Open the setup</b><p>{windows ? 'Windows may ask first, because the file is new to it.' : 'On your Windows computer, where MetaTrader is.'} Your key is inside, so don't share it.</p><button className="bkgo" disabled={broker.busy} onClick={() => void broker.download('setup', reach, mine?.find)}><Icon name="down" size={15} />{again ? 'Download again' : 'Download'}</button></li>
+        <li><b>Press Enter</b><p>{mine ? `It finds ${mine.name} on your computer` : 'It lists the brokers on your computer'} and does the rest.</p></li>
         <li><b>Allow this address</b><p>MetaTrader wants you to do this yourself, once. Ctrl+O, Expert Advisors, Allow WebRequest, paste.</p>{address}</li>
       </ol>
       <details className="bkhand"><summary>Mac, or by hand</summary><p>Save the add-on in MQL5, Experts (File, Open Data Folder). Open it and press F7. Allow the address above, then drag Fidxtrade onto a chart.{reach === 'trade' ? ' Turn on Algo Trading.' : ''}</p><button className="modechip" disabled={broker.busy} onClick={() => void broker.download('addon', reach)}>Add-on only</button></details>
-      <details className="bkhand"><summary>No MetaTrader 5 yet?</summary><p><a href="https://www.metatrader5.com/en/download" target="_blank" rel="noopener noreferrer">Get it free</a>, open it, then File, Open an Account, and type your broker's name.</p></details>
+      <details className="bkhand"><summary>No MetaTrader 5 yet?</summary><p><a href="https://www.metatrader5.com/en/download" target="_blank" rel="noopener noreferrer">Get it free</a>, open it, then File, Open an Account, and type {mine ? mine.name : "your broker's name"}.</p></details></>}
     </>
   );
 }
@@ -83,7 +91,7 @@ export function BrokerPanel({ broker, symbol, onPick, onAsk, onSize, size }: { b
   const got = view.accounts.length > 0;
   return (
     <div className="stack" data-testid="broker">
-      {!got && <div className="bkintro"><h3>Connect your broker</h3><p>Any MetaTrader 5 broker. Free. It never asks for your password.</p></div>}
+      {!got && <div className="bkintro"><h3>Connect your broker</h3><p>Pick yours. Free, and it never asks for your password.</p></div>}
       {!got && <Partner />}
       {problem && <p className="tiny bkwarn" role="alert">{problem}</p>}
       {got && view.accounts.map((a) => <Account key={a.id} a={a} symbol={symbol} onPick={onPick} onAsk={onAsk} onSize={onSize} size={size} />)}

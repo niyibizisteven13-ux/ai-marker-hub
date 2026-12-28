@@ -10,9 +10,10 @@ import type { Outlook } from './predict.js';
  * paper money and for real money; what happens to it afterwards is in pending.ts.
  */
 export type Side = 'buy' | 'sell';
-export type BreakTf = 'M5' | 'M15' | 'H1' | 'H4';
+export type BreakTf = 'M1' | 'M5' | 'M15' | 'H1' | 'H4';
 export interface Distances { buffer: number; stop: number; target: number }
 export interface BreakoutConfig {
+  /** calm: the settings below. fast: the smallest ranges of one minute candles that are still worth their cost, one after another. */ pace: 'calm' | 'fast';
   sides: 'both' | Side; tf: BreakTf; /** ai: the bot picks the quietest range. last: the last closed candle. inside: the candle that holds the ones after it. range: the last `bars` candles. */ candle: 'ai' | 'last' | 'inside' | 'range'; bars: number;
   /** How far outside the range the orders wait. */ buffer: 'atr' | 'fixed'; bufferAtr: number;
   /** range: the other side of the range. */ stop: 'range' | 'atr' | 'fixed'; stopAtr: number;
@@ -24,7 +25,7 @@ export interface BreakoutConfig {
 }
 export const BREAK_MARKETS = ['XAUUSD', 'BTCUSD'] as const;
 export const DEFAULT_BREAKOUT: BreakoutConfig = {
-  sides: 'both', tf: 'M15', candle: 'ai', bars: 8, buffer: 'atr', bufferAtr: 0.15, stop: 'range', stopAtr: 1.5, target: 'r', targetR: 2, targetAtr: 3,
+  pace: 'calm', sides: 'both', tf: 'M15', candle: 'ai', bars: 8, buffer: 'atr', bufferAtr: 0.15, stop: 'range', stopAtr: 1.5, target: 'r', targetR: 2, targetAtr: 3,
   fixed: { XAUUSD: { buffer: 1, stop: 8, target: 16 }, BTCUSD: { buffer: 40, stop: 350, target: 700 } }, size: 'risk', lots: { XAUUSD: 0.01, BTCUSD: 0.01 }, minutes: 120,
   maxSpread: { XAUUSD: specOf('XAUUSD').maxSpread, BTCUSD: specOf('BTCUSD').maxSpread }, maxPending: 4, sessions: { asia: true, london: true, newyork: true }, news: true, oco: true,
 };
@@ -33,7 +34,7 @@ export function cleanBreakout(x: unknown, was: BreakoutConfig = DEFAULT_BREAKOUT
   const i = (x && typeof x === 'object' ? x : {}) as Record<string, any>, one = <T extends string>(v: unknown, of: readonly T[], old: T): T => (of.includes(v as T) ? (v as T) : old), num = (v: unknown, lo: number, hi: number, old: number) => { const n = typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN; return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : old; }, yes = (v: unknown, old: boolean) => (typeof v === 'boolean' ? v : old);
   const each = <T>(v: any, old: Record<string, T>, f: (v: any, old: T, id: string) => T) => Object.fromEntries(BREAK_MARKETS.map((id) => [id, f(v?.[id], old[id]!, id)])) as Record<string, T>, far = (id: string) => (id === 'BTCUSD' ? 20_000 : 500), near = (id: string) => 10 ** -specOf(id).decimals;
   return {
-    sides: one(i.sides, ['both', 'buy', 'sell'], was.sides), tf: one(i.tf, ['M5', 'M15', 'H1', 'H4'], was.tf), candle: one(i.candle, ['ai', 'last', 'inside', 'range'], was.candle), bars: Math.round(num(i.bars, 2, 50, was.bars)),
+    pace: one(i.pace, ['calm', 'fast'], was.pace), sides: one(i.sides, ['both', 'buy', 'sell'], was.sides), tf: one(i.tf, ['M1', 'M5', 'M15', 'H1', 'H4'], was.tf), candle: one(i.candle, ['ai', 'last', 'inside', 'range'], was.candle), bars: Math.round(num(i.bars, 2, 50, was.bars)),
     buffer: one(i.buffer, ['atr', 'fixed'], was.buffer), bufferAtr: num(i.bufferAtr, 0.02, 2, was.bufferAtr), stop: one(i.stop, ['range', 'atr', 'fixed'], was.stop), stopAtr: num(i.stopAtr, 0.3, 6, was.stopAtr), target: one(i.target, ['r', 'atr', 'fixed'], was.target), targetR: num(i.targetR, 0.5, 10, was.targetR), targetAtr: num(i.targetAtr, 0.3, 15, was.targetAtr),
     fixed: each(i.fixed, was.fixed, (v, o, id) => ({ buffer: num(v?.buffer, near(id), far(id), o.buffer), stop: num(v?.stop, near(id) * 10, far(id), o.stop), target: num(v?.target, near(id) * 10, far(id) * 2, o.target) })),
     size: one(i.size, ['risk', 'lots'], was.size), lots: each(i.lots, was.lots, (v, o) => num(v, 0.001, 50, o)), minutes: Math.round(num(i.minutes, 5, 2880, was.minutes)), maxSpread: each(i.maxSpread, was.maxSpread, (v, o, id) => num(v, near(id), far(id), o)), maxPending: Math.round(num(i.maxPending, 1, 6, was.maxPending)),
@@ -41,10 +42,15 @@ export function cleanBreakout(x: unknown, was: BreakoutConfig = DEFAULT_BREAKOUT
   };
 }
 
+/** What fast trading uses. Every order risks a quarter of the usual, because there are many. `cost`: the stop must be this many times what getting in and out costs. */
+export const FAST = { part: 0.25, cost: 4, open: 3, boxes: [3, 4, 5, 6, 8, 10, 12, 16, 20] } as const;
+/** The settings a look really uses. Sides, sessions, news and the widest spread stay the person's own. */
+export const paced = (c: BreakoutConfig): BreakoutConfig => (c.pace === 'fast' ? { ...c, tf: 'M1', candle: 'ai', buffer: 'atr', bufferAtr: 0.1, stop: 'range', target: 'r', targetR: 3, minutes: 10, maxPending: Math.max(4, c.maxPending), size: 'risk', oco: true } : c);
+
 /** The range the orders are built on: one candle, or a few. */
 export interface Ref { kind: 'last' | 'inside' | 'range'; tf: BreakTf; /** Open time of its first candle. */ time: number; /** Close time of its last candle. */ end: number; bars: number; high: number; low: number; /** Its height against what this many candles usually cover. Lower is quieter. */ quiet: number }
 export interface LegPlan { side: Side; entry: number; stop: number; target: number }
-export interface BreakoutPlan { id: string; symbol: string; ref: Ref; atr: number; spread: number; buffer: number; legs: LegPlan[]; expires: number; /** Closed at the market if it is still open after this long. */ holdMs: number; oco: boolean; /** Part of the usual size, when care is needed. */ mult: number; why: string }
+export interface BreakoutPlan { id: string; symbol: string; ref: Ref; atr: number; spread: number; buffer: number; legs: LegPlan[]; expires: number; /** Closed at the market if it is still open after this long. */ holdMs: number; oco: boolean; /** Part of the usual size, when care is needed. */ mult: number; /** Part of the usual risk that belongs to the pace. */ part?: number; why: string }
 export interface BreakView {
   symbol: string; /** Our price now, the middle of bid and ask. */ price: number; spread: number; /** Closed candles of the reference timeframe, oldest first. */ candles: Candle[]; now: number; caution?: Caution; outlook?: Outlook | null;
   /** Trade memory and learned rules: a reason not to take this side, or null. */ blocked?: (side: Side) => string | null;
@@ -56,12 +62,13 @@ const SESSION = { asia: 'Asia', london: 'London', newyork: 'New York' } as const
 const span = (c: Candle[]) => ({ high: Math.max(...c.map((x) => x.high)), low: Math.min(...c.map((x) => x.low)) });
 
 /** The ranges worth trading, the quietest first. Only closed candles are read, so a range never changes after it was chosen. */
-export function rangesOf(c: Candle[], atr: number, cfg: Pick<BreakoutConfig, 'candle' | 'bars' | 'tf'>): Ref[] {
+export function rangesOf(c: Candle[], atr: number, cfg: Pick<BreakoutConfig, 'candle' | 'bars' | 'tf'> & { pace?: BreakoutConfig['pace'] }): Ref[] {
   const ms = TF_MS[cfg.tf], last = c.at(-1); if (!last || !(atr > 0)) return []; const end = last.time + ms;
   const make = (kind: Ref['kind'], from: Candle[], usual: number): Ref => { const s = span(from); return { kind, tf: cfg.tf, time: from[0]!.time, end, bars: from.length, ...s, quiet: +((s.high - s.low) / (atr * usual)).toFixed(3) }; };
   const box = (n: number) => (c.length >= n ? [make('range', c.slice(-n), Math.sqrt(n))] : []);
   const inside = () => { for (let k = 2; k <= 6 && k <= c.length; k++) { const set = c.slice(-k), m = set[0]!; if (set.slice(1).every((x) => x.high <= m.high && x.low >= m.low)) return [make('inside', [m, ...set.slice(1)], 1.6)]; } return []; };
   if (cfg.candle === 'last') return [make('last', [last], 1.2)]; if (cfg.candle === 'inside') return inside(); if (cfg.candle === 'range') return box(cfg.bars);
+  if (cfg.pace === 'fast') return [...inside(), ...FAST.boxes.flatMap(box)].filter((r) => r.quiet <= 0.85 && r.high > r.low).sort((a, b) => (a.high - a.low) - (b.high - b.low));
   return [...inside().filter((r) => r.quiet <= 1), ...[6, 8, 10, 12, 16, 20].flatMap(box).filter((r) => r.quiet <= 0.85)].sort((a, b) => a.quiet - b.quiet);
 }
 /** The levels for one range. A buy fills at the ask and a sell stop closes at the ask, so the spread is added on that side. */
@@ -83,18 +90,18 @@ export function plansFor(v: BreakView, cfg: BreakoutConfig): BreakoutPlan[] | { 
   const all = atrOf(v.candles, 14), atr = all.at(-1) ?? 0, past = all.slice(-60, -1).filter((x) => x > 0), usual = past.reduce((a, b) => a + b, 0) / (past.length || 1); if (!(atr > 0)) return { skip: 'No ATR yet.' };
   if (atr / usual >= TOO_WILD) return { skip: `Too volatile: ${(atr / usual).toFixed(1)}x the usual movement.` }; if (last.high - last.low > atr * 2.6) return { skip: 'The last candle already made the move.' };
   const refs = rangesOf(v.candles, atr, cfg); if (!refs.length) return { skip: cfg.candle === 'inside' ? 'No inside bar now.' : 'No quiet range now.' };
-  const why: string[] = [], out: BreakoutPlan[] = [];
+  const why: string[] = [], out: BreakoutPlan[] = [], fast = cfg.pace === 'fast', least = fast ? FAST.cost * (v.spread + 2 * spec.slippage) : v.spread * 3;
   for (const ref of refs) {
     const { buffer, legs } = levelsFor(v.symbol, ref, atr, v.spread, cfg), name = `${KIND[ref.kind]} ${px(ref.low)} to ${px(ref.high)}`;
     if (v.price > ref.high + buffer || v.price < ref.low - buffer) { why.push(`The price already left the ${name}.`); continue; }
     const notes: string[] = [], good = legs.filter((l) => {
-      const risk = Math.abs(l.entry - l.stop); if (l.stop <= 0 || l.target <= 0 || risk < v.spread * 3) { notes.push(`${l.side}: the stop is too close for the spread`); return false; } if (risk > atr * 6) { notes.push(`${l.side}: the stop is too far away`); return false; }
+      const risk = Math.abs(l.entry - l.stop); if (l.stop <= 0 || l.target <= 0 || risk < least) { notes.push(`${l.side}: the stop is too close for the ${fast ? 'cost' : 'spread'}`); return false; } if (risk > atr * 6) { notes.push(`${l.side}: the stop is too far away`); return false; }
       if (cau.lean && (cau.lean === 'up') !== (l.side === 'buy')) { notes.push(`${l.side}: the news leans ${cau.lean}`); return false; }
       const o = v.outlook, q = o?.quality[l.side], s = o?.[l.side]; if (q?.verdict === 'useful' && s && s.chance < s.base - 0.05) { notes.push(`${l.side}: the model gives it ${pct(s.chance)}, usually ${pct(s.base)}`); return false; }
       const b = v.blocked?.(l.side); if (b) { notes.push(`${l.side}: ${b}`); return false; } return true;
     });
     if (!good.length) { why.push(notes.join('. ') || `Nothing to do at the ${name}.`); continue; }
-    out.push({ id: `${v.symbol}-${ref.tf}-${ref.end}`, symbol: v.symbol, ref, atr: Number(atr.toFixed(spec.decimals)), spread: v.spread, buffer, legs: good, expires: v.now + cfg.minutes * 60_000, holdMs: HOLD_BARS * ms, oco: cfg.oco && good.length > 1, mult: cau.sizeMult,
+    out.push({ id: `${v.symbol}-${ref.tf}-${ref.end}`, symbol: v.symbol, ref, atr: Number(atr.toFixed(spec.decimals)), spread: v.spread, buffer, legs: good, expires: v.now + cfg.minutes * 60_000, holdMs: HOLD_BARS * ms, oco: cfg.oco && good.length > 1, mult: cau.sizeMult * (fast ? FAST.part : 1), ...(fast ? { part: FAST.part } : {}),
       why: [`${ref.bars > 1 ? `${ref.bars} ${ref.tf} candles stayed` : `The last ${ref.tf} candle stayed`} between ${px(ref.low)} and ${px(ref.high)}, ${pct(ref.quiet)} of the usual width.`, ...notes.map((n) => `No ${n}.`), ...(cau.level === 'careful' ? [`Smaller size: ${cau.reasons.join(', ')}.`] : [])].join(' ') });
     if (out.length >= 3) break;
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '@bwenge/engine';
-import { DEFAULT_BREAKOUT as D, applyVerdict, cleanBreakout, cleanVerdict, judge, plansFor, rangesOf, sessionKey, stale, type BreakView, type BreakoutPlan } from './breakout.js';
+import { DEFAULT_BREAKOUT as D, FAST, paced, applyVerdict, cleanBreakout, cleanVerdict, judge, plansFor, rangesOf, sessionKey, stale, type BreakView, type BreakoutPlan } from './breakout.js';
 
 const M = 900_000, T0 = Date.UTC(2026, 11, 9, 0, 0);
 /** 60 candles that move about 4 a bar, then `quiet` ones that stay inside 2400 to 2403. */
@@ -26,13 +26,19 @@ describe('buy stop and sell stop', () => {
     const wild = market().map((c, i) => (i >= 50 && i < 59 ? { ...c, high: c.high + 40, low: c.low - 40 } : c)); expect(skip(view({ candles: wild }), { ...D, candle: 'last' })).toMatch(/Too volatile/);
     expect(skip(view({ caution: { level: 'severe', reasons: ['big news'], lean: null, sizeMult: 0 } as never }))).toMatch(/big news/);
   });
+  it('fast: the smallest range that is still worth its cost, at a quarter of the risk, never one that is too small', () => {
+    const f = paced({ ...D, pace: 'fast', sides: 'both' }); expect(f).toMatchObject({ tf: 'M1', targetR: 3, minutes: 10, size: 'risk' }); expect(paced(D)).toBe(D);
+    const mins = (step: number) => market(12).map((c, i) => { const k = (n: number) => 2400 + (n - 2400) * step; return { time: T0 + i * 60_000, open: k(c.open), high: k(c.high), low: k(c.low), close: k(c.close) }; }), look = (candles: Candle[], spread = 0.3) => plansFor({ symbol: 'XAUUSD', price: 2400 + (candles.at(-1)!.high - 2400) / 2, spread, candles, now: candles.at(-1)!.time + 65_000 }, f);
+    const big = look(mins(1)); if ('skip' in big) throw new Error(big.skip); expect(big[0]).toMatchObject({ part: FAST.part, mult: FAST.part, oco: true }); for (const l of big[0]!.legs) expect(Math.abs(l.entry - l.stop)).toBeGreaterThanOrEqual(FAST.cost * 0.5); expect(big[0]!.expires - big[0]!.legs.length * 0).toBeGreaterThan(0);
+    const tiny = look(mins(0.1)); expect('skip' in tiny && tiny.skip).toMatch(/too close for the cost/);
+  });
   it('listens to the model, the news and the trade memory for each side', () => {
     expect(first(view({ blocked: (x) => (x === 'buy' ? 'buys mostly lost here' : null) }))).toMatchObject({ oco: false, legs: [{ side: 'sell' }] }); expect(skip(view({ blocked: () => 'mostly lost' }))).toMatch(/mostly lost/);
   });
   it('ranges come only from closed candles, the quietest first', () => { const r = rangesOf(market(), 6, D); expect(r.length).toBeGreaterThan(1); expect([...r].sort((a, b) => a.quiet - b.quiet)).toEqual(r); });
   it('waiting orders are taken off before news and outside the chosen sessions', () => { const v = view(); expect(stale(v, D, null)).toBeNull(); expect(stale(v, D, 'US jobs report soon.')).toBe('US jobs report soon.'); expect(stale(v, { ...D, news: false }, 'x')).toBeNull(); expect(stale(v, { ...D, sessions: { asia: false, london: false, newyork: false } }, null)).toMatch(/off/); });
   it('settings that make no sense keep the old value or the nearest one allowed', () => {
-    expect(cleanBreakout({ tf: 'M1', sides: 'up', bars: 999, minutes: -5, maxPending: '3', oco: 'no', bufferAtr: NaN, lots: { XAUUSD: 'x', BTCUSD: 0.2 } })).toMatchObject({ tf: 'M15', sides: 'both', bars: 50, minutes: 5, maxPending: 3, oco: true, bufferAtr: 0.15, lots: { XAUUSD: 0.01, BTCUSD: 0.2 } }); expect(cleanBreakout(null)).toEqual(D);
+    expect(cleanBreakout({ tf: 'M1', sides: 'up', bars: 999, minutes: -5, maxPending: '3', oco: 'no', bufferAtr: NaN, lots: { XAUUSD: 'x', BTCUSD: 0.2 } })).toMatchObject({ tf: 'M1', sides: 'both', bars: 50, minutes: 5, maxPending: 3, oco: true, bufferAtr: 0.15, lots: { XAUUSD: 0.01, BTCUSD: 0.2 } }); expect(cleanBreakout(null)).toEqual(D);
   });
   it('the AI can only narrow a plan: refuse it, drop a side, wait less, never change a price', async () => {
     const plans = plansFor(view(), D) as BreakoutPlan[], now = view().now, ask = (text: string) => judge({ ask: async () => ({ text }) } as never, plans, ['Session: London.'], 120);
