@@ -12,3 +12,4 @@ export * from './hyperliquid.js';
 export * from './kraken.js';
 export * from './binance.js';
 export * from './brokerNames.js';
+export * from './names.js';

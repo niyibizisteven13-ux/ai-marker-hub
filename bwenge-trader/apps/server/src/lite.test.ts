@@ -26,6 +26,10 @@ const ask = (x: Partial<LiteAsk> = {}): LiteAsk => ({ user: 'u', question: 'why?
 const up = async (o: Parameters<typeof createLite>[0]) => { const l = createLite(o); await l.check(); return l; };
 
 describe('Lite', () => {
+  it('keeps answers, tool choices and its own reading apart in the memory of the model, when there is room', async () => {
+    const run = async (total: number) => { const m = model(['All is calm.']), f = ((u: string, i?: RequestInit) => (String(u).endsWith('/props') ? Promise.resolve(new Response(JSON.stringify({ total_slots: total }))) : m.f(u, i))) as typeof fetch, l = await up({ url: 'http://x', fetcher: f }); await new Promise((r) => setTimeout(r, 5)); await l.ask(ask()); await l.pick({ system: 's', messages: [], max: 5 }); await l.pick({ system: 's', messages: [], max: 5, background: true }); l.stop(); return m.seen.map((x) => x.id_slot); };
+    expect(await run(3)).toEqual([0, 1, 2]); expect(await run(1)).toEqual([undefined, undefined, undefined]);
+  });
   it('streams whole words, and asks for no thinking', async () => {
     const { f, seen } = model(['Gold is at 2403.70 now.']), l = await up({ url: 'http://x/', fetcher: f }), got: string[] = []; const r = await l.ask(ask({ onText: (t) => got.push(t) }));
     expect(r.text).toBe('Gold is at 2403.70 now.'); expect(got.join('')).toBe(r.text); expect(got.length).toBeGreaterThan(3); expect(got.some((t) => /240$|2403\.$/.test(t))).toBe(false); expect(r.spent).toEqual({ input: 50, output: 9 });

@@ -42,3 +42,14 @@ describe('scripts', () => {
   it('every start runs, also with other numbers', () => { for (const s of STARTS) { expect(pineFault(s.code(s.numbers)), s.name).toBeNull(); expect(pineFault(s.code(s.numbers.map((n) => n + 3))), s.name).toBeNull(); } });
   it('gives one at once only when nothing more was asked', () => { expect(nearest('EMA 20 and 50 cross')).toMatchObject({ whole: true, start: { name: 'EMA cross' } }); expect(nearest('EMA 20 and 50 cross')!.code).toMatch(/int\(20[\s\S]*int\(50/); expect(nearest('ema cross with rsi filter')!.whole).toBe(false); expect(nearest('sma 10 and sma 30 cross strategy')!.whole).toBe(false); expect(nearest('a poem about rain')).toBeNull(); });
 });
+
+describe('the app itself', () => {
+  it('answers the state of the market from the numbers, and leaves the rest', () => { for (const q of ['is the trend up?', 'what is the trend on 4h', 'is gold bullish', 'price?', 'which way is gold going', 'is the market open?']) expect([q, tools(q)]).toEqual([q, ['market_now']]); for (const q of ['Which way does a triangle break?', 'why is the trend up?', 'will the trend change?', 'is the trend strong enough to buy?', 'what is the trend of bitcoin']) expect([q, tools(q)?.includes('market_now') ?? false]).toEqual([q, false]); expect(tools('What should I do on this market?')).toEqual(['signal_now']); });
+  it('knows a question from an alert', () => { expect(tools('tell me if the trend is up') ?? []).not.toContain('ask_price'); expect(tools('tell me if it breaks 2410')).toEqual(['set_watch']); expect(tools('tell me when it moves')).toEqual(['ask_price']); });
+  const at = { symbol: 'XAUUSD' as const, price: 2403.7 };
+  it('does what the rules read, and lets the model use only what is easy to undo', () => {
+    expect(route('add RSI and EMA 50', at)).toEqual({ jobs: [{ tool: 'use_app', input: { acts: [{ do: 'study', id: 'rsi', on: true }, { do: 'study', id: 'ema', on: true, nums: [50] }] } }], exact: true }); expect(route('where is the screener?', at)?.jobs[0]?.tool).toBe('app_help');
+    const pick = (o: object, q = 'make it calmer') => cleanPlan(JSON.stringify({ tools: ['use_app'], ...o }), q, at).jobs; expect(pick({ do: 'remove all indicators' })[0]?.input).toEqual({ acts: [{ do: 'nostudies' }] });
+    for (const d of ['set risk to 10%', 'close all my trades', 'cancel all my alerts', 'email me new signals', 'buy gold', 'delete my account', '', 'open bitcoin']) expect([d, pick({ do: d })]).toEqual([d, []]);
+  });
+});

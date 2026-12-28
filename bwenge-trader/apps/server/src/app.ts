@@ -15,7 +15,7 @@ import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
 import { isSymbolId, marketStatus, releaseOf, specOf, statusFor, type SymbolId } from '@bwenge/data';
-import type { CheckedPlan } from '@bwenge/core';
+import { viewLine, type CheckedPlan } from '@bwenge/core';
 import { BT_TFS, normalizeParams } from './backtester.js';
 import type { Lite } from './lite.js';
 import { AiError, ownBrain, type Analyst, type AiTurn } from './ai.js';
@@ -315,7 +315,7 @@ export function createApp(opts: AppOptions) {
       return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson'), line = (o: object) => { if (res.writableEnded || res.destroyed) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify(o)}\n`); };
-      const live = { signal: gone.signal, ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
+      const view = viewLine(body?.view, isSymbolId), live = { signal: gone.signal, ...(view ? { view } : {}), ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
       if (lite) {
         const more = { lite: { more: lite.more, ...(lite.why ? { why: lite.why } : {}) } }, sees = (id: string) => !opts.access || opts.access.sees(user, id), as = (r: Awaited<ReturnType<Analyst['chat']>>) => ({ ...r, ...more }) as Awaited<ReturnType<Analyst['chat']>>;
         if (path === '/api/ai/analyse') { asked = 'Analyse now'; const r = brain.call(symbol, (id) => sees(id) || !!opts.access?.openSignal(user, id)); return r === 'shut' ? json(res, 402, { error: 'Your free signal is used.', wall: 'signal' }) : await finish(as(r), 'analyse'); }

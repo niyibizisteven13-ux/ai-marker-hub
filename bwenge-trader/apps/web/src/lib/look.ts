@@ -19,6 +19,7 @@ export function parseLook(raw: string | null): Look {
 }
 const KEY = 'bwenge.look.v1', subs = new Set<() => void>(); let look = (() => { try { return parseLook(localStorage.getItem(KEY)); } catch { return DEFAULT_LOOK; } })();
 export const setLook = (p: Partial<Look>) => { look = { ...look, ...p }; try { localStorage.setItem(KEY, JSON.stringify(look)); } catch { /* ignore */ } subs.forEach((f) => f()); };
+export const getLook = () => look;
 export const useLook = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => look, () => DEFAULT_LOOK);
 
 /** One Heikin Ashi candle: the average of the real one, opening in the middle of the last. */

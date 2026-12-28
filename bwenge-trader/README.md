@@ -263,6 +263,14 @@ Qwen3.5 (Apache 2.0), run by llama.cpp as the service `fidx-lite`, reachable onl
 - **Sharing one server.** One answer at a time (`LITE_SLOTS`), eight people may wait, 100 answers a day each (`LITE_PER_DAY`).
 - **The exam.** `LITE_URL=http://127.0.0.1:8099 node apps/server/dist/lite-exam.mjs` asks 59 questions through the real code and checks every answer by rule. Run it before changing the model or its rules. Add `name agent` to test 91 requests for the right tools instead; add a line to `agentExam.ts` for every request that went wrong.
 
+## The app by request (`appMap.ts`)
+
+- **One map.** `packages/app-core/src/appMap.ts` lists every page, box and button: its names, what it is for, where it is on a computer and on a phone. A new panel needs a line there; a test fails when something listed cannot be opened, or when an indicator, chart type, layout, range or time zone is missing.
+- **Commands.** `readApp` reads a sentence ("add EMA 20, 50 and 200", "replay from March", "Ouvre les paramètres") and gives back what to do. It acts only when it understood all of it. The page does it at once, with no model and no credits. What is left of the sentence goes to the AI.
+- **In other words.** When the rules do not know the sentence, Lite names a short command, and the same rules read that. The main AI has the same tools: `use_app` and `app_help`.
+- **Limits.** Nothing there can place an order, pay, show a key or sign out. Cancelling alerts and closing paper trades asks first, and so does a setting the AI chose. A trade still needs the person's own yes.
+- **Speed.** The time goes into reading, not writing. Lite now gets the person's record and old talks only when the question is about them, and the model keeps answers, tool choices and its own news reading in three places (`-np 3 --kv-unified`), so they do not push each other out. Trend, price and open or closed are answered from the numbers.
+
 ## News mind (learns what news does to prices)
 
 It works on the server day and night, with nobody at the screen. `newsMind.ts`, state in `data/news-mind.json`.
