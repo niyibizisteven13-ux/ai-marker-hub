@@ -4,7 +4,7 @@ import { signedOut } from './net.js';
 export interface OwnKey { provider: string; name: string; model: string; models: string[]; last4: string; bad: boolean; /** The one that answers now. */ on: boolean }
 export interface AccessState {
   limited: boolean; plan: string | null; ads: boolean; aiLeft: number | null; /** Of how many a month, on a plan. */ aiOf: number | null; until: number | null; signalsLeft: number | null; opened: string[]; /** Set when the plan is a Bwenge one. */ upgradeUrl: string | null;
-  key: OwnKey | null; keys: OwnKey[]; providers: Array<{ id: string; name: string; keys: string }>; /** The server has an AI of its own. */ aiReady: boolean; admin: boolean; /** Something can be paid with. */ pays: boolean; /** One line from the owner, for everybody. */ notice?: string | null;
+  key: OwnKey | null; keys: OwnKey[]; providers: Array<{ id: string; name: string; keys: string }>; /** The server has an AI of its own. */ aiReady: boolean; admin: boolean; /** In the first month of their account. */ fresh?: boolean; /** Something can be paid with. */ pays: boolean; /** One line from the owner, for everybody. */ notice?: string | null;
 }
 export type PayWay = 'card' | 'momo' | 'binance' | 'hand';
 export interface Shop { plans: Array<{ id: string; name: string; usd: number; ai: number }>; ways: PayWay[]; test?: boolean }

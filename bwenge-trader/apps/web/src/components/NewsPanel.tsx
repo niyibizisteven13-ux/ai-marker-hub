@@ -4,6 +4,7 @@ import { Icon } from '@bwenge/ui';
 import { ago, sidePct, useMarkSeen, type MarketRow, type News, type NewsEvent, type NewsItem } from '../lib/markets.js';
 import { mdHm } from '../lib/tz.js';
 import { AdLine } from './Access.js';
+import { useAccess } from '../lib/access.js';
 import { Moves, ReleaseCard } from './ReleaseCard.js';
 
 const HOUR = 3_600_000;
@@ -14,6 +15,10 @@ export const mainRelease = (events: NewsEvent[], now: number): NewsEvent | null 
 };
 
 const Day = ({ v }: { v: number[] }) => { const lo = Math.min(...v), hi = Math.max(...v); return <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden><path d={v.map((n, i) => `${i ? 'L' : 'M'}${((i / (v.length - 1)) * 100).toFixed(1)} ${(28 - ((n - lo) / (hi - lo || 1)) * 26).toFixed(1)}`).join('')} fill="none" stroke="#fff" strokeWidth="1.4" vectorEffect="non-scaling-stroke" /></svg>; };
+const SHOWN = 'bwenge.release', WEEK = 168 * HOUR;
+const cardDue = () => { try { const t = Number(localStorage.getItem(SHOWN)), ago = Date.now() - t; return !t || ago >= WEEK || ago < 0; } catch { return true; } };
+const cardShown = () => { try { localStorage.setItem(SHOWN, String(Date.now())); } catch { /* private window */ } };
+
 /** The story's own picture. Without one, the market it is about: its real line of the last day. */
 function Picture({ x, rows, big }: { x: NewsItem; rows: MarketRow[] | null; big?: boolean }) {
   const [gone, setGone] = useState(false), id = x.tags.find((t): t is SymbolId => isSymbolId(t)), row = id && rows?.find((r) => r.id === id && r.spark.length > 5);
@@ -29,7 +34,11 @@ export function NewsPanel({ news, symbol, rows }: { news: News | null; symbol: S
   const [mine, setMine] = useState(false), [now, setNow] = useState(Date.now()), [pick, setPick] = useState<string | null>(null), sp = specOf(symbol); useMarkSeen(news?.items[0]?.time);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
   if (!news) return <div className="mk" data-testid="news"><p className="mk-note">No news yet.</p></div>;
-  const key = (e: NewsEvent) => `${e.time}${e.title}`, events = news.events.filter((e) => e.time > now - 18 * HOUR && (mine ? sp.events.includes(e.country) : e.impact === 'high' || !!e.about)), main = events.find((e) => key(e) === pick && e.about) ?? mainRelease(events, now), next = events.filter((e) => e !== main && e.time > now - 10 * 60_000).slice(0, 4);
+  const key = (e: NewsEvent) => `${e.time}${e.title}`, events = news.events.filter((e) => e.time > now - 18 * HOUR && (mine ? sp.events.includes(e.country) : e.impact === 'high' || !!e.about)), main = events.find((e) => key(e) === pick && e.about) ?? mainRelease(events, now), name = (e: NewsEvent) => e.about?.name ?? e.title;
+  // For someone in their first month the full card opens by itself once a week, and is gone the next time News is opened. After that a tap on its line in the list opens it.
+  const fresh = !!useAccess()?.fresh, [due] = useState(cardDue), full = !!main && (key(main) === pick || (fresh && due && !pick)); useEffect(() => { if (full && due) cardShown(); }, [full, due]);
+  // Several speeches or numbers with one name are one line: the next of them.
+  const next = [...(main && !full ? [main] : []), ...events.filter((e) => e !== main && e.time > now - 10 * 60_000)].filter((e, i, all) => !(full && name(e) === name(main!)) && all.findIndex((x) => name(x) === name(e) && x.country === e.country) === i).slice(0, 4);
   const items = news.items.filter((x) => !mine || newsMatters(x.tags, sp)).slice(0, 80), lead = items.slice(0, 6).find((x) => x.pic && x.level === 3) ?? items.slice(0, 6).find((x) => x.pic) ?? null, list = items.filter((x) => x !== lead);
   const foot = (x: NewsItem) => <small className="ns-foot"><time dateTime={new Date(x.time).toISOString()}>{ago(x.time, now)}</time><span>{x.source}</span>{!x.read?.moves.length && newsLabels(x.tags).slice(0, 2).map((t) => <span key={t.label}>{t.label}</span>)}</small>;
   const story = (x: NewsItem) => <li key={x.id}><Open x={x} className="ns"><span className="ns-text"><span className={x.level === 3 ? 'ns-t big' : 'ns-t'}>{x.title}</span><Read x={x} />{foot(x)}</span><Picture x={x} rows={rows} /></Open></li>;
@@ -37,8 +46,8 @@ export function NewsPanel({ news, symbol, rows }: { news: News | null; symbol: S
     <div className="mk nws" data-testid="news">
       <div className="mk-views" role="group" aria-label="Show"><button className={!mine ? 'on' : ''} aria-pressed={!mine} onClick={() => setMine(false)}>All</button><button className={mine ? 'on' : ''} aria-pressed={mine} onClick={() => setMine(true)}>{sp.name}</button></div>
       {lead && <Open x={lead} className="ns-lead"><Picture x={lead} rows={rows} big /><h2>{lead.title}</h2><Read x={lead} />{foot(lead)}</Open>}
-      {(main || next.length > 0) && <section className="ns-cal" aria-label="Coming up">{main && <ReleaseCard key={key(main)} e={main} now={now} />}
-        {next.length > 0 && <ul>{next.map((e) => { const inside = <><b>{e.country}</b><span>{e.about?.name ?? e.title}</span><small title={mdHm(e.time)}>{e.time > now ? untilText(e.time - now) : 'now'}</small></>; return <li key={key(e)}>{e.about ? <button onClick={() => setPick(key(e))}>{inside}</button> : <div>{inside}</div>}</li>; })}</ul>}</section>}
+      {(main || next.length > 0) && <section className="ns-cal" aria-label="Coming up">{main && full && <ReleaseCard key={key(main)} e={main} now={now} />}
+        {next.length > 0 && <ul>{next.map((e) => { const inside = <><b>{e.country}</b><span>{e.about?.name ?? e.title}</span><small title={mdHm(e.time)}>{e.time > now ? untilText(e.time - now) : 'out'}</small></>; return <li key={key(e)}>{e.about ? <button onClick={() => setPick(key(e))}>{inside}</button> : <div>{inside}</div>}</li>; })}</ul>}</section>}
       {items.length === 0 ? <><AdLine big /><p className="mk-note">{mine ? `No ${sp.name} headlines yet.` : 'No headlines yet.'}</p></> : <><ul className="nsl">{list.slice(0, 3).map(story)}</ul><AdLine big /><ul className="nsl">{list.slice(3).map(story)}</ul></>}
     </div>
   );
