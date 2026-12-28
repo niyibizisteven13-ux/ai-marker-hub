@@ -4,13 +4,14 @@ import { post } from '../lib/access.js';
 import { Ads } from './admin/Ads.js';
 import { AskHost, type AdSend, type Desk, type Send } from './admin/kit.js';
 import { Money, Prices } from './admin/Money.js';
+import { Models } from './admin/Models.js';
 import { People } from './admin/People.js';
 import { Activity, BotPage, Controls, System, Today, type Page } from './admin/Platform.js';
 import '../access.css';
 import '../markets.css';
 import '../admin.css';
 
-const PAGES: Array<[Page, string, IconName]> = [['today', 'Today', 'live'], ['money', 'Money', 'dollar'], ['people', 'People', 'list'], ['ads', 'Ads', 'external'], ['prices', 'Prices', 'scale'], ['bot', 'Bot', 'bolt'], ['controls', 'Controls', 'sliders'], ['activity', 'Activity', 'clock'], ['system', 'System', 'layers']];
+const PAGES: Array<[Page, string, IconName]> = [['today', 'Today', 'live'], ['money', 'Money', 'dollar'], ['people', 'People', 'list'], ['ads', 'Ads', 'external'], ['prices', 'Prices', 'scale'], ['models', 'Models', 'ai'], ['bot', 'Bot', 'bolt'], ['controls', 'Controls', 'sliders'], ['activity', 'Activity', 'clock'], ['system', 'System', 'layers']];
 const here = (): Page => PAGES.find(([k]) => k === location.hash.slice(1))?.[0] ?? 'today';
 
 /** The owner's desk, at /admin: money, people, ads, prices, the bot and every switch of the platform. */
@@ -29,7 +30,7 @@ export function Admin() {
       <div className="ad-out"><a href="/"><Icon name="candle" size={18} /><span>Charts</span></a><form method="post" action="/logout"><button><Icon name="x" size={18} /><span>Sign out</span></button></form></div></nav>
     {more && <div className="ad-veil" onClick={() => setMore(false)} aria-hidden />}
     <div className="ad-page">{error && <p className="aerr ad-err" role="alert">{error}</p>}
-      {!d ? <div className="ax-wait" aria-busy /> : <main key={page}>{page === 'today' ? <Today d={d} send={send} go={go} /> : page === 'money' ? <Money d={d} send={send} /> : page === 'people' ? <People d={d} send={send} find={(q) => { if (word.current === q) return; word.current = q; void load(); }} /> : page === 'ads' ? <Ads d={d} send={ads} fail={setError} /> : page === 'prices' ? <Prices d={d} send={send} ads={ads} /> : page === 'bot' ? <BotPage /> : page === 'controls' ? <Controls d={d} send={send} /> : page === 'activity' ? <Activity d={d} /> : <System d={d} />}</main>}</div>
+      {!d ? <div className="ax-wait" aria-busy /> : <main key={page}>{page === 'today' ? <Today d={d} send={send} go={go} /> : page === 'money' ? <Money d={d} send={send} /> : page === 'people' ? <People d={d} send={send} find={(q) => { if (word.current === q) return; word.current = q; void load(); }} /> : page === 'ads' ? <Ads d={d} send={ads} fail={setError} /> : page === 'prices' ? <Prices d={d} send={send} ads={ads} /> : page === 'models' ? <Models fail={setError} /> : page === 'bot' ? <BotPage /> : page === 'controls' ? <Controls d={d} send={send} /> : page === 'activity' ? <Activity d={d} /> : <System d={d} />}</main>}</div>
   </div>;
 }
 const LOST = 'Could not reach the server.';

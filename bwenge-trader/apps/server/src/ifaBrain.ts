@@ -52,7 +52,7 @@ interface Book { /** Candle times at which people traded: waiting to be learned,
  */
 export class IfaBrain {
   private net: IfaNet; private worker: Worker | null = null; private waiting = new Map<number, { ok: (r: Reply) => void; no: (e: Error) => void }>(); private n = 0; private books = new Map<string, Book>(); private views = new Map<string, IfaView>(); private busy = new Set<string>(); private looking = new Map<string, Promise<IfaView | null>>(); private ideas = new Map<string, IfaIdea | null>(); private recent = new Map<string, Float32Array>();
-  constructor(private o: { file: string; workerFile?: string; /** Where it keeps what it learned, one file for each market. */ dir?: string; now?: () => number; log?: (m: string) => void }) { this.net = new IfaNet(readFileSync(o.file)); }
+  constructor(private o: { file: string; workerFile?: string; /** Where it keeps what it learned, one file for each market. */ dir?: string; now?: () => number; log?: (m: string) => void; /** It has just studied a market. */ onLearn?: (sym: string) => void }) { this.net = new IfaNet(readFileSync(o.file)); }
   get about(): NetInfo { return this.net.info; }
   private ask(a: Ask): Promise<Reply> {
     if (!this.o.workerFile || !existsSync(this.o.workerFile)) return new Promise((ok, no) => setImmediate(() => { try { ok(answer(this.net, a)); } catch (e) { no(e as Error); } }));
@@ -97,7 +97,7 @@ export class IfaBrain {
       } b.asked = wait;
       if (end >= from) b.done = c[end]!.time; b.moments = [...b.moments, ...added].sort((p, q) => p.t - q.t).slice(-KEEP); const m = b.moments, h = new Float32Array(m.length * d); m.forEach((x, i) => h.set(x.h, i * d));
       b.heads = await this.ask({ do: 'learn', t: Float64Array.from(m, (x) => x.t), h, buy: Float32Array.from(m, (x) => x.buy ?? NaN), sell: Float32Array.from(m, (x) => x.sell ?? NaN), weight: Float32Array.from(m, (x) => x.weight ?? 1), knownUntil: this.net.info.knownUntil }) as { buy: Lesson; sell: Lesson };
-      b.learnedAt = now; this.save(sym); this.o.log?.(`IFA brain ${sym}: ${added.length} new moments, ${m.length} in all; buy ${b.heads.buy.quality.verdict} (${b.heads.buy.quality.auc})${b.heads.buy.learned ? ', improved' : ''}, sell ${b.heads.sell.quality.verdict} (${b.heads.sell.quality.auc})${b.heads.sell.learned ? ', improved' : ''}`); return true;
+      b.learnedAt = now; this.save(sym); this.o.log?.(`IFA brain ${sym}: ${added.length} new moments, ${m.length} in all; buy ${b.heads.buy.quality.verdict} (${b.heads.buy.quality.auc})${b.heads.buy.learned ? ', improved' : ''}, sell ${b.heads.sell.quality.verdict} (${b.heads.sell.quality.auc})${b.heads.sell.learned ? ', improved' : ''}`); this.o.onLearn?.(sym); return true;
     } finally { this.busy.delete(sym); }
   }
   /** Someone opened a paper trade on this market at this time. Only the market and the candle are kept, each once. */

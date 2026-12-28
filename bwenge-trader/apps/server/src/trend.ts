@@ -33,13 +33,16 @@ export function fitMoves(r: MoveRow[], half?: { days: number; now: number }): nu
 }
 /** How the forecast improves itself: it learns again with the newest year counting most, and the last nine weeks, which the new one has not seen, decide. */
 export const IMPROVE = { half: 365, test: 63, every: 7 } as const;
-/** The weights to use from now on, or null when the ones in use are as good. The new one must win by more than luck. */
-export function improve(w: number[], rows: MoveRow[]): number[] | null {
+/** One lesson: the weights to use from now on (null when the ones in use are as good; the new one must win by more than luck), and how much of the last nine weeks is explained by the one in use after it, by the one before, and by the last month alone. */
+export interface MoveLesson { w: number[] | null; score: number; was: number; plain: number }
+export function judgeMoves(w: number[], rows: MoveRow[]): MoveLesson | null {
   if (!rows.length) return null; const last = rows.reduce((a, r) => Math.max(a, r.day), 0), cut = last - IMPROVE.test, teach = rows.filter((r) => r.day + 7 <= cut), test = rows.filter((r) => r.day > cut); if (teach.length < 2000 || test.length < 200) return null;
   const next = fitMoves(teach, { days: IMPROVE.half, now: cut }), weeks = new Map<number, number[]>(); for (const r of test) { const k = Math.floor((r.day - cut) / 7), gain = (sayMove(w, r.x) - r.y) ** 2 - (sayMove(next, r.x) - r.y) ** 2; weeks.set(k, [...(weeks.get(k) ?? []), gain]); }
-  const g = [...weeks.values()].map((v) => v.reduce((a, b) => a + b, 0) / v.length), mean = g.reduce((a, b) => a + b, 0) / g.length, err = Math.sqrt(g.reduce((a, b) => a + (b - mean) ** 2, 0) / (g.length * (g.length - 1)));
-  return mean > err ? fitMoves(rows, { days: IMPROVE.half, now: last }) : null;
+  const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length, g = [...weeks.values()].map(avg), mean = avg(g), err = Math.sqrt(g.reduce((a, b) => a + (b - mean) ** 2, 0) / (g.length * (g.length - 1))), better = mean > err;
+  const mid = avg(test.map((r) => r.y)), all = avg(test.map((r) => (r.y - mid) ** 2)) || 1, part = (say: (r: MoveRow) => number) => 1 - avg(test.map((r) => (say(r) - r.y) ** 2)) / all;
+  const was = part((r) => sayMove(w, r.x)); return { w: better ? fitMoves(rows, { days: IMPROVE.half, now: last }) : null, score: better ? part((r) => sayMove(next, r.x)) : was, was, plain: part((r) => r.x[3]!) };
 }
+export const improve = (w: number[], rows: MoveRow[]): number[] | null => judgeMoves(w, rows)?.w ?? null;
 /** The trained forecast. */
 export interface MoveModel { w: number[]; trainedAt: number; samples: number; /** How much of the difference between weeks it explains on weeks it never saw, next to simply repeating last month. */ score: number; plain: number }
 /** The size of a usual day over the next week, as a part of the price. */

@@ -9,6 +9,7 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { bucketOf, TF_MS, type Candle, type Timeframe } from '@bwenge/engine';
 import { cleanSubscription, type PushSubscription, type SendResult } from '@bwenge/notify';
 import type { BacktestApi } from './btHistory.js';
+import type { Models } from './models.js';
 import type { RunLog } from './runlog.js';
 import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
@@ -65,6 +66,7 @@ type MemInfo = { size: number; wins: number; builtAt: number; building: boolean;
 export interface MemoryApi { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation; csv(onlyWon: boolean, book?: 'signals' | 'moves', symbol?: SymbolId): string; /** The book of every possible buy and sell. */ moves?: { info(symbol?: SymbolId): MemInfo; evaluate(symbol?: SymbolId): import('./memory.js').Evaluation } }
 export interface AppOptions {
   /** The IFA brain's idea for a market, or null. */
+  /** How the models do, for the owner. */ models?: Models;
   /** What /healthz says this is, so an update can be checked from outside. */ version?: string;
   ifa?: (symbol: SymbolId) => Promise<import('./ifaBrain.js').IfaIdea | null>;
   /** Where the candle cache is kept between restarts, so the chart is instant even right after one (the first answer is the saved candles; fresh ones follow). */
@@ -326,7 +328,7 @@ export function createApp(opts: AppOptions) {
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await brain.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await brain.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
-    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (code === 'STOPPED' && wrote > 0) held?.(true); if (own && code === 'KEY') opts.access!.keyRefused(user); if (paying && e instanceof AiError && e.spent && brain.model) await opts.billing!.charge(me!.u, { model: brain.model, ...e.spent }).catch(() => null); if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : code === 'KEY' || code === 'PAY' ? 402 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.', ...(code === 'KEY' || code === 'PAY' ? { wall: 'key' } : {}) }); }
+    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (code === 'STOPPED' && wrote > 0) held?.(true); if (own && code === 'KEY') opts.access!.keyRefused(user); if (paying && e instanceof AiError && e.spent && brain.model) await opts.billing!.charge(me!.u, { model: brain.model, ...e.spent }).catch(() => null); if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ...(lite ? { usage: { model: 'lite', input: 0, output: 0 } } : {}), ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : code === 'KEY' || code === 'PAY' ? 402 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.', ...(code === 'KEY' || code === 'PAY' ? { wall: 'key' } : {}) }); }
   }
   const btHits = new Map<string, number[]>();
   /** Real-history backtest: same sign-in as everything else, a few runs per person per 10 minutes, one at a time on the server. */
@@ -435,11 +437,12 @@ export function createApp(opts: AppOptions) {
   /** The owner's desk. */
   async function deskRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (!canControlBot(req)) return json(res, 403, { error: 'Only the owner can open this.' }); if (req.method === 'GET' || req.method === 'HEAD') {
+      if (path === '/api/admin/models') return opts.models ? json(res, 200, opts.models.view()) : json(res, 503, { error: 'Not running on this server.' });
       if (path === '/api/admin/money.csv') return send(res, 200, desk.csv(), 'text/csv; charset=utf-8', { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="fidxtrade-money-${new Date(now()).toISOString().slice(0, 10)}.csv"` });
       return json(res, 200, desk.view(new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? ''));
     }
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); }
-    const what = path.slice('/api/admin/'.length); if (what === 'close' && body?.id === whoIs(req)?.u) return json(res, 409, { error: 'That is your own account.' }); const r = desk.act(what, body); if ('error' in r) return json(res, 409, r); wrote(req, r.done); return json(res, 200, desk.view());
+    const what = path.slice('/api/admin/'.length); if (what === 'models/check') { if (!opts.models) return json(res, 503, { error: 'Not running on this server.' }); void opts.models.check(body?.which === 'main' ? 'main' : 'lite'); return json(res, 200, opts.models.view()); } if (what === 'close' && body?.id === whoIs(req)?.u) return json(res, 409, { error: 'That is your own account.' }); const r = desk.act(what, body); if ('error' in r) return json(res, 409, r); wrote(req, r.done); return json(res, 200, desk.view());
   }
   /** Coming and just passed releases, with what they are, what usually follows and the last twelve months. */
   const eventsNow = () => (opts.wire?.events() ?? []).map((e) => { const rel = releaseOf(e.title, e.country); if (!rel) return e; const past = rel.series ? opts.macro?.figures()[rel.series] : undefined, got = rel.series ? opts.macro?.actual(rel.series, e.time) : null; return { ...e, about: { key: rel.key, name: rel.name, what: rel.what, higher: rel.higher, rank: rel.rank, ...(past?.length ? { past: past.slice(-12) } : {}), ...(got ? { actual: got.value } : {}) } }; });

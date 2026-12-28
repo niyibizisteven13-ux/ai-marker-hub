@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { SYMBOL_IDS, specOf } from '@bwenge/data';
 import type { Candle, Timeframe } from '@bwenge/engine';
-import { DAY, IMPROVE, RULES, daysOf, equityOf, holdOf, improve, newTrendBook, rebalance, rowsOf, stopOut, viewOf, type MoveModel, type TrendBook, type View } from './trend.js';
+import { DAY, IMPROVE, RULES, daysOf, equityOf, holdOf, judgeMoves, newTrendBook, rebalance, rowsOf, stopOut, viewOf, type MoveLesson, type MoveModel, type TrendBook, type View } from './trend.js';
 
 const QUARTER = 900_000, r2 = (n: number) => Math.round(n * 100) / 100;
-export interface TrendOpts { file: string; model: MoveModel; /** Closed candles, oldest first. Throws when the source does not answer. */ candles: (symbol: string, tf: Timeframe, limit: number) => Promise<Candle[]>; on: () => boolean; note?: (symbol: string, text: string) => void; log?: (m: string) => void; now?: () => number; coins?: string[]; /** 4-hour candles each coin is taught with, about five years. */ years?: number }
+export interface TrendOpts { file: string; model: MoveModel; /** Closed candles, oldest first. Throws when the source does not answer. */ candles: (symbol: string, tf: Timeframe, limit: number) => Promise<Candle[]>; on: () => boolean; note?: (symbol: string, text: string) => void; log?: (m: string) => void; now?: () => number; coins?: string[]; /** 4-hour candles each coin is taught with, about five years. */ years?: number; /** It has just studied, and this is what came of it. */ onLearn?: (l: MoveLesson, days: number) => void }
 /** Runs the trend brain live: one decision a day at real prices, and its emergency stops every 15 minutes. Paper money in its own file. */
 export class TrendDesk {
   private book: TrendBook; private views: Record<string, View> = {}; private prices: Record<string, { p: number; at: number }> = {}; private slot = -1; private checked = 0; private busy = false; private model: MoveModel; /** When it last tried to improve, and how often it did. */ private tried = 0; private better = 0; readonly coins: string[];
@@ -32,7 +32,7 @@ export class TrendDesk {
   /** Once a week it learns from the newest years again, and keeps the result only when it is better on weeks the new one never saw. One coin at a time, in the background. */
   private async learn(now: number) {
     if (now - this.tried < IMPROVE.every * DAY) return; const rows = []; for (const s of this.coins) try { rows.push(...rowsOf(daysOf(await this.o.candles(s, 'H4', this.o.years ?? 11_000)))); } catch { this.o.log?.('trend brain: could not learn this time, trying again'); return; }
-    this.tried = now; const w = improve(this.model.w, rows); if (w) { this.model = { ...this.model, w, trainedAt: now, samples: rows.length }; this.better++; } this.o.log?.(`trend brain: learned from ${rows.length} past days, ${w ? 'better, kept' : 'not better, stays as it was'}`);
+    this.tried = now; const l = judgeMoves(this.model.w, rows), w = l?.w; if (w) { this.model = { ...this.model, w, trainedAt: now, samples: rows.length }; this.better++; } this.o.log?.(`trend brain: learned from ${rows.length} past days, ${w ? 'better, kept' : 'not better, stays as it was'}`); if (l) this.o.onLearn?.(l, rows.length);
   }
   private async decide(now: number) {
     const day = Math.floor(now / DAY) - 1; if (day <= this.book.last) return; let failed = 0; const views: Record<string, View> = {};

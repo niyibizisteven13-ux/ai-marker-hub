@@ -224,7 +224,7 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 
 `bash bwenge-trader/deploy/update.sh` on the server gets the newest main, builds, restarts, and then asks the running site which version it is. `update.sh lite` installs Lite too. It never deletes changes made on the server: it stops and names them. From outside, `/healthz` says the version and whether Lite is ready (`null` means it is not set up).
 
-How the brains think and learn is shown to the owner only, in Admin > Bot. Other people see the results.
+How the brains think and learn is shown to the owner only. Other people see the results. **Admin > Models** has every model on one page: whether the free AI and the main AI answer (with a button that asks a real question), and for each brain its score day by day on candles it had not studied, next to guessing. The server asks the free AI itself when nobody did for an hour; after two failures in a row the owner gets an email. The history is in `models.json` in the data folder.
 
 ## Trend brain (coins, over weeks)
 
