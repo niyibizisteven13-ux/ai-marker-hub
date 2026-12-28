@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { AiError, createClaude, type Claude, type ClaudeMessage, type Spent } from './claude.js';
 /** While a person's own AI answers, it is the one asked, in every tool turn of that answer and in no other. */
 export const ownBrain = new AsyncLocalStorage<Claude>();
+import { type Lite, type LiteTurn } from './lite.js';
 import { isStudy, Watches, type WatchRequest } from './watches.js';
 
 /** What the platform remembers about each person (their notes, charts and conversations). */
@@ -268,6 +269,32 @@ export function createAnalyst(o: AiOptions) {
       const q = question.replace(/\s+/g, ' ').trim().slice(0, 500); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.'); gate(ip);
       if (!o.getRun(sp.id)?.price) await o.ensureData?.(sp.id).catch(() => {});
       const ctx = buildContext(o.getRun(sp.id), now(), sp.id), dn = o.dataNote?.(sp.id); if (dn) ctx.text = `${dn}\n${ctx.text}`; const nl = sp.full ? o.getNewsLine?.(now()) : undefined; if (nl) ctx.text += `\n${nl}`; const tl = o.getTechLine?.(sp.id); if (tl) ctx.text += `\n${tl}`; return ask(`CONTEXT (from the rules engine):\n${ctx.text}\n\nUSER QUESTION:\n${q}`, history, ctx.allowed, forSymbol(SYSTEM, sp), live);
+    },
+    /**
+     * Lite, the small model on our own server. It gets the same facts as a chat, minus a live signal this person has not opened, and what the platform
+     * remembers about them. Drawing the engine's zones and keeping a note are done here in code: Lite itself has no tools.
+     */
+    async lite(lite: Lite, question: string, history: LiteTurn[], symbol: string | undefined, user: string, x: Live & { onStep?: (step: string) => void; /** May this person see this signal? */ sees?: (signalId: string) => boolean } = {}): Promise<AiReply> {
+      const sp = specOf(symbol), q = question.replace(/\s+/g, ' ').trim().slice(0, 2000); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.');
+      const note = /^(?:please\s+)?remember\s+(?:that\s+)?(.{3,300})$/i.exec(q)?.[1]; if (note && o.person) { o.person.remember(user, note); return { answer: 'Kept. I will use it from now on.', unverified: [], steps: ['Kept a note about you'] }; }
+      const steps: string[] = [], step = (s: string) => { steps.push(s); x.onStep?.(s); }; step('Read the market'); if (!o.getRun(sp.id)?.price) await o.ensureData?.(sp.id).catch(() => {});
+      const t = now(), full = o.getRun(sp.id), live = (s: Signal) => s.status === 'pending' || s.status === 'triggered', shut = full?.log.filter((l) => live(l.signal) && x.sees && !x.sees(l.signal.id)) ?? [];
+      const run = full && shut.length ? { ...full, log: full.log.filter((l) => !shut.includes(l)) } : full, ctx = buildContext(run, t, sp.id), price = run?.price ?? 0; let facts = ctx.text.replace('ACTIVE SIGNAL:', 'LIVE SIGNAL:').replace('NO ACTIVE SIGNAL.', 'NO LIVE SIGNAL.')
+        .replace(/^Trends: .*$/m, () => `TRENDS: ${Object.entries(run?.trends ?? {}).map(([k, v]) => `${k} is ${v === 'range' ? 'sideways, neither up nor down' : v}`).join('; ')}. The bigger picture is ${run?.bias === 'range' ? 'sideways' : run?.bias}.`).replace('Why not: long:', 'Why no buy:').replace('Why not: short:', 'Why no sell:').replace(' | short:', '. Why no sell:').replace(' | long:', '. Why no buy:').replace('status pending', 'waiting for price to reach the entry').replace('status triggered', 'entry reached, the trade is running');
+      if (shut.length) facts = facts.replace(/^NO LIVE SIGNAL\..*$/m, 'LIVE SIGNAL: there is one, but this person has not opened it. Say that it is on the Signals list, and do not guess its side or its prices.');
+      if (price && !/^LIVE SIGNAL: (?:BUY|SELL)/m.test(facts)) facts += '\nThere is no trade to suggest to this person now: no entry, no limit or stop order, no "could buy near". Zones are only places to watch.';
+      const has = (s?: string) => (s ? `\n${s}` : ''); facts += has(o.dataNote?.(sp.id)) + has(sp.full ? o.getNewsLine?.(t) : undefined) + (shut.length ? '' : has(o.getTechLine?.(sp.id)));
+      let marks: AiMark[] = [], said = '';
+      if (price && /\b(draw|mark|levels?|zones?|support|resistance)\b/i.test(q)) {
+        const near = (run?.drawings ?? []).flatMap((d) => (d.type === 'zone' && (d.kind === 'demand' || d.kind === 'supply') ? [d] : [])).sort((a, b) => Math.abs((a.low + a.high) / 2 - price) - Math.abs((b.low + b.high) / 2 - price)).slice(0, 4), cs = o.getCandles?.((run?.entryTf ?? 'M15') as Timeframe, sp.id) ?? [], a = atrOf(cs, 14);
+        marks = checkMarks(near.map((d) => ({ kind: 'zone', low: d.low, high: d.high, label: d.kind === 'demand' ? 'Demand' : 'Supply' })), price, a[a.length - 1] || price * 0.0015, undefined, sp.decimals).marks;
+        if (marks.length) { step(`Drew ${marks.length} zone${marks.length === 1 ? '' : 's'}`); said = '\nDONE: the nearby zones above are now drawn on the chart. Say what each one means.'; } else said = '\nNothing could be drawn: the engine has no zone near the price now.';
+      }
+      let about = ''; if (o.person) { const p = o.person.profile(user, sp.id), was = o.person.talks(user, q); about = [p ? `ABOUT THE PERSON:\n${p.slice(0, 1800)}` : '', was && !was.startsWith('No earlier') ? `EARLIER CONVERSATIONS (old prices, do not repeat them as current):\n${was.slice(0, 2400)}` : ''].filter(Boolean).join('\n\n'); }
+      const lessons = o.getLessons?.(sp.id); if (lessons && /\b(work|works|worked|fail|failed|lose|losing|win|record|history|learn)/i.test(q)) facts += `\nTRADE MEMORY:\n${lessons.slice(0, 1500)}`;
+      const all = `${facts}${said}${about ? `\n\n${about}` : ''}`, given = new Set([...(price ? [price.toFixed(sp.decimals)] : []), ...ctx.allowed, ...[...[facts, about.split('EARLIER CONVERSATIONS')[0]!, q, ...history.filter((h) => h.role === 'user').map((h) => h.text)].join(' ').matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0].replaceAll(',', ''))]);
+      const r = await lite.ask({ user, question: q, history, facts: all, wrong: (s) => unverifiedPrices(s, given), onText: x.onText, onStep: step, signal: x.signal });
+      return { answer: r.text.slice(0, 16_000), unverified: [], steps, drawings: marks.length ? marksToDrawings(marks, price, t, (run?.entryTf ?? 'M15') as Timeframe, TF_MS[(run?.entryTf ?? 'M15') as Timeframe], t.toString(36)) : undefined, usage: { model: 'lite', input: r.spent.input, output: r.spent.output } };
     },
     /** Writes or changes a chart script. The script is run here on made-up candles first, and sent back once with the error if it does not work. */
     async pine(p: { ask: string; code: string; error?: string }, ip: string, live: Live = {}): Promise<{ code: string; note: string; usage: { model: string } & Spent; error?: string }> {

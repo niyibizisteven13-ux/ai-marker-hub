@@ -231,6 +231,17 @@ A neural network of 4.8 million numbers with the body of the IFA language model 
 - **It proposes.** On the 15-minute chart, `/api/ifa` offers a clear shape; **Draw** puts it on the chart. The AI agent reads the same through `pattern_read`. Neither can place an order.
 - **Training it again.** In `apps/server/brain`: `lessons.ts` turns candles into lessons, `train.py` trains, `judge.py` gives the final exam on candles it never saw, `export.py` writes the file. `train.py --from <folder>` starts from trained IFA text weights.
 
+## Lite (the free AI on our own server)
+
+Qwen3.5 (Apache 2.0), run by llama.cpp as the service `fidx-lite`, reachable only from this machine. `bash bwenge-trader/deploy/setup-lite.sh` installs it and sets `LITE_URL`; `... setup-lite.sh off` switches it off. Without `LITE_URL`, or while the service is down, everything works as before.
+
+- **Who gets it.** Anyone can choose Lite under AI in Settings. It also answers in place of a wall: a free answer that is used, a plan that is used up, credits that ran out, a server without an AI key, or the AI switched off in the admin page. People with their own key keep it. Lite never uses credits. Under each answer, **Ask the main AI** puts the same question to the main one, by the usual rules.
+- **What it knows.** The same facts as the main chat, the person's own notes and earlier questions, the trade memory, and `apps/server/src/liteLessons.ts`: add a line there to teach it something.
+- **Memory.** Up to 60 turns of the conversation, as many as fit in `LITE_ROOM` tokens (answers up to `LITE_WORDS`, 4096).
+- **Guards, in code.** It has no tools, so it cannot place, change or close anything. A price that is not in its facts stops the answer before the price is shown, and it tries once more. An answer that repeats itself is cut. A signal the person has not opened is not given to it at all.
+- **Sharing one server.** One answer at a time (`LITE_SLOTS`), eight people may wait, 100 answers a day each (`LITE_PER_DAY`).
+- **The exam.** `LITE_URL=http://127.0.0.1:8099 node apps/server/dist/lite-exam.mjs` asks 59 questions through the real code and checks every answer by rule. Run it before changing the model or its rules.
+
 ## Learning loop (the bot learns from its losses)
 
 Losing is expected; repeating the same loss is not. The bot keeps a **lesson** for every finished trade and learns three ways. It learns from the paper trades of the market entry.

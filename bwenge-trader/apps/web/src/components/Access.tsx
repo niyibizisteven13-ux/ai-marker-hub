@@ -56,15 +56,16 @@ function ByHand({ h, onClose }: { h: { id: string; ref: string; usd: number; han
 
 /** One key for each company, each on its own. The marked one answers; the others wait untouched. */
 function Keys({ a }: { a: AccessState }) {
-  const [add, setAdd] = useState<string | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), ours = !a.key;
+  const [add, setAdd] = useState<string | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), ours = !a.key && !a.lite;
   const run = async (f: () => Promise<string | null>) => { setBusy(true); setError(null); const e = await f(); setBusy(false); setError(e); if (!e) void reloadMarkets(); return !e; };
-  if (add !== null || (!a.keys.length && !a.aiReady)) return <KeyForm a={a} first={add} onDone={() => setAdd(null)} />;
+  if (add !== null || (!a.keys.length && !a.aiReady && !a.liteReady)) return <KeyForm a={a} first={add} onDone={() => setAdd(null)} />;
   const pick = (provider: string | null) => void run(() => change('use', { provider })), row = (k: OwnKey) => <li key={k.provider} className={k.on ? 'on' : ''}>
     <button role="radio" aria-checked={k.on} disabled={busy} onClick={() => pick(k.provider)}><i /><b>{k.name}</b>{k.bad ? <small className="bad">Stopped working</small> : <small>•••• {k.last4}</small>}</button>
     <div>{k.bad ? <button className="ax-mini" onClick={() => setAdd(k.provider)}>New key</button> : <select aria-label={`${k.name} model`} value={k.model} disabled={busy} onChange={(e) => void run(() => change('model', { provider: k.provider, model: e.target.value }))}>{k.models.map((m) => <option key={m}>{m}</option>)}</select>}<button className="ib" disabled={busy} aria-label={`Remove the ${k.name} key`} onClick={() => void run(() => change('forget', { provider: k.provider }))}><Icon name="trash" size={15} /></button></div></li>;
   return <div className="ax-key">
     <ul className="ax-keys" role="radiogroup" aria-label="Who answers">
       {a.aiReady && <li className={ours ? 'on' : ''}><button role="radio" aria-checked={ours} disabled={busy} onClick={() => pick(null)}><i /><b>Fidxtrade</b><small>{a.aiLeft === null ? 'Included' : a.aiOf ? `${a.aiLeft} of ${a.aiOf} left this month` : a.aiLeft ? '1 free answer' : 'Free answer used'}</small></button></li>}
+      {a.liteReady && <li className={a.lite || (ours && !a.aiReady) ? 'on' : ''}><button role="radio" aria-checked={!!a.lite || (ours && !a.aiReady)} disabled={busy} onClick={() => pick('lite')}><i /><b>Lite</b><small>Free. Explains and coaches</small></button></li>}
       {a.keys.map(row)}
     </ul>
     {error && <p className="aerr" role="alert">{error}</p>}
@@ -79,7 +80,7 @@ function KeyForm({ a, first, onDone }: { a: AccessState; first: string | null; o
     <div className="ax-who" role="radiogroup" aria-label="AI company">{a.providers.map((x) => <button type="button" role="radio" key={x.id} aria-checked={x.id === id} className={x.id === id ? 'on' : ''} onClick={() => { setId(x.id); setError(null); }}>{x.name}</button>)}</div>
     <label className="ax-field"><span>{p?.name} API key</span><input data-first type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} maxLength={300} /></label>
     {error && <p className="aerr" role="alert">{error}</p>}
-    <div className="ax-row"><button className="ax-go" type="submit" disabled={busy || key.trim().length < 16}>{busy ? 'Checking' : 'Check and save'}</button>{(a.keys.length > 0 || a.aiReady) && <button type="button" className="ax-alt" onClick={onDone}>Back</button>}{p && <a className="ax-link" href={p.keys} target="_blank" rel="noopener noreferrer">Get a key <Icon name="external" size={13} /></a>}</div>
+    <div className="ax-row"><button className="ax-go" type="submit" disabled={busy || key.trim().length < 16}>{busy ? 'Checking' : 'Check and save'}</button>{(a.keys.length > 0 || a.aiReady || a.liteReady) && <button type="button" className="ax-alt" onClick={onDone}>Back</button>}{p && <a className="ax-link" href={p.keys} target="_blank" rel="noopener noreferrer">Get a key <Icon name="external" size={13} /></a>}</div>
     <p className="ax-fine">Stored encrypted, used only for your questions. Never shown again.</p>
   </form>;
 }
@@ -93,7 +94,7 @@ export function AccessCard() {
     {a.admin && <a href="/admin"><span>Admin</span><b /><Icon name="chevron" size={14} /></a>}
   </div>;
 }
-export const keyText = (a: AccessState) => (a.key ? (a.key.bad ? 'Key not working' : a.key.name) : a.aiReady ? 'Fidxtrade' : 'No key');
+export const keyText = (a: AccessState) => (a.lite && a.liteReady ? 'Lite' : a.key ? (a.key.bad ? 'Key not working' : a.key.name) : a.aiReady ? 'Fidxtrade' : a.liteReady ? 'Lite' : 'No key');
 
 /** A signal that is live but not open to this person. Nothing about its side or prices is known here: the server keeps it. */
 export function LockedSignal({ symbol, onOpened }: { symbol: SymbolId; onOpened: (signalId: string) => void }) {
