@@ -281,7 +281,7 @@ It works on the server day and night, with nobody at the screen. `newsMind.ts`, 
 - **Answers.** The agent has `why_move`, `news_effect` and `research`. They read only.
 - **Emails.** People switch on "New signals" and "Why it moved" for themselves under Settings. Off by default, 10 a day at most, each with a link that ends them. They need the mail service.
 - **What leaves the server.** Search words, at most eight, with addresses, numbers and links removed.
-- **It does not trade.** The bot does not use what is learned here.
+- **It does not trade.** What is learned here can only make the bot more careful (see News caution): it opens nothing and makes nothing bigger.
 
 Without `LITE_URL` the same is done by word rules. `NEWS_MIND=off` switches it off.
 
@@ -302,7 +302,7 @@ The Brief page has a **World radar** card. The server reads world headlines from
 
 ### News caution (the bot gets careful)
 
-The bot scores how risky the moment is from the next big US event (closer is worse), the World radar heat, a volatility spike (ATR against its recent average) and which way the news leans. *Careful*: 40-60% size, stops 1.25x wider (lots shrink so the money at risk stays small), shorter holds, 3-6 points more model edge, and no trade against a clear news lean. *Severe* (several at once): both brains stand aside. Every skip says why in the bot's log.
+The bot scores how risky the moment is from the next big US event (closer is worse), the World radar heat, a volatility spike (ATR against its recent average) and which way the news leans. *Careful*: 40-60% size, stops 1.25x wider (lots shrink so the money at risk stays small), shorter holds, 3-6 points more model edge, and no trade against a clear news lean. *Severe* (several at once): both brains stand aside. Fresh news of a kind the News mind has measured (20 cases or more, and clearly more than an ordinary hour) counts too, and so does the way it usually went. That can only make the bot more careful: it never opens a trade, never makes one bigger, and never relaxes another rule. Every skip says why in the bot's log.
 
 ## Drawing tools (TradingView and MetaTrader 5 style)
 

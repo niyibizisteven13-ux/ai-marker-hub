@@ -113,7 +113,8 @@ describe('who Lite answers', () => {
     expect((await post('/api/access/use', { provider: 'openai' })).j).toMatchObject({ lite: false, key: { provider: 'openai', on: true } }); expect((await get('/api/access')).keys).toHaveLength(1);
   });
   it('is never told a signal the person has not opened', async () => {
-    const { post, seen, access } = await boot(['There is a signal on the list.']); await post('/api/ai/chat', { question: 'what should I buy or sell now?' }); const told = JSON.stringify(seen[0].messages); expect(told).toContain('has not opened it'); expect(told).not.toMatch(/2401\.50|2396\.20|2409\.40|BUY entry|demand retest/);
+    const { post, seen, access } = await boot(['There is a signal on the list.']); for (const question of ['what should I buy or sell now?', 'Tell me the entry price of the signal']) { const r = await post('/api/ai/chat', { question }); expect(r.j.answer).toContain('have not opened'); expect(r.j.answer).not.toMatch(/\d/); } expect(seen).toHaveLength(0); // told by code: no price near it can slip out
+    await post('/api/ai/chat', { question: 'explain the trade here' }); const told = JSON.stringify(seen[0].messages); expect(told).toContain('has not opened it'); expect(told).not.toMatch(/2401\.50|2396\.20|2409\.40|BUY entry|demand retest/);
     access.openSignal('u1', 'gold-1'); const now = await post('/api/ai/chat', { question: 'what should I buy or sell now?' }); expect(now.j.answer).toContain('2401.50'); expect(seen).toHaveLength(1); // told by code, no model asked
     await post('/api/ai/chat', { question: 'explain the trade here' }); expect(JSON.stringify(seen[1].messages)).toContain('LIVE SIGNAL: BUY entry 2401.50');
   });

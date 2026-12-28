@@ -195,6 +195,10 @@ export function createNewsMind(o: MindOptions) {
     moves: (n = 20, within = 3 * DAY): BigMove[] => s.moves.filter((m) => now() - m.at < within).slice(-n).reverse(),
     /** What this story should do to its markets, from what was measured before. Null while it is not known. */
     known(title: string, symbol: string, topic?: string): Effect | null { const t = isRecap(title) ? null : topic ?? topicOf(title), e = t && effect(t, symbol); return e && e.moves === 'yes' ? e : null; },
+    /** Fresh news of a kind that was measured to move this market, the strongest first. Null while there is none, or too little was measured. */
+    fresh(symbol: string, within = HOUR): { label: string; size: number; way: 'up' | 'down' | null; n: number } | null {
+      const t = now(), e = [...new Set(s.seen.filter((x) => x.symbol === symbol && x.at <= t && t - x.at < within).map((x) => x.topic))].map((x) => effect(x, symbol)).filter((x) => x.moves === 'yes').sort((a, b) => b.size - a.size)[0]; return e ? { label: topicName(e.topic), size: e.size, way: e.way, n: e.n } : null;
+    },
     /** For the reader of headlines: what similar news did. */
     lessons: (n = 8): string[] => [...effects().values()].filter((e) => e.moves === 'yes' || e.way).sort((a, b) => b.n - a.n).slice(0, n).map(say),
     /** Why did it move? `fact` is for an AI, `say` is the whole answer for a person. Looks it up now when nothing was noticed. */

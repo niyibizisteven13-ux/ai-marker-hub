@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+import { mkdtempSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '@bwenge/engine'; import type { SymbolId } from '@bwenge/data';
 import { candidates, causeByRules, cleanCause, createNewsMind, effectOf, expected, isRecap, plainWords, reasonIn, topicOf, usual, type Seen } from './newsMind.js';
@@ -83,5 +83,12 @@ describe('world news on the wire', () => {
     const w = createWire({ now: () => T0, feeds: [{ name: 'Own', url: 'https://a.test/' }, { name: 'World', url: 'https://b.test/', world: true }], fetcher: (async (u: string) => new Response(xml(u.includes('a.test') ? ['Gold steady before the Fed minutes'] : ['US strikes Cuba in a major escalation', 'Trump orders precision strike on Cuba', 'Gold steady before the Fed minutes', 'Celebrity chef opens a diner in Ohio']))) as unknown as typeof fetch }); await w.refresh();
     expect(w.all()).toHaveLength(4); expect(w.list().map((x) => x.title)).toEqual(['Gold steady before the Fed minutes', 'US strikes Cuba in a major escalation'].sort((a, b) => w.all().findIndex((x) => x.title === a) - w.all().findIndex((x) => x.title === b)));
     for (const t of ['US strikes Cuba in a major escalation', 'US Hits Cuba With ‘Precision Strike’ in Dramatic Escalation', 'Trump’s Goals for Strike on Cuba Unclear']) expect(topicOf(t)).toBe('war'); expect(topicOf('Train drivers begin a strike over pay')).toBeNull();
+  });
+});
+
+describe('what the bot hears', () => {
+  it('hears only of fresh news of a kind that was measured often enough', () => {
+    const make = (n: number, age: number, size = 3) => { const file = join(mkdtempSync(join(tmpdir(), 'mind-')), 'm.json'), seen: Seen[] = Array.from({ length: n }, (_, i) => ({ topic: 'trade', symbol: 'BTCUSD', at: T0 - (i + 2) * 24 * H, title: `t${i}`, from: 1, pct: { 60: -1 }, size: { 60: -(size + (i % 3) * 0.1) } })); seen.push({ topic: 'trade', symbol: 'BTCUSD', at: T0 - age, title: 'now', from: 1, pct: {}, size: {} }); writeFileSync(file, JSON.stringify({ seen, moves: [], since: 0, read: n })); return boot({ file, now: () => T0, bars: () => bars(T0) }); };
+    expect(make(25, 10 * 60_000).fresh('BTCUSD')).toMatchObject({ way: 'down', n: 25 }); expect(make(25, 10 * 60_000).fresh('XAUUSD')).toBeNull(); expect(make(25, 2 * H).fresh('BTCUSD')).toBeNull(); expect(make(12, 10 * 60_000).fresh('BTCUSD')).toBeNull(); expect(make(25, 10 * 60_000, 0.8).fresh('BTCUSD')).toBeNull();
   });
 });
