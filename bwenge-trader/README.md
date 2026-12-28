@@ -229,6 +229,8 @@ A neural network of 4.8 million numbers with the body of the IFA language model 
 - **It keeps learning.** Once a day, from every fourth finished candle, from its own trades, and from the moments people open paper trades. For those it keeps the market and the candle, never who, and the market decides how they ended. At most 20 a day from one person. A person switches it off with **Teach the AI** in the paper account, and the privacy page says so.
 - **It grows.** Lessons add neurons, 8 at a time up to 64 a side. A change is kept only when it is clearly better on newer candles.
 - **It proposes.** On the 15-minute chart, `/api/ifa` offers a clear shape; **Draw** puts it on the chart. The AI agent reads the same through `pattern_read`. Neither can place an order.
+- **How good it is.** Final test, once, on 492,864 candles from March 2026 on that it never saw (0.50 is guessing, 1.00 is perfect): shapes 0.78 on average, from 0.69 (bear flag) to 0.87 (bull pennant); buy 0.503 and sell 0.503, which is guessing. So it finds and draws shapes, and gives no buy or sell lean until its own record on a market earns one.
+- **On a GPU.** `train-on-colab.ipynb` does all of the below on Google Colab and keeps its progress in Google Drive.
 - **Training it again.** In `apps/server/brain`: `lessons.ts` turns candles into lessons, `train.py` trains, `judge.py` gives the final exam on candles it never saw, `export.py` writes the file. `train.py --from <folder>` starts from trained IFA text weights.
 
 ## Lite (the free AI on our own server)
