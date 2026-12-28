@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
 import type { Drawing, Timeframe } from '@bwenge/engine';
-import { asksView, explainApp, marksToDrawings, readApp, viewLine, type AppAct, type AppView } from '@bwenge/core';
+import { asksView, explainApp, marksToDrawings, readApp, smallTalk, viewLine, type AppAct, type AppView } from '@bwenge/core';
 import { isSymbolId, takeMarket } from '@bwenge/data';
 import { asWall, loadAccess, openWall, peekAccess, type Wall } from './access.js';
 import { reloadMarkets } from './markets.js';
@@ -39,6 +39,8 @@ export function useAi(symbol: string = 'XAUUSD') {
   const ask = useCallback(async (question: string, opts?: { auto?: boolean; /** The same question again, for the main AI. */ main?: boolean }) => {
     const q = question.trim(); if (q.length < 2 || busy) return; const auto = !!opts?.auto, viaAgent = agentMode || auto;
     const said = log.current.filter((m) => !m.error), history = (opts?.main ? said.slice(0, -2) : said).slice(peekAccess()?.liteReady ? -40 : -6).map((m) => ({ role: m.role, text: m.text.slice(0, 6000) }));
+    // Hello, thanks, okay: no market report, no steps, no credit.
+    const prev = said.at(-1), hello = auto || opts?.main ? null : smallTalk(q, prev?.role === 'assistant' ? prev.text : ''); if (hello) { setMessages((m) => [...m.map((x) => (x.fresh ? { ...x, fresh: false } : x)), { role: 'user', text: q }, { role: 'assistant', fresh: true, text: hello, unverified: [] }]); return; }
     // A command for the app ("add RSI", "replay from January") is done here at once, and "where is the screener" is answered from the map of the app.
     const at = app.current; if (at && !auto && !opts?.main) {
       const v = asksView(q) ? viewLine(at.view(), isSymbolId) : '', tell = v ? `On your screen: ${v}.` : explainApp(q)?.replace(at.view().phone ? /^- Computer: .*\n/m : /^- Phone: .*(?:\n|$)/m, '').replace(/^- (?:Computer|Phone): (.*)$/m, (_, w: string) => `Where: ${w}.`) ?? null, cmd = tell ? null : readApp(q, takeMarket);

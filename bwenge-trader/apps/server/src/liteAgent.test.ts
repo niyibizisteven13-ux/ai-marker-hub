@@ -44,6 +44,11 @@ describe('scripts', () => {
 });
 
 describe('the app itself', () => {
+  it('plans the entry and sets the alert in one go, and never reads a price out of an address', () => {
+    for (const q of ['can you set entry and put an alert at my email joe13@example.com', 'alert me at the entry', 'set entry and alert me by email joe2400@example.com']) expect([q, tools(q)]).toEqual([q, ['entry_alert']]);
+    for (const q of ['alert my email when there is a signal', 'send alerts to my email']) expect([q, tools(q)]).toEqual([q, ['mail_signals']]); expect(tools('email me when a new signal comes')).toEqual(['use_app']);
+    expect(tools('alert me at 2425 on joe13@example.com')).toEqual(['set_watch']);
+  });
   it('reads the prices of a signal from the signal', () => { for (const q of ['Tell me the entry price of the signal', 'what is the stop loss for this trade?', 'where is the stop?', "what's the target"]) expect([q, tools(q)]).toEqual([q, ['signal_now']]); for (const q of ['What is a stop loss?', 'why is the stop there?', 'where is my stop?', 'should I move the stop of the trade?']) expect([q, tools(q)?.includes('signal_now') ?? false]).toEqual([q, false]); });
   it('answers the state of the market from the numbers, and leaves the rest', () => { for (const q of ['is the trend up?', 'what is the trend on 4h', 'is gold bullish', 'price?', 'which way is gold going', 'is the market open?']) expect([q, tools(q)]).toEqual([q, ['market_now']]); for (const q of ['Which way does a triangle break?', 'why is the trend up?', 'will the trend change?', 'is the trend strong enough to buy?', 'what is the trend of bitcoin']) expect([q, tools(q)?.includes('market_now') ?? false]).toEqual([q, false]); expect(tools('What should I do on this market?')).toEqual(['signal_now']); });
   it('knows a question from an alert', () => { expect(tools('tell me if the trend is up') ?? []).not.toContain('ask_price'); expect(tools('tell me if it breaks 2410')).toEqual(['set_watch']); expect(tools('tell me when it moves')).toEqual(['ask_price']); });

@@ -1,4 +1,4 @@
-import { checkMarks, marksToDrawings, validateOrder, validatePlan, actText, asksView, explainApp, mapFacts, PARTS, showParts, readApp, type AppAct, type AiMark, type CheckedOrder, type CheckedPlan, type RunState } from '@bwenge/core';
+import { checkMarks, marksToDrawings, validateOrder, validatePlan, actText, asksView, explainApp, mapFacts, PARTS, showParts, readApp, depthOf, noAddress, smallTalk, type AppAct, type AiMark, type CheckedOrder, type CheckedPlan, type RunState } from '@bwenge/core';
 import { PineError, pineFunctions, runPine, TF_MS, atr as atrOf, type Candle, type Drawing, type Signal, type Timeframe } from '@bwenge/engine';
 import { isSymbolId, lotValue, specOf, SYMBOL_IDS, statusFor, takeMarket, untilText, type SymbolId, type SymbolSpec } from '@bwenge/data';
 import type { BtParams, BtSummary } from './backtester.js';
@@ -21,7 +21,7 @@ export { AiError };
 /** What a request may pass so the person sees the answer as it is written, and can stop it. */
 /** A question about the person, or one that points back. */
 const PERSONAL = /\b(?:my|mine|myself|i (?:asked|said|told|trade|traded|took|did|lose|lost|usually|always|keep|prefer|want|risk|am|was|have|had|made|make)|i'm|i've|remember|remind|earlier|before|last (?:time|week|month|trade|one)|yesterday|again|we|you (?:said|told|gave|think i)|notes?|record|history|mistakes?|style|for me|advice|help me|should i|coach)\b/i;
-export interface Live { onText?: (piece: string) => void; signal?: AbortSignal; /** What is on their screen, in one checked line. */ view?: string }
+export interface Live { onText?: (piece: string) => void; signal?: AbortSignal; /** What is on their screen, in one checked line. */ view?: string; /** Their own address, the one they signed in with. No other one is ever used. */ mail?: { can: boolean; to: string; /** Emails them each new signal of this market. False when that needs a proved address. */ signals?: (symbol: SymbolId) => boolean } }
 const ALL_TFS = Object.keys(TF_MS) as Timeframe[];
 /** EURUSD, EUR/USD, eur usd, Gold, bitcoin: the market the model means, or null. */
 export const findMarket = (v: unknown): SymbolId | null => { const k = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (!k) return null; if (isSymbolId(k)) return k; return SYMBOL_IDS.find((id) => specOf(id).name.toUpperCase().replace(/[^A-Z0-9]/g, '') === k) ?? null; };
@@ -255,11 +255,26 @@ export function createAnalyst(o: AiOptions) {
     };
   }
   /** One job for Lite. `fact` is what the model is told, `say` what the person is told when no model is needed. */
-  async function liteJob(j: Job, c: { sp: SymbolSpec; b: ReturnType<typeof bench>; run?: RunState; signal?: Signal; /** There is a live signal this person has not opened. */ shut: boolean; sees?: (signalId: string) => boolean; q: string; user: string; view?: string }): Promise<{ fact: string; say?: string }> {
+  async function liteJob(j: Job, c: { sp: SymbolSpec; b: ReturnType<typeof bench>; run?: RunState; signal?: Signal; /** There is a live signal this person has not opened. */ shut: boolean; sees?: (signalId: string) => boolean; q: string; user: string; /** As it was typed, with addresses. */ raw?: string; view?: string; mail?: Live['mail'] }): Promise<{ fact: string; say?: string }> {
     const { sp, b } = c, f = (n: number) => n.toFixed(sp.decimals), name = sp.name, both = (say: string) => ({ fact: say, say }), HIDDEN = 'There is a live signal here that you have not opened. It is on the Signals list.', shutText = b.mk.open ? '' : `${name} is closed now, so these are from the last session. `;
     const places = () => placesNear({ run: c.run, price: b.price, atr: b.atr, sets: [b.candles, o.getCandles?.('H1', sp.id) ?? []] }), one = (p: Place) => (p.zone && p.high > p.low ? `${f(p.low)} to ${f(p.high)}` : f(p.low)), noData = `There is no price for ${name} right now. Try again in a minute.`;
     const has = (out: string) => out.startsWith('REJECTED') ? out.replace(/^REJECTED:\s*/, '').replace(/ Fix (?:it|the plan) and try again.*$/, '') : '';
+    /** Where an alert goes, in a sentence. An address typed in the chat is never used: anybody could type anybody's. */
+    const goes = () => { const typed = /[^\s@<>(),;:]+@[^\s@<>(),;:]+\.[a-z]{2,}/i.exec(c.raw ?? c.q)?.[0].toLowerCase(), m = c.mail; if (!m) return 'You are told when it does, also with the app closed.'; if (!m.can || !m.to) return 'I cannot email you yet: emails are not set up for your account on this server. It is on your alerts list.'; return typed && typed !== m.to.toLowerCase() ? 'The email goes to the address you signed in with, not to the one you typed.' : 'You get an email when it does, also with the app closed.'; };
+    /** The plan at the best place now, or why there is none. */
+    const planNow = async (): Promise<{ say: string; entry?: number }> => {
+      const idea = ideaFrom({ signal: c.signal, bias: c.run?.bias, places: places(), price: b.price, atr: b.atr, say: f }); if (typeof idea === 'string') return { say: idea };
+      const r = await b.use('plan_position', idea), no = has(r.out), p = b.plan; if (!p) return { say: c.signal ? `The live signal cannot be planned now. ${no}` : `No good trade now. ${no}` }; const warn = o.memoryWarn?.(sp.id, p.direction, p.reason);
+      return { entry: p.entry, say: `**${p.direction === 'long' ? 'Buy' : 'Sell'} ${name}, waiting at ${f(p.entry)}**\n- Stop ${f(p.stop)}\n- Target ${p.targets.map(f).join(', then ')}\n- Pays ${p.rr} for each 1 at risk\n\n${c.signal ? `This is the live signal. Why: ${p.reason}.` : `Why: ${p.reason}. It is an idea, not a signal, and counts only if price comes to the entry.`}${warn ? ` ${warn}` : ''}` };
+    };
     switch (j.tool) {
+      case 'mail_signals': { const m = c.mail; if (!m?.can || !m.to || !m.signals) return both('Emails are not set up for your account on this server yet, so I cannot send signals there. New ones show on the Signals list.'); if (!m.signals(sp.id)) return both('Sign in once with a code sent to your email. Then I can send signals to it.'); b.step('Switched on emails'); return both(`Done. You get an email when ${name} has a new signal, at the address you signed in with. Settings switches it off.`); }
+      case 'entry_alert': {
+        if (c.shut) return both(HIDDEN); if (!b.price) return both(noData); if (!b.mk.open) return both(`${name} is closed. It opens in ${untilText(b.mk.changesAt - b.t)}, and a plan made now would be old by then.`);
+        const plan = await planNow(), p = places(), up = c.run?.bias === 'down' ? p.above[0]?.low : c.run?.bias === 'up' ? p.below[0]?.high : undefined, level = plan.entry ?? c.signal?.entryPrice ?? up; if (!level) return both(`${plan.say}\n\nGive me a price and I set the alert there.`);
+        const r = await b.use('set_watch', { kind: level >= b.price ? 'above' : 'below', price: level, note: 'The entry you asked for', hours: 72 }), no = has(r.out); if (no) return both(`${plan.say}\n\n${Math.abs(level - b.price) < 0.2 * b.atr ? 'Price is at the entry now, so there is nothing to wait for.' : `No alert was set. ${no}`}`);
+        return both(`${plan.say}\n\n**Alert set at ${f(level)}.** ${plan.entry ? '' : 'That is the next place to look for an entry. '}${goes()}`);
+      }
       case 'ask_price': return both(`At which price? For example: tell me when ${name} reaches ${f(b.price ? b.price + 2 * b.atr : 0)}.`);
       case 'clear_drawings': await b.use('clear_drawings', {}); return both('Cleared the chart.');
       case 'open_market': { const id = String(j.input.symbol), to = specOf(id); await b.use('open_market', j.input); return both(`${to.name}${j.input.timeframe ? ` on ${j.input.timeframe}` : ''} is on your chart.`); }
@@ -269,6 +284,8 @@ export function createAnalyst(o: AiOptions) {
       case 'draw_levels': {
         if (!b.price) return both(noData); const { below, above } = places(), all = [...above.slice(0, 3), ...below.slice(0, 3)]; if (!all.length) return both(`${name} has no clear level near ${f(b.price)} yet.`);
         await b.use('draw_marks', { marks: all.map((p) => (p.zone && p.high > p.low ? { kind: 'zone', low: p.low, high: p.high, label: p.label } : { kind: 'level', price: p.low, label: p.label })) }); if (!b.marks.length) return both(`${name} has no clear level near ${f(b.price)} yet.`);
+        // "Where is support?" wants one line. All of it is on the chart.
+        const side = depthOf(c.q) !== 'short' || !/^\W*(?:so |and )?(?:where|what)/i.test(c.q) ? null : /\b(?:support|demand)\b/i.test(c.q) && !/\b(?:resistance|supply)\b/i.test(c.q) ? below[0] ?? 'none' : /\b(?:resistance|supply)\b/i.test(c.q) && !/\b(?:support|demand)\b/i.test(c.q) ? above[0] ?? 'none' : null; if (side) return both(side === 'none' ? `${shutText}Nothing clear on that side of ${f(b.price)}. The other levels are on your chart.` : `${shutText}**${one(side)}**${side.touches ? `, turned there ${side.touches === 2 ? 'twice' : `${side.touches} times`}` : ''}. ${name} is at ${f(b.price)}. It is on your chart.`);
         const line = (p: Place) => `- **${p.label}** ${one(p)}${p.touches ? `, turned here ${p.touches === 2 ? 'twice' : `${p.touches} times`}` : ''}`, up = above[0], dn = below[0];
         return both(`${shutText}Drawn on your chart. ${name} is at ${f(b.price)}.\n${[...above.slice(0, 3).reverse(), ...below.slice(0, 3)].map(line).join('\n')}\n\n${up && dn ? `Between ${f(dn.high)} and ${f(up.low)} there is little to act on. Wait for one of the edges.` : up ? 'Nothing clear is below, so a fall has room.' : 'Nothing clear is above, so a rise has room.'}`);
       }
@@ -279,7 +296,7 @@ export function createAnalyst(o: AiOptions) {
         let input = j.input; if (input.at) { if (input.at === 'entry' && c.shut) return both(HIDDEN); const p = places(), level = input.at === 'entry' ? c.signal?.entryPrice : input.at === 'resistance' ? p.above[0]?.low : p.below[0]?.high; if (!level) return both(input.at === 'entry' ? 'There is no live signal here, so there is no entry to watch. Give me a price instead.' : `There is no clear ${input.at} near the price. Give me a price instead.`); input = { kind: level >= b.price ? 'above' : 'below', price: level }; }
         const kind = String(input.kind), n = Number(input.price), r = await b.use('set_watch', { ...input, note: c.q.slice(0, 120), hours: 72 }), no = has(r.out); if (no) return both(no);
         const what = kind.startsWith('rsi') ? `RSI goes ${kind.endsWith('above') ? 'above' : 'below'} ${n}` : kind.startsWith('ema') ? `a candle closes ${kind.endsWith('above') ? 'above' : 'below'} the ${n} EMA` : `it ${kind.startsWith('close') ? 'closes' : 'reaches'} ${kind.startsWith('close') ? `${kind.endsWith('above') ? 'above' : 'below'} ` : ''}${f(n)}`;
-        return both(`Watching ${name}. You are told when ${what}, also with the app closed.`);
+        return both(`Watching ${name} until ${what}. ${goes()}`);
       }
       case 'position_size': {
         let entry = Number(j.input.entry), stop = Number(j.input.stop); if (!(entry > 0 && stop > 0)) { if (c.shut) return both(HIDDEN); if (!c.signal) return both('Give me the entry and the stop. For example: size a trade from ' + `${f(b.price)} with a stop at ${f(b.price - 1.5 * b.atr)} for $50.`); entry = c.signal.entryPrice; stop = c.signal.stopLoss; }
@@ -287,9 +304,7 @@ export function createAnalyst(o: AiOptions) {
       }
       case 'plan_trade': {
         if (c.shut) return both(HIDDEN); if (!b.price) return both(noData); if (!b.mk.open) return both(`${name} is closed. It opens in ${untilText(b.mk.changesAt - b.t)}, and a plan made now would be old by then.`);
-        const idea = ideaFrom({ signal: c.signal, bias: c.run?.bias, places: places(), price: b.price, atr: b.atr, say: f }); if (typeof idea === 'string') return both(idea);
-        const r = await b.use('plan_position', idea), no = has(r.out), p = b.plan; if (!p) return both(c.signal ? `The live signal cannot be planned now. ${no}` : `No good trade now. ${no}`); const warn = o.memoryWarn?.(sp.id, p.direction, p.reason);
-        return both(`**${p.direction === 'long' ? 'Buy' : 'Sell'} ${name}, waiting at ${f(p.entry)}**\n- Stop ${f(p.stop)}\n- Target ${p.targets.map(f).join(', then ')}\n- Pays ${p.rr} for each 1 at risk\n\n${c.signal ? `This is the live signal. Why: ${p.reason}.` : `Why: ${p.reason}. It is an idea, not a signal, and counts only if price comes to the entry.`}${warn ? ` ${warn}` : ''}`);
+        return both((await planNow()).say);
       }
       case 'paper_order': {
         const long = j.input.direction !== 'short', sig = !c.shut && c.signal && (c.signal.direction === 'long') === long ? c.signal : undefined, given = Number(j.input.stop) > 0, stop = given ? Number(j.input.stop) : sig && (long ? sig.stopLoss < b.price : sig.stopLoss > b.price) ? sig.stopLoss : b.price + (long ? -1.5 : 1.5) * b.atr;
@@ -386,7 +401,8 @@ export function createAnalyst(o: AiOptions) {
      * is answered at once, without the model.
      */
     async lite(lite: Lite, question: string, history: LiteTurn[], symbol: string | undefined, user: string, x: Live & { onStep?: (step: string) => void; /** May this person see this signal? */ sees?: (signalId: string) => boolean; /** With tools. */ agent?: boolean; /** The tools to use, when it is already known. */ jobs?: Job[] } = {}): Promise<AiReply> {
-      const sp = specOf(symbol); let q = question.replace(/\s+/g, ' ').trim().slice(0, 2000), lead = ''; if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.');
+      const sp = specOf(symbol); let q = noAddress(question).replace(/\s+/g, ' ').trim().slice(0, 2000), lead = ''; if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.');
+      const hello = x.jobs ? null : smallTalk(q, history.at(-1)?.role === 'assistant' ? history.at(-1)!.text : ''); if (hello) { x.onText?.(hello); return { answer: hello, unverified: [], steps: [] }; }
       const note = /^(?:please\s+)?remember\s+(?:that\s+)?(.{3,300})$/i.exec(q)?.[1]; if (note && o.person) { o.person.remember(user, note); return { answer: 'Kept. I will use it from now on.', unverified: [], steps: ['Kept a note about you'] }; }
       if (!o.getRun(sp.id)?.price) await o.ensureData?.(sp.id).catch(() => {});
       const b = bench(sp, user, x.onStep, x.sees);
@@ -406,13 +422,13 @@ export function createAnalyst(o: AiOptions) {
       else if (!plan) { b.step('Choosing the tools'); const r = await lite.pick({ system: PLAN_SYSTEM, messages: [{ role: 'user', text: q.slice(0, 600) }], schema: PLAN_SCHEMA, max: 90, signal: x.signal, onWait: () => x.onStep?.('Waiting for a place') }).catch((e) => { if (e instanceof AiError && (e.code === 'STOPPED' || e.code === 'BUSY')) throw e; return null; }); if (r) { spent.input += r.spent.input; spent.output += r.spent.output; } plan = r ? cleanPlan(r.text, q, { symbol: sp.id, price }) : { jobs: [], exact: false }; }
       if (!o.getWhy && plan.jobs.some((j) => NEWS_JOBS.has(j.tool))) plan = { jobs: plan.jobs.filter((j) => !NEWS_JOBS.has(j.tool)), exact: false }; // no news watch here: answered from the market alone, as before
       if (plan.jobs.length) {
-        const live1 = activeOf(run), done: string[] = [], lines: string[] = []; for (const j of plan.jobs) { const r = await liteJob(j, { sp, b, run, signal: live1, shut: shut.length > 0, ...(x.sees ? { sees: x.sees } : {}), ...(x.view ? { view: x.view } : {}), q, user }); if (r.say) lines.push(r.say); done.push(r.fact); }
+        const live1 = activeOf(run), done: string[] = [], lines: string[] = []; for (const j of plan.jobs) { const r = await liteJob(j, { sp, b, run, signal: live1, shut: shut.length > 0, ...(x.sees ? { sees: x.sees } : {}), ...(x.view ? { view: x.view } : {}), ...(x.mail ? { mail: x.mail } : {}), raw: question, q, user }); if (r.say) lines.push(r.say); done.push(r.fact); }
         if (plan.exact && lines.length === plan.jobs.length) { if (lite.spent(user)) throw new AiError('LIMIT', 'That is all from Lite today. It is back tomorrow.'); lite.counted(user); const answer = lines.join('\n\n'); x.onText?.(answer); return { answer: lead + answer, unverified: [], ...b.done(), usage: { model: 'lite', input: spent.input, output: spent.output } }; }
         // One step at a time: after what it read, it may name what is still missing. Only tools that read, and never the same one twice.
         if (x.agent && !x.jobs && !plan.exact && needsMore(q)) for (let turn = 0; turn < 2; turn++) {
           const r = await lite.pick({ system: PLAN_SYSTEM, messages: [{ role: 'user', text: moreText(q, plan.jobs, done) }], schema: PLAN_SCHEMA, max: 60, signal: x.signal }).catch((e) => { if (e instanceof AiError && e.code === 'STOPPED') throw e; return null; }); if (!r) break; spent.input += r.spent.input; spent.output += r.spent.output;
           const next = cleanPlan(r.text, q, { symbol: sp.id, price }).jobs.filter((j) => READS.has(j.tool) && !plan!.jobs.some((p) => p.tool === j.tool)).slice(0, 2); if (!next.length) break;
-          for (const j of next) { const d = await liteJob(j, { sp, b, run, signal: live1, shut: shut.length > 0, ...(x.sees ? { sees: x.sees } : {}), ...(x.view ? { view: x.view } : {}), q, user }); done.push(d.fact); plan.jobs.push(j); }
+          for (const j of next) { const d = await liteJob(j, { sp, b, run, signal: live1, shut: shut.length > 0, ...(x.sees ? { sees: x.sees } : {}), ...(x.view ? { view: x.view } : {}), ...(x.mail ? { mail: x.mail } : {}), raw: question, q, user }); done.push(d.fact); plan.jobs.push(j); }
         }
         told = `\n\nDONE, just now, for this person:\n${done.map((d) => `- ${d.slice(0, 1600)}`).join('\n')}`;
       }
@@ -426,7 +442,7 @@ export function createAnalyst(o: AiOptions) {
       const all = `${facts}${told}${about ? `\n\n${about}` : ''}`, given = new Set([...(price ? [price.toFixed(sp.decimals)] : []), ...ctx.allowed, ...[...[facts, told, about.split('EARLIER CONVERSATIONS')[0]!, q, ...history.filter((h) => h.role === 'user').map((h) => h.text)].join(' ').matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0].replaceAll(',', ''))]);
       // A price only the person named may be repeated, never confirmed.
       const theirs = unverifiedPrices(q, new Set([...(price ? [price.toFixed(sp.decimals)] : []), ...ctx.allowed, ...[...facts.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0].replaceAll(',', ''))]));
-      const r = await lite.ask({ user, question: q, history, facts: all, wrong: (s, before = '') => (theirs.length && CONFIRMS.test(`${before.slice(-60)}${s}`) ? [`that ${theirs[0]} is confirmed`] : open && DENIES.test(`${before.slice(-60)}${s}`) ? ['that there is no signal'] : unverifiedPrices(s, given)), onText: x.onText, onStep: (s) => b.step(s), signal: x.signal });
+      const r = await lite.ask({ user, question: q, depth: depthOf(q), history, facts: all, wrong: (s, before = '') => (theirs.length && CONFIRMS.test(`${before.slice(-60)}${s}`) ? [`that ${theirs[0]} is confirmed`] : open && DENIES.test(`${before.slice(-60)}${s}`) ? ['that there is no signal'] : unverifiedPrices(s, given)), onText: x.onText, onStep: (s) => b.step(s), signal: x.signal });
       const did = b.done(); return { answer: (lead + r.text).slice(0, 16_000), unverified: [], ...did, drawings: did.drawings.length ? did.drawings : undefined, usage: { model: 'lite', input: spent.input + r.spent.input, output: spent.output + r.spent.output } };
     },
     /** Writes or changes a chart script. The script is run here on made-up candles first, and sent back once with the error if it does not work. */

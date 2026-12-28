@@ -26,4 +26,8 @@ describe('instant drawing commands', () => {
     const l = (price: number, id = `ai-${price}`) => ({ type: 'line', id, kind: 'support', timeframe: 'M15', price, from: 0, to: null, label: '' }) as never;
     expect(mergeDrawings([l(1), l(2)], [l(2, 'new'), l(3)]).map((d: any) => d.price)).toEqual([1, 2, 3]); expect(mergeDrawings(Array.from({ length: 40 }, (_, i) => l(i + 1)), [l(99)])).toHaveLength(40); expect(mergeDrawings(Array.from({ length: 40 }, (_, i) => l(i + 1)), [l(99)]).at(-1)).toMatchObject({ price: 99 });
   });
+  it('never takes a number out of an address or a word for a price', () => {
+    for (const t of ['can you set entry and put an alert at my email joe13@example.com', 'set entry 13abc', 'put a line at joe47000@example.com', 'set an alert at 48500', 'set entry and email me']) expect([t, run(t)]).toEqual([t, null]);
+    expect(run('draw a line at 48,500')).toMatchObject({ kind: 'add' });
+  });
 });

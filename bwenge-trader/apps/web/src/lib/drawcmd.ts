@@ -4,7 +4,7 @@ import type { AiMark } from '@bwenge/core';
 /** What a typed drawing command turns into: marks to add, a clear, or a polite refusal. Handled in the browser, so it is instant and costs no credits. */
 export type DrawCmd = { kind: 'add'; marks: AiMark[]; reply: string } | { kind: 'clear'; reply: string } | { kind: 'refuse'; reply: string };
 
-const NUM = String.raw`(\d[\d,]*(?:\.\d+)?)`;
+const NUM = String.raw`(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?!\w)`;
 const num = (s: string) => Number(s.replace(/,/g, ''));
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const VERB = /^(?:please |pls |kindly |can you |could you |would you |go and )?(?:draw|add|put|mark|plot|place|set|create|show|make|drop)\b/;
@@ -18,6 +18,8 @@ const LABELS: Array<[RegExp, string]> = [[/\bsupport\b/, 'Support'], [/\bresista
 export function parseDrawCommand(raw: string, price: number | null): DrawCmd | null {
   const t = raw.trim().toLowerCase().replace(/[?!]+$/g, '').replace(/\s+/g, ' ').replace(/\.$/, ''); if (!t || !price) return null;
   if (/^(?:please |pls )?(?:clear|remove|delete|erase|wipe|reset)(?: (?:all|every|my|the|ai))*(?: (?:lines|drawings|zones|marks|levels|everything|chart|layer))?$/.test(t)) return { kind: 'clear', reply: 'Cleared the drawings.' };
+  // Only a drawing is done here. An address, an alert or a second wish goes to the AI, which reads all of it.
+  if (/@|https?:|www\.|\b(?:alerts?|notify|e-?mail|remind|tell me|let me know|signals?|when|if|plan|explain|why)\b/.test(t)) return null;
   const short = t.split(' ').length <= 9; if (!VERB.test(t) && !(short && /^(?:a |the )?(?:line|level|zone|trend ?line|fib\w*)\b/.test(t))) return null;
   const far = (n: number) => !(n > 0) || Math.abs(n - price) / price > 0.3, fmt = (n: number) => money(n);
   const refuse = (n: number): DrawCmd => ({ kind: 'refuse', reply: `${fmt(n)} is far from the current price (${fmt(price)}). Give me a level within about 30% of it.` });
