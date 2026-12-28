@@ -20,5 +20,5 @@ export function createMarketData(o: { kraken?: boolean; hyperliquid?: Hyperliqui
     const own = get({ symbol, timeframe: tf, limit: 5000 }, 'now'), d = deepDays(symbol, tf); if (!d) return own;
     const old = await archive.history({ symbol, timeframe: tf, to: clock(), limit: Math.ceil((d * 86_400_000) / TF_MS[tf]) }).catch(() => []), mine = await own.catch(() => []); if (!old.length && !mine.length) throw new DataProviderError('NETWORK', 'No history right now.'); return old.length > mine.length ? old : mine;
   };
-  return { past, deep, deepDays, now: lane('now'), later: lane('later'), sourceOf: from, ids: SYMBOL_IDS.filter((id) => from(id)), waiting: () => hl.budget.waiting() + (kr?.budget.waiting() ?? 0) };
+  return { archive, past, deep, deepDays, now: lane('now'), later: lane('later'), sourceOf: from, ids: SYMBOL_IDS.filter((id) => from(id)), waiting: () => hl.budget.waiting() + (kr?.budget.waiting() ?? 0) };
 }

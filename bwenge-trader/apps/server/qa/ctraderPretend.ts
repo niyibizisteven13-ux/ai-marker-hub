@@ -12,7 +12,7 @@ export function pretendCtrader(o: { live?: boolean; trade?: boolean; accounts?: 
     const side = host.startsWith('live') ? 'live' : 'demo', signed = new Set<number>(); let app = false;
     const c: Duplex = new Duplex({ read() {}, write(d, _e, cb) { cut(d as Buffer); cb(); }, destroy(e, cb) { S.conns.delete(c); subs.delete(c); cb(e); } }); S.conns.add(c); subs.set(c, new Set());
     const say = (type: number, body: Msg = {}, id?: string) => { if (!c.destroyed) c.push(pack(type, body, id)); };
-    const cut = frames((f) => { const m = unpack(Buffer.from(f)); if (m.type === PT.beat) return; S.got.push({ ...m, side }); setImmediate(() => { if (!S.mute) answer(m.type, m.body, m.id); }); });
+    const cut = frames((f) => { const m = unpack(Buffer.from(f)); if (m.type === PT.beat) return; setImmediate(() => { S.got.push({ ...m, side }); if (!S.mute) answer(m.type, m.body, m.id); }); });
     const answer = (type: number, b: Msg, id?: string) => {
       const a = b.account as number, bad = (code: string) => say(PT.wrong, { ...(a ? { account: a } : {}), code }, id); if (type === PT.app) { S.seen.apps++; if (b.secret !== 'top-secret') return bad('CH_CLIENT_AUTH_FAILURE'); app = true; return say(PT.appOk, {}, id); } if (!app) return bad('CH_CLIENT_NOT_AUTHENTICATED');
       if (type === PT.owned) return b.access === S.access ? say(PT.ownedOk, { scope: S.trade ? 1 : 0, list: S.accounts.map((x) => ({ id: x.id, live: x.live, login: 9_000_000 + x.id, broker: 'Pepperstone' })) }, id) : bad('CH_ACCESS_TOKEN_INVALID');

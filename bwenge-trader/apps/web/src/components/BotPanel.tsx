@@ -6,6 +6,7 @@ import { mdHm } from '../lib/tz.js';
 import { Col, Curve, Row } from './PaperPanel.js';
 import { Spark } from './Spark.js';
 import { LearningCard } from './LearningCard.js';
+import { TrendCard } from './TrendCard.js';
 import { BotChoice, BotRules, BotSetups } from './BotEntry.js';
 import { brokerMoney, type useBroker } from '../lib/useBroker.js';
 
@@ -26,7 +27,7 @@ function ModelCard({ sym, m }: { sym: string; m: ModelInfo }) {
 
 const tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 /** The AI bot: one bot, on paper money or on the owner's own broker account, with an honest verdict on whether it makes money. */
-export function BotPanel({ bot, broker }: { bot: ReturnType<typeof useBot>; broker: ReturnType<typeof useBroker> }) {
+export function BotPanel({ bot, broker, inside }: { bot: ReturnType<typeof useBot>; broker: ReturnType<typeof useBroker>; /** The owner's own page: also how the brains work and learn. */ inside?: boolean }) {
   const s = bot.status; const [amount, setAmount] = useState('10000');
   if (!s) return <div className="stack" data-testid="bot"><div className="btdata"><Spark size={12} /> Loading the bot</div></div>;
   if (s.off) return <div className="stack" data-testid="bot"><p className="tiny">The AI bot is not running on this server.</p></div>;
@@ -42,17 +43,18 @@ export function BotPanel({ bot, broker }: { bot: ReturnType<typeof useBot>; brok
     <p className={`botverdict ${a.score.all.trades >= 30 ? (a.score.all.totalR > 0 ? 'up' : 'down') : ''}`}>{s.verdict}</p>
     <Curve pts={a.score.all.curve} /></>}
     {stops && s.stops && <><BotSetups bot={bot} s={s} /><BotRules bot={bot} s={s} /></>}
-    {c.mode !== 'real' && <div className="score"><Col title="Model brain" s={s.byBrain.model} tone="ai" /><Col title="Engine brain" s={s.byBrain.engine} tone="engine" />{s.byBrain.stops && <Col title="Buy/sell stops" s={s.byBrain.stops} tone="ai" />}{s.markets.map((m) => <Col key={m} title={specOf(m).name} s={s.byMarket[m]!} tone="manual" />)}</div>}
+    {c.mode !== 'real' && <div className="score">{inside && <><Col title="Model brain" s={s.byBrain.model} tone="ai" /><Col title="Engine brain" s={s.byBrain.engine} tone="engine" /></>}{s.byBrain.stops && <Col title="Buy/sell stops" s={s.byBrain.stops} tone="ai" />}{s.markets.map((m) => <Col key={m} title={specOf(m).name} s={s.byMarket[m]!} tone="manual" />)}</div>}
     {(!stops || (c.mode !== 'real' && mine.length > 0)) && <><h4>Open now ({mine.length})</h4>
     {mine.length ? mine.map((o) => <Row key={o.id} o={o} />) : <p className="tiny">No open trades. It waits for its rules to agree.</p>}</>}
-    <h4>Models</h4>
-    <div className="botmodels">{s.markets.map((m) => <ModelCard key={m} sym={m} m={s.models[m]!} />)}</div>
-    {s.learning && <LearningCard l={s.learning} />}
+    {inside && s.trend && <TrendCard t={s.trend} on={c.on && c.brains.trend !== false} can={ctl} set={(on) => void bot.act('control', { brains: { trend: on } })} />}
+    {inside && s.models && <><h4>Models</h4>
+    <div className="botmodels">{s.markets.map((m) => <ModelCard key={m} sym={m} m={s.models![m]!} />)}</div></>}
+    {inside && s.learning && <LearningCard l={s.learning} />}
     {s.canControl && <div className="botctl">
-      <button className="ghost" disabled={!ctl} onClick={() => void bot.act('train')}><Icon name="flask" size={13} /> Train models now</button>
+      {inside && <button className="ghost" disabled={!ctl} onClick={() => void bot.act('train')}><Icon name="flask" size={13} /> Train models now</button>}
       {!stops && <><label>Risk per trade <select value={c.riskPercent} disabled={!ctl} onChange={(e) => void bot.act('control', { riskPercent: Number(e.target.value) })}>{[0.25, 0.5, 1, 1.5, 2].map((v) => <option key={v} value={v}>{v}%</option>)}</select></label>
-      <label><input type="checkbox" checked={c.brains.model} disabled={!ctl} onChange={(e) => void bot.act('control', { brains: { model: e.target.checked } })} /> Model brain</label>
-      <label><input type="checkbox" checked={c.brains.engine} disabled={!ctl} onChange={(e) => void bot.act('control', { brains: { engine: e.target.checked } })} /> Engine brain</label></>}
+      {inside && <><label><input type="checkbox" checked={c.brains.model} disabled={!ctl} onChange={(e) => void bot.act('control', { brains: { model: e.target.checked } })} /> Model brain</label>
+      <label><input type="checkbox" checked={c.brains.engine} disabled={!ctl} onChange={(e) => void bot.act('control', { brains: { engine: e.target.checked } })} /> Engine brain</label></>}</>}
       {c.mode !== 'real' && <div className="botfund"><input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ''))} aria-label="Demo money" /><button disabled={!ctl} onClick={() => { if (window.confirm(`Start a new demo account with $${Number(amount).toLocaleString('en-US')}? The bot's earlier trades are cleared.`)) void bot.act('fund', { amount: Number(amount) }); }}>Give demo money</button></div>}
       <small className="muted">Stops for the day after -{c.dailyLossR}R. {stops ? 'One setup per market.' : 'One trade per brain per market.'}</small>
     </div>}

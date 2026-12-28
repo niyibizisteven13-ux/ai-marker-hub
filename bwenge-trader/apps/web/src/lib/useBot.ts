@@ -17,10 +17,12 @@ export interface StopSettings {
 export interface BotLeg { side: 'buy' | 'sell'; entry: number; stop: number; target: number; lots: number; risk: number; state: string; note: string; ticket?: string; fill?: number; pnl?: number; now: number | null }
 export interface BotSetup { id: string; mode: 'paper' | 'real'; symbol: string; ref: { kind: 'last' | 'inside' | 'range'; tf: string; bars: number; high: number; low: number }; oco: boolean; at: number; expires: number; why: string; legs: BotLeg[]; account?: string; demo?: boolean }
 export interface BotReal { account: string; label: string; demo: boolean; live: boolean; can: boolean; why: string; balance?: number; equity?: number; free?: number; score: { trades: number; wins: number; net: number; today: number; currency: string }; todayR: number }
+export interface TrendCoin { symbol: string; vote: number; /** Usual move of the next week, as a part of the price. */ week: number | null; value?: number | null; pnl?: number | null; entry?: number; stop?: number }
+export interface TrendStatus { on: boolean; start: number; since: number; equity: number | null; hold: number | null; fees: number; days: number; curve: Array<{ day: number; equity: number; hold: number }>; trades: number; won: number; coins: TrendCoin[]; model: { score: number; plain: number; samples: number; trainedAt: number; tried?: number; better?: number } }
 export interface BotStatus {
-  off?: boolean; canControl: boolean; config: { on: boolean; riskPercent: number; dailyLossR: number; brains: { model: boolean; engine: boolean }; entry: 'market' | 'stops'; mode: 'paper' | 'real'; stops: StopSettings }; stops?: { setups: BotSetup[]; other: { waiting: number; open: number } | null; ai: boolean }; real?: BotReal; markets: string[];
+  off?: boolean; canControl: boolean; config: { on: boolean; riskPercent: number; dailyLossR: number; brains: { model: boolean; engine: boolean; trend?: boolean }; entry: 'market' | 'stops'; mode: 'paper' | 'real'; stops: StopSettings }; stops?: { setups: BotSetup[]; other: { waiting: number; open: number } | null; ai: boolean }; real?: BotReal; markets: string[];
   account: Omit<PaperSnap, 'open' | 'closed'> & { open: PaperOrder[]; closed: PaperOrder[] }; verdict: string; todayR: number;
-  byBrain: { model: PaperStats; engine: PaperStats; stops?: PaperStats }; byMarket: Record<string, PaperStats>; learning?: LearningStatus; models: Record<string, ModelInfo>; activity: Array<{ at: number; symbol: string; text: string }>;
+  byBrain: { model: PaperStats; engine: PaperStats; stops?: PaperStats }; byMarket: Record<string, PaperStats>; learning?: LearningStatus; /** Only for the owner. */ models?: Record<string, ModelInfo>; trend?: TrendStatus; activity: Array<{ at: number; symbol: string; text: string }>;
 }
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
