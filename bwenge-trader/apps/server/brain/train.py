@@ -84,16 +84,20 @@ def look(model, markets, a, b, step=WINDOW - FIRST, most=None, bs=64, amp=None):
 
 def main():
     p = argparse.ArgumentParser(); p.add_argument('lessons'); p.add_argument('out'); p.add_argument('--steps', type=int, default=6000); p.add_argument('--batch', type=int, default=32); p.add_argument('--lr', type=float, default=3e-4); p.add_argument('--layers', type=int, default=6); p.add_argument('--drop', type=float, default=0.1)
-    p.add_argument('--teach-until', default='2025-07-01'); p.add_argument('--choose-until', default='2026-03-01'); p.add_argument('--from', dest='source'); p.add_argument('--every', type=int, default=500); p.add_argument('--seed', type=int, default=7); a = p.parse_args()
+    p.add_argument('--teach-until', default='2025-07-01'); p.add_argument('--choose-until', default='2026-03-01'); p.add_argument('--from', dest='source'); p.add_argument('--resume', help='a last.pt to go on from'); p.add_argument('--at', type=int, default=0, help='the step it was saved at, if it does not say'); p.add_argument('--every', type=int, default=500); p.add_argument('--seed', type=int, default=7); a = p.parse_args()
     torch.manual_seed(a.seed); rng = np.random.default_rng(a.seed); out = Path(a.out); out.mkdir(parents=True, exist_ok=True); gap = BARS * 900_000
     markets = [Market(f) for f in sorted(Path(a.lessons).glob('*.x'))]; t1, t2 = when(a.teach_until), when(a.choose_until); spans = [m.range(0, t1 - gap) for m in markets]; sizes = np.array([max(0, j - i - WINDOW) for i, j in spans], float)
     model = Brain(a.layers, a.drop); print('parameters', sum(q.numel() for q in model.parameters()), 'candles to learn from', int(sizes.sum()), flush=True)
     if a.source: print('layers started from the IFA text model:', start_from(model, a.source), flush=True)
     amp = 'amx_bf16' in Path('/proc/cpuinfo').read_text() or 'avx512_bf16' in Path('/proc/cpuinfo').read_text()
     decay = [q for q in model.parameters() if q.ndim > 1]; rest = [q for q in model.parameters() if q.ndim < 2]; opt = torch.optim.AdamW([{'params': decay, 'weight_decay': 0.1}, {'params': rest, 'weight_decay': 0}], lr=a.lr, betas=(0.9, 0.95))
-    rate = lambda s: a.lr * min(1, (s + 1) / 300) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * s / a.steps))); best, seen, began = -1.0, [0.0, 0.0], time.time(); log = []
-    for s in range(a.steps):
-        for g in opt.param_groups: g['lr'] = rate(s)
+    rate = lambda s: a.lr * min(1, (s + 1) / 300) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * s / a.steps))); best, seen, began = -1.0, [0.0, 0.0], time.time(); log = []; first = 0
+    if a.resume:
+        z = torch.load(a.resume, weights_only=True, map_location='cpu'); full = 'model' in z; model.load_state_dict(z['model'] if full else z); first = z['step'] if full else a.at; best = z['best'] if full else best
+        if full: opt.load_state_dict(z['opt'])
+        rng = np.random.default_rng([a.seed, first]); print('goes on from step', first, flush=True)
+    for s in range(first, a.steps):
+        for g in opt.param_groups: g['lr'] = rate(s) * min(1, (s - first + 1) / 50)
         ks = rng.choice(len(markets), a.batch, p=sizes / sizes.sum()); x, r, b = batch([window(markets[k], int(rng.integers(spans[k][0] - FIRST, spans[k][1] - WINDOW)), rng.random() < 0.5) for k in ks]); r, b = r[:, FIRST:], b[:, FIRST:]
         with torch.autocast('cpu', torch.bfloat16, enabled=amp): t, h = model(x)
         t, h = t[:, FIRST:].float(), h[:, FIRST:].float(); ok = ~torch.isnan(r); trade = F.binary_cross_entropy_with_logits(t[ok], (r[ok] > COST).float()); shape = F.binary_cross_entropy_with_logits(h, b); loss = trade + 2 * shape
@@ -103,6 +107,6 @@ def main():
             _, _, tr, rr, hh, bb = look(model, markets, t1, t2 - gap, most=40, amp=amp); okk = ~np.isnan(rr[:, 0]); q = [auc(tr[okk, d], rr[okk, d] > COST) for d in (0, 1)]; w = [auc(hh[:, d], bb[:, d]) for d in range(SHAPES)]; score = sum(q) / 2; log.append({'step': s + 1, 'buy': q[0], 'sell': q[1], 'shapes': float(np.mean(w))})
             print('  newer candles: buy %.4f sell %.4f shapes %.3f%s' % (*q, np.mean(w), '  best' if score > best else ''), flush=True)
             if score > best: best = score; torch.save(model.state_dict(), out / 'best.pt')
-            torch.save(model.state_dict(), out / 'last.pt')
+            torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'step': s + 1, 'best': best}, out / 'last.new'); (out / 'last.new').replace(out / 'last.pt')
     (out / 'log.json').write_text(json.dumps(log))
 if __name__ == '__main__': main()
