@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 const version = (() => { try { return execFileSync('git', ['rev-parse', '--short=9', 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return 'unknown'; } })();
 rmSync(new URL('./dist', import.meta.url), { recursive: true, force: true });
 await build({ entryPoints: ['src/btWorker.ts'], outfile: 'dist/btWorker.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
+await build({ entryPoints: ['src/stopLab.ts'], outfile: 'dist/stop-lab.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/ifaWorker.ts'], outfile: 'dist/ifaWorker.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/evalcli.ts'], outfile: 'dist/eval.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info', external: ['web-push', 'nodemailer', '@resvg/resvg-js'], banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });
 await build({ entryPoints: ['src/liteExam.ts'], outfile: 'dist/lite-exam.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info', external: ['web-push', 'nodemailer', '@resvg/resvg-js'], banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });

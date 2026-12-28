@@ -27,6 +27,7 @@ import { applyVerdict, cleanBreakout, FAST, judge, paced, plansFor, stale, type 
 import { createPendingDesk, type Setup as StopSetup, type Where } from './pending.js';
 import { createApp, type BotAsk, type AlertsApi, type BotApi, type ChartsApi, type PaperApi } from './app.js';
 import { RunLog } from './runlog.js';
+import { createPlanTalk, type Planned } from './planTalk.js';
 import { PaperBook, replayPlan, statsOf, symbolOf, type PaperOrder } from './paper.js';
 import { TradeJournal, alignmentOf, contextOf, sessionOf } from './lessons.js';
 import { Learning, lessonOf } from './learning.js';
@@ -181,14 +182,17 @@ const recallNow = (symbol: SymbolId = 'XAUUSD'): { text: string; line: string } 
 /** Each person's chart memory: the chart at every order placed, finished or refused, every AI analysis, every chart they saved, and their notes and conversations. */
 const people = new PersonMemory(resolve(dataBase, 'person-memory.json'));
 /** What the agent is told about the person with every question: their notes, their record, and their latest and failed charts. */
+let planTalk: ReturnType<typeof createPlanTalk> | undefined;
 const profileOf = (user: string, sym: string): string | undefined => {
-  const notes = people.notes(user), c = people.count(user); if (!notes.length && !c.charts) return undefined;
+  const notes = people.notes(user), c = people.count(user), plans = planTalk?.view(user, sym) ?? ''; if (!notes.length && !c.charts && !plans) return undefined;
   const recent = people.list(user, { symbol: sym, limit: 4 }), failed = people.list(user, { show: 'failed', limit: 3 }).filter((f) => isFailed(f) && !recent.some((r) => r.id === f.id));
-  return [notes.length ? `NOTES they asked you to keep:\n${notes.map((n) => `- ${n.text}`).join('\n')}` : '', c.charts ? `RECORD: ${c.charts} charts kept (${c.wins} won, ${c.failed} failed or refused).` : '', recent.length ? `LATEST on ${specOf(sym).name}:\n${recent.map(snapLine).join('\n')}` : '', failed.length ? `RECENT FAILURES:\n${failed.map(snapLine).join('\n')}` : ''].filter(Boolean).join('\n');
+  return [plans ? `THEIR PLAN NOW (paper):\n${plans}` : '', notes.length ? `NOTES they asked you to keep:\n${notes.map((n) => `- ${n.text}`).join('\n')}` : '', c.charts ? `RECORD: ${c.charts} charts kept (${c.wins} won, ${c.failed} failed or refused).` : '', recent.length ? `LATEST on ${specOf(sym).name}:\n${recent.map(snapLine).join('\n')}` : '', failed.length ? `RECENT FAILURES:\n${failed.map(snapLine).join('\n')}` : ''].filter(Boolean).join('\n');
 };
 const personApi: PersonApi = {
+  plans: (u, sym) => planTalk?.view(u, sym) ?? '', first: (u, on) => planTalk?.quiet(u, !on),
   profile: profileOf,
-  remember: (u, t) => (people.remember(u, t) ? `KEPT: "${t.slice(0, 120)}". It is used in every future answer for this person.` : 'Already kept (or too short).'),
+  notes: (u) => people.notes(u).map((n) => n.text), forget: (u, t) => people.forget(u, t),
+  remember: (u, t, topic) => (people.remember(u, t, topic) ? `KEPT: "${t.slice(0, 120)}". It is used in every future answer for this person.` : 'Already kept (or too short).'),
   charts: (u, f) => { const list = people.list(u, { ...f, limit: 12 }); return list.length ? `${list.length} chart${list.length > 1 ? 's' : ''} (newest first):\n${list.map(snapLine).join('\n')}` : `No ${f.show === 'all' ? '' : `${f.show} `}charts kept${f.symbol ? ` for ${specOf(f.symbol).name}` : ''}${f.q ? ` matching "${f.q}"` : ''} yet.`; },
   talks: (u, q) => { const t = people.searchTalks(u, q, 5); return t.length ? t.map((x) => `- ${new Date(x.at).toISOString().slice(0, 16).replace('T', ' ')} UTC (${specOf(x.symbol).short}) Q: ${x.question.slice(0, 160)}\n  A: ${x.answer.slice(0, 360)}`).join('\n') : 'No earlier conversation matches.'; },
 };
@@ -321,6 +325,17 @@ const onRefused = (user: string, text: string) => { if (!keepsMemory(user)) retu
 const book = new PaperBook(resolve(dataDir, 'paper.json'), { spread: settings.spread, slippage: 0.1, onClose, onOpen, onExit, onRefused, onRefuse: (u, text) => void notifyUser(u, 'Fidxtrade · order not opened', text, `refused-${Date.now()}`, { title: 'Order not opened', rows: [{ label: 'Account', value: 'Paper' }], words: text }) });
 // Finished trades from before the memory existed are learned once.
 { let n = 0; for (const u of book.users()) for (const o of book.account(u).orders) if (o.status === 'closed' && o.outcome && o.outcome !== 'cancelled' && !journal.has(o.id) && remember(u, o)) n++; if (n) log(`trade memory: ${n} earlier trade${n > 1 ? 's' : ''} learned`); }
+/** What somebody planned: the orders that wait or are open, and the last plan of the AI when no order follows it. */
+const plansOf = (u: string): Planned[] => {
+  const a = book.account(u), out: Planned[] = a.orders.filter((x) => (x.status === 'pending' || x.status === 'open') && x.source !== 'bot').map((x) => { const sym = symbolOf(x), long = x.signal.direction === 'long'; return { id: x.id, symbol: sym, name: specOf(sym).name, side: long ? 'long' as const : 'short' as const, entry: x.signal.entryPrice, stop: x.signal.stopLoss, target: x.signal.takeProfits[0]!, state: x.status === 'open' ? 'open' as const : 'waiting' as const, ...(x.stop ? { breakout: true } : {}), at: x.createdAt }; });
+  const l = a.lastPlan, p = l?.plan; if (l && p && Date.now() - l.at < 86_400_000 && !a.orders.some((x) => x.createdAt >= l.at - 60_000 && x.signal.direction === p.direction && Math.abs(x.signal.entryPrice - p.entry) < 1e-9)) { const sym = l.symbol ?? 'XAUUSD'; out.push({ id: `plan-${l.at}`, symbol: sym, name: specOf(sym).name, side: p.direction, entry: p.entry, stop: p.stop, target: p.targets[0]!, state: 'idea', at: l.at }); }
+  return out;
+};
+/** The AI follows those plans and writes first, in the chat and on the phone. */
+planTalk = createPlanTalk({ file: resolve(dataDir, 'plantalk.json'), users: () => book.users().filter(keepsMemory), plans: plansOf, candles: candlesOf, ...(bgHistory ? { history: (sym) => bgHistory('M15', 3000, sym as SymbolId) } : {}), barMs, digits: (sym) => specOf(sym).decimals, log, speak: (u, p, w) => {
+  people.talk(u, { symbol: p.symbol as SymbolId, question: '', answer: w.text, chat: true, first: true }); if (w.loud) void notifyUser(u, `Fidxtrade · ${p.name}`, w.text.replace(/\*\*[^]*?\n\n/, '').replace(/\s+/g, ' ').slice(0, 280), `plan-${p.id}`);
+} });
+setInterval(() => planTalk?.tick(), 20_000);
 const paper: PaperApi = {
   snapshot: (u) => book.snapshot(u, priceOf),
   follow: (u, id) => {
@@ -332,6 +347,7 @@ const paper: PaperApi = {
     const sym = req.symbol ?? 'XAUUSD'; if (sym !== 'XAUUSD') await desk.warm(sym).catch(() => {});
     const c = lastCandleOf(sym); if (!c) return { result: 'nodata', error: 'No market data yet.' }; const a = atrOf(candlesOf(sym), 14), atr = a.length ? a[a.length - 1]! : c.close * 0.0015;
     const v = validateOrder(req, { price: c.close, atr, digits: specOf(sym).decimals, open: statusFor(sym, Date.now()).open, minRR: req.from === 'ai' ? 1.5 : 0 }); const what = `Your ${req.from === 'ai' ? 'confirmed AI' : 'manual'} ${specOf(sym).name} ${req.direction === 'short' ? 'sell' : 'buy'} order`; if (!v.ok) { book.noteRefusal(u, `${what} was refused: ${v.error}`); return { result: 'invalid', error: v.error }; }
+    if (v.order.wait) { const r = book.waitFor(u, { ...v.order, source: req.from === 'ai' ? 'ai' : 'manual', symbol: sym }, c, entryTf, barMs, ctxNow(sym)); if (typeof r !== 'string' || r === 'duplicate') return { result: 'ok' }; /* the same order is waiting already */ const error = r === 'full' ? 'Too many open trades (6).' : 'That size risks more than 5% of the account.'; book.noteRefusal(u, `${what} was refused: ${error}`); return { result: r, error }; }
     const r = book.openMarket(u, { source: req.from === 'ai' ? 'ai' : 'manual', direction: v.order.direction, lots: v.order.lots, entry: v.order.entry, stop: v.order.stop, target: v.order.target, rr: v.order.rr, symbol: sym }, c.time, ctxNow(sym)); if (typeof r !== 'string') { ifaHear(u, sym); return { result: 'ok' }; } const error = r === 'full' ? 'Too many open trades (6).' : 'That size risks more than 5% of the account.'; book.noteRefusal(u, `${what} was refused: ${error}`); return { result: r, error };
   }, auto: (u, p) => book.setAuto(u, p), teach: (u, on) => book.setTeach(u, on), reset: (u) => book.reset(u), onAiPlan: (u, plan, sym = 'XAUUSD') => { book.aiPlan(u, plan, lastCandleOf(sym), entryTf, barMs, sym, ctxNow(sym, plan.reason)); },
 };
@@ -633,9 +649,10 @@ const charts: ChartsApi = {
   save: (u, x) => { const c = candlesOf(x.symbol); if (!c.length) return null; return people.add({ user: u, kind: 'saved', symbol: x.symbol, tf: entryTf, price: priceOf(x.symbol), title: x.title?.trim() || `${specOf(x.symbol).short} chart saved${priceOf(x.symbol) !== null ? ` at ${priceText(x.symbol, priceOf(x.symbol)!)}` : ''}`, ...(x.note ? { note: x.note } : {}), candles: c, drawings: x.drawings, plan: x.plan ?? null }); },
   remove: (u, id) => people.remove(u, id),
   remember: (u, t) => people.remember(u, t),
+  chat: (u, after) => people.chat(u, after), newChat: (u) => people.newChat(u),
   forget: (u, t) => people.forget(u, t),
   answered: (u, sym, kind, question, r) => {
-    if (!r.answer && !r.plan) return; people.talk(u, { symbol: sym, question: question || kind, answer: r.answer ?? '' });
+    if (!r.answer && !r.plan) return; people.talk(u, { symbol: sym, question: question || kind, answer: r.answer ?? '', ...(kind === 'chat' || kind === 'agent' ? { chat: true } : {}) });
     if (kind === 'explain' || (!r.plan && !r.drawings?.length)) return; // only answers that drew or planned something are kept as charts
     const first = (r.answer ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s/)[0]?.slice(0, 140) ?? '';
     people.add({ user: u, kind: 'analysis', symbol: sym, tf: entryTf, price: priceOf(sym), title: `${specOf(sym).short} AI ${kind === 'analyse' ? 'analysis' : 'answer'}${r.verdict ? ` · ${r.verdict}` : ''}: ${first}`, question, why: (r.answer ?? '').slice(0, 400), candles: candlesOf(sym), drawings: r.drawings ?? [], plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: [...r.plan.targets], rr: r.plan.rr } : null });

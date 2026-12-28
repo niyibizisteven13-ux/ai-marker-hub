@@ -11,11 +11,12 @@ import { cleanSubscription, type PushSubscription, type SendResult } from '@bwen
 import type { BacktestApi } from './btHistory.js';
 import type { Models } from './models.js';
 import type { RunLog } from './runlog.js';
+import { recentTurns } from './talkMemory.js';
 import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
 import { isSymbolId, marketStatus, releaseOf, specOf, statusFor, type SymbolId } from '@bwenge/data';
-import { viewLine, type CheckedPlan } from '@bwenge/core';
+import { viewLine, type CheckedPlan, type WaitLeg } from '@bwenge/core';
 import { BT_TFS, normalizeParams } from './backtester.js';
 import type { Lite } from './lite.js';
 import { AiError, ownBrain, type Analyst, type AiTurn } from './ai.js';
@@ -53,10 +54,11 @@ export interface ChartsApi {
   remove(user: string, id: string): boolean;
   remember(user: string, text: string): PersonNote | null;
   forget(user: string, text: string): number;
+  /** The conversation so far, and starting a new one. What was said before stays in the memory. */ chat?(user: string, after?: number): Array<AiTurn & { at: number; first?: true }>; newChat?(user: string): void;
   /** Every AI answer: kept as a conversation, and as a chart when it drew or planned something. */
   answered(user: string, symbol: SymbolId, kind: string, question: string, r: { answer: string; drawings?: Drawing[]; plan?: ChartSnap['plan']; verdict?: string }): void;
 }
-export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; /** May the AI learn from when this person trades? */ teach?(user: string, on: boolean): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
+export interface PaperApi { snapshot(user: string): PaperSnapshot; follow(user: string, signalId: string): string; followPlan(user: string): string; cancel(user: string, id: string): boolean; order(user: string, req: { direction: 'long' | 'short'; lots?: number; stop: number; target?: number; entry?: number; pair?: WaitLeg; from?: 'ai' | 'manual'; symbol?: SymbolId }): Promise<{ result: string; error?: string }>; auto(user: string, p: { engine?: boolean; ai?: boolean }): void; /** May the AI learn from when this person trades? */ teach?(user: string, on: boolean): void; reset(user: string): void; onAiPlan(user: string, plan: CheckedPlan, symbol?: SymbolId): void }
 /** What the owner may change on the bot. Moving to another account, or away from orders that wait, needs `confirm`. */
 export interface BotAsk { on?: boolean; riskPercent?: number; dailyLossR?: number; brains?: { model?: boolean; engine?: boolean; ifa?: boolean; trend?: boolean }; entry?: 'market' | 'stops'; mode?: 'paper' | 'real'; account?: string; confirm?: boolean; stops?: unknown }
 /** The AI bot. `user` is the owner who asks, or null for anyone else: what happens at the owner's broker is told to them alone. */
@@ -324,16 +326,16 @@ export function createApp(opts: AppOptions) {
           if (path === '/api/ai/pine') { asked = `Script: ${String(body?.ask ?? '').slice(0, 480)}`; const { usage, ...r } = await brain.litePine(lite.use, { ask: String(body?.ask ?? ''), code: String(body?.code ?? ''), ...(typeof body?.error === 'string' && body.error ? { error: body.error } : {}) }, user, { signal: gone.signal }); record('chat', { answer: r.note, usage }, null); return json(res, 200, { ...r, ...more }); }
           if (path === '/api/ai/explain') { const id = String(body?.signalId ?? '').slice(0, 200); asked = `Explain ${id.slice(0, 60)}`; if (!sees(id)) return json(res, 402, { error: 'Open this signal first.', wall: 'signal' }); return await finish(as(await brain.lite(lite.use, 'Explain this signal: why it formed, what would make it fail, and how to manage it.', [], symbol, user, { ...live, sees })), 'explain'); }
           if (path !== '/api/ai/chat' && path !== '/api/ai/agent') return json(res, 404, { error: 'Not found.' });
-          const history = (Array.isArray(body?.history) ? body.history.slice(-60) : []).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role as AiTurn['role'], text: String(t.text).slice(0, 8000) })), agent = path === '/api/ai/agent';
+          const history: AiTurn[] = recentTurns(body?.history, { turns: 60, each: 8000, all: 200_000 }), agent = path === '/api/ai/agent';
           asked = String(body?.question ?? ''); return await finish(as(await brain.lite(lite.use, asked, history, symbol, user, { ...live, ...(wantsStream ? { onStep: (step: string) => line({ step }) } : {}), sees, agent })), agent ? 'agent' : 'chat');
         } finally { clearInterval(beat); }
       }
       if (path === '/api/ai/chat') {
-        const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
+        const history: AiTurn[] = recentTurns(body?.history, { turns: 20, each: 2000, all: 12_000 });
         asked = String(body?.question ?? ''); return await finish(await brain.chat(asked, history, ip, symbol, live), 'chat');
       }
       if (path === '/api/ai/agent') {
-        const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-4).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 500) })) : [];
+        const history: AiTurn[] = recentTurns(body?.history, { turns: 20, each: 2000, all: 12_000 });
         asked = String(body?.question ?? '');
         return await finish(await brain.agent(asked, history, ip, symbol, wantsStream ? (step) => line({ step }) : undefined, user, live), 'agent');
       }
@@ -404,6 +406,7 @@ export function createApp(opts: AppOptions) {
     }
     if (path === '/api/charts/delete') return json(res, 200, { ok: cs.remove(user, String(body?.id ?? '').slice(0, 40)) });
     if (path === '/api/charts/remember') { const n = cs.remember(user, String(body?.text ?? '')); return json(res, n ? 200 : 400, n ? { ok: true, note: n } : { error: 'Write a note of at least 3 letters (or it is already kept).' }); }
+    if (path === '/api/charts/newchat') { cs.newChat?.(user); return json(res, 200, { ok: true }); }
     if (path === '/api/charts/forget') return json(res, 200, { ok: true, removed: cs.forget(user, String(body?.text ?? '').slice(0, 300)) });
     return json(res, 404, { error: 'Not found.' });
   }
@@ -479,7 +482,7 @@ export function createApp(opts: AppOptions) {
     let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const user = whoIs(req)?.u ?? 'local', ps = opts.paper;
     if (((path === '/api/paper/follow' && body?.source !== 'ai') || (path === '/api/paper/auto' && body?.engine === true)) && await locked(user, path.endsWith('auto') ? '' : String(body?.signalId ?? ''))) return json(res, 402, { error: 'This signal is locked.', result: 'locked', wall: 'signal' });
     if (path === '/api/paper/follow') { const r = body?.source === 'ai' ? ps.followPlan(user) : ps.follow(user, String(body?.signalId ?? '').slice(0, 200)); return json(res, r === 'ok' ? 200 : 409, { result: r }); }
-    if (path === '/api/paper/open') { const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v)); const r = await ps.order(user, { direction: body?.direction, lots: num(body?.lots), stop: Number(body?.stop), target: num(body?.target), from: body?.from === 'ai' ? 'ai' : 'manual', symbol: isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD' }); return json(res, r.result === 'ok' ? 200 : 409, r); }
+    if (path === '/api/paper/open') { const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v)); const r = await ps.order(user, { direction: body?.direction, lots: num(body?.lots), stop: Number(body?.stop), target: num(body?.target), ...(num(body?.entry) !== undefined ? { entry: num(body.entry)! } : {}), ...(body?.pair && typeof body.pair === 'object' ? { pair: { entry: Number(body.pair.entry), stop: Number(body.pair.stop), target: Number(body.pair.target) } } : {}), from: body?.from === 'ai' ? 'ai' : 'manual', symbol: isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD' }); return json(res, r.result === 'ok' ? 200 : 409, r); }
     if (path === '/api/paper/cancel') return json(res, 200, { ok: ps.cancel(user, String(body?.id ?? '').slice(0, 200)) });
     if (path === '/api/paper/auto') { ps.auto(user, { engine: typeof body?.engine === 'boolean' ? body.engine : undefined, ai: typeof body?.ai === 'boolean' ? body.ai : undefined }); return json(res, 200, { ok: true }); }
     if (path === '/api/paper/teach') { if (typeof body?.on !== 'boolean') return json(res, 400, { error: 'Bad request.' }); ps.teach?.(user, body.on); return json(res, 200, { ok: true }); }
@@ -618,6 +621,7 @@ export function createApp(opts: AppOptions) {
           // The list is light: candles stay on the server until one chart is opened.
           const r = opts.charts.list(whoIs(req)?.u ?? 'local', f); return json(res, 200, { ...r, charts: r.charts.map(({ candles, drawings, ...c }) => ({ ...c, bars: candles.length, marks: drawings.length })) });
         }
+        if (path === '/api/charts/chat') return json(res, 200, { turns: guarded && !whoIs(req) ? [] : opts.charts?.chat?.(whoIs(req)?.u ?? 'local', Number(url.searchParams.get('after')) || 0) ?? [], at: Date.now() });
         if (path.startsWith('/api/charts/')) { const c = opts.charts?.get(whoIs(req)?.u ?? 'local', path.slice('/api/charts/'.length).slice(0, 40)); return c ? json(res, 200, c) : json(res, 404, { error: 'Not found.' }); }
         if (path === '/api/broker') return json(res, 200, opts.broker ? { ...opts.broker.view(whoIs(req)?.u ?? 'local'), real: realFor(req), ...(opts.ctrader && sessionKey ? { ctrader: opts.ctrader.status(whoIs(req)?.u ?? 'local') } : {}) } : { linked: false, off: true, since: null, accounts: [] });
         if (path === '/api/paper') return json(res, 200, opts.paper ? opts.paper.snapshot(whoIs(req)?.u ?? 'local') : null);

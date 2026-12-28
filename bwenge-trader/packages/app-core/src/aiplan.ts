@@ -91,9 +91,10 @@ export function marksToDrawings(marks: AiMark[], price: number, now: number, tf:
 }
 
 /** An order on the paper account at the current market price. */
-export interface OrderRequest { direction: 'long' | 'short'; /** Lots. Left out = sized from the account's risk setting. */ lots?: number; stop: number; target?: number }
+export interface OrderRequest { direction: 'long' | 'short'; /** Lots. Left out = sized from the account's risk setting. */ lots?: number; stop: number; target?: number; /** Wait for this price instead of trading now. */ entry?: number; /** The order on the other side of a range. When one fills, the other is taken off. */ pair?: WaitLeg }
+export interface WaitLeg { entry: number; stop: number; target: number }
 export interface OrderContext { price: number; /** Decimals in this market's prices. */ digits?: number; atr: number; open: boolean; /** Smallest reward to risk accepted for the target (0 for manual orders, 1.5 for AI proposals). */ minRR: number }
-export interface CheckedOrder { direction: 'long' | 'short'; lots?: number; entry: number; stop: number; target: number; rr: number; risk: number }
+export interface CheckedOrder { direction: 'long' | 'short'; lots?: number; entry: number; stop: number; target: number; rr: number; risk: number; /** limit: waits for a pullback. stop: waits for a break. Neither: at the market price. */ wait?: 'limit' | 'stop'; pair?: WaitLeg }
 /**
  * The same kind of check as validatePlan, for an order at the market price: market open, stop on the right side and a sensible distance (0.3 to 4 ATR),
  * target on the right side (if none is given it is set at 2R), lots in a sane range, and the reward to risk the caller asks for.
@@ -104,10 +105,13 @@ export function validateOrder(o: OrderRequest, c: OrderContext): { ok: true; ord
   if (!c.open) return { ok: false, error: 'The market is closed.' };
   if (!(c.price > 0) || !(c.atr > 0)) return { ok: false, error: 'No market data yet.' };
   const long = o.direction === 'long', sign = long ? 1 : -1; if (!Number.isFinite(o.stop) || o.stop <= 0) return { ok: false, error: 'Set a stop loss price.' };
-  if (!(sign * (c.price - o.stop) > 0)) return { ok: false, error: long ? 'For a buy, the stop must be below the price.' : 'For a sell, the stop must be above the price.' };
-  const risk = Math.abs(c.price - o.stop); if (risk < 0.3 * c.atr) return { ok: false, error: `The stop is too close: ${px(risk)} is under 0.3 ATR (${px(0.3 * c.atr)}).` }; if (risk > 4 * c.atr) return { ok: false, error: `The stop is too far: ${px(risk)} is over 4 ATR (${px(4 * c.atr)}).` };
-  const target = o.target === undefined || !Number.isFinite(o.target) ? c.price + sign * 2 * risk : o.target; if (!(sign * (target - c.price) > 0)) return { ok: false, error: long ? 'For a buy, the target must be above the price.' : 'For a sell, the target must be below the price.' };
-  const rr = Math.abs(target - c.price) / risk; if (rr < c.minRR) return { ok: false, error: `The target pays only ${rr.toFixed(2)}R. At least ${c.minRR}R is required.` };
+  const waits = Number.isFinite(o.entry) && Math.abs(o.entry! - c.price) > 0.02 * c.atr, at = waits ? o.entry! : c.price, wait = waits ? (sign * (c.price - at) > 0 ? 'limit' as const : 'stop' as const) : undefined, most = wait === 'stop' ? 40 : wait ? 8 : 4;
+  if (waits && Math.abs(at - c.price) / c.price > 0.15) return { ok: false, error: 'That entry is more than 15% away from the price.' };
+  if (!(sign * (at - o.stop) > 0)) return { ok: false, error: long ? 'For a buy, the stop must be below the price.' : 'For a sell, the stop must be above the price.' };
+  const risk = Math.abs(at - o.stop); if (risk < 0.3 * c.atr) return { ok: false, error: `The stop is too close: ${px(risk)} is under 0.3 ATR (${px(0.3 * c.atr)}).` }; if (risk > most * c.atr) return { ok: false, error: `The stop is too far: ${px(risk)} is over ${most} ATR (${px(most * c.atr)}).` };
+  const target = o.target === undefined || !Number.isFinite(o.target) ? at + sign * 2 * risk : o.target; if (!(sign * (target - at) > 0)) return { ok: false, error: long ? 'For a buy, the target must be above the price.' : 'For a sell, the target must be below the price.' };
+  const rr = Math.abs(target - at) / risk; if (rr < c.minRR) return { ok: false, error: `The target pays only ${rr.toFixed(2)}R. At least ${c.minRR}R is required.` };
   if (o.lots !== undefined && (!Number.isFinite(o.lots) || o.lots < 0.01 || o.lots > 5)) return { ok: false, error: 'Lots must be between 0.01 and 5.' };
-  return { ok: true, order: { direction: o.direction, ...(o.lots !== undefined ? { lots: Math.round(o.lots * 100) / 100 } : {}), entry: px(c.price), stop: px(o.stop), target: px(target), rr: r2(rr), risk: px(risk) } };
+  const b = o.pair; if (b && (wait !== 'stop' || ![b.entry, b.stop, b.target].every((x) => Number.isFinite(x) && x > 0) || !(sign * (c.price - b.entry) > 0) || !(sign * (b.stop - b.entry) > 0) || !(sign * (b.entry - b.target) > 0) || Math.abs(b.entry - b.stop) > most * c.atr)) return { ok: false, error: 'The two orders must wait on both sides of the price, each with its stop and target.' };
+  return { ok: true, order: { direction: o.direction, ...(o.lots !== undefined ? { lots: Math.round(o.lots * 100) / 100 } : {}), entry: px(at), stop: px(o.stop), target: px(target), rr: r2(rr), risk: px(risk), ...(wait ? { wait } : {}), ...(b ? { pair: { entry: px(b.entry), stop: px(b.stop), target: px(b.target) } } : {}) } };
 }

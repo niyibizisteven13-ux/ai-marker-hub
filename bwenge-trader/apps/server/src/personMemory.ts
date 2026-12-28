@@ -12,11 +12,12 @@ export interface ChartSnap {
   /** The candles at that moment, compact: [time, open, high, low, close]. */ candles: Array<[number, number, number, number, number]>;
   drawings: Drawing[]; plan?: { direction: 'long' | 'short'; entry: number; stop: number; targets: number[]; rr: number; reason?: string } | null; trade?: SnapTrade;
 }
-export interface PersonNote { at: number; text: string }
-export interface Talk { at: number; symbol: string; question: string; answer: string }
+export interface PersonNote { at: number; text: string; /** What it is about, when it was noticed in a sentence. */ topic?: string }
+export interface Talk { at: number; symbol: string; question: string; answer: string; /** Part of a conversation, and not a button. */ chat?: true; /** The AI wrote first: there is no question. */ first?: true }
 export interface SnapFilter { symbol?: string; kind?: SnapKind; show?: 'all' | 'failed' | 'wins' | 'trades' | 'analyses'; q?: string; limit?: number; before?: number }
-interface Store { snaps: ChartSnap[]; notes: Record<string, PersonNote[]>; talks: Record<string, Talk[]> }
+interface Store { snaps: ChartSnap[]; notes: Record<string, PersonNote[]>; talks: Record<string, Talk[]>; /** When each person started their newest conversation. */ since?: Record<string, number> }
 
+const COMMON = new Set('the and for you your was were are what when did does that this with about have has had said say tell told from can could would should last time earlier yesterday before again remember remind talk talked me my our'.split(' '));
 const MAX_CANDLES = 160, MAX_DRAWINGS = 60, MAX_NOTES = 40, MAX_TALKS = 600;
 const at = (symbol: string) => (n: number) => Number(n.toFixed(specOf(symbol).decimals));
 export const isFailed = (s: ChartSnap) => s.kind === 'refused' || (s.kind === 'exit' && ((s.trade?.r ?? 0) < 0 || s.trade?.outcome === 'expired' || s.trade?.outcome === 'sl'));
@@ -31,7 +32,7 @@ export class PersonMemory {
   private s: Store = { snaps: [], notes: {}, talks: {} };
   private timer: NodeJS.Timeout | null = null;
   constructor(private file: string, private opts: { perUser?: number; now?: () => number } = {}) {
-    try { if (existsSync(file)) { const j = JSON.parse(readFileSync(file, 'utf8')) as Partial<Store>; this.s = { snaps: j.snaps ?? [], notes: j.notes ?? {}, talks: j.talks ?? {} }; } } catch { /* start empty */ }
+    try { if (existsSync(file)) { const j = JSON.parse(readFileSync(file, 'utf8')) as Partial<Store>; this.s = { snaps: j.snaps ?? [], notes: j.notes ?? {}, talks: j.talks ?? {}, since: j.since ?? {} }; } } catch { /* start empty */ }
   }
   private now() { return this.opts.now?.() ?? Date.now(); }
   /** Writes soon (several saves in one moment become one write), atomically. */
@@ -64,21 +65,24 @@ export class PersonMemory {
   count(user: string) { const mine = this.s.snaps.filter((s) => s.user === user); return { charts: mine.length, failed: mine.filter(isFailed).length, wins: mine.filter(isWin).length, notes: (this.s.notes[user] ?? []).length, talks: (this.s.talks[user] ?? []).length }; }
 
   /** Something the person wants the AI to keep in mind ("I only trade London", "risk 0.5% max"). Repeats are not stored twice. */
-  remember(user: string, text: string): PersonNote | null {
+  remember(user: string, text: string, topic?: string): PersonNote | null {
     const t = text.replace(/\s+/g, ' ').trim().slice(0, 300); if (t.length < 3) return null; const list = this.s.notes[user] ?? [];
-    if (list.some((n) => n.text.toLowerCase() === t.toLowerCase())) return null; const note = { at: this.now(), text: t }; this.s.notes[user] = [...list, note].slice(-MAX_NOTES); this.save(); return note;
+    if (list.some((n) => n.text.toLowerCase() === t.toLowerCase())) return null; const note = { at: this.now(), text: t, ...(topic ? { topic } : {}) }; this.s.notes[user] = [...(topic ? list.filter((x) => x.topic !== topic) : list), note].slice(-MAX_NOTES); this.save(); return note;
   }
   /** Forgets the notes that contain this text (or all of them with "*"). Returns how many were removed. */
   forget(user: string, text: string) { const list = this.s.notes[user] ?? [], t = text.trim().toLowerCase(); const keep = t === '*' ? [] : list.filter((n) => !n.text.toLowerCase().includes(t)); this.s.notes[user] = keep; if (keep.length !== list.length) this.save(); return list.length - keep.length; }
   notes(user: string) { return [...(this.s.notes[user] ?? [])]; }
 
   /** Every question and answer, so the AI can find what it said days ago. */
-  talk(user: string, t: Omit<Talk, 'at'> & { at?: number }) { const list = this.s.talks[user] ?? []; list.push({ at: t.at ?? this.now(), symbol: t.symbol, question: t.question.slice(0, 400), answer: t.answer.slice(0, 900) }); this.s.talks[user] = list.slice(-MAX_TALKS); this.save(); }
-  /** Past conversations that share the most words with the query (newest first among equals). */
+  talk(user: string, t: Omit<Talk, 'at'> & { at?: number }) { const list = this.s.talks[user] ?? []; list.push({ at: t.at ?? this.now(), symbol: t.symbol, question: t.question.slice(0, 400), answer: t.answer.slice(0, 1400), ...(t.chat ? { chat: true as const } : {}), ...(t.first ? { first: true as const } : {}) }); this.s.talks[user] = list.slice(-MAX_TALKS); this.save(); }
+  /** The conversation as it stands, so it goes on after a reload or on another device. A week old, it is over. */
+  chat(user: string, after = 0, most = 20): Array<{ role: 'user' | 'assistant'; text: string; at: number; first?: true }> { const from = Math.max(this.s.since?.[user] ?? 0, this.now() - 7 * 86_400_000, after); return (this.s.talks[user] ?? []).filter((t) => t.chat && t.at > from && t.answer).slice(-most).flatMap((t) => [...(t.first ? [] : [{ role: 'user' as const, text: t.question, at: t.at }]), { role: 'assistant' as const, text: t.answer, at: t.at, ...(t.first ? { first: true as const } : {}) }]); }
+  newChat(user: string) { this.s.since = { ...this.s.since, [user]: this.now() }; this.save(); }
+  /** Past conversations nearest to the query. A rare word says more than one that is everywhere, and a newer talk more than an old one. */
   searchTalks(user: string, query: string, limit = 5): Talk[] {
-    const words = [...new Set(query.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 2))], list = this.s.talks[user] ?? [];
-    if (!words.length) return list.slice(-limit).reverse();
-    return list.map((t) => ({ t, n: words.filter((w) => `${t.question} ${t.answer}`.toLowerCase().includes(w)).length })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || b.t.at - a.t.at).slice(0, limit).map((x) => x.t);
+    const list = this.s.talks[user] ?? [], split = (x: string) => x.toLowerCase().split(/[^\p{L}\p{N}.]+/u).map((w) => w.replace(/^\.+|\.+$/g, '')).filter((w) => w.length > 2 && !COMMON.has(w)), words = [...new Set(split(query))]; if (!words.length) return list.slice(-limit).reverse();
+    const bags = list.map((t) => new Set(split(`${t.question} ${t.answer} ${specOf(t.symbol).name}`))), weight = new Map(words.map((w) => [w, Math.log(1 + list.length / (1 + bags.filter((b) => b.has(w)).length))])), now = this.now();
+    return list.map((t, i) => ({ t, n: words.reduce((a, w) => a + (bags[i]!.has(w) ? weight.get(w)! : 0), 0) })).filter((x) => x.n > 0).map((x) => ({ ...x, n: x.n * (1 + 0.5 * Math.exp(-(now - x.t.at) / (14 * 86_400_000))) })).sort((a, b) => b.n - a.n || b.t.at - a.t.at).slice(0, limit).map((x) => x.t);
   }
 }
 

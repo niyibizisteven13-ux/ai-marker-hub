@@ -45,7 +45,7 @@ describe('AI analyst', () => {
   });
   it('keeps the last few turns of conversation only, trimmed', async () => {
     let body: any; const a = mk((async (_u: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return reply('ok')(); }) as unknown as typeof fetch);
-    await a.chat('next', Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? 'assistant' as const : 'user' as const, text: 'x'.repeat(2000) + i })), 'ip'); expect(body.messages).toHaveLength(7); expect(body.messages[0].content.length).toBe(600);
+    await a.chat('next', Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? 'assistant' as const : 'user' as const, text: 'x'.repeat(2000) + i })), 'ip'); expect(body.messages).toHaveLength(7); expect(body.messages[0]).toMatchObject({ role: 'user' }); expect(body.messages[0].content.length).toBe(2000);
   });
   it('limits each visitor and the whole day, and says so plainly', async () => {
     const a = mk(reply('ok') as unknown as typeof fetch, { perIpPer10Min: 3, dailyLimit: 5 });

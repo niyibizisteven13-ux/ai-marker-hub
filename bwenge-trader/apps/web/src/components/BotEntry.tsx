@@ -13,7 +13,7 @@ import '../bot.css';
 
 type Bot = ReturnType<typeof useBot>;
 type Broker = ReturnType<typeof useBroker>;
-interface Move { entry: 'market' | 'stops'; mode: 'paper' | 'real'; stops?: { pace: 'calm' | 'fast' } }
+interface Move { entry: 'market' | 'stops'; mode: 'paper' | 'real'; stops?: { pace: 'slow' | 'calm' | 'fast' } }
 
 function Pick<T extends string>({ label, value, of, off, onPick }: { label: string; value: T; of: ReadonlyArray<readonly [T, string]>; off?: boolean; onPick: (v: T) => void }) {
   return <div className="be-pick" role="radiogroup" aria-label={label}>{of.map(([v, w]) => <button key={v} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} disabled={off} onClick={() => v !== value && onPick(v)}>{w}</button>)}</div>;
@@ -26,7 +26,9 @@ export function BotChoice({ bot, s, broker }: { bot: Bot; s: BotStatus; broker: 
   return <div className="be-choice">
     <div className="be-row"><span>Account</span><Pick label="Account" value={c.mode} off={off} of={[['paper', 'Paper money'], ['real', 'Real money']]} onPick={(mode) => go({ entry: mode === 'real' ? 'stops' : c.entry, mode })} /></div>
     <div className="be-row"><span>Way in</span><Pick label="Way in" value={c.entry} off={off} of={[['market', 'AI market entry'], ['stops', 'Buy stop / Sell stop']]} onPick={(entry) => go({ entry, mode: entry === 'market' ? 'paper' : c.mode })} /></div>
-    {c.entry === 'stops' && <div className="be-row"><span>Pace</span><Pick label="Pace" value={c.stops.pace ?? 'calm'} off={off} of={[['calm', 'Calm'], ['fast', 'Fast']]} onPick={(pace) => { const m: Move = { entry: 'stops', mode: c.mode, stops: { pace } }; if (pace === 'fast' && c.mode === 'real') setWant(m); else void bot.act('control', { stops: { pace } }); }} /></div>}
+    {c.entry === 'stops' && <div className="be-row"><span>Pace</span><Pick label="Pace" value={c.stops.pace ?? 'calm'} off={off} of={[['slow', 'Slow'], ['calm', 'Custom'], ['fast', 'Fast']]} onPick={(pace) => { const m: Move = { entry: 'stops', mode: c.mode, stops: { pace } }; if (pace === 'fast' && c.mode === 'real') setWant(m); else void bot.act('control', { stops: { pace } }); }} /></div>}
+    {c.entry === 'stops' && c.stops.pace === 'slow' && <p className="be-why">Four-hour ranges and few trades. Replayed on six years of prices, it broke even until 2024 and gained in 2025 and 2026. A good sign, not proof.</p>}
+    {c.entry === 'stops' && (c.stops.pace ?? 'calm') === 'calm' && c.stops.tf !== 'H4' && <p className="be-why">Your own settings. Short ranges lost to costs in the same replay. Slow did better.</p>}
     {c.entry === 'stops' && c.stops.pace === 'fast' && <p className="be-why">Tiny one-minute ranges, again and again, each at a quarter of your risk. A range smaller than its cost is skipped. On 90 days of Bitcoin prices it lost money after costs, so start on paper.</p>}
     {want && <Sure bot={bot} s={s} broker={broker} want={want} waiting={waiting} onClose={() => setWant(null)} />}
   </div>;
@@ -98,7 +100,7 @@ export function BotRules({ bot, s }: { bot: Bot; s: BotStatus }) {
   const each = (key: 'lots' | 'maxSpread', label: string) => s.markets.map((m) => <Num key={m} label={`${label}, ${specOf(m as SymbolId).name}`} unit={specOf(m as SymbolId).short} value={c[key][m] ?? 0} off={off} onSet={(n) => set({ [key]: { [m]: n } })} />);
   const fixed = (key: 'buffer' | 'stop' | 'target', label: string) => s.markets.map((m) => <Num key={m} label={`${label}, ${specOf(m as SymbolId).name}`} unit={specOf(m as SymbolId).short} value={c.fixed[m]?.[key] ?? 0} off={off} onSet={(n) => set({ fixed: { [m]: { [key]: n } } })} />);
   const flip = (on: boolean, label: string, onSet: (v: boolean) => void) => <button role="switch" aria-checked={on} aria-label={label} className={`be-flip${on ? ' on' : ''}`} disabled={off} onClick={() => onSet(!on)}><i /></button>;
-  const calm = c.pace !== 'fast';
+  const calm = (c.pace ?? 'calm') === 'calm';
   return <details className="be-rules" data-testid="botrules"><summary>Settings</summary>
     {calm && <><h5>Reference</h5>
     <Line name="Timeframe">{pick('tf', 'Reference timeframe', [['M1', '1 minute'], ['M5', '5 minutes'], ['M15', '15 minutes'], ['H1', '1 hour'], ['H4', '4 hours']])}</Line>
