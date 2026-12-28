@@ -373,7 +373,7 @@ export function createApp(opts: AppOptions) {
   const locked = async (user: string, signalId: string) => { if (!opts.access) return false; await opts.access.learn(user); return !opts.access.sees(user, signalId); };
   /** The markets as this person may see them: a signal they have not opened says only that it is there. Its side and prices are never sent. */
   const rowsFor = async (user: string) => { const rows = opts.board!.rows(); if (!opts.access) return rows; await opts.access.learn(user); return rows.map((r) => (r.signal && !opts.access!.sees(user, r.signal.id) ? { ...r, signal: null, locked: true } : r)); };
-  const accessFor = (req: IncomingMessage, u: string) => ({ ...opts.access!.view(u), ...(on('ads') ? {} : { ads: false }), notice: opts.control?.notice() ?? null, aiReady: !!opts.ai && allows('ai', whoIs(req)), admin: canControlBot(req), pays: !!opts.pay?.ways(canControlBot(req)).length, terms: !!opts.business });
+  const accessFor = (req: IncomingMessage, u: string) => ({ ...opts.access!.view(u), ...(on('ads') ? {} : { ads: false }), notice: opts.control?.notice() ?? null, aiReady: !!opts.ai && allows('ai', whoIs(req)), admin: canControlBot(req), /** Their account is less than 30 days old. */ fresh: now() - (opts.accounts?.get(u)?.at ?? 0) < 30 * 86_400_000, pays: !!opts.pay?.ways(canControlBot(req)).length, terms: !!opts.business });
   const keyTries = new Map<string, number[]>();
   /** Opening the free signal, a person's own AI key, and the owner's sponsors. */
   async function accessRoute(req: IncomingMessage, res: ServerResponse, path: string) {
