@@ -17,11 +17,13 @@ Start-Sleep 25; $data = (Get-ChildItem $glob | Select-Object -First 1).Directory
 foreach ($reach in 'watch', 'trade') {
   node (Join-Path $here 'make.mjs') $cmd 'https://trader.bwenge.space' $reach $(if ($reach -eq 'trade') { 'XM' } else { '' })
   $job = Start-Job { param($c) $env:FIDX_YES = '1'; cmd /c "`"$c`"" 2>&1 | Out-String; "code $LASTEXITCODE" } -ArgumentList $cmd
-  for ($i = 0; $i -lt 60 -and $job.State -eq 'Running'; $i++) { Start-Sleep 2; if ($i -eq 12) { Get-Process terminal64 -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | ForEach-Object { Write-Host 'note: a MetaTrader without a window is ended by the check'; $_.Kill() } } }
+  # MetaTrader opens a window about accounts at its first start and does not close on its own then. The setup asks the person to close it, so after a while this does what they would.
+  for ($i = 0; $i -lt 90 -and $job.State -eq 'Running'; $i++) { Start-Sleep 2; if ($i -ge 25 -and (Test-Path (Join-Path $data 'MQL5\Experts\Fidxtrade.ex5')) -and (Get-Process terminal64 -ErrorAction SilentlyContinue) -and -not $closed) { $closed = $true; Write-Host 'note: MetaTrader was closed by hand, as the setup asks'; Get-Process terminal64 | Stop-Process -Force } }
+  $closed = $false
   $out = Receive-Job $job | Out-String; Write-Host $out
   Check "${reach}: it says when the picked broker is not here" (($out -match 'Not signed in to XM yet') -eq ($reach -eq 'trade'));
   Check "${reach}: the setup finishes" ($out -match 'code 0'); Check "${reach}: the add-on is built" (Test-Path (Join-Path $data 'MQL5\Experts\Fidxtrade.ex5'))
-  Check "${reach}: trading is set as chosen" ((Text (Join-Path $data 'MQL5\Experts\Fidxtrade.mq5')) -match $(if ($reach -eq 'trade') { 'AllowTrading\s*= true;' } else { 'AllowTrading\s*= false;' }))
+  Check "${reach}: trading is set as chosen" ([IO.File]::ReadAllText((Join-Path $data 'MQL5\Experts\Fidxtrade.mq5')) -match $(if ($reach -eq 'trade') { 'AllowTrading\s*= true;' } else { 'AllowTrading\s*= false;' }))
   Start-Sleep 25; Check "${reach}: MetaTrader is open again" ([bool](Get-Process terminal64 -ErrorAction SilentlyContinue))
   $said = (Get-ChildItem (Join-Path $data 'logs\*.log'), (Join-Path $data 'MQL5\Logs\*.log') -ErrorAction SilentlyContinue | ForEach-Object { Text $_.FullName }) -join "`n"
   Write-Host (($said -split "`n" | Select-Object -Last 25) -join "`n")
