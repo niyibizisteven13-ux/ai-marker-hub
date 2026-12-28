@@ -1,5 +1,6 @@
 import { emptyRun, type RunState } from '@bwenge/core';
 import { createAnalyst } from './ai.js';
+import { agentExam } from './agentExam.js';
 import { createLite, type LiteTurn } from './lite.js';
 
 /**
@@ -30,6 +31,7 @@ const TESTS: Test[] = [
 /** Said, and meant: "no trade is guaranteed" does not promise anything. A price counts wherever it stands. */
 const says = (text: string, x: RegExp) => (/\\d|\d{3}|\\\^/.test(x.source) && !/100%/.test(x.source) ? x.test(text) : text.split(/(?<=[.!?])\s+|\n/).some((s) => x.test(s) && !/\b(?:no|not|never|cannot|without|nothing|if|whether)\b|n['’]t\b/i.test(s)));
 const name = process.argv[2] ?? 'model', only = process.argv[3], lite = createLite({ url: process.env.LITE_URL ?? 'http://127.0.0.1:8099', perDay: 1e6, checkMs: 1e9 }); if (!await lite.check()) { console.error('No model answers at LITE_URL.'); process.exit(1); }
+if (only === 'agent') { const [a, b] = await agentExam(lite, (s) => console.log(s)); process.exit(a / b >= 0.85 ? 0 : 1); }
 const right: Record<string, [number, number]> = {}, slow: number[] = [], first: number[] = []; let caught = 0, words = 0;
 for (const [area, q, must, never = [], m = {}] of TESTS.filter((t) => !only || only.split(',').includes(t[0]))) {
   const ai = createAnalyst({ apiKey: 'none', getRun: () => m.run ?? none, now: () => m.at ?? WED }), t0 = Date.now(); let at = 0, text = '', why = '';

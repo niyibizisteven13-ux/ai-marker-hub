@@ -29,7 +29,7 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools, left, quiet }: { /** A
         <div className={`ab-answer${answer?.error ? ' err' : ''}`} role="status" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
           <AiMark size={18} busy={ai.busy} />
           <div className="ab-text">{answer ? (answer.error ? answer.text : <RichText text={answer.text} />) : ai.liveText ? <RichText text={tidy(ai.liveText)} /> : <WorkWord step={step} />}
-            {answer?.lite && <LiteLine more={answer.lite.more} onMain={() => void ai.ask(ai.messages[ai.messages.length - 2]?.text ?? '', { main: true })} />}
+            {answer?.lite && <LiteLine more={answer.lite.more} {...(answer.lite.why ? { why: answer.lite.why } : {})} onMain={() => void ai.ask(ai.messages[ai.messages.length - 2]?.text ?? '', { main: true })} />}
             {answer?.wall && <button className="upgrade" onClick={() => openWall(answer.wall!)}>{answer.wall === 'key' ? 'AI key' : 'Continue'}</button>}
             {answer?.link && <a className="upgrade" href={answer.link} target="_blank" rel="noopener noreferrer">Renew credits</a>}
             {answer?.unverified && answer.unverified.length > 0 && <span className="flag" title={`Not levels from the engine: ${answer.unverified.join(', ')}`}><Icon name="info" size={12} /> check prices</span>}

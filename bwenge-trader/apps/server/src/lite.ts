@@ -9,7 +9,7 @@ export interface LiteAsk {
   onText?: (piece: string) => void; onStep?: (step: string) => void; signal?: AbortSignal;
 }
 export interface LiteOptions {
-  /** Where the model answers: a llama.cpp server on this machine. */ url: string; key?: string;
+  /** Where the model answers: a llama.cpp server on this machine. */ url: string; key?: string; /** Fixed rules to read as soon as it is up, besides Lite's own. Left out, nothing is read ahead. */ warm?: string[];
   /** How much one conversation can hold, in tokens. */ room?: number; /** The longest answer, in tokens. */ words?: number;
   /** How many answers are written at once. */ slots?: number; /** How many people may wait behind them. */ line?: number; /** Answers a day for one person. */ perDay?: number;
   /** Silence for this long means it has stopped. */ quietMs?: number; /** Before its first word it reads everything, which a slow server needs longer for. */ readMs?: number; checkMs?: number; fetcher?: typeof fetch; now?: () => number; log?: (m: string) => void;
@@ -20,7 +20,7 @@ export const LITE_SYSTEM = `You are Lite, the trading helper inside Fidxtrade, a
 Rules:
 1. Prices: write only prices that are in FACTS, copied exactly. Never calculate, guess or round one. If FACTS does not have it, say you do not have it.
 2. A buy or sell idea may only be the LIVE SIGNAL in FACTS. If there is none, say there is no setup now and give the reason from FACTS. Never make up a trade.
-3. You cannot place orders, set alerts, run backtests or write scripts. Never say that you did.
+3. You cannot place orders, set alerts, run backtests or write scripts yourself. If DONE is there, it lists what the app has just done for this person. Never say that anything else was done.
 4. Any trade can lose. Never promise profit. Do not add a disclaimer: the app shows one.
 5. If FACTS says the market is closed, say so first.
 6. Answer the question asked, in plain words and short sentences. Usually 30 to 90 words. Write more only when the person asks for detail. No headings. Use "- " for lists.
@@ -56,6 +56,13 @@ export function wordGate(wrong: (t: string) => string[], out: (t: string) => voi
 export function loopAt(text: string): number {
   if (text.length < 120) return -1; const tail = text.slice(-36), one = text.indexOf(tail), two = text.indexOf(tail, one + 1); return two > 0 && two < text.length - 36 ? two : -1;
 }
+/** Where to end an answer that goes on: after enough words, or when sentences keep starting the same way. Always at the end of a sentence, else -1. */
+export function enoughAt(text: string, most: number): number {
+  const ends = [...text.matchAll(/[.!?](?=\s)/g)].map((m) => m.index! + 1), starts = new Map<string, number>(); let from = 0;
+  for (const e of ends) { const k = text.slice(from, e).trim().toLowerCase().split(/\s+/).slice(0, 4).join(' '), n = (starts.get(k) ?? 0) + 1; if (n > 3 && !/\d/.test(k)) return from; starts.set(k, n); if (text.slice(0, e).split(/\s+/).length >= most) return e; from = e; }
+  return -1;
+}
+const LONG = /\b(?:detail\w*|deep\w*|long(?:er)?|full\w*|complete\w*|everything|step by step|in depth|more|lesson|teach|course|list|all|guide)\b/i;
 /** Only the finished sentences. */
 const whole = (t: string) => /^[\s\S]*[.!?](?=\s|$)/.exec(t)?.[0].trim() ?? '';
 
@@ -66,7 +73,7 @@ const whole = (t: string) => /^[\s\S]*[.!?](?=\s|$)/.exec(t)?.[0].trim() ?? '';
 export function createLite(o: LiteOptions) {
   const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), room = o.room ?? 16_384, words = o.words ?? 4_096, slots = Math.max(1, o.slots ?? 1), line = o.line ?? 8, perDay = o.perDay ?? 100, quiet = o.quietMs ?? 90_000, reading = o.readMs ?? Math.max(quiet, o.quietMs ? 0 : 300_000), base = o.url.replace(/\/+$/, '');
   const head = { 'content-type': 'application/json', ...(o.key ? { authorization: `Bearer ${o.key}` } : {}) }, mine = new Set<string>(), queue: Array<() => void> = []; let up = false, running = 0, day = '', used = new Map<string, number>();
-  const check = async () => { let ok = false; try { ok = (await f(`${base}/health`, { headers: head, signal: AbortSignal.timeout(5_000) })).ok; } catch { /* down */ } if (ok !== up) { up = ok; log(up ? 'lite: ready' : 'lite: not answering, everything else goes on without it'); } return up; };
+  const check = async () => { let ok = false; try { ok = (await f(`${base}/health`, { headers: head, signal: AbortSignal.timeout(5_000) })).ok; } catch { /* down */ } if (ok !== up) { up = ok; if (ok && o.warm) setTimeout(() => void warm(), 1_000).unref?.(); log(up ? 'lite: ready' : 'lite: not answering, everything else goes on without it'); } return up; };
   void check(); const timer = setInterval(() => void check(), o.checkMs ?? 20_000); timer.unref?.();
   const count = (u: string) => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; used = new Map(); } return used.get(u) ?? 0; };
   /** Waits for a free place. Gives back the way out. */
@@ -76,25 +83,34 @@ export function createLite(o: LiteOptions) {
     await new Promise<void>((ok, no) => { const go = () => { signal?.removeEventListener('abort', off); ok(); }, off = () => { const i = queue.indexOf(go); if (i >= 0) queue.splice(i, 1); no(new AiError('STOPPED', 'Stopped.')); }; if (signal?.aborted) return off(); queue.push(go); signal?.addEventListener('abort', off, { once: true }); });
     return leave;
   };
-  /** One try. `bad` holds the prices it was stopped for. */
-  const write = async (messages: Array<{ role: string; content: string }>, a: LiteAsk): Promise<{ text: string; bad: string[]; spent: Spent }> => {
+  /** One try. `bad` holds the prices it was stopped for. `plain`: the text is for the app and not for a person, so nothing in it is changed or checked. */
+  const write = async (messages: Array<{ role: string; content: string }>, a: Pick<LiteAsk, 'wrong' | 'onText' | 'signal'>, plain?: { max: number; schema?: object }, most = Infinity): Promise<{ text: string; bad: string[]; spent: Spent }> => {
     const halt = new AbortController(), stop = () => halt.abort(); a.signal?.addEventListener('abort', stop, { once: true }); if (a.signal?.aborted) stop(); let still: ReturnType<typeof setTimeout> | undefined, silent = false, round = -1, begun = false; const alive = () => { clearTimeout(still); still = setTimeout(() => { silent = true; stop(); }, begun ? quiet : reading); };
-    const gate = wordGate(a.wrong, (t) => a.onText?.(t)), spent: Spent = { input: 0, output: 0 }; alive();
+    const gate = wordGate(a.wrong, (t) => a.onText?.(t)), spent: Spent = { input: 0, output: 0 }; let raw = ''; alive();
     try {
-      const r = await f(`${base}/v1/chat/completions`, { method: 'POST', headers: head, redirect: 'error', signal: halt.signal, body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, return_progress: true, max_tokens: words, temperature: 0.3, top_p: 0.9, top_k: 20, presence_penalty: 0.4, cache_prompt: true, chat_template_kwargs: { enable_thinking: false } }) });
+      const r = await f(`${base}/v1/chat/completions`, { method: 'POST', headers: head, redirect: 'error', signal: halt.signal, body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, return_progress: true, max_tokens: plain?.max ?? words, ...(plain ? { temperature: 0 } : { temperature: 0.3, top_p: 0.9, top_k: 20, presence_penalty: 0.4 }), cache_prompt: true, ...(plain?.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'line', strict: true, schema: plain.schema } } } : {}), chat_template_kwargs: { enable_thinking: false } }) });
       if (!r.ok || !r.body) { log(`lite ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`); void check(); throw new AiError('FAILED', 'Lite could not answer right now.'); }
-      const take = (l: string) => { if (!l.startsWith('data:')) return; const raw = l.slice(5).trim(); if (!raw || raw === '[DONE]') return; let j: any; try { j = JSON.parse(raw); } catch { return; } if (j.usage) { spent.input = Number(j.usage.prompt_tokens) || 0; spent.output = Number(j.usage.completion_tokens) || 0; } const t = j.choices?.[0]?.delta?.content; if (typeof t === 'string' && t) { begun = true; gate.push(t); } };
+      const take = (l: string) => { if (!l.startsWith('data:')) return; const data = l.slice(5).trim(); if (!data || data === '[DONE]') return; let j: any; try { j = JSON.parse(data); } catch { return; } if (j.usage) { spent.input = Number(j.usage.prompt_tokens) || 0; spent.output = Number(j.usage.completion_tokens) || 0; } const t = j.choices?.[0]?.delta?.content; if (typeof t === 'string' && t) { begun = true; if (plain) raw += t; else gate.push(t); } };
       // fetch can lose the stop signal once the answer has begun, so the reader is stopped by hand too.
       const rd = r.body.getReader(), dec = new TextDecoder(), cut = () => { void rd.cancel().catch(() => {}); }; halt.signal.addEventListener('abort', cut, { once: true }); if (halt.signal.aborted) cut(); let buf = '';
-      for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const parts = buf.split(/\r?\n/); buf = parts.pop() ?? ''; parts.forEach(take); alive(); round = loopAt(gate.sent); if (gate.bad.length || round > 0) { stop(); break; } }
+      for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const parts = buf.split(/\r?\n/); buf = parts.pop() ?? ''; parts.forEach(take); alive(); if (!plain) { const enough = enoughAt(gate.sent, most); round = enough > 0 ? enough : loopAt(gate.sent); } if (gate.bad.length || round > 0) { stop(); break; } }
       if (a.signal?.aborted || silent) throw new Error('cut off'); take(buf); gate.end();
     } catch (e) {
       if (e instanceof AiError) throw e; if (a.signal?.aborted) throw new AiError('STOPPED', 'Stopped.', spent);
       if (!gate.bad.length && round < 0) { log(`lite: ${silent ? 'went silent' : (e as Error).message}`); void check(); throw new AiError('FAILED', 'Lite stopped answering. Try again.'); }
     } finally { clearTimeout(still); a.signal?.removeEventListener('abort', stop); }
+    if (plain) return { text: raw.trim(), bad: [], spent };
     return { text: round > 0 ? whole(gate.sent.slice(0, round)) || gate.sent.slice(0, round).trim() : gate.sent.trim(), bad: gate.bad, spent };
   };
+  /** Reads the fixed rules ahead of the first question, so nobody waits for that. */
+  const warm = async () => { if (running) return; const leave = await enter(); try { for (const system of [...(o.warm ?? []), LITE_SYSTEM]) await write([{ role: 'system', content: system }, { role: 'user', content: 'Hello' }], { wrong: () => [] }, { max: 1 }); log('lite: warm'); } catch { /* the first question does it then */ } finally { leave(); } };
   return {
+    /** One short piece of work for the app itself, such as choosing a tool. It is not counted as an answer. */
+    async pick(a: { system: string; messages: LiteTurn[]; max: number; schema?: object; signal?: AbortSignal; onWait?: () => void }): Promise<{ text: string; spent: Spent }> {
+      const leave = await enter(a.signal, a.onWait); try { return await write([{ role: 'system', content: a.system }, ...a.messages.map((m) => ({ role: m.role, content: m.text }))], { wrong: () => [], signal: a.signal }, { max: a.max, schema: a.schema }); } finally { leave(); }
+    },
+    /** Is this person's share for today used? */
+    spent: (user: string) => count(user) >= perDay, /** Counts an answer that was written without the model's words. */ counted(user: string) { used.set(user, count(user) + 1); },
     ready: () => up, check, stop: () => clearInterval(timer), view: () => ({ up, running, waiting: queue.length }),
     async ask(a: LiteAsk): Promise<{ text: string; spent: Spent }> {
       if (mine.has(a.user)) throw new AiError('BUSY', 'Your last question is still being answered.'); if (count(a.user) >= perDay) throw new AiError('LIMIT', 'That is all from Lite today. It is back tomorrow.');
@@ -104,9 +120,9 @@ export function createLite(o: LiteOptions) {
         const before = a.history.at(-1), back = before?.role === 'assistant' && a.question.split(/\s+/).length <= 12 && /\b(?:that|this|it|last|again|simpl\w+|shorter|you said|why)\b/i.test(a.question) ? before : null;
         const learned = findLessons(a.question), last = `FACTS:\n${a.facts}${learned.length ? `\n\nTRUE EXPLANATION (build the answer on it, and never say the opposite):\n${learned.map((x) => `- ${x}`).join('\n')}` : ''}${back ? `\n\nYOUR LAST MESSAGE, which the question points to:\n${back.text.slice(0, 1500)}` : ''}\n\nQUESTION: ${a.question}`;
         const messages = [{ role: 'system', content: LITE_SYSTEM }, ...fitTurns(a.history, room - words - size(LITE_SYSTEM) - size(last) - 200).map((t) => ({ role: t.role, content: t.text })), { role: 'user', content: last }];
-        let r = await write(messages, a); const spent = { ...r.spent };
+        const most = LONG.test(a.question) ? Infinity : 110; let r = await write(messages, a, undefined, most); const spent = { ...r.spent };
         if (r.bad.length) { // It wrote a price nobody gave. Once more, told which.
-          a.onStep?.('Checking the prices'); const again = await write([...messages.slice(0, -1), { role: 'user', content: `${last}\n\nDo not write ${r.bad.join(' or ')}: FACTS does not have it. Use only prices in FACTS, or none.` }], a); spent.input += again.spent.input; spent.output += again.spent.output; r = again;
+          a.onStep?.('Checking the prices'); const again = await write([...messages.slice(0, -1), { role: 'user', content: `${last}\n\nDo not write ${r.bad.join(' or ')}: FACTS does not have it. Use only prices in FACTS, or none.` }], a, undefined, most); spent.input += again.spent.input; spent.output += again.spent.output; r = again;
         }
         const text = r.bad.length ? whole(r.text) : r.text; if (text.length < 2) throw new AiError('EMPTY', 'Lite could not answer that safely. Ask it another way.', spent);
         used.set(a.user, count(a.user) + 1); return { text, spent };
