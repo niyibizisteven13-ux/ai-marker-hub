@@ -11,7 +11,9 @@ import { findLessons } from './liteLessons.js';
 export interface Job { tool: string; input: Record<string, unknown> }
 export interface Route { jobs: Job[]; /** The results say it all: no model is needed to answer. */ exact: boolean }
 /** Tools whose result is already the answer. */
-const EXACT = new Set(['clear_drawings', 'set_watch', 'open_market', 'set_view', 'draw_levels', 'draw_trend', 'draw_fib', 'draw_marks', 'position_size', 'paper_order', 'auto_trade', 'plan_trade', 'signal_now', 'scan_markets', 'run_backtest', 'ask_price']);
+const EXACT = new Set(['clear_drawings', 'set_watch', 'open_market', 'set_view', 'draw_levels', 'draw_trend', 'draw_fib', 'draw_marks', 'position_size', 'paper_order', 'auto_trade', 'plan_trade', 'signal_now', 'scan_markets', 'run_backtest', 'ask_price', 'why_move', 'news_effect', 'research']);
+/** These answer a "why" by themselves. */
+const FOUND = new Set(['ask_price', 'why_move', 'news_effect', 'research']);
 
 const ALIAS: Record<string, SymbolId> = { gold: 'XAUUSD', xau: 'XAUUSD', silver: 'XAGUSD', oil: 'USOIL', crude: 'USOIL', wti: 'USOIL', brent: 'UKOIL', gas: 'NATGAS', nasdaq: 'US100', nas100: 'US100', ustec: 'US100', 's&p': 'US500', sp500: 'US500', spx: 'US500', euro: 'EURUSD', eurodollar: 'EURUSD', pound: 'GBPUSD', cable: 'GBPUSD', yen: 'USDJPY', aussie: 'AUDUSD', loonie: 'USDCAD', ether: 'ETHUSD', google: 'GOOGL', microstrategy: 'MSTR' };
 /** Tickers that are also plain words count only in capitals. */
@@ -71,7 +73,11 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
   if (!acted && has(/\b(?:which|what|best|all|every|other)\b.*\bmarkets?\b|\bscan\b|\bbest (?:setup|trade|signal)|\banything (?:else )?to (?:buy|sell|trade)\b|\b(?:live|all|any other) signals\b/)) add('scan_markets');
   else if (!acted && has(/\b(?:plan|give|suggest|find|show|make|set)\b.*\b(?:trade|entry|position|setup)\b|\bwhere (?:do|should|can|could) i (?:enter|get in|buy|sell)\b/)) add('plan_trade');
   else if (!acted && !other && has(/\bwhat (?:should|can|do) i (?:buy|sell|trade|do)\b|\bbuy or (?:a )?sell\b|\b(?:any|is there a|got a|give me a?) ?(?:live )?signals?\b|\bshould i (?:buy|sell|trade|enter)\b|\b(?:good|right) time to (?:buy|sell)\b/)) add('signal_now');
-  if (has(/\b(?:news|calendar|headlines?|(?:economic|big|upcoming) events?|fomc|nfp|cpi)\b/)) add('news_brief');
+  // "why did bitcoin fall" is about this market now; "why do prices fall" is a lesson and went out above.
+  if (!acted && has(/\b(?:why|what (?:made|caused|moved|drove|pushed|sent|is (?:moving|driving|pushing|happening (?:to|with))|happened))\b/) && has(/\b(?:drop\w*|fall\w*|fell|dump\w*|crash\w*|down|ris(?:e|es|ing|en)|rose|up|pump\w*|jump\w*|rall\w+|spik\w+|mov\w+|tank\w*|surg\w+|soar\w*|plung\w*|sell(?:ing)? ?off|slid\w*|sank|happen\w+|red|green|low|high)\b/) && !has(/\b(?:trend|signal|rsi|macd|my|you|bot|dollar|levels?|stop|target|order|usually|normally)\b/)) add('why_move', { symbol: market ?? at.symbol });
+  if (!acted && has(/\bnews\b|\b(?:tariffs?|rate (?:cuts?|hikes?)|wars?|sanctions|inflation|cpi|nfp|fomc|hacks?|trump|elections?)\b/) && has(/\b(?:effects?|affects?|impacts?|really (?:move|matter)|(?:does|do|did|will|would|can|how (?:much|far))\b.*\b(?:move|matter|change|push|shake)s?|moves?\b.*\b(?:most|more))\b/)) add('news_effect', { symbol: market ?? at.symbol });
+  if (!acted && has(/\b(?:research|google|search (?:for|the|about)|look up|look into|investigate|find out (?:about|what|if|whether))\b/) && !jobs.length) add('research', { query: searchWords(q) });
+  if (!jobs.some((j) => ['why_move', 'news_effect', 'research'].includes(j.tool)) && has(/\b(?:news|calendar|headlines?|(?:economic|big|upcoming) events?|fomc|nfp|cpi)\b/)) add('news_brief');
   if (has(/\b(?:this week|weekly (?:brief|outlook|view)|last week)\b/)) add('weekly_brief');
   if (has(/\b(?:my|open) (?:orders?|trades?|positions?|balance|account|alerts?)\b/) && !jobs.length) add(has(/\b(?:history|fail\w*|past|lost|lose|losing|last|old)\b/) ? 'chart_memory' : 'my_orders', has(/\bfail|los[te]|losing/) ? { show: 'failed' } : { show: 'trades' });
   if (has(/\b(?:the|your|ai|trading) bot\b|\bare we making money\b/) && !acted) add('bot_status');
@@ -79,22 +85,22 @@ export function route(q: string, at: { symbol: SymbolId; price: number }): Route
   if (has(/\b(?:yesterday you|you (?:said|told)|last time|earlier you|we (?:talk|spoke|discuss|agree)\w*|remind me (?:what|of))\b/)) add('past_conversations', { query: q });
   if (has(/\b(?:what (?:really )?work(?:s|ed)|win rate|track record|past results|how (?:good|accurate) (?:are|is))\b/) && !acted) add('trade_memory');
   if (other && !jobs.length && !isEnglish(q)) return null; // in another language the verb is unknown here
-  if (other && !jobs.some((j) => ['open_market', 'news_brief'].includes(j.tool))) add('read_candles', { symbol: other, timeframe: tf ?? 'H1' });
+  if (other && !jobs.some((j) => ['open_market', 'news_brief', 'why_move', 'news_effect', 'research'].includes(j.tool))) add('read_candles', { symbol: other, timeframe: tf ?? 'H1' });
   else if (!jobs.length && has(/\banaly[sz]|\btechnicals?\b|\boverview\b|\boutlook\b|\bwhat do you (?:see|think)\b|\b(?:rsi|macd|adx|momentum|volatility|structure)\b|\bsummar/)) { if (tf) add('read_candles', { timeframe: tf }); add('technical_read'); }
   if (!jobs.length) return (/^(?:so |and |but |ok )?(?:why|what|is|are|where|when|how|does|do|should|will|can|could)\b/.test(t) && /\b(?:signal|setup|entry|stop|target|trend|price|support|resistance|risk|wait|closed?|open)\b/.test(t)) || (t.split(' ').length < 3 && (isEnglish(q) || /^(?:hello|hi|hey|thanks|ok|yes|no)\b/.test(t))) ? { jobs: [], exact: false } : null;
-  return { jobs: jobs.slice(0, 5), exact: jobs.every((j) => EXACT.has(j.tool)) && (!WHY.test(t) || jobs.every((j) => j.tool === 'ask_price')) };
+  return { jobs: jobs.slice(0, 5), exact: jobs.every((j) => EXACT.has(j.tool)) && (!WHY.test(t) || jobs.every((j) => FOUND.has(j.tool))) && !(needsMore(q) && jobs.some((j) => FOUND.has(j.tool) && j.tool !== 'ask_price')) };
 }
 
 /** What the model may name when the rules are not sure. Switching auto trading and ordering are not in it: those need the person's own plain words. */
 const TOOLS: Array<[name: string, what: string]> = [
   ['draw_levels', 'draw support, resistance and zones on the chart'], ['draw_trend', 'draw a trend line'], ['draw_fib', 'draw a Fibonacci'], ['clear_drawings', 'remove drawings'], ['open_market', 'open another market (market, timeframe)'], ['set_view', 'change the timeframe (timeframe)'],
   ['set_watch', 'alert the person when a price is reached (price)'], ['plan_trade', 'plan one trade with entry, stop and target'], ['signal_now', 'the live signal here: what to buy or sell'], ['scan_markets', 'the best signals on every market'], ['position_size', 'how many lots for a risk'], ['run_backtest', 'test the strategy on the past'],
-  ['technical_read', 'full analysis of this chart'], ['read_candles', 'how another market is moving (market, timeframe)'], ['news_brief', 'news and events'], ['weekly_brief', 'this week in numbers'], ['pattern_read', 'chart patterns now'], ['my_orders', 'the person\'s paper trades and balance'], ['chart_memory', 'their past trades and what failed'], ['past_conversations', 'what was said before'], ['trade_memory', 'what has worked and failed for the app'], ['bot_status', 'the trading bot'],
+  ['technical_read', 'full analysis of this chart'], ['read_candles', 'how another market is moving (market, timeframe)'], ['news_brief', 'news and events'], ['why_move', 'why a price went up or down (market)'], ['news_effect', 'how much a kind of news moves the price (market)'], ['research', 'search the news about a person, a country or a company'], ['weekly_brief', 'this week in numbers'], ['pattern_read', 'chart patterns now'], ['my_orders', 'the person\'s paper trades and balance'], ['chart_memory', 'their past trades and what failed'], ['past_conversations', 'what was said before'], ['trade_memory', 'what has worked and failed for the app'], ['bot_status', 'the trading bot'],
 ];
 /** The lessons in being an agent: a request, and the right tools for it. Add a line to teach it more. */
 const SHOWN: Array<[ask: string, line: object]> = [
   ['Put the important areas on my screen', { tools: ['draw_levels'] }], ['I want to look at the euro on four hours', { tools: ['open_market'], market: 'EURUSD', timeframe: 'H4' }], ['Wake me up if gold gets to 2450', { tools: ['set_watch'], price: 2450 }], ['Is silver stronger than gold?', { tools: ['read_candles'], market: 'XAGUSD' }],
-  ['Anything big coming out today that could move this?', { tools: ['news_brief'] }], ['Look at everything and tell me what you would do', { tools: ['technical_read', 'signal_now', 'news_brief'] }], ['Am I up or down?', { tools: ['my_orders'] }], ['Why do I keep losing?', { tools: ['chart_memory', 'trade_memory'] }],
+  ['Anything big coming out today that could move this?', { tools: ['news_brief'] }], ['Look at everything and tell me what you would do', { tools: ['technical_read', 'signal_now', 'news_brief'] }], ['What pushed it so low this morning?', { tools: ['why_move'] }], ['When there is war talk, does this react?', { tools: ['news_effect'] }], ['What is the new Fed boss saying lately?', { tools: ['research'] }], ['Am I up or down?', { tools: ['my_orders'] }], ['Why do I keep losing?', { tools: ['chart_memory', 'trade_memory'] }],
   ['Is your robot any good?', { tools: ['bot_status'] }], ['Out of all the markets, where is the best chance?', { tools: ['scan_markets'] }], ['How much should I put in if I can lose 30 dollars?', { tools: ['position_size'] }], ['Would this method have worked on old data?', { tools: ['run_backtest'] }],
   ['Habari za soko leo?', { tools: ['news_brief'] }], ['Nichoree mistari ya bei', { tools: ['draw_levels'] }], ['Quand le prix arrive à 2380, dis-le moi', { tools: ['set_watch'], price: 2380 }],
   ['Where would you get in and where would you get out?', { tools: ['plan_trade'] }], ['Quelles sont les zones importantes ? Trace-les', { tools: ['draw_levels'] }], ['Nionyeshe bitcoin', { tools: ['open_market'], market: 'BTCUSD' }], ['What does a wick mean?', { tools: [] }], ['Thanks, you are great', { tools: [] }], ['Write me a poem', { tools: [] }],
@@ -115,6 +121,7 @@ export function cleanPlan(text: string, q: string, at: { symbol: SymbolId; price
   const elsewhere = (said ?? market ?? at.symbol) !== at.symbol && (said !== null || !isEnglish(q)), jobs = names.filter((n) => n !== 'read_candles' || elsewhere || names.length === 1).flatMap((tool): Job[] => {
     if (tool === 'open_market') return market ?? said ? [{ tool, input: { symbol: said ?? market, ...(tf ? { timeframe: tf } : {}) } }] : [];
     if (tool === 'read_candles') return [{ tool, input: { symbol: said ?? market ?? at.symbol, timeframe: tf ?? 'H1' } }];
+    if (tool === 'why_move' || tool === 'news_effect') return [{ tool, input: { symbol: said ?? at.symbol } }]; if (tool === 'research') return [{ tool, input: { query: searchWords(q) } }];
     if (tool === 'set_view') return tf ? [{ tool, input: { timeframe: tf } }] : [];
     if (tool === 'set_watch') { const p = typed.includes(Number(j.price)) ? Number(j.price) : typed[0]; return [p ? { tool, input: { kind: p >= at.price ? 'above' : 'below', price: p } } : { tool: 'ask_price', input: {} }]; }
     if (tool === 'run_backtest') return [{ tool, input: { days: 90, strategies: 'both', exit: 'managed' } }];
@@ -122,8 +129,16 @@ export function cleanPlan(text: string, q: string, at: { symbol: SymbolId; price
     return [{ tool, input: {} }];
   });
   // Words that are not English are answered by the model, in the person's own language.
-  return { jobs, exact: jobs.length > 0 && jobs.every((x) => EXACT.has(x.tool)) && !WHY.test(q) && isEnglish(q) };
+  return { jobs, exact: jobs.length > 0 && jobs.every((x) => EXACT.has(x.tool)) && (!WHY.test(q) || jobs.every((x) => FOUND.has(x.tool))) && !(needsMore(q) && jobs.some((x) => FOUND.has(x.tool) && x.tool !== 'ask_price')) && isEnglish(q) };
 }
+/** Tools that only read: these it may add by itself while it works. */
+export const READS = new Set(['technical_read', 'read_candles', 'news_brief', 'why_move', 'news_effect', 'research', 'weekly_brief', 'pattern_read', 'trade_memory', 'signal_now', 'scan_markets', 'chart_memory', 'my_orders']);
+/** Questions one look does not answer: they ask for a judgement, or for several things. */
+export const needsMore = (q: string) => q.split(/\s+/).length >= 8 && /\b(?:should|worth|safe|risky|everything|deep|compare|better|decide|recommend|would you|what next|will it|going to|and (?:then|what|why|should|is|will|tell|say))\b/i.test(q);
+export const moreText = (q: string, jobs: Job[], done: string[]) => `${q.slice(0, 500)}\n\nALREADY DONE:\n${jobs.map((j, i) => `${j.tool}: ${(done[i] ?? '').replace(/\s+/g, ' ').slice(0, 260)}`).join('\n')}\nName only tools that are still needed to answer and are not done. Usually none are: then the list is empty.`;
+const ASKING = new Set('please pls can could you me my i want to do does did a an the some is are was be been being about on for of in at it this that what whats who which how why when where tell give show find out research search google look up into investigate news latest lately recent recently today now and or if whether know need help deep more information info saying said says'.split(' '));
+/** What to type in a news search: the names in the request, without the asking. */
+export const searchWords = (q: string) => q.replace(/[?!,;:"]/g, ' ').split(/\s+/).filter((w) => w && !ASKING.has(w.toLowerCase().replace(/[^a-z']/g, ''))).slice(0, 8).join(' ');
 const EN = new Set('the a an is are was i me my you your it this that to of on in at for and or if when what where which how do does can could would should will be not no with from up down please show tell give put want need get got look any'.split(' '));
 export const isEnglish = (q: string) => { if (/[^\u0000-\u024f\u2000-\u20cf]/.test(q)) return false; const w = q.toLowerCase().match(/[a-z\u00c0-\u024f']+/g) ?? []; return w.length > 0 && w.filter((x) => EN.has(x)).length / w.length >= 0.2; };
 

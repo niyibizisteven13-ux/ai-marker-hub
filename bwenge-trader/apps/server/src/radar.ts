@@ -5,7 +5,7 @@ export type SymbolKey = 'XAUUSD' | 'BTCUSD';
 export interface Theme { id: string; label: string; re: RegExp; impact: 1 | 2 | 3; gold: number; btc: number }
 /** dir: +1 pushes the price up, -1 down. */
 export const THEMES: Theme[] = [
-  { id: 'war', label: 'War and conflict', re: /\b(war|missile|invasion|invades?|airstrike|air strike|troops|ceasefire|attack(?:s|ed)?|escalat\w+|military strike|nuclear)\b/i, impact: 3, gold: 1, btc: -0.3 },
+  { id: 'war', label: 'War and conflict', re: /\b(war|missile|invasion|invades?|airstrike|air strike|troops|ceasefire|attack(?:s|ed)?|escalat\w+|nuclear|bomb(?:s|ed|ings?)|(?:military|precision|drone|naval|missile) strikes?|strikes? (?:on|against)|(?:cuba|iran|israel|russia|ukraine|gaza|yemen|syria|taiwan|venezuela|lebanon)\w* strikes?|strikes? (?:cuba|iran|israel|russia|ukraine|gaza|yemen|syria|taiwan|venezuela|lebanon))\b/i, impact: 3, gold: 1, btc: -0.3 },
   { id: 'cut', label: 'Rate cuts and easing', re: /\b(rate cuts?|cuts? (?:interest )?rates?|dovish|easing|pivot|stimulus|quantitative easing|lower rates)\b/i, impact: 3, gold: 1, btc: 1 },
   { id: 'hike', label: 'Rate hikes and tightening', re: /\b(rate hikes?|hikes? (?:interest )?rates?|hawkish|higher for longer|tightening|raises? rates?)\b/i, impact: 3, gold: -1, btc: -1 },
   { id: 'dollar_up', label: 'Stronger dollar and yields', re: /\b(dollar (?:rallies|rally|surges?|jumps?|climbs?|strengthens?)|strong dollar|yields? (?:rise|jump|surge|climb)s?|treasury yields? (?:rise|jump|surge|climb)s?)\b/i, impact: 2, gold: -1, btc: -0.7 },

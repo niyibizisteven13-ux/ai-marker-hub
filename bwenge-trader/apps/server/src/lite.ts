@@ -5,7 +5,7 @@ import { findLessons } from './liteLessons.js';
 export interface LiteTurn { role: 'user' | 'assistant'; text: string }
 export interface LiteAsk {
   user: string; question: string; history: LiteTurn[]; /** What is true now, in words. Every price Lite may write is in here. */ facts: string;
-  /** Prices in a piece of text that nobody gave. */ wrong: (text: string) => string[];
+  /** Prices in a piece of text that nobody gave, or a claim that is false. `before` is what was already written. */ wrong: (text: string, before?: string) => string[];
   onText?: (piece: string) => void; onStep?: (step: string) => void; signal?: AbortSignal;
 }
 export interface LiteOptions {
@@ -43,9 +43,9 @@ export function fitTurns(history: LiteTurn[], room: number): LiteTurn[] {
 /** Our own labels, in the words a person knows. */
 const PLAIN: Array<[RegExp, string]> = [[/\bLIVE SIGNAL\b/g, 'signal'], [/\b(?:the )?FACTS\b/g, 'the data'], [/\bin the facts\b/g, 'in the data'], [/\bABOUT THE PERSON\b/g, 'your notes'], [/\bTRENDS\b/g, 'trends'], [/\b(?:the )?TRUE EXPLANATION\b/g, 'the explanation']], plain = (t: string) => PLAIN.reduce((s, [a, b]) => s.replace(a, b), t);
 /** Lets whole words through and stops at the first price nobody gave, so a made-up one is never on the screen. */
-export function wordGate(wrong: (t: string) => string[], out: (t: string) => void) {
+export function wordGate(wrong: (t: string, before?: string) => string[], out: (t: string) => void) {
   let held = '', sent = '', bad: string[] = [];
-  const pass = (raw: string) => { const t = plain(raw); if (!t || bad.length) return; bad = wrong(t); if (bad.length) return; sent += t; out(t); };
+  const pass = (raw: string) => { const t = plain(raw); if (!t || bad.length) return; bad = wrong(t, sent); if (bad.length) return; sent += t; out(t); };
   return {
     push(piece: string) { held += piece; const cut = held.search(/(?:\b(?:LIVE|ABOUT|THE|TRUE)\s+)*\S*$/); if (cut > 0) { const t = held.slice(0, cut); held = held.slice(cut); pass(t); } else if (held.length > 24 && !/\d/.test(held)) { const t = held; held = ''; pass(t); } },
     end() { const t = held; held = ''; pass(t); },
@@ -72,14 +72,14 @@ const whole = (t: string) => /^[\s\S]*[.!?](?=\s|$)/.exec(t)?.[0].trim() ?? '';
  */
 export function createLite(o: LiteOptions) {
   const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), room = o.room ?? 16_384, words = o.words ?? 4_096, slots = Math.max(1, o.slots ?? 1), line = o.line ?? 8, perDay = o.perDay ?? 100, quiet = o.quietMs ?? 90_000, reading = o.readMs ?? Math.max(quiet, o.quietMs ? 0 : 300_000), base = o.url.replace(/\/+$/, '');
-  const head = { 'content-type': 'application/json', ...(o.key ? { authorization: `Bearer ${o.key}` } : {}) }, mine = new Set<string>(), queue: Array<() => void> = []; let up = false, running = 0, day = '', used = new Map<string, number>();
+  const head = { 'content-type': 'application/json', ...(o.key ? { authorization: `Bearer ${o.key}` } : {}) }, mine = new Set<string>(), queue: Array<() => void> = []; let up = false, running = 0, spare: AbortController | null = null, day = '', used = new Map<string, number>();
   const check = async () => { let ok = false; try { ok = (await f(`${base}/health`, { headers: head, signal: AbortSignal.timeout(5_000) })).ok; } catch { /* down */ } if (ok !== up) { up = ok; if (ok && o.warm) setTimeout(() => void warm(), 1_000).unref?.(); log(up ? 'lite: ready' : 'lite: not answering, everything else goes on without it'); } return up; };
   void check(); const timer = setInterval(() => void check(), o.checkMs ?? 20_000); timer.unref?.();
   const count = (u: string) => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; used = new Map(); } return used.get(u) ?? 0; };
   /** Waits for a free place. Gives back the way out. */
   const enter = async (signal?: AbortSignal, onWait?: () => void): Promise<() => void> => {
     const leave = () => { const next = queue.shift(); if (next) next(); else running--; };
-    if (running < slots) { running++; return leave; } if (queue.length >= line) throw new AiError('BUSY', 'Lite is busy. Try again in a minute.'); onWait?.();
+    const makeRoom = running >= slots && spare; if (makeRoom) makeRoom.abort(); if (running < slots) { running++; return leave; } if (queue.length >= line) throw new AiError('BUSY', 'Lite is busy. Try again in a minute.'); if (!makeRoom) onWait?.();
     await new Promise<void>((ok, no) => { const go = () => { signal?.removeEventListener('abort', off); ok(); }, off = () => { const i = queue.indexOf(go); if (i >= 0) queue.splice(i, 1); no(new AiError('STOPPED', 'Stopped.')); }; if (signal?.aborted) return off(); queue.push(go); signal?.addEventListener('abort', off, { once: true }); });
     return leave;
   };
@@ -106,8 +106,10 @@ export function createLite(o: LiteOptions) {
   const warm = async () => { if (running) return; const leave = await enter(); try { for (const system of [...(o.warm ?? []), LITE_SYSTEM]) await write([{ role: 'system', content: system }, { role: 'user', content: 'Hello' }], { wrong: () => [] }, { max: 1 }); log('lite: warm'); } catch { /* the first question does it then */ } finally { leave(); } };
   return {
     /** One short piece of work for the app itself, such as choosing a tool. It is not counted as an answer. */
-    async pick(a: { system: string; messages: LiteTurn[]; max: number; schema?: object; signal?: AbortSignal; onWait?: () => void }): Promise<{ text: string; spent: Spent }> {
-      const leave = await enter(a.signal, a.onWait); try { return await write([{ role: 'system', content: a.system }, ...a.messages.map((m) => ({ role: m.role, content: m.text }))], { wrong: () => [], signal: a.signal }, { max: a.max, schema: a.schema }); } finally { leave(); }
+    async pick(a: { system: string; messages: LiteTurn[]; max: number; schema?: object; signal?: AbortSignal; onWait?: () => void; /** The server's own work: only when nobody is asking, and it gives way at once. */ background?: boolean }): Promise<{ text: string; spent: Spent }> {
+      if (a.background) { if (!up || running || queue.length) throw new AiError('BUSY', 'Lite is busy.'); const mineOnly = spare = new AbortController(); a = { ...a, signal: mineOnly.signal }; }
+      const own = a.background ? spare : null;
+      const leave = await enter(a.signal, a.onWait); try { return await write([{ role: 'system', content: a.system }, ...a.messages.map((m) => ({ role: m.role, content: m.text }))], { wrong: () => [], signal: a.signal }, { max: a.max, schema: a.schema }); } finally { if (own && spare === own) spare = null; leave(); }
     },
     /** Is this person's share for today used? */
     spent: (user: string) => count(user) >= perDay, /** Counts an answer that was written without the model's words. */ counted(user: string) { used.set(user, count(user) + 1); },

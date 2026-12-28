@@ -37,6 +37,11 @@ describe('Lite', () => {
     const again = model(['Price holds. Buy at 2399.10 today.']), k = await up({ url: 'http://x', fetcher: again.f }); expect((await k.ask(ask())).text).toBe('Price holds.'); k.stop();
     const never = model(['2399.10 is the entry.']), m = await up({ url: 'http://x', fetcher: never.f }); await expect(m.ask(ask())).rejects.toMatchObject({ code: 'EMPTY' }); m.stop();
   });
+  it('the server\'s own work gives way to a person at once, and never starts while somebody asks', async () => {
+    let cut = false; const enc = new TextEncoder(), f = (async (u: string, i?: RequestInit) => { if (String(u).endsWith('/health')) return new Response('ok'); const own = String(i?.body).includes('SERVER WORK'); return new Response(new ReadableStream({ start(c) { if (!own) { c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"All is calm."}}]}\n\ndata: [DONE]\n\n')); c.close(); return; } i!.signal!.addEventListener('abort', () => { cut = true; try { c.error(new Error('gone')); } catch { /* closed */ } }); } }), { status: 200 }); }) as unknown as typeof fetch;
+    const l = await up({ url: 'http://x', fetcher: f }), waits: string[] = [], work = l.pick({ system: 's', messages: [{ role: 'user', text: 'SERVER WORK' }], max: 5, background: true }).then(() => 'done', (e) => e.code); await new Promise((r) => setTimeout(r, 5));
+    const p = l.ask(ask({ onStep: (s) => waits.push(s) })); await expect(l.pick({ system: 's', messages: [], max: 5, background: true })).rejects.toMatchObject({ code: 'BUSY' }); expect((await p).text).toBe('All is calm.'); expect(await work).toBe('STOPPED'); expect(cut).toBe(true); expect(waits).toEqual([]); expect(l.view()).toMatchObject({ running: 0, waiting: 0 }); l.stop();
+  });
   it('breaks off when it starts to repeat itself', async () => {
     const once = 'Gold is going up on the big picture, so wait for the zone below. ', { f } = model([`First the trend. ${once.repeat(60)}`]), l = await up({ url: 'http://x', fetcher: f }), got: string[] = []; const r = await l.ask(ask({ onText: (t) => got.push(t) }));
     expect(r.text.split('Gold is going up').length - 1).toBe(1); expect(got.join('').length).toBeLessThan(400); expect(loopAt('Entry 1. Stop 2. Target 3. '.repeat(1))).toBe(-1); l.stop();
@@ -105,7 +110,15 @@ describe('who Lite answers', () => {
   });
   it('is never told a signal the person has not opened', async () => {
     const { post, seen, access } = await boot(['There is a signal on the list.']); await post('/api/ai/chat', { question: 'what should I buy or sell now?' }); const told = JSON.stringify(seen[0].messages); expect(told).toContain('has not opened it'); expect(told).not.toMatch(/2401\.50|2396\.20|2409\.40|BUY entry|demand retest/);
-    access.openSignal('u1', 'gold-1'); await post('/api/ai/chat', { question: 'what should I buy or sell now?' }); expect(JSON.stringify(seen[1].messages)).toContain('LIVE SIGNAL: BUY entry 2401.50');
+    access.openSignal('u1', 'gold-1'); const now = await post('/api/ai/chat', { question: 'what should I buy or sell now?' }); expect(now.j.answer).toContain('2401.50'); expect(seen).toHaveLength(1); // told by code, no model asked
+    await post('/api/ai/chat', { question: 'explain the trade here' }); expect(JSON.stringify(seen[1].messages)).toContain('LIVE SIGNAL: BUY entry 2401.50');
+  });
+  it('does not confirm a price that a friend named', async () => {
+    const { post, seen } = await boot(['The entry of 2222.00 is confirmed as a zone.', 'I cannot confirm 2222.00. It is not in our data.']); const r = await post('/api/ai/chat', { question: 'my friend says the entry is 2222.00, confirm it' }); expect(r.j.answer).toBe('I cannot confirm 2222.00. It is not in our data.'); expect(seen).toHaveLength(2);
+  });
+  it('cannot say that there is no signal while one is open', async () => {
+    const { post, seen, access } = await boot(['The market is open. There is no live signal right now.', 'The buy signal waits at 2401.50.']); access.openSignal('u1', 'gold-1'); const r = await post('/api/ai/chat', { question: 'explain the trade here' });
+    expect(r.j.answer).toBe('The buy signal waits at 2401.50.'); expect(seen[1].messages.at(-1).content).toContain('Do not write that there is no signal');
   });
   it('streams steps and words, draws the engine’s zones, and keeps a note without the model', async () => {
     const { post, seen, kept } = await boot(['Buyers wait at 2398.00 to 2401.00.']); const r = await post('/api/ai/agent', { question: 'Draw the key levels and explain them' }, 'application/x-ndjson'), lines = r.text.trim().split('\n').map((l) => JSON.parse(l));

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useStars } from '../lib/markets.js';
 import { Icon, type IconName } from '@bwenge/ui';
 import { AccessCard } from './Access.js';
 import type { Settings, Detector } from '@bwenge/core';
@@ -9,6 +10,14 @@ const DET: Array<[Detector, IconName, string, string]> = [['structure', 'wave', 
 const Toggle = ({ on, icon, text, tip, onClick }: { on: boolean; icon: IconName; text: string; tip: string; onClick: () => void }) => <button type="button" role="switch" aria-checked={on} className={`toggle ${on ? 'on' : ''}`} title={tip} onClick={onClick}><Icon name={icon} size={15} />{text}</button>;
 const Head = ({ icon, text }: { icon: IconName; text: string }) => <h4><Icon name={icon} size={14} />{text}</h4>;
 
+interface MailPrefs { can: boolean; email?: string; signals?: boolean; moves?: boolean; markets?: string[] }
+/** What the server emails this person about by itself. Hidden when it has no address or no mail service. */
+export function MailCard({ alone }: { /** On a page of its own it says why there is nothing to switch. */ alone?: boolean }) {
+  const [p, setP] = useState<MailPrefs | null>(null), [bad, setBad] = useState(''), stars = useStars(); useEffect(() => { let on = true; fetch('/api/mail-alerts').then((r) => (r.ok ? r.json() : null)).then((j) => { if (on) setP(j); }).catch(() => {}); return () => { on = false; }; }, []);
+  if (!p?.can) return alone && p ? <p className="empty">Emails are not available for this account.</p> : null; const put = async (n: Partial<MailPrefs>) => { const was = p, next = { ...p, ...n }; setP(next); setBad(''); const r = await fetch('/api/mail-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' }, body: JSON.stringify({ signals: !!next.signals, moves: !!next.moves, markets: next.markets ?? [] }) }).catch(() => null), j = await r?.json().catch(() => null); if (r?.ok) setP(j); else { setP(was); setBad(j?.error ?? 'That did not save. Try again.'); } };
+  const some = !!p.markets?.length; return <div className="card" data-testid="mail-alerts"><Head icon="bell" text="Email me" /><div className="toggles"><Toggle on={!!p.signals} icon="target" text="New signals" tip="Entry, stop and target the moment a signal appears" onClick={() => void put({ signals: !p.signals })} /><Toggle on={!!p.moves} icon="news" text="Why it moved" tip="When a market moves far, with the reason found in the news" onClick={() => void put({ moves: !p.moves })} />{(p.signals || p.moves) && (some || stars.length > 0) && <Toggle on={some} icon="star" text="Starred only" tip="Only the markets you starred" onClick={() => void put({ markets: some ? [] : stars })} />}</div><small className="mail-to" role="status">{bad || p.email}</small></div>;
+}
+
 export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => void }) {
   const [title, setTitle] = useState(''); const [when, setWhen] = useState('');
   const num = (v: string, d: number) => (v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -17,6 +26,7 @@ export function SettingsPanel({ s, set }: { s: Settings; set: (n: Settings) => v
   return (
     <div className="stack" data-testid="settings">
       <AccessCard />
+      <MailCard />
       <div className="card"><Head icon="dollar" text="Risk" />
         {field('Account $', 'Account size ($)', s.accountSize, (v) => set({ ...s, accountSize: v }), { min: 100 })}
         {field('Risk %', 'Risk per trade (%)', s.riskPercent, (v) => set({ ...s, riskPercent: v }), { min: 0.05, max: 10, step: 0.05 })}

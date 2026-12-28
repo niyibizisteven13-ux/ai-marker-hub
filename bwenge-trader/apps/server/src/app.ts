@@ -24,7 +24,7 @@ import { PLACES, readAd, type Place } from './ads.js';
 import { createDesk, type DeskOptions } from './desk.js';
 import type { Admin } from './admin.js';
 import { createFront, type FrontOptions } from './front.js';
-import { restPage, signPage } from './pages.js';
+import { page, restPage, signPage } from './pages.js';
 import type { Switch } from './control.js';
 import { describe as describeWatch, Watches } from './watches.js';
 import { screen } from './screener.js';
@@ -98,6 +98,7 @@ export interface AppOptions {
   brain?: BrainApi;
   /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
   /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
+  /** Why markets moved and what news did to them. */ mind?: import('./newsMind.js').NewsMind; /** Emails people switch on for themselves. */ mailAlerts?: import('./mailAlerts.js').MailAlerts; /** Where the owner's own go: they sign in without an address. */ ownerEmail?: string;
   /** The numbers behind NFP, CPI and the like. */ macro?: import('./macro.js').Macro; /** The pictures of the stories. */ pictures?: import('./pictures.js').Pictures; /** What a headline may do to prices, by the AI. */ reads?: import('./newsread.js').NewsReader;
   /** People, signing in by email and Google, and money. */ accounts?: import('./accounts.js').Accounts; google?: FrontOptions['google']; sendCode?: FrontOptions['sendCode']; pay?: import('./pay.js').Pay; business?: FrontOptions['business']; health?: DeskOptions['health'];
   billing?: Billing; /** When our own AI may be asked again after it failed, and what was wrong. */ mainRest?: { until: number; why: string | null }; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ /** A small model on our own server, free for everyone. Without it nothing changes. */ lite?: Lite; aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads; /** Told when a sponsor asks, and when the owner says yes. */ onAd?: (what: 'asked' | 'agreed' | 'started', ad: import('./ads.js').Ad) => void;
@@ -364,6 +365,8 @@ export function createApp(opts: AppOptions) {
     btHits.set(id, [...recent, t]); if (btHits.size > 2000) btHits.clear();
     try { return json(res, 200, await bt.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No \w+ history|need the live/.test(m) ? 503 : 500, { error: m }); }
   }
+  /** What news of this kind did before, once there is enough of it. */
+  const pastOf = (title: string, r: { moves: Array<{ id: string }>; topic?: string }) => { for (const m of r.moves) { const e = isSymbolId(m.id) ? opts.mind?.known(title, m.id, r.topic) : null; if (e) return { past: { symbol: e.symbol, size: e.size, n: e.n } }; } return {}; };
   /** Alerts the agent set: cancel one of your own. */
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
@@ -532,6 +535,12 @@ export function createApp(opts: AppOptions) {
         if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
         const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       }
+      // The link at the foot of an email. Opening it only asks, because mail apps open links by themselves; the button, or the mail app's own one, ends the emails.
+      if (path === '/stop-emails' && opts.mailAlerts && (req.method === 'GET' || req.method === 'POST')) {
+        if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' }); const user = opts.mailAlerts.who(url.searchParams.get('u')?.slice(0, 200) ?? '', url.searchParams.get('k')?.slice(0, 80) ?? ''), html = { 'Cache-Control': 'no-store' };
+        if (!user) return send(res, 400, page('Emails', '<h1>That link does not work</h1><p class="lead">Switch the emails off in Settings.</p><a class="go" href="/">Open Fidxtrade</a>'), 'text/html; charset=utf-8', html); if (req.method === 'POST') { opts.mailAlerts.stop(user); return send(res, 200, page('Emails', '<h1>Stopped</h1><p class="lead">You get no more of these emails. Price alerts you set yourself still come.</p><a class="go" href="/">Open Fidxtrade</a>'), 'text/html; charset=utf-8', html); }
+        return send(res, 200, page('Emails', '<h1>Stop these emails?</h1><p class="lead">New signals and why markets moved. Price alerts you set yourself still come.</p><form method="post"><button class="go" type="submit">Stop them</button></form>'), 'text/html; charset=utf-8', html);
+      }
       if (req.method === 'POST' && path === '/api/broker/sync') return await brokerSync(req, res);
       const oldHost = !!opts.mainUrl && (opts.oldHosts ?? []).includes(String(req.headers.host ?? '').toLowerCase());
       if (oldHost && (req.method === 'GET' || req.method === 'HEAD') && String(req.headers.accept ?? '').includes('text/html') && path !== '/sso') return send(res, 302, '', 'text/plain; charset=utf-8', { Location: `${opts.mainUrl}${path === '/login' ? '/' : (req.url ?? '/').replace(/^\/+/, '/')}`, 'Cache-Control': 'no-store' });
@@ -574,6 +583,11 @@ export function createApp(opts: AppOptions) {
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
+      if (path === '/api/mail-alerts' && (req.method === 'GET' || req.method === 'POST')) {
+        const me = whoIs(req), user = me?.u ?? 'local', email = me?.e || (user === 'owner' || user === 'local' ? opts.ownerEmail ?? '' : ''), acc = opts.accounts?.get(user); if (!opts.mailAlerts || !email) return json(res, 200, { can: false });
+        if (req.method === 'GET') return json(res, 200, { can: true, email, ...opts.mailAlerts.get(user) }); if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (busy(req, 0.2, 'work')) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        if (acc && !acc.proved && user !== 'owner') return json(res, 403, { error: 'Sign in once with a code sent to your email, then switch this on.' }); let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const set = opts.mailAlerts.set(user, email, body); return set ? json(res, 200, { can: true, email, ...set }) : json(res, 400, { error: 'Bad request.' });
+      }
       if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
       if (req.method === 'POST' && (path.startsWith('/api/access/') || path.startsWith('/api/ads/'))) return await accessRoute(req, res, path);
@@ -616,7 +630,7 @@ export function createApp(opts: AppOptions) {
         if (path.startsWith('/api/news/pic/')) { const p = await opts.pictures?.get(path.slice(14, 80)); return p ? send(res, 200, p.body, p.type, { 'Cache-Control': 'private, max-age=86400' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8', { 'Cache-Control': 'private, max-age=600' }); }
         if (path === '/api/pay') { const o = canControlBot(req); return json(res, 200, opts.pay ? { plans: opts.pay.plans(), ways: opts.pay.ways(o), test: opts.pay.test } : { plans: [], ways: [] }); }
         if (path === '/api/news') opts.reads?.touch();
-        if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list().map((x) => { const read = opts.reads?.of(x.id), pic = x.pic && !opts.pictures?.none(x.id); return { ...x, pic: !!opts.pictures && !!pic, ...(read ? { read } : {}) }; }), events: eventsNow() }) : json(res, 503, { error: 'News is turned off on this server.' });
+        if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list().map((x) => { const read = opts.reads?.of(x.id), pic = x.pic && !opts.pictures?.none(x.id); return { ...x, pic: !!opts.pictures && !!pic, ...(read ? { read: { moves: read.moves, why: read.why, ...pastOf(x.title, read) } } : {}) }; }), events: eventsNow(), moved: (opts.mind?.moves(8, 24 * 3_600_000) ?? []).map((m) => ({ id: m.id, symbol: m.symbol, at: m.at, pct: m.pct, ...(m.with ? { with: m.with } : {}), ...(m.cause ? { why: m.cause.why, sure: m.cause.sure, source: m.cause.source, url: m.cause.url } : {}) })) }) : json(res, 503, { error: 'News is turned off on this server.' });
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); const snap = opts.brain?.snapshot(sym) as any; if (snap?.autopilot?.notes && await locked(whoIs(req)?.u ?? 'local', '')) snap.autopilot = { ...snap.autopilot, notes: [] }; return json(res, 200, snap ?? { news: { state: 'off', upcoming: [], headlines: [] } }); }
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); const btf = url.searchParams.get('tf'); try { return json(res, 200, { bars: await bt.candles(Number(url.searchParams.get('days')) || 30, BT_TFS.find((t) => t === btf)) }, { 'Cache-Control': 'private, max-age=300' }); } catch { return json(res, 502, { error: 'The data provider is not answering.' }); } }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }

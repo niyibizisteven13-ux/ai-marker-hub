@@ -261,7 +261,21 @@ Qwen3.5 (Apache 2.0), run by llama.cpp as the service `fidx-lite`, reachable onl
 - **Memory.** Up to 60 turns of the conversation, as many as fit in `LITE_ROOM` tokens (answers up to `LITE_WORDS`, 4096).
 - **Guards, in code.** It has no tools, so it cannot place, change or close anything. A price that is not in its facts stops the answer before the price is shown, and it tries once more. An answer that repeats itself is cut. A signal the person has not opened is not given to it at all.
 - **Sharing one server.** One answer at a time (`LITE_SLOTS`), eight people may wait, 100 answers a day each (`LITE_PER_DAY`).
-- **The exam.** `LITE_URL=http://127.0.0.1:8099 node apps/server/dist/lite-exam.mjs` asks 59 questions through the real code and checks every answer by rule. Run it before changing the model or its rules. Add `name agent` to test 80 requests for the right tools instead; add a line to `agentExam.ts` for every request that went wrong.
+- **The exam.** `LITE_URL=http://127.0.0.1:8099 node apps/server/dist/lite-exam.mjs` asks 59 questions through the real code and checks every answer by rule. Run it before changing the model or its rules. Add `name agent` to test 91 requests for the right tools instead; add a line to `agentExam.ts` for every request that went wrong.
+
+## News mind (learns what news does to prices)
+
+It works on the server day and night, with nobody at the screen. `newsMind.ts`, state in `data/news-mind.json`.
+
+- **Reads.** Every headline of the wire, world politics included (`world` feeds in `wire.ts`), is sorted into a kind by Lite when nobody is asking it something. Lite only names the kind; the markets that kind should move come from code.
+- **Measures.** Each new story is priced on gold, bitcoin, the euro, the S&P 500, oil and the markets it names, 15 minutes, one hour and four hours later, against an ordinary move for that hour. Nothing is claimed before 20 cases of a kind on a market. Reports of a move ("gold falls") are never counted as news.
+- **Finds the reason.** A move of four times the usual hour is looked up in the wire and Google News. Lite picks one headline from a list or none, and the reason is shown in the headline's own words, as *likely* or *possible*. It is a reading of the news and not proof.
+- **Answers.** The agent has `why_move`, `news_effect` and `research`. They read only.
+- **Emails.** People switch on "New signals" and "Why it moved" for themselves under Settings. Off by default, 10 a day at most, each with a link that ends them. They need the mail service.
+- **What leaves the server.** Search words, at most eight, with addresses, numbers and links removed.
+- **It does not trade.** The bot does not use what is learned here.
+
+Without `LITE_URL` the same is done by word rules. `NEWS_MIND=off` switches it off.
 
 ## Learning loop (the bot learns from its losses)
 
