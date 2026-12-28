@@ -1,32 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { specOf, type SymbolId } from '@bwenge/data';
 import { openTicket } from '../lib/trade.js';
 import { useAccess } from '../lib/access.js';
 import { useMarkets } from '../lib/markets.js';
 import '../trade.css';
 import { Icon } from '@bwenge/ui';
+import { brokerOf, BROKERS, keepPick, savedPick, type Pick } from '../lib/brokers.js';
+import { BrokerConnect, BrokerList, BrokerLogo } from './BrokerConnect.js';
 import { brokerMoney, reviewText, type BrokerAccount, type BrokerTrade, type useBroker } from '../lib/useBroker.js';
 import { px } from '../lib/markets.js';
 import { mdHm } from '../lib/tz.js';
 import { Curve } from './PaperPanel.js';
 import { Skeleton } from './Skeleton.js';
-import { Spark } from './Spark.js';
 
 const signed = (n: number, cur: string) => `${n > 0 ? '+' : ''}${brokerMoney(n, cur)}`, tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 const Side = ({ long }: { long: boolean }) => <span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span>;
-
-function Steps({ broker }: { broker: ReturnType<typeof useBroker> }) {
-  const [copied, setCopied] = useState(false), site = location.origin;
-  return (
-    <ol className="bksteps">
-      <li><b>Get the add-on</b><p>Your key is already inside. Don't share the file.</p><button className="bkgo" disabled={broker.busy} onClick={() => void broker.download()}><Icon name="down" size={15} />{broker.view?.linked ? 'Download again' : 'Download'}</button></li>
-      <li><b>Put it in MetaTrader 5</b><p>File, Open Data Folder, MQL5, Experts. Drop the file there, double-click it, press F7.</p></li>
-      <li><b>Allow this address</b><p>Tools, Options, Expert Advisors, Allow WebRequest. Add:</p><button className="bkaddr" onClick={() => { void navigator.clipboard?.writeText(site).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }).catch(() => {}); }} aria-label="Copy the address"><code>{site}</code><Icon name={copied ? 'check' : 'copy'} size={14} /></button></li>
-      <li><b>Start it</b><p>Refresh Expert Advisors in the Navigator, then drag Fidxtrade onto any chart.</p></li>
-      <li><b>To trade from here</b><p>Turn on Algo Trading in MetaTrader, and set AllowTrading to true in the add-on. Leave it off to only watch.</p></li>
-    </ol>
-  );
-}
 
 /** A broker for someone who has none yet. Always marked, and gone on a paid plan. */
 function Partner() {
@@ -44,11 +32,11 @@ function Trade({ p, cur, onPick, account }: { p: BrokerTrade; cur: string; onPic
 }
 
 function Account({ a, symbol, onPick, onAsk, onSize, size }: { a: BrokerAccount; symbol: SymbolId; onPick: (id: string) => void; onAsk?: (q: string) => void; onSize: (balance: number) => void; size: number }) {
-  const row = useMarkets(true)?.find((r) => r.id === symbol), sig = row?.signal, cur = a.currency, floating = a.equity - a.balance, s = a.stats;
+  const row = useMarkets(true)?.find((r) => r.id === symbol), sig = row?.signal, cur = a.currency, known = brokerOf(`${a.broker} ${a.server}`), floating = a.equity - a.balance, s = a.stats;
   return (
     <>
       <div className="card paperhead" data-testid="bk-account">
-        <div className="bkwho"><i className={a.live ? 'on' : ''} /><b>{a.broker || a.server}</b><span>{a.demo ? 'Demo' : 'Real'} · …{a.login}</span></div>
+        <div className="bkwho">{known && <BrokerLogo id={known.id} name={known.name} />}<i className={a.live ? 'on' : ''} /><b>{a.broker || a.server}</b><span>{a.demo ? 'Demo' : 'Real'} · …{a.login}</span></div>
         <div className="pbal"><span>Balance</span><b>{brokerMoney(a.balance, cur)}</b><em className={tone(floating)}>{signed(floating, cur)} open</em></div>
         <dl className="bknums"><div><dt>Equity</dt><dd>{brokerMoney(a.equity, cur)}</dd></div><div><dt>Free margin</dt><dd>{brokerMoney(a.free, cur)}</dd></div><div><dt>Today</dt><dd className={tone(a.today)}>{signed(a.today, cur)}</dd></div></dl>
         {!a.live && <p className="tiny" role="status">MetaTrader is not running. Last seen {mdHm(a.at)}.</p>}
@@ -70,19 +58,24 @@ function Account({ a, symbol, onPick, onAsk, onSize, size }: { a: BrokerAccount;
 
 /** A person's own MetaTrader 5: how to link it, then the account, its trades and what they really earned. */
 export function BrokerPanel({ broker, symbol, onPick, onAsk, onSize, size }: { broker: ReturnType<typeof useBroker>; symbol: SymbolId; onPick: (id: string) => void; onAsk?: (q: string) => void; onSize: (balance: number) => void; size: number }) {
-  const { view, problem, busy } = broker, [sure, setSure] = useState(false), [again, setAgain] = useState(false);
+  const { view, problem, busy } = broker, [sure, setSure] = useState(false), [again, setAgain] = useState(false), [pick, put] = useState<Pick | null>(savedPick), [left, setLeft] = useState(false);
+  const setPick = (p: Pick | null) => { put(p); keepPick(p); setLeft(!p); }, got = !!view?.accounts.length, first = useRef(true);
+  // A setup that was begun and then cancelled on another device is not waited for.
+  useEffect(() => { if (!view || !first.current) return; first.current = false; if (pick?.went && !view.linked) setPick(null); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The link a phone sends to the computer names the broker.
+  useEffect(() => { const open = () => { let id: string | null = null; try { id = sessionStorage.getItem('bwenge.with'); sessionStorage.removeItem('bwenge.with'); } catch { /* private window */ } const b = BROKERS.find((x) => x.id === id); if (b) put({ name: b.name, reach: 'watch', before: broker.view?.since ?? null }); }; open(); window.addEventListener('bwenge:with', open); return () => window.removeEventListener('bwenge:with', open); }, []);
   if (!view) return <div className="stack" data-testid="broker"><Skeleton cards={2} label="Loading your broker account" /></div>;
   if (view.off) return <div className="stack" data-testid="broker"><p className="tiny">Not available on this server.</p></div>;
-  const got = view.accounts.length > 0;
+  // A link without an account yet, made on another device or before the page was closed: carry on waiting.
+  const now: Pick | null = pick ?? (view.linked && !got && !left ? { name: 'Another', reach: 'watch', went: 'setup', before: null } : null), done = () => { setPick(null); setAgain(false); };
   return (
     <div className="stack" data-testid="broker">
-      {!got && <div className="bkintro"><h3>Connect your broker</h3><p>Free, with any MetaTrader 5 broker. Your trades show here, live signals show there. Trade from here if you turn that on. It never asks for your password.</p></div>}
-      {!got && <Partner />}
       {problem && <p className="tiny bkwarn" role="alert">{problem}</p>}
-      {got && view.accounts.map((a) => <Account key={a.id} a={a} symbol={symbol} onPick={onPick} onAsk={onAsk} onSize={onSize} size={size} />)}
-      {(!got || again) && <Steps broker={broker} />}
-      {!got && (view.linked ? <p className="bkwait" role="status"><Spark size={16} />Waiting for MetaTrader</p> : <p className="tiny">Needs MetaTrader 5 on a computer; the phone app can't run add-ons. Signals can still reach your phone: turn on Phone alerts when you start it.</p>)}
-      {view.linked && <div className="resetrow">{sure ? <><span className="tiny">Forget this account?</span><button className="ghost" disabled={busy} onClick={() => { setSure(false); setAgain(false); void broker.disconnect(); }}>Disconnect</button><button className="ghost" onClick={() => setSure(false)}>Keep</button></> : <>{got && <button className="ghost" aria-expanded={again} onClick={() => setAgain(!again)}>Set up again</button>}<button className="ghost" onClick={() => setSure(true)}>Disconnect</button></>}</div>}
+      {now ? <BrokerConnect broker={broker} pick={now} setPick={setPick} onBack={() => setPick(null)} onDone={done} /> : got && !again ? view.accounts.map((a) => <Account key={a.id} a={a} symbol={symbol} onPick={onPick} onAsk={onAsk} onSize={onSize} size={size} />) : <>
+        <div className="bkintro"><h3>Connect your broker</h3><p>Free, and it never asks for your password.</p></div>
+        <BrokerList onPick={(name) => setPick({ name, reach: 'watch', before: view.since })} />{!got && <Partner />}
+        {again && <button className="bktext" onClick={() => setAgain(false)}>Back to my account</button>}</>}
+      {view.linked && !(now && got) && !again && <div className="resetrow">{sure ? <><span className="tiny">{got ? 'Forget this account?' : 'Stop connecting?'}</span><button className="ghost" disabled={busy} onClick={() => { setSure(false); setPick(null); void broker.disconnect(); }}>{got ? 'Disconnect' : 'Stop'}</button><button className="ghost" onClick={() => setSure(false)}>Keep</button></> : <>{got && <button className="ghost" onClick={() => setAgain(true)}>Set up again</button>}<button className="ghost" onClick={() => setSure(true)}>{got ? 'Disconnect' : 'Cancel'}</button></>}</div>}
     </div>
   );
 }

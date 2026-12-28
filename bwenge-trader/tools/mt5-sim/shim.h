@@ -18,7 +18,7 @@ template <class T> struct Arr { std::vector<T> d; T& operator[](long i) { if (i 
 template <class T> int ArraySize(Arr<T>& a) { return (int)a.d.size(); } template <class T> int ArrayResize(Arr<T>& a, int n, int = 0) { a.d.resize(n); return n; }
 template <class T> bool ArrayRemove(Arr<T>& a, int from, int n) { if (from + n > (int)a.d.size()) n = (int)a.d.size() - from; a.d.erase(a.d.begin() + from, a.d.begin() + from + n); return true; }
 template <class T> void ZeroMemory(T& x) { x = T(); }
-enum { INIT_SUCCEEDED = 0, WHOLE_ARRAY = -1, CP_UTF8 = 65001, CRYPT_HASH_SHA256 = 4 };
+enum { INIT_SUCCEEDED = 0, INIT_FAILED = 1, WHOLE_ARRAY = -1, CP_UTF8 = 65001, CRYPT_HASH_SHA256 = 4 };
 enum { ACCOUNT_LOGIN, ACCOUNT_COMPANY, ACCOUNT_SERVER, ACCOUNT_CURRENCY, ACCOUNT_TRADE_MODE, ACCOUNT_LEVERAGE, ACCOUNT_BALANCE, ACCOUNT_EQUITY, ACCOUNT_MARGIN, ACCOUNT_MARGIN_FREE, ACCOUNT_TRADE_ALLOWED, ACCOUNT_TRADE_EXPERT, ACCOUNT_MARGIN_MODE, ACCOUNT_TRADE_MODE_REAL = 2, ACCOUNT_MARGIN_MODE_RETAIL_HEDGING = 2 };
 enum { TERMINAL_CONNECTED, TERMINAL_TRADE_ALLOWED, MQL_TRADE_ALLOWED };
 enum { POSITION_MAGIC = 100, POSITION_COMMENT }; enum { DEAL_MAGIC = 100, DEAL_COMMENT }; enum { SYMBOL_EXPIRATION_MODE = 100, SYMBOL_EXPIRATION_SPECIFIED = 4 };
@@ -39,6 +39,8 @@ struct Pos { unsigned long ticket; bool buy; double lots, open, sl, tp; long tim
 struct Ord { unsigned long ticket; bool buy; double lots, price, sl, tp; long until; std::string note; long magic; };
 struct Sim { double balance = 10000, bid = 4030.00, ask = 4030.30; long login = 5551234; bool real = false, terminal = true, expert = true, hedging = true, dropStop = false, silent = false; unsigned refuse = 0; int sends = 0; std::vector<Pos> pos; std::vector<Deal> deals; unsigned long next = 7001; int sel = -1; std::string sym = "XAUUSDm"; std::vector<std::string> prints; std::vector<Ord> ord; int osel = -1; bool expires = true, returnFill = true; long skew = 0; };
 extern Sim sim; extern S _Symbol;
+inline std::map<std::string, double> globals; inline int removed = 0; inline void GlobalVariableSet(const S& n, double v) { globals[n.v] = v; } inline double GlobalVariableGet(const S& n) { return globals[n.v]; } inline bool GlobalVariableCheck(const S& n) { return globals.count(n.v) > 0; }
+inline void Print(const S& a) { sim.prints.push_back(a.v); } inline long TimeLocal() { return time(nullptr); } inline unsigned GetTickCount() { static unsigned n = 0; return ++n; } inline void ExpertRemove() { removed++; }
 inline double profitOf(const Pos& p) { return (p.buy ? sim.bid - p.open : p.open - sim.ask) * p.lots * 100; } inline double floating() { double f = 0; for (auto& p : sim.pos) f += profitOf(p); return f; }
 inline long now() { return time(nullptr) + sim.skew; } inline long TimeTradeServer() { return now(); } inline long TimeGMT() { return now(); } inline long TimeCurrent() { return now(); }
 inline long AccountInfoInteger(int k) { switch (k) { case ACCOUNT_LOGIN: return sim.login; case ACCOUNT_TRADE_MODE: return sim.real ? 2 : 0; case ACCOUNT_LEVERAGE: return 500; case ACCOUNT_TRADE_ALLOWED: case ACCOUNT_TRADE_EXPERT: return 1; case ACCOUNT_MARGIN_MODE: return sim.hedging ? 2 : 0; } return 0; }

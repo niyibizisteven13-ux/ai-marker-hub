@@ -38,5 +38,7 @@ const mq = read(ADDON); need(/input bool\s+AllowTrading\s*= false;/.test(mq), 't
 need(/string why = Blocked\(\);\s*if\(why != ""\)/.test(mq.slice(mq.indexOf('void Act('))), 'the add-on must check that trading is on before every order');
 need(/input bool\s+AllowBot\s*= false;/.test(mq), 'the add-on must come with the bot off'); need(/^void ActBot\([^]*?string why = \(part\[3\] == "place"\) \? BotBlocked\(\) : Blocked\(\);\s*if\(why != ""\)/m.test(mq), 'the add-on must check that the bot is on before every bot order');
 need(/^string BotBlocked\(\)\s*\{\s*string why = Blocked\(\);/m.test(mq), 'the bot may trade only where trading is on');
+const setup = read('apps/web/public/Fidxtrade-Setup.cmd'), filler = read('apps/web/src/lib/addon.ts'); need(!/AllowBot/.test(setup + filler), 'setting up must never switch the bot on'); need(/if \(reach === 'trade'\)[^;]*AllowTrading/.test(filler) && (filler.match(/AllowTrading/g) ?? []).length === 1, 'trading may be on in a download only when the person chose it');
+need(!/WebRequest\w*\s*=|AllowDllImport|Password=|Login=/i.test(setup), 'the setup must leave MetaTrader\'s own permission for the address, and the sign-in, to the person');
 if (hits.length) { console.error('The rules for orders are broken:\n' + hits.join('\n')); process.exit(1); }
 console.log('ok: only a confirmed ticket or the owner’s own bot can start an order, both are off by default in the add-on, and there are no broker credentials');

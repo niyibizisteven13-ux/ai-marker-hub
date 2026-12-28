@@ -1,0 +1,21 @@
+name: MetaTrader setup
+
+# Runs the setup file people download, on Windows, against a real MetaTrader 5: does it build, and does the add-on start?
+on:
+  push:
+    paths: ['bwenge-trader/apps/web/public/Fidxtrade*', 'bwenge-trader/apps/web/src/lib/addon.ts', 'bwenge-trader/tools/mt5-setup/**', '.github/workflows/mt5-setup.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File bwenge-trader/tools/mt5-setup/check.ps1

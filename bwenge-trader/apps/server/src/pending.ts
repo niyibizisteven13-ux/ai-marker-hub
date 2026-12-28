@@ -22,12 +22,12 @@ export interface Leg {
   fill?: number; exit?: number; /** In the account's money, costs included. */ pnl?: number; openedAt?: number; endedAt?: number; /** Why it has to go, until it is gone. */ drop?: string; /** When the broker was last asked to take it off or close it. */ asked?: number; /** First seen missing at the broker. */ gone?: number; warned?: boolean;
 }
 export interface Where { user: string; account: string; label: string; demo: boolean; currency: string }
-export interface Setup { id: string; plan: string; mode: Mode; where?: Where; symbol: string; /** The market's name at the broker. */ name?: string; ref: Ref; oco: boolean; at: number; expires: number; holdMs: number; why: string; legs: Leg[] }
+export interface Setup { id: string; plan: string; mode: Mode; where?: Where; symbol: string; /** The market's name at the broker. */ name?: string; ref: Ref; oco: boolean; at: number; expires: number; holdMs: number; why: string; legs: Leg[]; /** Part of the usual risk each order takes. Below 1 there are many of them, so only fills with real money are told. */ part?: number }
 export interface LegView extends Leg { /** Profit or loss right now. */ now: number | null }
 export type SetupView = Omit<Setup, 'legs' | 'where'> & { legs: LegView[]; account?: string; demo?: boolean };
 export interface RealScore { trades: number; wins: number; net: number; today: number; currency: string }
 
-const ENDED: LegState[] = ['closed', 'cancelled', 'expired', 'refused'], WAITS: LegState[] = ['sending', 'waiting', 'removing', 'unsure'], KEEP = 80, LATE = 'It expired.', r2 = (n: number) => Math.round(n * 100) / 100;
+const ENDED: LegState[] = ['closed', 'cancelled', 'expired', 'refused'], WAITS: LegState[] = ['sending', 'waiting', 'removing', 'unsure'], KEEP = 600, LATE = 'It expired.', r2 = (n: number) => Math.round(n * 100) / 100;
 export const over = (l: Leg) => ENDED.includes(l.state);
 /** Moves a leg on, or leaves it alone when that step is not possible. A finished leg never comes back. */
 export function step(l: Leg, to: LegState, more: Partial<Leg> = {}): boolean { if (l.state === to || !NEXT[l.state].includes(to)) return false; l.state = to; delete l.gone; Object.assign(l, more); return true; }
@@ -39,7 +39,7 @@ export interface DeskOptions {
 export function createPendingDesk(o: DeskOptions) {
   const now = o.now ?? Date.now, all = o.setups, px = (s: Setup, n: number) => n.toFixed(specOf(s.symbol).decimals), live = (s: Setup) => s.legs.some((l) => !over(l)), word = (l: Leg) => (l.side === 'buy' ? 'Buy stop' : 'Sell stop');
   const money = (n: number, cur = 'USD') => `${n < 0 ? '−' : '+'}${cur === 'USD' ? '$' : ''}${Math.abs(n).toFixed(2)}${cur === 'USD' ? '' : ` ${cur}`}`, place = (s: Setup) => (s.mode === 'paper' ? 'Paper money' : s.where!.demo ? 'MetaTrader demo' : 'Real money');
-  const say = (s: Setup, text: string) => o.note(s.symbol, text, s.mode === 'real'), push = (s: Setup, title: string, body: string, tag: string) => o.tell(title, body, tag, s.where?.user);
+  const say = (s: Setup, text: string) => o.note(s.symbol, text, s.mode === 'real'), push = (s: Setup, title: string, body: string, tag: string) => { if ((s.part ?? 1) === 1 || s.mode === 'real') o.tell(title, body, tag, s.where?.user); };
   const said = (s: Setup, l: Leg) => {
     const name = specOf(s.symbol).name, id = `stops-${s.id}-${l.side}-${l.state}`;
     if (l.state === 'open') { const t = `${word(l)} filled at ${px(s, l.fill ?? l.entry)}, stop ${px(s, l.stop)}, target ${px(s, l.target)}`; say(s, `${t}.`); push(s, `${name}: ${l.side === 'buy' ? 'bought' : 'sold'} at ${px(s, l.fill ?? l.entry)}`, `${place(s)}. Stop ${px(s, l.stop)}, target ${px(s, l.target)}.`, id); }
@@ -88,12 +88,12 @@ export function createPendingDesk(o: DeskOptions) {
 
   const desk = {
     /** Places a plan. Answers with the setup, or with why nothing was placed. */
-    open(p: BreakoutPlan, how: { mode: Mode; percent: number; lots?: number; maxPending: number; /** Widest spread to get in at. */ maxSpread: number; price: number; where?: Where; slip?: number; ctx?: TradeContext }): Setup | string {
-      if (all.some((s) => s.plan === p.id && s.mode === how.mode)) return 'This range was already used.'; if (desk.busy(p.symbol, how.mode)) return 'Orders are already placed on this market.'; const n = desk.waiting(how.mode); if (n + p.legs.length > how.maxPending) return `Your limit is ${how.maxPending} waiting orders, and ${n ? `${n} wait already` : `this needs ${p.legs.length}`}.`;
-      const id = randomBytes(4).toString('hex'), s: Setup = { id, plan: p.id, mode: how.mode, symbol: p.symbol, ref: p.ref, oco: p.oco, at: now(), expires: p.expires, holdMs: p.holdMs, why: p.why.slice(0, 600), legs: [] }, wrong: string[] = [];
+    open(p: BreakoutPlan, how: { mode: Mode; percent: number; lots?: number; maxPending: number; /** How many trades may be open on one market while the next orders wait. */ stack?: number; /** Widest spread to get in at. */ maxSpread: number; price: number; where?: Where; slip?: number; ctx?: TradeContext }): Setup | string {
+      if (all.some((s) => s.plan === p.id && s.mode === how.mode)) return 'This range was already used.'; if (desk.full(p.symbol, how.mode, how.stack)) return 'Orders are already placed on this market.'; const n = desk.waiting(how.mode); if (n + p.legs.length > how.maxPending) return `Your limit is ${how.maxPending} waiting orders, and ${n ? `${n} wait already` : `this needs ${p.legs.length}`}.`;
+      const id = randomBytes(4).toString('hex'), s: Setup = { id, plan: p.id, mode: how.mode, symbol: p.symbol, ref: p.ref, oco: p.oco, at: now(), expires: p.expires, holdMs: p.holdMs, why: p.why.slice(0, 600), legs: [], ...(p.part ? { part: p.part } : {}) }, wrong: string[] = [];
       if (how.mode === 'paper') {
         for (const l of p.legs) {
-          const x = o.book.waitStop('bot', { side: l.side, entry: l.entry, stop: l.stop, target: l.target, ...(how.lots !== undefined ? { lots: how.lots } : {}), mult: p.mult, symbol: p.symbol, timeframe: p.ref.tf, why: s.why, tag: 'stops', setup: id, oco: p.oco, expires: p.expires, holdMs: p.holdMs, spread: p.spread, slip: how.slip ?? specOf(p.symbol).slippage }, now(), how.ctx);
+          const x = o.book.waitStop('bot', { side: l.side, entry: l.entry, stop: l.stop, target: l.target, ...(how.lots !== undefined ? { lots: how.lots } : {}), mult: p.mult, symbol: p.symbol, timeframe: p.ref.tf, why: s.why, tag: 'stops', setup: id, oco: p.oco, expires: p.expires, holdMs: p.holdMs, spread: p.spread, slip: how.slip ?? specOf(p.symbol).slippage, ...(p.part ? { part: p.part } : {}) }, now(), how.ctx);
           if (typeof x === 'string') wrong.push(x === 'full' ? 'Too many open paper trades.' : x === 'too_big' ? 'The size does not fit the account.' : 'Already placed.'); else s.legs.push({ side: l.side, entry: l.entry, stop: l.stop, target: l.target, lots: x.lots, risk: x.riskAmount, state: 'waiting', ref: x.id, note: '' });
         }
       } else {
@@ -105,10 +105,13 @@ export function createPendingDesk(o: DeskOptions) {
         }
       }
       if (!s.legs.length) return wrong.join(' '); all.push(s); trim(); o.save(); const name = specOf(p.symbol).name, text = s.legs.map((l) => `${word(l)} ${px(s, l.entry)}`).join(', ');
-      say(s, `${text}. ${wrong.length ? `${wrong.join(' ')} ` : ''}${p.why}`); push(s, `${name}: ${text}`, `${place(s)}. ${p.why}`.slice(0, 220), `stops-${id}`); return s;
+      say(s, `${text}. ${wrong.length ? `${wrong.join(' ')} ` : ''}${p.why}`); if (!p.part) push(s, `${name}: ${text}`, `${place(s)}. ${p.why}`.slice(0, 220), `stops-${id}`); return s;
     },
     /** Is there anything alive on this market in this account? */
     busy: (symbol: string, mode: Mode) => all.some((s) => s.symbol === symbol && s.mode === mode && live(s)), used: (plan: string, mode: Mode) => all.some((s) => s.plan === plan && s.mode === mode),
+    /** No room for new orders here: something waits already, or enough trades are open. */
+    full: (symbol: string, mode: Mode, stack = 1) => { const l = all.filter((s) => s.symbol === symbol && s.mode === mode && live(s)); return l.length >= stack || l.some((s) => s.legs.some((x) => WAITS.includes(x.state))); },
+    /** The side that is open on this market, if any. */ side: (symbol: string, mode: Mode): Side | null => all.filter((s) => s.symbol === symbol && s.mode === mode).flatMap((s) => s.legs).find((l) => l.state === 'open')?.side ?? null,
     waiting: (mode: Mode, symbol?: string) => all.filter((s) => s.mode === mode && (!symbol || s.symbol === symbol)).reduce((n, s) => n + s.legs.filter((l) => WAITS.includes(l.state)).length, 0), opened: (mode: Mode) => all.filter((s) => s.mode === mode).reduce((n, s) => n + s.legs.filter((l) => l.state === 'open').length, 0),
     /** Takes waiting orders off. Trades that are open stay, with their stop and target. Returns how many were waiting. */
     cancel(mode: Mode, why: string, symbol?: string): number {
@@ -126,7 +129,7 @@ export function createPendingDesk(o: DeskOptions) {
     /** What the bot made at the broker, from the broker's own results. Kept apart from the paper account. */
     score(account?: string): RealScore { const day = Math.floor(now() / 86_400_000) * 86_400_000, done = all.filter((s) => s.mode === 'real' && (!account || s.where!.account === account)).flatMap((s) => s.legs.filter((l) => l.state === 'closed' && l.pnl !== undefined).map((l) => ({ l, cur: s.where!.currency }))), sum = (x: typeof done) => r2(x.reduce((a, y) => a + y.l.pnl!, 0)); return { trades: done.length, wins: done.filter((x) => x.l.pnl! > 0).length, net: sum(done), today: sum(done.filter((x) => (x.l.endedAt ?? 0) >= day)), currency: done.at(-1)?.cur ?? 'USD' }; },
     /** Today's real result in parts of the risk taken, for the daily stop. */
-    todayR(): number { const day = Math.floor(now() / 86_400_000) * 86_400_000; return r2(all.filter((s) => s.mode === 'real').flatMap((s) => s.legs).filter((l) => l.state === 'closed' && l.pnl !== undefined && (l.endedAt ?? 0) >= day && l.risk > 0).reduce((a, l) => a + l.pnl! / l.risk, 0)); },
+    todayR(): number { const day = Math.floor(now() / 86_400_000) * 86_400_000; return r2(all.filter((s) => s.mode === 'real').flatMap((s) => s.legs.map((l) => ({ l, part: s.part ?? 1 }))).filter(({ l }) => l.state === 'closed' && l.pnl !== undefined && (l.endedAt ?? 0) >= day && l.risk > 0).reduce((a, { l, part }) => a + (l.pnl! / l.risk) * part, 0)); },
     forget(mode: Mode) { for (let i = all.length - 1; i >= 0; i--) if (all[i]!.mode === mode) all.splice(i, 1); o.save(); }, all: () => all,
   };
   return desk;

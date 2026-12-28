@@ -11,7 +11,7 @@ export interface LearningStatus {
   causes: Record<string, number>; lessons: number; taught: number; recent: Array<{ at: number; symbol: string; variant: string; real: boolean; direction: string; r: number; outcome: string; causes: string[] }>;
 }
 export interface StopSettings {
-  sides: 'both' | 'buy' | 'sell'; tf: string; candle: 'ai' | 'last' | 'inside' | 'range'; bars: number; buffer: 'atr' | 'fixed'; bufferAtr: number; stop: 'range' | 'atr' | 'fixed'; stopAtr: number; target: 'r' | 'atr' | 'fixed'; targetR: number; targetAtr: number;
+  pace?: 'calm' | 'fast';  sides: 'both' | 'buy' | 'sell'; tf: string; candle: 'ai' | 'last' | 'inside' | 'range'; bars: number; buffer: 'atr' | 'fixed'; bufferAtr: number; stop: 'range' | 'atr' | 'fixed'; stopAtr: number; target: 'r' | 'atr' | 'fixed'; targetR: number; targetAtr: number;
   fixed: Record<string, { buffer: number; stop: number; target: number }>; size: 'risk' | 'lots'; lots: Record<string, number>; minutes: number; maxSpread: Record<string, number>; maxPending: number; sessions: { asia: boolean; london: boolean; newyork: boolean }; news: boolean; oco: boolean;
 }
 export interface BotLeg { side: 'buy' | 'sell'; entry: number; stop: number; target: number; lots: number; risk: number; state: string; note: string; ticket?: string; fill?: number; pnl?: number; now: number | null }

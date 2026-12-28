@@ -13,7 +13,7 @@ import '../bot.css';
 
 type Bot = ReturnType<typeof useBot>;
 type Broker = ReturnType<typeof useBroker>;
-interface Move { entry: 'market' | 'stops'; mode: 'paper' | 'real' }
+interface Move { entry: 'market' | 'stops'; mode: 'paper' | 'real'; stops?: { pace: 'calm' | 'fast' } }
 
 function Pick<T extends string>({ label, value, of, off, onPick }: { label: string; value: T; of: ReadonlyArray<readonly [T, string]>; off?: boolean; onPick: (v: T) => void }) {
   return <div className="be-pick" role="radiogroup" aria-label={label}>{of.map(([v, w]) => <button key={v} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} disabled={off} onClick={() => v !== value && onPick(v)}>{w}</button>)}</div>;
@@ -26,6 +26,8 @@ export function BotChoice({ bot, s, broker }: { bot: Bot; s: BotStatus; broker: 
   return <div className="be-choice">
     <div className="be-row"><span>Account</span><Pick label="Account" value={c.mode} off={off} of={[['paper', 'Paper money'], ['real', 'Real money']]} onPick={(mode) => go({ entry: mode === 'real' ? 'stops' : c.entry, mode })} /></div>
     <div className="be-row"><span>Way in</span><Pick label="Way in" value={c.entry} off={off} of={[['market', 'AI market entry'], ['stops', 'Buy stop / Sell stop']]} onPick={(entry) => go({ entry, mode: entry === 'market' ? 'paper' : c.mode })} /></div>
+    {c.entry === 'stops' && <div className="be-row"><span>Pace</span><Pick label="Pace" value={c.stops.pace ?? 'calm'} off={off} of={[['calm', 'Calm'], ['fast', 'Fast']]} onPick={(pace) => { const m: Move = { entry: 'stops', mode: c.mode, stops: { pace } }; if (pace === 'fast' && c.mode === 'real') setWant(m); else void bot.act('control', { stops: { pace } }); }} /></div>}
+    {c.entry === 'stops' && c.stops.pace === 'fast' && <p className="be-why">Tiny one-minute ranges, again and again, each at a quarter of your risk. A range smaller than its cost is skipped. On 90 days of Bitcoin prices it lost money after costs, so start on paper.</p>}
     {want && <Sure bot={bot} s={s} broker={broker} want={want} waiting={waiting} onClose={() => setWant(null)} />}
   </div>;
 }
@@ -38,12 +40,12 @@ function Sure({ bot, s, broker, want, waiting, onClose }: { bot: Bot; s: BotStat
     setBusy(true); setError(null); if (real && a && !a.demo && !broker.view?.agreed) { const y = await post('/api/broker/agree', { agree: true }); if (!y.ok) { setBusy(false); return setError(y.error); } void broker.reload(); }
     const e = await bot.act('control', { ...want, ...(real && a ? { account: a.id } : {}), confirm: true }); setBusy(false); if (e) setError(e); else onClose();
   };
-  const what = !moved ? (want.entry === 'market' ? 'Switch to AI market entry' : 'Switch to buy stop / sell stop') : real ? (a?.demo ? 'Use demo account' : 'Use real money') : 'Use paper money';
+  const fast = (want.stops?.pace ?? s.config.stops.pace) === 'fast', what = !moved ? want.stops ? 'Go fast with real money' : (want.entry === 'market' ? 'Switch to AI market entry' : 'Switch to buy stop / sell stop') : real ? (a?.demo ? 'Use demo account' : 'Use real money') : 'Use paper money';
   return createPortal(<Dialog title={what} onClose={onClose}><div className="tk" data-testid="botsure">
     {real && !a ? <p>Connect your account first, in MetaTrader 5.</p> : <>
-      <p className="tk-say">{real ? <>The bot will place buy stops and sell stops by itself on <b>{a!.broker || a!.server}</b>, ending in {a!.login}, at up to <b>{s.config.riskPercent}%</b> risk each.</> : moved ? 'New orders use virtual money only. Nothing is sent to your broker.' : 'The settings stay as they are.'}</p>
+      <p className="tk-say">{real ? <>The bot will place buy stops and sell stops by itself on <b>{a!.broker || a!.server}</b>, ending in {a!.login}, at up to <b>{s.config.riskPercent * (fast ? 0.25 : 1)}%</b> risk each.</> : moved ? 'New orders use virtual money only. Nothing is sent to your broker.' : 'The settings stay as they are.'}</p>
       {real && list.length > 1 && <label className="ax-field"><span>Account</span><select value={a!.id} onChange={(e) => setId(e.target.value)}>{list.map((x) => <option key={x.id} value={x.id}>{x.broker || x.server} ···{x.login}{x.demo ? ', demo' : ''}</option>)}</select></label>}
-      <ul className="be-facts"><li>{waiting ? `${waiting} waiting order${waiting > 1 ? 's' : ''} will be cancelled.` : 'No order is waiting.'}</li>{open > 0 && <li>{open} open trade{open > 1 ? 's stay' : ' stays'} where {open > 1 ? 'they are' : 'it is'}, with stop and target.</li>}{moved && <li>Nothing moves to the other account. The next setup starts fresh.</li>}</ul>
+      <ul className="be-facts"><li>{waiting ? `${waiting} waiting order${waiting > 1 ? 's' : ''} will be cancelled.` : 'No order is waiting.'}</li>{real && fast && <li>Fast costs more in spread. On 90 days of Bitcoin prices, this rule lost money after costs.</li>}{open > 0 && <li>{open} open trade{open > 1 ? 's stay' : ' stays'} where {open > 1 ? 'they are' : 'it is'}, with stop and target.</li>}{moved && <li>Nothing moves to the other account. The next setup starts fresh.</li>}</ul>
       {why && <p className="tk-hint warn">{why}</p>}
       {real && a && !a.demo && !why && !broker.view?.agreed && <label className="tk-read"><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} /><span>This is my own decision. I can lose this money, and Fidxtrade cannot give it back.</span></label>}</>}
     {error && <p className="aerr" role="alert">{error}</p>}
@@ -96,19 +98,20 @@ export function BotRules({ bot, s }: { bot: Bot; s: BotStatus }) {
   const each = (key: 'lots' | 'maxSpread', label: string) => s.markets.map((m) => <Num key={m} label={`${label}, ${specOf(m as SymbolId).name}`} unit={specOf(m as SymbolId).short} value={c[key][m] ?? 0} off={off} onSet={(n) => set({ [key]: { [m]: n } })} />);
   const fixed = (key: 'buffer' | 'stop' | 'target', label: string) => s.markets.map((m) => <Num key={m} label={`${label}, ${specOf(m as SymbolId).name}`} unit={specOf(m as SymbolId).short} value={c.fixed[m]?.[key] ?? 0} off={off} onSet={(n) => set({ fixed: { [m]: { [key]: n } } })} />);
   const flip = (on: boolean, label: string, onSet: (v: boolean) => void) => <button role="switch" aria-checked={on} aria-label={label} className={`be-flip${on ? ' on' : ''}`} disabled={off} onClick={() => onSet(!on)}><i /></button>;
+  const calm = c.pace !== 'fast';
   return <details className="be-rules" data-testid="botrules"><summary>Settings</summary>
-    <h5>Reference</h5>
-    <Line name="Timeframe">{pick('tf', 'Reference timeframe', [['M5', '5 minutes'], ['M15', '15 minutes'], ['H1', '1 hour'], ['H4', '4 hours']])}</Line>
+    {calm && <><h5>Reference</h5>
+    <Line name="Timeframe">{pick('tf', 'Reference timeframe', [['M1', '1 minute'], ['M5', '5 minutes'], ['M15', '15 minutes'], ['H1', '1 hour'], ['H4', '4 hours']])}</Line>
     <Line name="Candle">{pick('candle', 'Reference candle', [['ai', 'AI picks'], ['last', 'Last candle'], ['inside', 'Inside bar'], ['range', 'Range']])}{c.candle === 'range' && <Num label="Candles in the range" unit="candles" value={c.bars} off={off} onSet={(bars) => set({ bars })} />}</Line>
-    <h5>Orders</h5>
+    </>}<h5>Orders</h5>
     <Line name="Place">{pick('sides', 'Orders to place', [['both', 'Buy stop and sell stop'], ['buy', 'Buy stop only'], ['sell', 'Sell stop only']])}</Line>
-    <Line name="Distance">{pick('buffer', 'Entry distance', [['atr', 'ATR'], ['fixed', 'Fixed']])}{c.buffer === 'atr' ? <Num label="Entry distance in ATR" unit="ATR" value={c.bufferAtr} off={off} onSet={(bufferAtr) => set({ bufferAtr })} /> : fixed('buffer', 'Entry distance')}</Line>
+    {calm && <><Line name="Distance">{pick('buffer', 'Entry distance', [['atr', 'ATR'], ['fixed', 'Fixed']])}{c.buffer === 'atr' ? <Num label="Entry distance in ATR" unit="ATR" value={c.bufferAtr} off={off} onSet={(bufferAtr) => set({ bufferAtr })} /> : fixed('buffer', 'Entry distance')}</Line>
     <Line name="Stop loss">{pick('stop', 'Stop loss', [['range', 'Other side of the range'], ['atr', 'ATR'], ['fixed', 'Fixed']])}{c.stop === 'atr' ? <Num label="Stop loss in ATR" unit="ATR" value={c.stopAtr} off={off} onSet={(stopAtr) => set({ stopAtr })} /> : c.stop === 'fixed' ? fixed('stop', 'Stop loss') : null}</Line>
     <Line name="Take profit">{pick('target', 'Take profit', [['r', 'Times the risk'], ['atr', 'ATR'], ['fixed', 'Fixed']])}{c.target === 'r' ? <Num label="Take profit, times the risk" unit="R" value={c.targetR} off={off} onSet={(targetR) => set({ targetR })} /> : c.target === 'atr' ? <Num label="Take profit in ATR" unit="ATR" value={c.targetAtr} off={off} onSet={(targetAtr) => set({ targetAtr })} /> : fixed('target', 'Take profit')}</Line>
     <Line name="Expire after"><Num label="Expire after" unit="minutes" value={c.minutes} off={off} onSet={(minutes) => set({ minutes })} /></Line>
-    <Line name="One fills, cancel the other">{flip(c.oco, 'One fills, cancel the other', (oco) => set({ oco }))}</Line>
+    <Line name="One fills, cancel the other">{flip(c.oco, 'One fills, cancel the other', (oco) => set({ oco }))}</Line></>}
     <h5>Size</h5>
-    <Line name="Size by">{pick('size', 'Size by', [['risk', 'Risk'], ['lots', 'Lots']])}{c.size === 'risk' ? <Num label="Risk per order" unit="%" value={s.config.riskPercent} off={off} onSet={(riskPercent) => void bot.act('control', { riskPercent })} /> : each('lots', 'Lots')}</Line>
+    <Line name="Size by">{calm && pick('size', 'Size by', [['risk', 'Risk'], ['lots', 'Lots']])}{c.size === 'risk' || !calm ? <Num label="Risk per order" unit="%" value={s.config.riskPercent} off={off} onSet={(riskPercent) => void bot.act('control', { riskPercent })} /> : each('lots', 'Lots')}</Line>
     <h5>Limits</h5>
     <Line name="Widest spread">{each('maxSpread', 'Widest spread')}</Line>
     <Line name="Most waiting orders"><Num label="Most waiting orders" value={c.maxPending} off={off} onSet={(maxPending) => set({ maxPending })} /></Line>
