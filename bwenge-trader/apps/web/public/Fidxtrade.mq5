@@ -7,7 +7,7 @@
 //| you also set AllowBot, and choose real money for it in Fidxtrade.|
 //+------------------------------------------------------------------+
 #property copyright "Fidxtrade"
-#property version   "3.00"
+#property version   "3.10"
 #property description "Your account in Fidxtrade, live signals on this chart. It trades only if you turn that on. The AI bot has a switch of its own."
 
 input string Address       = "https://trader.bwenge.space"; // Fidxtrade address
@@ -24,6 +24,7 @@ input int    MaxOpenTrades    = 5;                          // Most trades open 
 input bool   AllowBot         = false;                      // Let the AI bot place buy stops and sell stops by itself
 input int    MaxBotOrders     = 4;                          // Most bot orders waiting at once
 
+#define SETUP ""                             // the key of the last setup, put here by Fidxtrade
 #define PREFIX "fidx_"
 #define MAGIC 7304126
 #define MAX_RESULTS 1000
@@ -43,10 +44,15 @@ int    beat = 0;
 string acted[];                             // orders already carried out, so none can run twice
 string did[];                               // answers Fidxtrade has not confirmed yet
 string drawnId = "";
+double mark = 0.0;                          // tells this chart from any other that runs Fidxtrade
 double drawnGap = 0.0;
 
 int OnInit()
 {
+   //--- MetaTrader keeps a chart's old settings. One left from an earlier setup has a dead key, so it takes itself off
+   if(SETUP != "" && Key != SETUP) { Print("Fidxtrade: a newer setup is running, so this older one stops"); ExpertRemove(); return(INIT_FAILED); }
+   mark = (double)TimeLocal() * 1000.0 + (double)(GetTickCount() % 1000);
+   GlobalVariableSet("fidx_chart", mark);
    if(StringLen(Key) < 20) status = "No key. Download this file again in Fidxtrade";
    EventSetTimer(1);
    Panel();
@@ -62,10 +68,18 @@ void OnDeinit(const int reason)
 void OnTick() { }
 
 //--- Something changed in the account: the other order of a pair must go at once
-void OnTrade() { Guard(); }
+void OnTrade() { if(!Newer()) Guard(); }
+
+//--- Only the chart started last may work, so nothing is ever done twice
+bool Newer()
+{
+   if(!GlobalVariableCheck("fidx_chart")) { GlobalVariableSet("fidx_chart", mark); return(false); }
+   return(GlobalVariableGet("fidx_chart") != mark);
+}
 
 void OnTimer()
 {
+   if(Newer()) { Print("Fidxtrade: it now runs on another chart, so it stops here"); EventKillTimer(); ExpertRemove(); return; }
    beat++;
    Guard();
    if(!hurry && beat % 3 != 1) return;                // once a second while a ticket is open, else every three

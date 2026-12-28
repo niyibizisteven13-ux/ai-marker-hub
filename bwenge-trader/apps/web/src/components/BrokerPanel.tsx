@@ -5,6 +5,7 @@ import { useAccess } from '../lib/access.js';
 import { useMarkets } from '../lib/markets.js';
 import '../trade.css';
 import { Icon } from '@bwenge/ui';
+import type { Reach } from '../lib/addon.js';
 import { brokerMoney, reviewText, type BrokerAccount, type BrokerTrade, type useBroker } from '../lib/useBroker.js';
 import { px } from '../lib/markets.js';
 import { mdHm } from '../lib/tz.js';
@@ -16,15 +17,21 @@ const signed = (n: number, cur: string) => `${n > 0 ? '+' : ''}${brokerMoney(n, 
 const Side = ({ long }: { long: boolean }) => <span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span>;
 
 function Steps({ broker }: { broker: ReturnType<typeof useBroker> }) {
-  const [copied, setCopied] = useState(false), site = location.origin;
+  const [copied, setCopied] = useState(false), [reach, setReach] = useState<Reach>('watch'), site = location.origin, windows = /Windows/.test(navigator.userAgent), again = broker.view?.linked;
+  const address = <button className="bkaddr" onClick={() => { void navigator.clipboard?.writeText(site).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }).catch(() => {}); }} aria-label="Copy the address"><code>{site}</code><Icon name={copied ? 'check' : 'copy'} size={14} /></button>;
+  const pick = (id: Reach, name: string, text: string) => <button role="radio" aria-checked={reach === id} className={reach === id ? 'on' : ''} onClick={() => setReach(id)}><b>{name}</b><span>{text}</span></button>;
   return (
-    <ol className="bksteps">
-      <li><b>Get the add-on</b><p>Your key is already inside. Don't share the file.</p><button className="bkgo" disabled={broker.busy} onClick={() => void broker.download()}><Icon name="down" size={15} />{broker.view?.linked ? 'Download again' : 'Download'}</button></li>
-      <li><b>Put it in MetaTrader 5</b><p>File, Open Data Folder, MQL5, Experts. Drop the file there, double-click it, press F7.</p></li>
-      <li><b>Allow this address</b><p>Tools, Options, Expert Advisors, Allow WebRequest. Add:</p><button className="bkaddr" onClick={() => { void navigator.clipboard?.writeText(site).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }).catch(() => {}); }} aria-label="Copy the address"><code>{site}</code><Icon name={copied ? 'check' : 'copy'} size={14} /></button></li>
-      <li><b>Start it</b><p>Refresh Expert Advisors in the Navigator, then drag Fidxtrade onto any chart.</p></li>
-      <li><b>To trade from here</b><p>Turn on Algo Trading in MetaTrader, and set AllowTrading to true in the add-on. Leave it off to only watch.</p></li>
-    </ol>
+    <>
+      <div className="bkreach" role="radiogroup" aria-label="What Fidxtrade may do">{pick('watch', 'Watch', 'See your trades here')}{pick('trade', 'Trade', 'You confirm every order')}</div>
+      {reach === 'trade' && <p className="tiny">{broker.view?.real ? 'Works with demo and real accounts. ' : 'Demo accounts only for now. '}Turns on Algo Trading for every add-on in that MetaTrader.</p>}
+      <ol className="bksteps">
+        <li><b>Open the setup</b><p>{windows ? 'Windows may ask first, because the file is new to it.' : 'On your Windows computer, where MetaTrader is.'} Your key is inside, so don't share it.</p><button className="bkgo" disabled={broker.busy} onClick={() => void broker.download('setup', reach)}><Icon name="down" size={15} />{again ? 'Download again' : 'Download'}</button></li>
+        <li><b>Pick your broker</b><p>It lists the ones on your computer and does the rest.</p></li>
+        <li><b>Allow this address</b><p>MetaTrader wants you to do this yourself, once. Ctrl+O, Expert Advisors, Allow WebRequest, paste.</p>{address}</li>
+      </ol>
+      <details className="bkhand"><summary>Mac, or by hand</summary><p>Save the add-on in MQL5, Experts (File, Open Data Folder). Open it and press F7. Allow the address above, then drag Fidxtrade onto a chart.{reach === 'trade' ? ' Turn on Algo Trading.' : ''}</p><button className="modechip" disabled={broker.busy} onClick={() => void broker.download('addon', reach)}>Add-on only</button></details>
+      <details className="bkhand"><summary>No MetaTrader 5 yet?</summary><p><a href="https://www.metatrader5.com/en/download" target="_blank" rel="noopener noreferrer">Get it free</a>, open it, then File, Open an Account, and type your broker's name.</p></details>
+    </>
   );
 }
 
@@ -76,12 +83,12 @@ export function BrokerPanel({ broker, symbol, onPick, onAsk, onSize, size }: { b
   const got = view.accounts.length > 0;
   return (
     <div className="stack" data-testid="broker">
-      {!got && <div className="bkintro"><h3>Connect your broker</h3><p>Free, with any MetaTrader 5 broker. Your trades show here, live signals show there. Trade from here if you turn that on. It never asks for your password.</p></div>}
+      {!got && <div className="bkintro"><h3>Connect your broker</h3><p>Any MetaTrader 5 broker. Free. It never asks for your password.</p></div>}
       {!got && <Partner />}
       {problem && <p className="tiny bkwarn" role="alert">{problem}</p>}
       {got && view.accounts.map((a) => <Account key={a.id} a={a} symbol={symbol} onPick={onPick} onAsk={onAsk} onSize={onSize} size={size} />)}
       {(!got || again) && <Steps broker={broker} />}
-      {!got && (view.linked ? <p className="bkwait" role="status"><Spark size={16} />Waiting for MetaTrader</p> : <p className="tiny">Needs MetaTrader 5 on a computer; the phone app can't run add-ons. Signals can still reach your phone: turn on Phone alerts when you start it.</p>)}
+      {!got && (view.linked ? <p className="bkwait" role="status"><Spark size={16} />Waiting for MetaTrader</p> : <p className="tiny">Needs MetaTrader 5 on a computer. The phone app can't run add-ons.</p>)}
       {view.linked && <div className="resetrow">{sure ? <><span className="tiny">Forget this account?</span><button className="ghost" disabled={busy} onClick={() => { setSure(false); setAgain(false); void broker.disconnect(); }}>Disconnect</button><button className="ghost" onClick={() => setSure(false)}>Keep</button></> : <>{got && <button className="ghost" aria-expanded={again} onClick={() => setAgain(!again)}>Set up again</button>}<button className="ghost" onClick={() => setSure(true)}>Disconnect</button></>}</div>}
     </div>
   );

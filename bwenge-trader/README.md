@@ -83,7 +83,7 @@ In Chrome open `chrome://extensions`, switch on **Developer mode**, press **Load
 
 ## MetaTrader 5
 
-A person links their own broker account for free, with any MetaTrader 5 broker. The panel **MetaTrader 5** gives them `Fidxtrade.mq5` with their key already inside. They put it in `MQL5/Experts`, compile it (F7), allow this site's address under Tools > Options > Expert Advisors, and drag it onto a chart. It needs MetaTrader on a computer or a VPS; the phone app cannot run add-ons.
+A person links their own broker account for free, with any MetaTrader 5 broker. The panel **MetaTrader 5** gives them `Fidxtrade.mq5` with their key already inside. On Windows they get `Fidxtrade-Setup.cmd` instead: it lists the MetaTraders on the computer, copies the add-on into the chosen one, builds it with MetaEditor and restarts MetaTrader with it running (`/config` with `[StartUp]`). They choose Watch or Trade before the download; the bot's switch stays off either way. The one step left is allowing this site's address under Tools > Options > Expert Advisors, which MetaTrader wants done by hand. `.github/workflows/mt5-setup.yml` runs the setup against a real MetaTrader 5 on Windows. It needs MetaTrader on a computer or a VPS; the phone app cannot run add-ons.
 
 * Every 3 seconds the add-on sends balance, equity, open trades and the last year's finished trades (never a password, and only the last 3 digits of the account number) to `POST /api/broker/sync`. The answer is the live signals of the markets that broker has.
 * The key opens that one route and nothing else. The server keeps only its hash (`data/broker.json`). A new download ends the old key; Disconnect forgets the account.

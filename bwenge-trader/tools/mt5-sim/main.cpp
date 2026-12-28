@@ -61,6 +61,7 @@ static int test() {
   fresh(); sim.silent = true; r = play(bot("place", up, tagFor("FXO", A, 'B'))); ok("bot: no answer is said as not known", has(r, "\"sure\":false") && sim.sends == 1, r);
   fresh(); r = play(bot("place", up, tagFor("FXO", A, 'B'), "1", "aaaaaaaaaaaaaaaaaaaaaaaa")); ok("bot: another account is refused", sim.sends == 0 && has(r, "another account"), r);
   fresh(); { std::string b2; int k = 0; site = [&](const std::string& b) { if (++k == 2) b2 = b; return std::string("OK|0\nW|XAUUSDm\n"); }; hurry = false; Sync(); Sync(); ok("bot: follows its markets without hurrying", has(b2, "\"quotes\":[{\"name\":\"XAUUSDm\"") && !hurry, b2); }
+  fresh(); removed = 0; { int asks = 0; site = [&](const std::string&) { asks++; return std::string("OK|0\n"); }; OnInit(); beat = 0; OnTimer(); int had = asks; GlobalVariableSet("fidx_chart", 1); beat = 0; OnTimer(); ok("a second chart takes over, the first stops at once", had == 1 && asks == 1 && removed == 1); }
   printf(bad ? "%d failed\n" : "all good\n", bad); return bad ? 1 : 0;
 }
 int main(int n, char** a) {
