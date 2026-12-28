@@ -1,0 +1,30 @@
+import { mkdtempSync } from 'node:fs'; import { createServer, type Server } from 'node:http'; import type { AddressInfo } from 'node:net'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { BoardRow } from './board.js'; import { createApp } from './app.js'; import { createMailAlerts, type MailAlertsOptions, type Note } from './mailAlerts.js'; import type { BigMove } from './newsMind.js';
+
+const T = Date.parse('2026-12-09T12:00:00Z');
+const row = (id: string, sid: string, time = T): BoardRow => ({ id, price: 1, change: 0, spark: [], bias: 'up', record: null, at: T, open: true, signal: { id: sid, direction: 'long', status: 'pending', time, entry: 1, stop: 0.9, targets: [1.2], rr: 2, confidence: 70, reason: 'r', full: {} } }) as unknown as BoardRow;
+const boot = (o: Partial<MailAlertsOptions> = {}) => { const sent: Array<{ to: string; note: Note; stop: string }> = [], rows: BoardRow[] = [], file = join(mkdtempSync(join(tmpdir(), 'mail-')), 'm.json'), a = createMailAlerts({ file, rows: () => rows, sees: () => true, baseUrl: 'https://x.test', now: () => T, send: async (to, note, stop) => { sent.push({ to, note, stop }); return true; }, ...o }); return { a, sent, rows, file }; };
+const move = (o: Partial<BigMove> = {}): BigMove => ({ id: 'm1', symbol: 'BTCUSD', at: T, from: 100, to: 97, pct: -3, size: 6, cause: { title: 't', source: 's', url: null, at: T, topic: 'trade', why: 'Tariffs', sure: 'likely', by: 'ai' }, tries: 1, looked: T, read: 3, ...o });
+const servers: Server[] = []; afterEach(() => { for (const s of servers.splice(0)) s.close(); });
+
+describe('emails people switch on', () => {
+  it('sends nothing until it is asked for, and never what was there before', async () => {
+    const { a, sent, rows } = boot(); rows.push(row('EURUSD', 'old')); await a.tick(); a.set('ann', 'Ann@x.test', { signals: true, moves: false, markets: [] }); a.set('bob', 'bob@x.test', { signals: true, moves: false, markets: ['BTCUSD'] }); await a.tick(); expect(sent).toHaveLength(0);
+    rows.push(row('USDJPY', 'new'), row('GBPUSD', 'stale', T - 2 * 3_600_000)); await a.tick(); await a.tick(); expect(sent.map((s) => s.to)).toEqual(['ann@x.test']); await a.moved(move()); expect(sent).toHaveLength(1);
+  });
+  it('does not show a signal to someone who may not see it', async () => { const { a, sent, rows } = boot({ sees: (u) => u === 'ann' }); await a.tick(); for (const u of ['ann', 'bob']) a.set(u, `${u}@x.test`, { signals: true, moves: false, markets: [] }); rows.push(row('EURUSD', 'n')); await a.tick(); expect(sent.map((s) => s.note.kind === 'signal' && s.note.open)).toEqual([true, false]); });
+  it('sends a big move once, with its reason, and waits a little when there is none', async () => { const { a, sent } = boot(); a.set('ann', 'ann@x.test', { signals: false, moves: true, markets: [] }); await a.moved(move({ cause: null })); expect(sent).toHaveLength(0); await a.moved(move({ cause: null, tries: 2 })); await a.moved(move({ tries: 3 })); expect(sent).toHaveLength(1); await a.moved(move({ id: 'm2', with: 'US100' })); expect(sent).toHaveLength(1); });
+  it('stops at the daily limit, and for a closed account', async () => { const { a, sent } = boot({ perDay: 2, closed: (u) => u === 'gone' }); for (const u of ['ann', 'gone']) a.set(u, `${u}@x.test`, { signals: false, moves: true, markets: [] }); for (let i = 0; i < 5; i++) await a.moved(move({ id: `x${i}` })); expect(sent.map((s) => s.to)).toEqual(['ann@x.test', 'ann@x.test']); });
+  it('refuses a bad address or market', () => { const { a } = boot(); for (const [e, x] of [['a@b.c,d@e.f', { signals: true, moves: true, markets: [] }], ['a@b.c', { signals: true, moves: true, markets: ['NOPE'] }], ['a@b.c', { signals: 1 }], ['a@b.c', null]] as const) expect(a.set('u', e, x)).toBeNull(); expect(a.count()).toBe(0); });
+  it('the link in the email ends them: opening it only asks, and a changed link does nothing', async () => {
+    const { a, sent } = boot(); a.set('ann', 'ann@x.test', { signals: false, moves: true, markets: [] }); await a.moved(move()); const app = createApp({ webRoot: tmpdir(), mailAlerts: a, login: { user: 't', password: 'pw-pw-pw' } } as never), s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); servers.push(s);
+    const url = sent[0]!.stop.replace('https://x.test', `http://127.0.0.1:${(s.address() as AddressInfo).port}`); expect((await fetch(url)).status).toBe(200); expect(a.count()).toBe(1); expect((await fetch(url.slice(0, -3) + 'abc', { method: 'POST' })).status).toBe(400); expect(a.count()).toBe(1);
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' }); expect(r.status).toBe(200); expect(await r.text()).toContain('Stopped'); expect(a.count()).toBe(0);
+  });
+  it('the switches need a sign-in and the app’s own request', async () => {
+    const { a } = boot(), app = createApp({ webRoot: tmpdir(), mailAlerts: a, ownerEmail: 'me@x.test', login: { user: 't', password: 'pw-pw-pw' } } as never), s = createServer((q, r) => void app(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); servers.push(s); const b = `http://127.0.0.1:${(s.address() as AddressInfo).port}`, body = JSON.stringify({ signals: true, moves: true, markets: [] });
+    expect((await fetch(`${b}/api/mail-alerts`)).status).toBe(401); const c = (await fetch(`${b}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=pw-pw-pw' })).headers.get('set-cookie')!.split(';')[0]!;
+    expect((await fetch(`${b}/api/mail-alerts`, { method: 'POST', headers: { Cookie: c }, body })).status).toBe(403); const r = await fetch(`${b}/api/mail-alerts`, { method: 'POST', headers: { Cookie: c, 'X-Requested-With': 'bwenge', 'Content-Type': 'application/json' }, body }); expect(await r.json()).toMatchObject({ can: true, email: 'me@x.test', signals: true, moves: true });
+  });
+});

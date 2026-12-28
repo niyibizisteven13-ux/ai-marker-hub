@@ -21,7 +21,7 @@ export type AdSend = (path: string, body: object) => Promise<{ added?: string } 
 export const PLACE: Record<Place, string> = { app: 'In the app', email: 'In alert emails', broker: 'For new traders' }, PLACES = Object.keys(PLACE) as Place[], BY: Record<Way, string> = { card: 'Card', momo: 'Mobile money', binance: 'Binance Pay', hand: 'Transfer' };
 export const date = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), clock = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 export const monthName = (m: string, long?: boolean) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: long ? 'long' : 'short', ...(long ? { year: 'numeric' } : {}), timeZone: 'UTC' });
-export const many = (n: number, one: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : one === 'person' ? 'people' : `${one}s`}`, money = (n: number) => (n < 0 ? `−${usd(-n)}` : usd(n)), digits = (s: string) => s.replace(/[^\d.]/g, '').slice(0, 9);
+export const many = (n: number, one: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : one === 'person' ? 'people' : one === 'story' ? 'stories' : `${one}s`}`, money = (n: number) => (n < 0 ? `−${usd(-n)}` : usd(n)), digits = (s: string) => s.replace(/[^\d.]/g, '').slice(0, 9);
 
 export const Head = ({ title, children }: { title: string; children?: ReactNode }) => <div className="ad-title"><h1>{title}</h1>{children}</div>;
 export const Toggle = ({ on, label, off, onChange }: { on: boolean; label: string; off?: boolean; onChange: (on: boolean) => void }) => <button type="button" role="switch" aria-checked={on} aria-label={label} className="ad-sw" disabled={off} onClick={() => onChange(!on)}><i /></button>;

@@ -8,9 +8,11 @@ import { signedOut } from './net.js';
 export interface TrackRecord { trades: number; wins: number; winRate: number; avgR: number; days: number; reliable: boolean }
 export interface MarketSignal { id: string; direction: 'long' | 'short'; status: string; time: number; entry: number; stop: number; targets: number[]; rr: number; full: Signal }
 export interface MarketRow { id: SymbolId; price: number | null; change: number | null; spark: number[]; bias: 'up' | 'down' | 'range' | null; signal: MarketSignal | null; /** There is a live signal here that this person has not opened. */ locked?: boolean; record: TrackRecord | null; at: number | null; open: boolean }
-export interface NewsItem { id: string; title: string; source: string; time: number; url: string | null; tags: string[]; level: 1 | 2 | 3; /** A picture can be asked for. */ pic?: boolean; /** What the AI expects it to move. */ read?: { moves: Move[]; why: string } }
+export interface NewsItem { id: string; title: string; source: string; time: number; url: string | null; tags: string[]; level: 1 | 2 | 3; /** A picture can be asked for. */ pic?: boolean; /** What the AI expects it to move. */ read?: { moves: Move[]; why: string; /** What news like this did before, as measured by the server. */ past?: { symbol: string; size: number; n: number } } }
+/** A market that went much further than usual, and what was behind it. */
+export interface Moved { id: string; symbol: string; at: number; pct: number; /** It went along with this market. */ with?: string; why?: string; sure?: 'likely' | 'possible'; source?: string; url?: string | null }
 export interface NewsEvent { time: number; title: string; country: string; impact: string; forecast?: string; previous?: string; /** What this number is, for the ones with a plain rule. */ about?: { key: string; name: string; what: string; higher: Move[]; rank: 1 | 2 | 3; past?: Array<{ month: string; value: number }>; actual?: number } }
-export interface News { items: NewsItem[]; events: NewsEvent[]; at: number }
+export interface News { items: NewsItem[]; events: NewsEvent[]; at: number; moved?: Moved[] }
 
 /** A price in its market's own decimals. */
 export const px = (symbol: string | undefined, n: number | null | undefined) => (n === null || n === undefined || !Number.isFinite(n) ? '–' : priceText(specOf(symbol).id, n, true));

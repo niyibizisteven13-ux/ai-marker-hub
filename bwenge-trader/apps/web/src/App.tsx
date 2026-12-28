@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type PointerEvent as RPtr } from 'react';
-import { atr as atrOf, sessionsAt, technicalRead, TF_MS, type Drawing, type Signal } from '@bwenge/engine';
+import { atr as atrOf, sessionsAt, technicalRead, TF_MS, type Drawing, type Signal, type Timeframe } from '@bwenge/engine';
 import { DISCLAIMER, Icon, type IconName } from '@bwenge/ui';
 import { Chart } from './components/Chart.js';
 import { SignalPanel } from './components/SignalPanel.js';
 import { SignalLog } from './components/SignalLog.js';
 import { PerformancePage } from './components/PerformancePage.js';
-import { SettingsPanel } from './components/SettingsPanel.js';
+import { MailCard, SettingsPanel } from './components/SettingsPanel.js';
 import { AccessDialog, LockedSignal, SiteNote } from './components/Access.js';
 import { openWall, useAccess } from './lib/access.js';
 import { useBwenge } from './lib/useBwenge.js';
 import { usePush } from './lib/usePush.js';
 import { useAi } from './lib/useAi.js';
+import { runActs, type Hands } from './lib/appActs.js';
+import { getLook } from './lib/look.js';
 import { AskPanel } from './components/AskPanel.js';
 import { BacktestPanel } from './components/BacktestPanel.js';
 import { BriefPanel } from './components/BriefPanel.js';
@@ -34,7 +36,7 @@ import { chartKey, usePine, usePineRuns } from './lib/pine.js';
 import './pine.css';
 import './desk.css';
 import { ToolIcon, type ToolIconName } from './components/chart/ToolIcon.js';
-import { toEngine } from './lib/tools.js';
+import { toEngine, type ToolId } from './lib/tools.js';
 import { ToolRail } from './components/chart/ToolRail.js';
 import { useBot } from './lib/useBot.js';
 import { PaperPanel, RunsPanel, OrderTicket, type Idea as PaperIdea, type Market } from './components/PaperPanel.js';
@@ -60,16 +62,16 @@ import { Mt5Shell, type Deal, type Idea, type M5Sub, type M5Tab } from './compon
 import { resultR } from '@bwenge/engine';
 import { isSymbolId, lotValue, priceText, statusFor, untilText, sourceOf, specOf, type SymbolId } from '@bwenge/data';
 import { loadSymbol, saveSymbol } from './lib/symbol.js';
-import { liveCalls, lockedCalls, liveChange, newsSeen, oneTruth, sameRules, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
+import { liveCalls, lockedCalls, liveChange, newsSeen, oneTruth, sameRules, toggleStar, useMarkets, useNews, type MarketRow, offered, useStars } from './lib/markets.js';
 import { AgentTools } from './components/AgentCard.js';
 import { Grid, GridMenu } from './components/pro/Grid.js';
-import { RangeBar, ReplayBar, SaveMenu, type Span } from './components/pro/Bars.js';
+import { around, RangeBar, RANGES, ReplayBar, SaveMenu, type Span } from './components/pro/Bars.js';
 import { CompareChips, CompareDialog, COMPARE_INK } from './components/pro/Compare.js';
 import { AlertDialog, scriptAlerts } from './components/pro/Alerts.js';
 import { Objects } from './components/pro/Objects.js';
 import { Screener } from './components/pro/Screener.js';
 import { ToolSheet } from './components/pro/ToolSheet.js';
-import { useGrid, type Pane } from './lib/grid.js';
+import { useGrid, type GridId, type Pane } from './lib/grid.js';
 import { useHistories } from './lib/useHistories.js';
 import { Menu } from './components/Menu.js';
 import { useReplay } from './lib/useReplay.js';
@@ -274,6 +276,35 @@ export function App() {
   useEffect(() => { if (b.mode !== 'live' && (settings.entryTf === 'M1' || settings.entryTf === 'M3')) b.setSettings({ ...settings, entryTf: 'M5' }); }, [b.mode, settings.entryTf]); // eslint-disable-line react-hooks/exhaustive-deps
   ai.drawCtx.current = { price: last && !b.old ? last.close : null, tf: settings.entryTf, barMs: b.barMs };
   ai.uiHandler.current = (ui) => { if (ui.symbol && isSymbolId(ui.symbol)) setSymbol(ui.symbol); if (ui.timeframe && tfList.includes(ui.timeframe)) b.setSettings({ ...settings, entryTf: ui.timeframe }); };
+  // A command, typed or chosen by the AI, uses the same controls as the buttons. Nothing here can place an order.
+  const toChart = () => { if (mt5) { setM5sub(null); setM5tab('chart'); } else if (phone) setSheet(false); };
+  const openPart = (id: string): boolean => {
+    const onChart = (f: () => void) => { toChart(); f(); return true; }, sub: Partial<Record<string, M5Sub>> = { ask: 'ai', signal: 'signal', news: 'news', brief: 'brief', memory: 'memory', bot: 'bot', broker: 'broker', paper: 'paper', order: 'order', backtest: 'backtest', log: 'log', stats: 'stats', runs: 'runs', mail: 'mail' };
+    switch (id) {
+      case 'indicators': return onChart(() => studies.setPicker(true)); case 'alert': case 'compare': case 'screener': case 'objects': case 'tools': return onChart(() => setBox({ k: id })); case 'types': return onChart(() => setBox({ k: 'type' })); case 'pine': case 'tester': return onChart(() => dock.open(id));
+      case 'search': setSearch(true); return true; case 'plans': openWall('plans'); return true; case 'keys': openWall('key'); return true; case 'replay': return onChart(() => { if (!replay.on) replay.start(); });
+      case 'shortcuts': if (mt5 || phone) return false; setHelp(true); return true; case 'markets': case 'signals': setView0(id === 'signals' ? 'signals' : 'all'); if (mt5) { setM5sub(null); setM5tab('quotes'); } else openTab('markets'); return true; case 'settings': if (mt5) { setM5sub(null); setM5tab('settings'); } else openTab('settings'); return true;
+    }
+    if (mt5) { const to = sub[id]; if (!to) return false; setM5sub(to); return true; }
+    const k = (({ order: 'paper', runs: 'paper', mail: 'settings' } as Record<string, Tab>)[id] ?? id) as Tab; if (!tabs.some((t) => t[0] === k)) return false; openTab(k); return true;
+  };
+  const hands = useRef<Hands>(null!);
+  hands.current = {
+    phone, live, symbol, tfs: tfList, studies: studies.list, compared: cmpIds, starred: stars, replaying: replay.on, alerts: alerts.active.length, trades: paper.snap?.open.length ?? 0, open: openPart, has: (id) => id === symbol || offered(rows).includes(id), step: stepMarket, setStudies: studies.setList, compare: flipCmp, star: toggleStar,
+    close: () => { closeBox(); setHelp(false); setSearch(false); studies.setPicker(false); dock.close(); if (mt5) toChart(); else if (phone) setSheet(false); else if (!box && !help && !under.tab && layout.open && tab !== 'ask') setLayout({ ...layout, open: false }); },
+    market: (id, t) => { if (id) setSymbol(id); if (t) b.setSettings({ ...settings, entryTf: t as Timeframe }); },
+    grid: (id) => { if (!rail) return id === '1'; grid.choose(id as GridId); return true; }, replay: (on, at) => { if (!on) replay.stop(); else if (at !== undefined) void replayFrom(at); else if (!replay.on) replay.start(); }, play: replay.play,
+    span: (id) => { const now = Date.now(), x = RANGES.find((k) => k[0] === id); if (x) goSpan({ from: now - x[2], to: now, tf: x[3] }); }, date: (at) => goSpan(around(at, settings.entryTf, Date.now())), full: (on) => setFocus(on), drawings: (on) => draw.setHidden(!on), wipe: draw.clear, undo: draw.undo, redo: draw.redo, magnet: draw.setMagnet, tool: (id) => draw.setTool(id as ToolId),
+    zone: (id) => setTimeout(() => setZone(id), 900), save: (as) => { if (as === 'image') onShot(); else if (as === 'copy') onCopyShot(); else if (as === 'csv') saveCsv(older.all, fileName); else void saveNow(); }, settings: (p) => b.setSettings({ ...settings, ...p }),
+    mail: async (what, on) => { const j = await fetch('/api/mail-alerts').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { can?: boolean; signals?: boolean; moves?: boolean; markets?: string[] } | null; if (!j?.can) return 'Emails are not available for this account.'; const r1 = await fetch('/api/mail-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' }, body: JSON.stringify({ signals: what === 'moves' ? !!j.signals : on, moves: what === 'signals' ? !!j.moves : on, markets: j.markets ?? [] }) }).catch(() => null); return r1?.ok ? null : 'The emails could not be changed.'; },
+    noAlerts: async () => { for (const a of alerts.active) { const e = await alerts.cancel(a.id); if (e) return e; } return null; }, noTrades: async () => { for (const o of paper.snap?.open ?? []) { const e = await paper.act('cancel', { id: o.id }); if (e) return e; } return null; },
+    sure: (q) => window.confirm(q), wait: () => new Promise((ok) => setTimeout(ok, 60)),
+  };
+  ai.app.current = {
+    // On a phone the chat covers the chart, so a change to the chart is shown on the chart.
+    run: async (acts, typed) => { const did = await runActs(acts, () => hands.current, typed); if (phone && did.some((d) => d.ok) && !acts.some((a) => a.do === 'open' || a.do === 'close')) { toChart(); say(did.map((d) => d.text).join(' ')); } return did; },
+    view: () => { const l = getLook(); return { tf: settings.entryTf, type: l.type, scale: l.scale, studies: studies.list.filter((x) => !x.hidden).map((x) => (x.code !== undefined ? 'script' : [x.id, ...Object.values(x.params)].join(' '))), compare: cmpIds, grid: rail ? grid.id : '1', replay: replay.on, alerts: alerts.active.length, trades: paper.snap?.open.length ?? 0, phone }; },
+  };
   const lastC = last, hiLo = lastC ? entry.filter((c) => c.time >= lastC.time - 86_400_000) : [];
   const fx = (n: number) => priceText(symbol, n);
   const quote = { price: lastC ? lastC.close : null, bid: lastC ? fx(lastC.close) : '–', ask: lastC ? fx(lastC.close + spec.spread) : '–', up: change >= 0, pct: prev ? (change / prev.close) * 100 : 0, time: lastC ? new Date(lastC.time + TF_MS[settings.entryTf]).toISOString().slice(11, 19) : '', high: hiLo.length ? Math.max(...hiLo.map((c) => c.high)) : null, low: hiLo.length ? Math.min(...hiLo.map((c) => c.low)) : null, spreadPts: Math.round(spec.spread * 10 ** spec.decimals) };
@@ -296,7 +327,7 @@ export function App() {
         marketText={b.mode === 'live' ? notLive ?? (mk.open ? null : `Closed · ${untilText(mk.changesAt - Date.now())}`) : 'Demo'} ohlc={lastC ? `O ${fx(lastC.open)}  H ${fx(lastC.high)}  L ${fx(lastC.low)}  C ${fx(lastC.close)}` : ''}
         ideas={ideas} deals={deals} brokerState={broker.view?.accounts.some((x) => x.live) ? 'On' : undefined} paper={paper.snap} followed={followed} onFollow={(id) => void paper.act('follow', id.startsWith('ai-') ? { source: 'ai' } : { signalId: id })} onCancel={(id) => void paper.act('cancel', { id })} balance={settings.accountSize} email={ai.account?.owner ? 'Owner' : ai.account?.email ?? ''} hasAi={ai.available === true} authOn={ai.account !== null} onSkin={() => setSkin('bwenge')} alerts={{ supported: push.supported && push.serverPush, on: push.on, toggle: () => void push.toggle() }}
         onOpenIdea={(id) => { if (id.startsWith('ai-')) setM5sub('ai'); else { b.setSelectedId(id); setM5sub('signal'); } }}
-        pages={{ news: newsPanel, broker: brokerPanel, memory: <MemoryPanel symbol={symbol} onAsk={memAsk} />, bot: <BotPanel bot={bot} broker={broker} />, order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <><AgentTools {...aiTools} /><AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} /></>, brief: <BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel symbol={symbol} tf={settings.entryTf} rows={rows} onPick={(id) => setSymbol(id)} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <>{shut && !selected ? <LockedSignal symbol={symbol} onOpened={(id) => b.setSelectedId(id)} /> : <SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} onTrade={canTrade && selected ? () => tradeSignal(selected) : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />}{techCard}</> }} />
+        pages={{ news: newsPanel, mail: <MailCard alone />, broker: brokerPanel, memory: <MemoryPanel symbol={symbol} onAsk={memAsk} />, bot: <BotPanel bot={bot} broker={broker} />, order: <OrderTicket paper={paper} market={market} balance={paper.snap?.balance ?? settings.accountSize} riskPercent={paper.snap?.riskPercent ?? settings.riskPercent} />, paper: <><PaperPanel paper={paper} ideas={paperIdeas} followed={followed} market={market} /></>, runs: <RunsPanel bump={ai.layer.plan} />, ai: <><AgentTools {...aiTools} /><AskPanel symbol={symbol} ai={ai} seed={seed} onSeedUsed={() => setSeed(null)} onConfirmOrder={confirmOrder} /></>, brief: <BriefPanel symbol={symbol} onAnalyse={ai.available ? () => { ai.setAgentMode(true); setSeed(`Analyse this week on ${spec.name}: read the weekly brief, the news and what has worked, draw the key levels, and tell me whether there is a trade worth planning.`); setM5sub('ai'); } : undefined} />, backtest: <BacktestPanel symbol={symbol} tf={settings.entryTf} rows={rows} onPick={(id) => setSymbol(id)} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />, strategy: <SettingsPanel s={settings} set={b.setSettings} />, log: <SignalLog log={log} selectedId={selected?.id ?? null} onSelect={(id) => { b.setSelectedId(id); setM5sub('signal'); }} />, stats: <PerformancePage log={log} />, signal: <>{shut && !selected ? <LockedSignal symbol={symbol} onOpened={(id) => b.setSelectedId(id)} /> : <SignalPanel record={live ? rows?.find((r) => r.id === symbol)?.record ?? null : undefined} symbol={symbol} onPaper={b.mode === 'live' && paper.snap ? followSignal : undefined} onTrade={canTrade && selected ? () => tradeSignal(selected) : undefined} followed={selected ? followed.has(selected.id) : false} signal={selected} analysis={analysis} settings={settings} onCopy={copy} onAsk={ai.available ? (q) => { setSeed(q); setM5sub('ai'); } : undefined} />}{techCard}</> }} />
       {(toast || push.message) && <div className="toast" role="status">{toast ?? push.message}</div>}
     </>
   );

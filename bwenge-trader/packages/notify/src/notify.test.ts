@@ -99,6 +99,7 @@ describe('email', () => {
   it('Resend posts JSON with the key in the header only', async () => {
     let call: any; const ok = createResendSender('re_key', 'Bwenge <a@b.c>', (async (u: string, i: any) => { call = { u, i }; return { ok: true }; }) as any);
     expect(await ok(mail)).toBe(true); expect(call.u).toBe('https://api.resend.com/emails'); expect(call.i.headers.Authorization).toBe('Bearer re_key'); expect(call.i.body).not.toContain('re_key'); expect(JSON.parse(call.i.body).attachments[0].content_id).toBe('chart');
+    await ok({ ...mail, stop: 'https://x.test/stop?u=1' }); expect(JSON.parse(call.i.body).headers).toEqual({ 'List-Unsubscribe': '<https://x.test/stop?u=1>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }); await ok(mail); expect(JSON.parse(call.i.body).headers).toBeUndefined();
     expect(await createResendSender('k', 'f', (async () => ({ ok: false })) as any)(mail)).toBe(false); expect(await createResendSender('k', 'f', (async () => { throw new Error('x'); }) as any)(mail)).toBe(false);
   });
 });

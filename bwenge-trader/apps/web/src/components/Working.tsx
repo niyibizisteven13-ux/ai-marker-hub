@@ -14,6 +14,6 @@ export function WorkWord({ step }: { step?: string }) {
 /** The answer while it is written, with the mark at work under it. */
 export const LiveAnswer = ({ text }: { text: string }) => <><RichText text={tidy(text)} /><span className="liveend"><AiMark size={16} busy /></span></>;
 /** Under an answer of the small AI: who wrote it, and the way to the main one. */
-export function LiteLine({ more, onMain }: { more: boolean; onMain: () => void }) {
-  const a = useAccess(); return <div className="liteline"><span>Lite</span><button type="button" onClick={() => (more ? onMain() : openWall(a?.aiReady ? 'ai' : 'key'))}>{more ? 'Ask the main AI' : 'Get the main AI'}</button></div>;
+export function LiteLine({ more, why, onMain }: { more: boolean; /** Why the stronger one did not answer. */ why?: string; onMain: () => void }) {
+  const a = useAccess(); return <div className="liteline"><span>{why ? `Lite. ${why}` : 'Lite'}</span><button type="button" onClick={() => (more ? onMain() : openWall(a?.aiReady && !why ? 'ai' : 'key'))}>{more ? 'Ask the main AI' : why ? 'AI key' : 'Get the main AI'}</button></div>;
 }

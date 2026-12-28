@@ -108,12 +108,12 @@ export function createBoard(o: BoardOptions) {
       });
     },
     /** Every live signal as text for the AI, strongest measured record first. */
-    text(): string {
+    text(sees?: (signalId: string) => boolean): string {
       const rows = board.rows(), live = rows.filter((r) => r.signal && r.open), known = rows.filter((r) => r.price !== null);
       const rec = (r: BoardRow) => (r.record ? `${r.record.trades} past trades, ${Math.round(r.record.winRate * 100)}% won, average ${r.record.avgR}R after costs${r.record.reliable ? '' : ' (too few to trust)'}` : 'no measured record yet');
       if (!known.length) return 'No market has data on this server yet.';
       return [`LIVE SIGNALS ACROSS ${known.length} MARKETS (from the rules engine): ${live.length ? '' : 'none right now.'}`,
-        ...live.sort((a, b) => (b.record?.avgR ?? -9) - (a.record?.avgR ?? -9)).map((r) => { const s = r.signal!, p = (n: number) => priceText(r.id, n); return `- ${specOf(r.id).name} (${r.id}): ${s.direction === 'long' ? 'BUY' : 'SELL'} entry ${p(s.entry)}, stop ${p(s.stop)}, targets ${s.targets.map(p).join(' / ')}, ${s.rr.toFixed(1)}R, ${s.status === 'triggered' ? 'entered' : 'waiting for entry'}, ${Math.round((now() - s.time) / 60_000)} min old, price now ${p(r.price!)}. Record on this market: ${rec(r)}.`; }),
+        ...live.sort((a, b) => (b.record?.avgR ?? -9) - (a.record?.avgR ?? -9)).map((r) => { const s = r.signal!, p = (n: number) => priceText(r.id, n); if (sees && !sees(s.id)) return `- ${specOf(r.id).name} (${r.id}): a live signal you have not opened. It is on the Signals list.`; return `- ${specOf(r.id).name} (${r.id}): ${s.direction === 'long' ? 'BUY' : 'SELL'} entry ${p(s.entry)}, stop ${p(s.stop)}, targets ${s.targets.map(p).join(' / ')}, ${s.rr.toFixed(1)}R, ${s.status === 'triggered' ? 'entered' : 'waiting for entry'}, ${Math.round((now() - s.time) / 60_000)} min old, price now ${p(r.price!)}. Record on this market: ${rec(r)}.`; }),
         `Trends: ${known.map((r) => `${r.id} ${r.bias ?? '?'}`).join(', ')}.`].join('\n');
     },
   };

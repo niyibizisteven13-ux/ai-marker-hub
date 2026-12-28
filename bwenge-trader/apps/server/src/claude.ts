@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 export type ClaudeMessage = Anthropic.MessageParam;
 export interface Spent { input: number; output: number }
 /** What went wrong, in words a person can read. `spent` is what the unfinished request had already used. */
-export class AiError extends Error { constructor(public code: 'LIMIT' | 'BUSY' | 'FAILED' | 'EMPTY' | 'STOPPED' | /** The person's own key was refused. */ 'KEY' | /** The person's own account has no credit. */ 'PAY', message: string, public spent?: Spent) { super(message); } }
+export class AiError extends Error { constructor(public code: 'LIMIT' | 'BUSY' | 'FAILED' | 'EMPTY' | 'STOPPED' | /** The person's own key was refused. */ 'KEY' | /** The person's own account has no credit. */ 'PAY', message: string, public spent?: Spent, /** Our own key is refused or has no credit: asking again soon is no use. */ public dead?: 'key' | 'credit') { super(message); } }
 export interface ClaudeOptions { apiKey: string; model?: string; baseUrl?: string; fetcher?: typeof fetch; /** Tries after a busy or broken answer (default 2). */ retries?: number; log?: (m: string) => void; /** This is a person's own key, from this company: they are told what is wrong with it. */ own?: string }
 export interface Ask { system: string; messages: ClaudeMessage[]; tools?: Anthropic.Tool[]; /** The model must answer now, with no more tools. */ finish?: boolean; effort?: 'low' | 'medium' | 'high'; maxTokens?: number; onText?: (piece: string) => void; signal?: AbortSignal }
 
@@ -36,7 +36,8 @@ export function createClaude(o: ClaudeOptions) {
         if (e instanceof Anthropic.RateLimitError || (e instanceof Anthropic.APIError && e.status === 529)) throw new AiError('BUSY', 'The AI is busy. Try again in a minute.');
         if (o.own && (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError)) throw new AiError('KEY', `${o.own} did not accept this key.`);
         if (o.own && e instanceof Anthropic.APIError && /credit balance|billing/i.test(e.message)) throw new AiError('PAY', `Your ${o.own} account has no credit left.`);
-        if (e instanceof Anthropic.AuthenticationError) { log('the API key was refused'); throw new AiError('FAILED', 'The AI could not answer right now.'); }
+        if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) { log('the API key was refused'); throw new AiError('FAILED', 'The AI could not answer right now.', undefined, 'key'); }
+        if (e instanceof Anthropic.APIError && /credit balance|billing/i.test(e.message)) { log('the API account has no credit left'); throw new AiError('FAILED', 'The AI could not answer right now.', undefined, 'credit'); }
         if (e instanceof Anthropic.APIConnectionError) throw new AiError('FAILED', 'Could not reach the AI service. Try again in a moment.');
         log(e instanceof Anthropic.APIError ? `request refused (${e.status}): ${e.message.slice(0, 200)}` : `failed: ${(e as Error).message}`); throw new AiError('FAILED', 'The AI could not answer right now.');
       }

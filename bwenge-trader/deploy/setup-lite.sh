@@ -60,7 +60,7 @@ Description=Fidxtrade Lite (Qwen3.5 $MODEL)
 After=network.target
 
 [Service]
-ExecStart=$LITE_DIR/llama-server -m $LITE_DIR/$MODEL.gguf --host 127.0.0.1 --port $PORT -c 32768 -np 1 -t $THREADS --jinja --reasoning-budget 0 --cache-ram 768$FAST
+ExecStart=$LITE_DIR/llama-server -m $LITE_DIR/$MODEL.gguf --host 127.0.0.1 --port $PORT -c 40960 -np 3 --kv-unified -t $THREADS -tb $CPUS --jinja --reasoning-budget 0 --cache-ram 256$FAST
 DynamicUser=yes
 Restart=always
 RestartSec=5

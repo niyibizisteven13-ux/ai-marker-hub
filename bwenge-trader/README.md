@@ -240,6 +240,9 @@ Once a day it looks at every coin's last 1, 4 and 13 weeks and buys a little of 
 
 A neural network of 4.8 million numbers with the body of the IFA language model (GPT style, 256 wide, 8 heads), reading candles in place of words. It runs on the server in its own thread; without `apps/server/brain/ifa-brain.bin`, or with `IFA_BRAIN=off`, everything else works as before.
 
+- **When the main AI fails.** A refused key, no credit, a limit or a busy hour: Lite answers in the same reply and the free answer is not used up. The main AI is left alone for a minute, or 15 when its key or credit is the problem. The owner sees the reason under Lite and in the admin page, next to AI.
+- **As an agent.** Drawing, alerts, opening a market, the signal, a trade plan, position size, the scan, news, a backtest and paper orders work with Agent on. `liteAgent.ts` reads plain requests with rules and answers at once without the model; what the rules do not know, the model turns into a list of tools (`PLAN_SYSTEM` holds its lessons). Paper orders and Auto are never started by the model's choice, only by a clear request, and a price is only used if the person typed it. Signals that were not opened stay hidden.
+- **Scripts.** `litePine.ts` holds working starts. Lite changes the nearest one, and only a script that runs is shown.
 - **What it knows.** `packages/engine/src/chartPatterns.ts` finds the 20 classic shapes from numbered turning points (triangles, wedges, rectangles, flags, pennants, cups, head and shoulders, double and triple tops). The network learned those, and what a buy and a sell on each candle came to (stop 1.5 ATR, target 1.5R, 48 candles).
 - **In the bot.** A third brain beside the model and the rules. Paper money only. It trades a quarter of the size until it has beaten guessing on newer candles.
 - **It keeps learning.** Once a day for every market, one market each twenty minutes, whether or not anybody looks (`IFA_LEARN=off` stops it): from every fourth finished candle, from its own trades, and from the moments people open paper trades. For those it keeps the market and the candle, never who, and the market decides how they ended. At most 20 a day from one person. A person switches it off with **Teach the AI** in the paper account, and the privacy page says so.
@@ -258,7 +261,29 @@ Qwen3.5 (Apache 2.0), run by llama.cpp as the service `fidx-lite`, reachable onl
 - **Memory.** Up to 60 turns of the conversation, as many as fit in `LITE_ROOM` tokens (answers up to `LITE_WORDS`, 4096).
 - **Guards, in code.** It has no tools, so it cannot place, change or close anything. A price that is not in its facts stops the answer before the price is shown, and it tries once more. An answer that repeats itself is cut. A signal the person has not opened is not given to it at all.
 - **Sharing one server.** One answer at a time (`LITE_SLOTS`), eight people may wait, 100 answers a day each (`LITE_PER_DAY`).
-- **The exam.** `LITE_URL=http://127.0.0.1:8099 node apps/server/dist/lite-exam.mjs` asks 59 questions through the real code and checks every answer by rule. Run it before changing the model or its rules.
+- **The exam.** `LITE_URL=http://127.0.0.1:8099 node apps/server/dist/lite-exam.mjs` asks 59 questions through the real code and checks every answer by rule. Run it before changing the model or its rules. Add `name agent` to test 91 requests for the right tools instead; add a line to `agentExam.ts` for every request that went wrong.
+
+## The app by request (`appMap.ts`)
+
+- **One map.** `packages/app-core/src/appMap.ts` lists every page, box and button: its names, what it is for, where it is on a computer and on a phone. A new panel needs a line there; a test fails when something listed cannot be opened, or when an indicator, chart type, layout, range or time zone is missing.
+- **Commands.** `readApp` reads a sentence ("add EMA 20, 50 and 200", "replay from March", "Ouvre les paramètres") and gives back what to do. It acts only when it understood all of it. The page does it at once, with no model and no credits. What is left of the sentence goes to the AI.
+- **In other words.** When the rules do not know the sentence, Lite names a short command, and the same rules read that. The main AI has the same tools: `use_app` and `app_help`.
+- **Limits.** Nothing there can place an order, pay, show a key or sign out. Cancelling alerts and closing paper trades asks first, and so does a setting the AI chose. A trade still needs the person's own yes.
+- **Speed.** The time goes into reading, not writing. Lite now gets the person's record and old talks only when the question is about them, and the model keeps answers, tool choices and its own news reading in three places (`-np 3 --kv-unified`), so they do not push each other out. Trend, price and open or closed are answered from the numbers.
+
+## News mind (learns what news does to prices)
+
+It works on the server day and night, with nobody at the screen. `newsMind.ts`, state in `data/news-mind.json`.
+
+- **Reads.** Every headline of the wire, world politics included (`world` feeds in `wire.ts`), is sorted into a kind by Lite when nobody is asking it something. Lite only names the kind; the markets that kind should move come from code.
+- **Measures.** Each new story is priced on gold, bitcoin, the euro, the S&P 500, oil and the markets it names, 15 minutes, one hour and four hours later, against an ordinary move for that hour. Nothing is claimed before 20 cases of a kind on a market. Reports of a move ("gold falls") are never counted as news.
+- **Finds the reason.** A move of four times the usual hour is looked up in the wire and Google News. Lite picks one headline from a list or none, and the reason is shown in the headline's own words, as *likely* or *possible*. It is a reading of the news and not proof.
+- **Answers.** The agent has `why_move`, `news_effect` and `research`. They read only.
+- **Emails.** People switch on "New signals" and "Why it moved" for themselves under Settings. Off by default, 10 a day at most, each with a link that ends them. They need the mail service.
+- **What leaves the server.** Search words, at most eight, with addresses, numbers and links removed.
+- **It does not trade.** The bot does not use what is learned here.
+
+Without `LITE_URL` the same is done by word rules. `NEWS_MIND=off` switches it off.
 
 ## Learning loop (the bot learns from its losses)
 

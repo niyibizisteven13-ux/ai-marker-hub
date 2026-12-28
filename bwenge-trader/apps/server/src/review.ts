@@ -11,6 +11,18 @@ export const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** The review is written at 22:05 UTC on weekdays: an hour after New York closes and after gold closes on Fridays. */
 export function isReviewTime(t: number): boolean { const d = new Date(t), wd = d.getUTCDay(); return wd >= 1 && wd <= 5 && d.getUTCHours() * 60 + d.getUTCMinutes() >= 22 * 60 + 5; }
 
+/**
+ * The review without a large model, written by code: the small one tells a day wrong ("the market was closed" about a day without signals).
+ * It repeats the facts in order and draws only the conclusions the numbers allow.
+ */
+export function reviewByRules(facts: string): string {
+  const l = facts.split('\n'), get = (s: string) => l.find((x) => x.startsWith(s)), sig = get('Engine signals today:') ?? '', paper = l.filter((x) => x.startsWith('Paper trades closed today')), week = get('Week so far:'), ev = get('Big US events today:') ?? 'No big US events today.', edge = l.find((x) => /EDGE TABLE/.test(x)) ?? '', n = Number(/Engine signals today: (\d+)/.exec(sig)?.[1] ?? 0), hit = Number(/Target hit (\d+)/.exec(sig)?.[1] ?? 0), lost = Number(/stopped (\d+)/.exec(sig)?.[1] ?? 0), net = /Net result of the finished ones: (-?[\d.]+)R/.exec(sig)?.[1], ai = Number(/errors (\d+)/.exec(get('AI runs today:') ?? '')?.[1] ?? 0), traded = paper.filter((x) => !/: 0\.$/.test(x)), done = hit + lost;
+  return [`What happened: ${n ? sig.replace('Engine signals today:', 'Signals:') : 'No signal qualified.'} ${ev}${week ? ` ${week}` : ''}`,
+    `What worked: ${hit ? `${hit} ${hit === 1 ? 'signal' : 'signals'} reached the target.` : 'No signal reached its target.'}${traded.length ? ` ${traded.join(' ')}` : ''}`,
+    `What did not: ${lost ? `${lost} ${lost === 1 ? 'signal was' : 'signals were'} stopped.` : 'No signal was stopped.'}${ai ? ` The AI failed ${ai} ${ai === 1 ? 'time' : 'times'}.` : ''}`,
+    `Suggestions: ${done && net ? `${done} finished ${done === 1 ? 'signal' : 'signals'} in one day, ${net}R in all, ${done === 1 ? 'is' : 'are'} too few to change anything.` : 'Nothing to change after a day without a finished signal.'}${/No setup has a proven edge yet/.test(edge) ? ' No setup has a proven edge yet, so consider staying on paper.' : ''}`].join('\n');
+}
+
 export interface FactsInput { day: string; run?: RunState; orders: PaperOrder[]; runs: RunRecord[]; events: CalEvent[]; brief?: Brief; edge?: Edge }
 const r2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 /** Everything that happened on one day, as plain facts (no opinions). The reviewer may only use these. */

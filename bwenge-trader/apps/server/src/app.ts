@@ -15,7 +15,7 @@ import type { ChartSnap, PersonNote, SnapFilter } from './personMemory.js';
 import type { Drawing } from '@bwenge/engine';
 import type { PaperSnapshot } from './paper.js';
 import { isSymbolId, marketStatus, releaseOf, specOf, statusFor, type SymbolId } from '@bwenge/data';
-import type { CheckedPlan } from '@bwenge/core';
+import { viewLine, type CheckedPlan } from '@bwenge/core';
 import { BT_TFS, normalizeParams } from './backtester.js';
 import type { Lite } from './lite.js';
 import { AiError, ownBrain, type Analyst, type AiTurn } from './ai.js';
@@ -24,7 +24,7 @@ import { PLACES, readAd, type Place } from './ads.js';
 import { createDesk, type DeskOptions } from './desk.js';
 import type { Admin } from './admin.js';
 import { createFront, type FrontOptions } from './front.js';
-import { restPage, signPage } from './pages.js';
+import { page, restPage, signPage } from './pages.js';
 import type { Switch } from './control.js';
 import { describe as describeWatch, Watches } from './watches.js';
 import { screen } from './screener.js';
@@ -98,9 +98,10 @@ export interface AppOptions {
   brain?: BrainApi;
   /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
   /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
+  /** Why markets moved and what news did to them. */ mind?: import('./newsMind.js').NewsMind; /** Emails people switch on for themselves. */ mailAlerts?: import('./mailAlerts.js').MailAlerts; /** Where the owner's own go: they sign in without an address. */ ownerEmail?: string;
   /** The numbers behind NFP, CPI and the like. */ macro?: import('./macro.js').Macro; /** The pictures of the stories. */ pictures?: import('./pictures.js').Pictures; /** What a headline may do to prices, by the AI. */ reads?: import('./newsread.js').NewsReader;
   /** People, signing in by email and Google, and money. */ accounts?: import('./accounts.js').Accounts; google?: FrontOptions['google']; sendCode?: FrontOptions['sendCode']; pay?: import('./pay.js').Pay; business?: FrontOptions['business']; health?: DeskOptions['health'];
-  billing?: Billing; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ /** A small model on our own server, free for everyone. Without it nothing changes. */ lite?: Lite; aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads; /** Told when a sponsor asks, and when the owner says yes. */ onAd?: (what: 'asked' | 'agreed' | 'started', ad: import('./ads.js').Ad) => void;
+  billing?: Billing; /** When our own AI may be asked again after it failed, and what was wrong. */ mainRest?: { until: number; why: string | null }; /** Free uses, plans and people's own AI keys. Undefined = everything is open. */ access?: import('./access.js').Access; /** Answers with a person's own key when the server has none of its own. */ /** A small model on our own server, free for everyone. Without it nothing changes. */ lite?: Lite; aiOwn?: Analyst; /** The sponsor's line. */ ads?: import('./ads.js').Ads; /** Told when a sponsor asks, and when the owner says yes. */ onAd?: (what: 'asked' | 'agreed' | 'started', ad: import('./ads.js').Ad) => void;
   /** Told each time someone comes in through their Bwenge account. */ onSignIn?: (user: string, email: string, fresh: boolean) => void;
   /** The site's main address. A page opened on an older address goes there; add-ons and devices set up earlier keep working where they are. */ mainUrl?: string; oldHosts?: string[];
   /** Real-history backtests. Undefined = no data key. */
@@ -274,25 +275,31 @@ export function createApp(opts: AppOptions) {
   }
 
   const readJson = (req: IncomingMessage, max = 8192): Promise<unknown> => new Promise((ok, no) => { let n = 0; const parts: Buffer[] = []; req.on('data', (c: Buffer) => { n += c.length; if (n > max) { no(new Error('too big')); req.destroy(); } else parts.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch { no(new Error('bad json')); } }); req.on('error', no); });
+  /** When the main AI may be asked again, and what was wrong with it, for the owner. */
+  const mainRest = opts.mainRest ?? { until: 0, why: null as string | null };
   async function aiRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' });
-    const brain = opts.ai ?? opts.aiOwn, small = opts.lite?.ready() && brain?.lite && (path === '/api/ai/chat' || path === '/api/ai/agent') ? opts.lite : null; if (!brain || (!opts.ai && !opts.access && !small)) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
+    const brain = opts.ai ?? opts.aiOwn, small = opts.lite?.ready() && brain?.lite ? opts.lite : null; if (!brain || (!opts.ai && !opts.access && !small)) return json(res, 503, { error: 'The AI analyst is not set up on this server.' });
     const ip = caller(req); if (busy(req, 1, 'work')) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
     let body: any; try { body = await readJson(req, path === '/api/ai/pine' ? 260_000 : path === '/api/ai/chat' || path === '/api/ai/agent' ? 400_000 : undefined); } catch { return json(res, 400, { error: 'Bad request.' }); }
     // A Bwenge account pays for each answer from its own plan and credits; the owner's password session uses the server's own key.
     const me = whoIs(req), who = me?.u ?? 'local', gate = opts.access; if (gate) await gate.learn(who); const own = gate?.ownAi(who) ?? null, src = gate?.source(who), free = src === 'free' || src === 'plan', rests = !own && !allows('ai', me), paying = !!opts.billing && !!me && !isAdmin(me) && !own && (gate ? src === 'bwenge' : true);
     if (opts.billing && !me) return json(res, 401, { error: 'Sign in required.' });
     // Lite answers whoever chose it, and whoever would be turned away. `main` means the person asked for the main AI, so then they are told why they cannot have it.
-    const main = body?.main === true, lite = small && !main ? (more: boolean) => aiAnswer(req, res, path, body, { me, ip, paying: false, brain, held: null, own: false, lite: { use: small, more } }) : null;
+    const main = body?.main === true, lite = small && !main ? (more: boolean, why?: string) => aiAnswer(req, res, path, body, { me, ip, paying: false, brain, held: null, own: false, lite: { use: small, more, ...(why ? { why } : mainRest.why && isAdmin(me) ? { why: `Main AI: ${mainRest.why}` } : {}) } }) : null;
     if (lite && gate?.view(who).lite) return await lite(!!own || (!!opts.ai && !rests && gate.hasAi(who)));
     if (lite && !own && (rests || !opts.ai || (free && !gate!.hasAi(who)))) return await lite(false);
+    // Our own key was refused or ran out a moment ago: no use in making people wait for that again.
+    if (lite && !own && !paying && opts.ai && now() < mainRest.until) return await lite(false);
     if (rests) return json(res, 503, { error: 'The AI is resting. Try again later, or use your own key.' });
     if (paying) { const ok = await opts.billing!.check(me!.u).catch(() => null); if (!ok?.ok && lite) return await lite(false); if (!ok) return json(res, 503, { error: 'Bwenge could not check your credits. Please try again.' }); if (!ok.ok) return json(res, ok.status === 503 ? 503 : 402, { error: ok.error, upgradeUrl: ok.upgradeUrl, credits: true }); }
     if (!own && !opts.ai) return json(res, 402, { error: 'Add your own AI key to use the AI.', wall: 'key' });
     const held = free ? gate!.holdAi(who) : null; if (free && !held) return json(res, 402, { error: src === 'plan' ? 'Your AI answers for this month are used.' : 'Your free answer is used.', wall: 'ai' });
-    try { await (own ? ownBrain.run(own, () => aiAnswer(req, res, path, body, { me, ip, paying, brain, held, own: !!own })) : aiAnswer(req, res, path, body, { me, ip, paying, brain, held, own: false })); } finally { held?.(false); }
+    // When the stronger AI fails before its first word, Lite takes the question. The free answer is then not used up.
+    const next = lite ? (e: AiError) => lite(!own && !e.dead, own ? e.message : undefined) : undefined;
+    try { await (own ? ownBrain.run(own, () => aiAnswer(req, res, path, body, { me, ip, paying, brain, held, own: !!own, ...(next ? { next } : {}) })) : aiAnswer(req, res, path, body, { me, ip, paying, brain, held, own: false, ...(next ? { next } : {}) })); } finally { held?.(false); }
   }
-  async function aiAnswer(req: IncomingMessage, res: ServerResponse, path: string, body: any, { me, ip, paying, brain, held, own, lite }: { /** Lite answers. `more`: this person also has a stronger AI. */ lite?: { use: Lite; more: boolean }; me: Who | null; ip: string; paying: boolean; brain: Analyst; /** The free answer, counted once something was answered. */ held: ((used: boolean) => void) | null; own: boolean }) {
+  async function aiAnswer(req: IncomingMessage, res: ServerResponse, path: string, body: any, { me, ip, paying, brain, held, own, lite, next }: { /** Who answers when this one cannot. */ next?: (e: AiError) => Promise<unknown>; /** Lite answers. `more`: this person also has a stronger AI. `why`: why it did not answer. */ lite?: { use: Lite; more: boolean; why?: string }; me: Who | null; ip: string; paying: boolean; brain: Analyst; /** The free answer, counted once something was answered. */ held: ((used: boolean) => void) | null; own: boolean }) {
     const symbol: SymbolId = isSymbolId(body?.symbol) ? body.symbol : 'XAUUSD'; if (symbol !== 'XAUUSD' && opts.warm) {
       // The agent reads the same cached candles the chart just loaded (no second burst of vendor calls). If there are none at all, say so plainly instead of letting the agent answer blind.
       try { await opts.warm(symbol, async (tf) => (await candles(tf, symbol)).candles); }
@@ -303,14 +310,23 @@ export function createApp(opts: AppOptions) {
     const gone = new AbortController(); res.on('close', () => { if (!res.writableEnded) gone.abort(); });
     const record = (kind: 'agent' | 'analyse' | 'chat' | 'explain', r: Partial<Awaited<ReturnType<Analyst['chat']>>>, credits: number | null, error?: string) => opts.runlog?.add({ at: t0, kind, symbol, user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: r.steps ?? [], trace: r.trace ?? [], answer: (r.answer ?? '').slice(0, 900), verdict: r.verdict, plan: r.plan ? { direction: r.plan.direction, entry: r.plan.entry, stop: r.plan.stop, targets: r.plan.targets, rr: r.plan.rr } : null, marks: r.drawings?.length ?? 0, usage: r.usage, credits: credits ?? undefined, ms: now() - t0, ...(error ? { error } : {}) });
     const finish = async (r: Awaited<ReturnType<Analyst['chat']>>, kind: 'agent' | 'analyse' | 'chat' | 'explain') => { // Being told that a market is closed, or has no setup, is not a use. A verdict on a signal opens that signal.
-      if (held && (kind !== 'analyse' || r.signalId)) { held(true); if (r.signalId) opts.access!.openSignal(user, r.signalId); } const { usage, trace, watches: wanted, ...rest } = r; const alerts = wanted && opts.watches ? wanted.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); try { opts.charts?.answered(user, symbol, kind, asked, r); } catch { /* memory never breaks an answer */ } if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
+      if (!own && !lite && r.usage) { mainRest.until = 0; mainRest.why = null; }
+      if (held && (kind !== 'analyse' || r.signalId)) { held(true); if (r.signalId) opts.access!.openSignal(user, r.signalId); } const { usage, trace, watches: wanted, ...rest } = r; const alerts = wanted && opts.watches ? wanted.map((w) => { const x = opts.watches!.add(user, symbol, w, me?.e); return x.ok ? { ok: true as const, id: x.watch.id, text: describeWatch(x.watch), expiresAt: x.watch.expiresAt, email: x.watch.email ?? null, ...(opts.canEmail && !opts.canEmail(x.watch.email) ? { warning: 'Email is not set up for your account on this server, so this alert cannot reach you.' } : {}) } : { ok: false as const, text: x.reason }; }) : undefined; const credits = paying && usage && usage.input + usage.output > 0 ? await opts.billing!.charge(me!.u, usage).catch(() => null) : null; record(kind, r, credits); try { opts.charts?.answered(user, symbol, kind, asked, r); } catch { /* memory never breaks an answer */ } if (r.plan) opts.paper?.onAiPlan(user, r.plan, symbol); if (lite && alerts?.length && alerts.every((a) => !a.ok)) rest.answer = `The alert is not set: ${alerts[0]!.text}`;
+      return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson'), line = (o: object) => { if (res.writableEnded || res.destroyed) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify(o)}\n`); };
-      const live = { signal: gone.signal, ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
+      const view = viewLine(body?.view, isSymbolId), live = { signal: gone.signal, ...(view ? { view } : {}), ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
       if (lite) {
-        const history = (Array.isArray(body?.history) ? body.history.slice(-60) : []).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role as AiTurn['role'], text: String(t.text).slice(0, 8000) }));
-        asked = String(body?.question ?? ''); const beat = wantsStream ? setInterval(() => line({ wait: 1 }), 10_000) : undefined; // a long wait must not look like a dead line to a proxy
-        try { return await finish({ ...await brain.lite(lite.use, asked, history, symbol, user, { ...live, ...(wantsStream ? { onStep: (step: string) => line({ step }) } : {}), sees: (id) => !opts.access || opts.access.sees(user, id) }), lite: { more: lite.more } } as Awaited<ReturnType<Analyst['chat']>>, 'chat'); } finally { clearInterval(beat); }
+        const more = { lite: { more: lite.more, ...(lite.why ? { why: lite.why } : {}) } }, sees = (id: string) => !opts.access || opts.access.sees(user, id), as = (r: Awaited<ReturnType<Analyst['chat']>>) => ({ ...r, ...more }) as Awaited<ReturnType<Analyst['chat']>>;
+        if (path === '/api/ai/analyse') { asked = 'Analyse now'; const r = brain.call(symbol, (id) => sees(id) || !!opts.access?.openSignal(user, id)); return r === 'shut' ? json(res, 402, { error: 'Your free signal is used.', wall: 'signal' }) : await finish(as(r), 'analyse'); }
+        const beat = wantsStream ? setInterval(() => line({ wait: 1 }), 10_000) : undefined; // a long wait must not look like a dead line to a proxy
+        try {
+          if (path === '/api/ai/pine') { asked = `Script: ${String(body?.ask ?? '').slice(0, 480)}`; const { usage, ...r } = await brain.litePine(lite.use, { ask: String(body?.ask ?? ''), code: String(body?.code ?? ''), ...(typeof body?.error === 'string' && body.error ? { error: body.error } : {}) }, user, { signal: gone.signal }); record('chat', { answer: r.note, usage }, null); return json(res, 200, { ...r, ...more }); }
+          if (path === '/api/ai/explain') { const id = String(body?.signalId ?? '').slice(0, 200); asked = `Explain ${id.slice(0, 60)}`; if (!sees(id)) return json(res, 402, { error: 'Open this signal first.', wall: 'signal' }); return await finish(as(await brain.lite(lite.use, 'Explain this signal: why it formed, what would make it fail, and how to manage it.', [], symbol, user, { ...live, sees })), 'explain'); }
+          if (path !== '/api/ai/chat' && path !== '/api/ai/agent') return json(res, 404, { error: 'Not found.' });
+          const history = (Array.isArray(body?.history) ? body.history.slice(-60) : []).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role as AiTurn['role'], text: String(t.text).slice(0, 8000) })), agent = path === '/api/ai/agent';
+          asked = String(body?.question ?? ''); return await finish(as(await brain.lite(lite.use, asked, history, symbol, user, { ...live, ...(wantsStream ? { onStep: (step: string) => line({ step }) } : {}), sees, agent })), agent ? 'agent' : 'chat');
+        } finally { clearInterval(beat); }
       }
       if (path === '/api/ai/chat') {
         const history: AiTurn[] = Array.isArray(body?.history) ? body.history.slice(-6).filter((t: any) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string').map((t: any) => ({ role: t.role, text: String(t.text).slice(0, 600) })) : [];
@@ -328,7 +344,11 @@ export function createApp(opts: AppOptions) {
       if (path === '/api/ai/analyse') { asked = 'Analyse now'; return await finish(await brain.analyse(ip, symbol), 'analyse'); }
       if (path === '/api/ai/explain') { asked = `Explain ${String(body?.signalId ?? '').slice(0, 60)}`; return await finish(await brain.explain(String(body?.signalId ?? '').slice(0, 200), ip, symbol), 'explain'); }
       return json(res, 404, { error: 'Not found.' });
-    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (code === 'STOPPED' && wrote > 0) held?.(true); if (own && code === 'KEY') opts.access!.keyRefused(user); if (paying && e instanceof AiError && e.spent && brain.model) await opts.billing!.charge(me!.u, { model: brain.model, ...e.spent }).catch(() => null); if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ...(lite ? { usage: { model: 'lite', input: 0, output: 0 } } : {}), ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code }); return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : code === 'KEY' || code === 'PAY' ? 402 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.', ...(code === 'KEY' || code === 'PAY' ? { wall: 'key' } : {}) }); }
+    } catch (e) { const code = e instanceof AiError ? e.code : 'FAILED'; if (code === 'STOPPED' && wrote > 0) held?.(true); if (own && code === 'KEY') opts.access!.keyRefused(user);
+      if (!own && !lite && e instanceof AiError && ['FAILED', 'BUSY'].includes(code)) { mainRest.until = now() + (e.dead ? 15 * 60_000 : 60_000); mainRest.why = e.dead === 'key' ? 'The key was refused' : e.dead === 'credit' ? 'No credit left' : e.message; }
+      if (paying && e instanceof AiError && e.spent && brain.model) await opts.billing!.charge(me!.u, { model: brain.model, ...e.spent }).catch(() => null); if (asked) opts.runlog?.add({ at: t0, kind: path.endsWith('agent') ? 'agent' : 'chat', user, question: asked.slice(0, 500), market: marketStatus(t0).open ? 'open' : 'closed', price: opts.price?.() ?? null, steps: [], trace: [], answer: '', plan: null, marks: 0, ...(lite ? { usage: { model: 'lite', input: 0, output: 0 } } : {}), ms: now() - t0, error: e instanceof Error ? e.message.slice(0, 200) : code });
+      if (next && !wrote && !gone.signal.aborted && ['FAILED', 'BUSY', 'LIMIT', 'KEY', 'PAY'].includes(code)) { held?.(false); await ownBrain.exit(() => next(e instanceof AiError ? e : new AiError('FAILED', 'The AI could not answer right now.'))); return; }
+      return json(res, code === 'LIMIT' ? 429 : code === 'EMPTY' ? 400 : code === 'KEY' || code === 'PAY' ? 402 : 502, { error: e instanceof AiError ? e.message : 'The AI could not answer right now.', ...(code === 'KEY' || code === 'PAY' ? { wall: 'key' } : {}) }); }
   }
   const btHits = new Map<string, number[]>();
   /** Real-history backtest: same sign-in as everything else, a few runs per person per 10 minutes, one at a time on the server. */
@@ -345,6 +365,8 @@ export function createApp(opts: AppOptions) {
     btHits.set(id, [...recent, t]); if (btHits.size > 2000) btHits.clear();
     try { return json(res, 200, await bt.run(p)); } catch (e) { const m = e instanceof Error ? e.message : 'Backtest failed.'; return json(res, /still downloading|Another backtest/.test(m) ? 409 : /Not enough|No \w+ history|need the live/.test(m) ? 503 : 500, { error: m }); }
   }
+  /** What news of this kind did before, once there is enough of it. */
+  const pastOf = (title: string, r: { moves: Array<{ id: string }>; topic?: string }) => { for (const m of r.moves) { const e = isSymbolId(m.id) ? opts.mind?.known(title, m.id, r.topic) : null; if (e) return { past: { symbol: e.symbol, size: e.size, n: e.n } }; } return {}; };
   /** Alerts the agent set: cancel one of your own. */
   async function watchRoute(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (!opts.watches) return json(res, 503, { error: 'Alerts are not set up.' });
@@ -389,7 +411,7 @@ export function createApp(opts: AppOptions) {
   const locked = async (user: string, signalId: string) => { if (!opts.access) return false; await opts.access.learn(user); return !opts.access.sees(user, signalId); };
   /** The markets as this person may see them: a signal they have not opened says only that it is there. Its side and prices are never sent. */
   const rowsFor = async (user: string) => { const rows = opts.board!.rows(); if (!opts.access) return rows; await opts.access.learn(user); return rows.map((r) => (r.signal && !opts.access!.sees(user, r.signal.id) ? { ...r, signal: null, locked: true } : r)); };
-  const accessFor = (req: IncomingMessage, u: string) => ({ ...opts.access!.view(u), ...(on('ads') ? {} : { ads: false }), notice: opts.control?.notice() ?? null, liteReady: !!opts.lite?.ready(), aiReady: !!opts.ai && allows('ai', whoIs(req)), admin: canControlBot(req), /** Their account is less than 30 days old. */ fresh: now() - (opts.accounts?.get(u)?.at ?? 0) < 30 * 86_400_000, pays: !!opts.pay?.ways(canControlBot(req)).length, terms: !!opts.business });
+  const accessFor = (req: IncomingMessage, u: string) => ({ ...opts.access!.view(u), ...(on('ads') ? {} : { ads: false }), notice: opts.control?.notice() ?? null, liteReady: !!opts.lite?.ready(), aiReady: !!opts.ai && now() >= mainRest.until && allows('ai', whoIs(req)), admin: canControlBot(req), /** Their account is less than 30 days old. */ fresh: now() - (opts.accounts?.get(u)?.at ?? 0) < 30 * 86_400_000, pays: !!opts.pay?.ways(canControlBot(req)).length, terms: !!opts.business });
   const keyTries = new Map<string, number[]>();
   /** Opening the free signal, a person's own AI key, and the owner's sponsors. */
   async function accessRoute(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -513,6 +535,12 @@ export function createApp(opts: AppOptions) {
         if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' });
         const png = opts.alerts.snapshot(snap[1]!); return png ? send(res, 200, Buffer.from(png), 'image/png', { 'Cache-Control': 'private, max-age=3600' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       }
+      // The link at the foot of an email. Opening it only asks, because mail apps open links by themselves; the button, or the mail app's own one, ends the emails.
+      if (path === '/stop-emails' && opts.mailAlerts && (req.method === 'GET' || req.method === 'POST')) {
+        if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' }); const user = opts.mailAlerts.who(url.searchParams.get('u')?.slice(0, 200) ?? '', url.searchParams.get('k')?.slice(0, 80) ?? ''), html = { 'Cache-Control': 'no-store' };
+        if (!user) return send(res, 400, page('Emails', '<h1>That link does not work</h1><p class="lead">Switch the emails off in Settings.</p><a class="go" href="/">Open Fidxtrade</a>'), 'text/html; charset=utf-8', html); if (req.method === 'POST') { opts.mailAlerts.stop(user); return send(res, 200, page('Emails', '<h1>Stopped</h1><p class="lead">You get no more of these emails. Price alerts you set yourself still come.</p><a class="go" href="/">Open Fidxtrade</a>'), 'text/html; charset=utf-8', html); }
+        return send(res, 200, page('Emails', '<h1>Stop these emails?</h1><p class="lead">New signals and why markets moved. Price alerts you set yourself still come.</p><form method="post"><button class="go" type="submit">Stop them</button></form>'), 'text/html; charset=utf-8', html);
+      }
       if (req.method === 'POST' && path === '/api/broker/sync') return await brokerSync(req, res);
       const oldHost = !!opts.mainUrl && (opts.oldHosts ?? []).includes(String(req.headers.host ?? '').toLowerCase());
       if (oldHost && (req.method === 'GET' || req.method === 'HEAD') && String(req.headers.accept ?? '').includes('text/html') && path !== '/sso') return send(res, 302, '', 'text/plain; charset=utf-8', { Location: `${opts.mainUrl}${path === '/login' ? '/' : (req.url ?? '/').replace(/^\/+/, '/')}`, 'Cache-Control': 'no-store' });
@@ -555,6 +583,11 @@ export function createApp(opts: AppOptions) {
       }
       if (req.method === 'POST' && path.startsWith('/api/push/') && opts.alerts) return await pushRoute(req, res, path, opts.alerts);
       if (req.method === 'POST' && path === '/api/backtest') return await btRoute(req, res);
+      if (path === '/api/mail-alerts' && (req.method === 'GET' || req.method === 'POST')) {
+        const me = whoIs(req), user = me?.u ?? 'local', email = me?.e || (user === 'owner' || user === 'local' ? opts.ownerEmail ?? '' : ''), acc = opts.accounts?.get(user); if (!opts.mailAlerts || !email) return json(res, 200, { can: false });
+        if (req.method === 'GET') return json(res, 200, { can: true, email, ...opts.mailAlerts.get(user) }); if (req.headers['x-requested-with'] !== 'bwenge') return json(res, 403, { error: 'Forbidden.' }); if (busy(req, 0.2, 'work')) return json(res, 429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
+        if (acc && !acc.proved && user !== 'owner') return json(res, 403, { error: 'Sign in once with a code sent to your email, then switch this on.' }); let body: any; try { body = await readJson(req); } catch { return json(res, 400, { error: 'Bad request.' }); } const set = opts.mailAlerts.set(user, email, body); return set ? json(res, 200, { can: true, email, ...set }) : json(res, 400, { error: 'Bad request.' });
+      }
       if (req.method === 'POST' && path.startsWith('/api/watches/')) return await watchRoute(req, res, path);
       if (req.method === 'POST' && path.startsWith('/api/paper/')) return await paperRoute(req, res, path);
       if (req.method === 'POST' && (path.startsWith('/api/access/') || path.startsWith('/api/ads/'))) return await accessRoute(req, res, path);
@@ -597,7 +630,7 @@ export function createApp(opts: AppOptions) {
         if (path.startsWith('/api/news/pic/')) { const p = await opts.pictures?.get(path.slice(14, 80)); return p ? send(res, 200, p.body, p.type, { 'Cache-Control': 'private, max-age=86400' }) : send(res, 404, 'Not found', 'text/plain; charset=utf-8', { 'Cache-Control': 'private, max-age=600' }); }
         if (path === '/api/pay') { const o = canControlBot(req); return json(res, 200, opts.pay ? { plans: opts.pay.plans(), ways: opts.pay.ways(o), test: opts.pay.test } : { plans: [], ways: [] }); }
         if (path === '/api/news') opts.reads?.touch();
-        if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list().map((x) => { const read = opts.reads?.of(x.id), pic = x.pic && !opts.pictures?.none(x.id); return { ...x, pic: !!opts.pictures && !!pic, ...(read ? { read } : {}) }; }), events: eventsNow() }) : json(res, 503, { error: 'News is turned off on this server.' });
+        if (path === '/api/news') return opts.wire ? json(res, 200, { ...opts.wire.status(), items: opts.wire.list().map((x) => { const read = opts.reads?.of(x.id), pic = x.pic && !opts.pictures?.none(x.id); return { ...x, pic: !!opts.pictures && !!pic, ...(read ? { read: { moves: read.moves, why: read.why, ...pastOf(x.title, read) } } : {}) }; }), events: eventsNow(), moved: (opts.mind?.moves(8, 24 * 3_600_000) ?? []).map((m) => ({ id: m.id, symbol: m.symbol, at: m.at, pct: m.pct, ...(m.with ? { with: m.with } : {}), ...(m.cause ? { why: m.cause.why, sure: m.cause.sure, source: m.cause.source, url: m.cause.url } : {}) })) }) : json(res, 503, { error: 'News is turned off on this server.' });
         if (path === '/api/brief') { const sym = url.searchParams.get('symbol') ?? 'XAUUSD'; if (!isSymbolId(sym)) return json(res, 400, { error: 'Unknown symbol.' }); const snap = opts.brain?.snapshot(sym) as any; if (snap?.autopilot?.notes && await locked(whoIs(req)?.u ?? 'local', '')) snap.autopilot = { ...snap.autopilot, notes: [] }; return json(res, 200, snap ?? { news: { state: 'off', upcoming: [], headlines: [] } }); }
         if (path === '/api/backtest/candles') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); if (!bt) return json(res, 503, { error: 'Backtests need live data on this server.' }); const btf = url.searchParams.get('tf'); try { return json(res, 200, { bars: await bt.candles(Number(url.searchParams.get('days')) || 30, BT_TFS.find((t) => t === btf)) }, { 'Cache-Control': 'private, max-age=300' }); } catch { return json(res, 502, { error: 'The data provider is not answering.' }); } }
         if (path === '/api/backtest/status') { const bt = btOf(url.searchParams.get('symbol') ?? 'XAUUSD'); return json(res, 200, bt ? bt.status() : { state: 'off', candles: 0, from: null, to: null, days: 0 }); }

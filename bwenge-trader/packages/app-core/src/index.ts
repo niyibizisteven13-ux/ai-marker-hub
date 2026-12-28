@@ -7,3 +7,4 @@ export * from './runner.js';
 export * from './pine.js';
 export * from './position.js';
 export * from './aiplan.js';
+export * from './appMap.js';
