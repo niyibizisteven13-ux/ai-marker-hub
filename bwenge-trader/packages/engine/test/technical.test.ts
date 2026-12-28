@@ -31,6 +31,10 @@ describe('technical read', () => {
   it('reads a downtrend as bearish, mirrored', () => {
     const r = technicalRead(sets(-0.1, 3), NOW)!; expect(r.bias.label).toBe('bearish'); expect(r.bias.score).toBeLessThan(-25); expect(r.invalidation!).toBeGreaterThan(r.price); expect(r.summary.at(-1)).toMatch(/fails above/); expect(r.tfs.find((t) => t.tf === 'H4')!.emaStack).toBe('bear');
   });
+  it('never says an idea fails on the wrong side of the place it waits at', () => {
+    let seen = 0; for (const drift of [0.1, 0.05, -0.05, -0.1]) for (const wave of [2, 3, 5, 8]) for (const cut of [0, 5, 9, 14, 20, 27]) { const s = sets(drift, wave), h1 = s.H1!.slice(0, s.H1!.length - cut), r = technicalRead({ ...s, H1: h1, M15: undefined }, NOW)!, m = /(?:zone \(([\d.]+)–([\d.]+)\)|toward ([\d.]+)); the idea fails (below|above) ([\d.]+)\./.exec(r.summary.at(-1)!); if (!m) continue; seen++; const at = [m[1], m[2], m[3]].filter(Boolean).map(Number), dead = Number(m[5]); if (m[4] === 'below') expect(dead).toBeLessThan(Math.min(...at)); else expect(dead).toBeGreaterThan(Math.max(...at)); }
+    expect(seen).toBeGreaterThan(20);
+  });
   it('calls a market whose timeframes disagree neutral and says to wait for a break', () => {
     const r = technicalRead({ D1: candles('D1', 320, 0.1, 3), H4: candles('H4', 320, -0.1, 3), H1: candles('H1', 320, 0.1, 3), M15: candles('M15', 320, -0.1, 3) }, NOW)!;
     expect(r.bias.label).toBe('neutral'); expect(Math.abs(r.bias.score)).toBeLessThan(25); expect(r.invalidation).toBeNull(); expect(r.summary.at(-1)).toMatch(/wait for a break/); expect(r.bias.confidence).toBeLessThan(70);
