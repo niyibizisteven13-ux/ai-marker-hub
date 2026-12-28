@@ -7,21 +7,23 @@ import type { Mode } from './pending.js';
 import { CHAMPION, pickSide, type Variant } from './shadow.js';
 
 /**
- * The AI bot: trades a demo account on its own, with three "brains" kept apart so their results can be compared honestly.
+ * The AI bot: trades a demo account on its own, with four "brains" kept apart so their results can be compared honestly.
  *  - model:  the logistic-regression model trained on every possible entry of the last year; it trades only when that model, tested on newer
  *            data it never saw, is better than guessing AND sees an edge now. It uses exactly the rules the model learned
  *            (enter at the close, stop 1.5 ATR, target 1.5R, out after 48 bars).
  *  - engine: follows the rules engine's own signals (its entry, stop and target).
  *  - ifa:    the IFA brain (ifaBrain.ts), a network of about five million numbers that reads the candles themselves and the twenty chart patterns. Until
  *            it has beaten guessing on newer candles it only practises: paper money, a quarter of the size.
- * Every trade still passes the same limits: market open, fresh data, no big news, one trade per brain per market, a daily loss stop, and the
+ *  - trend:  follows the big moves of the coins over weeks (trend.ts). It keeps a paper book of its own, because it holds many small parts instead of
+ *            single trades. It never trades real money, whichever way in the bot uses.
+ * Every trade of the first three still passes the same limits: market open, fresh data, no big news, one trade per brain per market, a daily loss stop, and the
  * trade memory's warning when trades like it have mostly lost.
  * There are two ways in. `market` is the one above, on paper money only. `stops` waits outside a quiet range with a buy stop and a sell stop
  * (breakout.ts decides, pending.ts carries it out), on paper money or, when the owner chose and confirmed it, at their own broker.
  */
-export type Brain = 'model' | 'engine' | 'ifa';
+export type Brain = 'model' | 'engine' | 'ifa' | 'trend';
 export interface BotConfig { on: boolean; riskPercent: number; dailyLossR: number; brains: Record<Brain, boolean>; entry: 'market' | 'stops'; mode: Mode; stops: BreakoutConfig }
-export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true, ifa: true }, entry: 'market', mode: 'paper', stops: DEFAULT_BREAKOUT };
+export const DEFAULT_BOT: BotConfig = { on: true, riskPercent: 1, dailyLossR: 3, brains: { model: true, engine: true, ifa: true, trend: true }, entry: 'market', mode: 'paper', stops: DEFAULT_BREAKOUT };
 /** The rules the move book (the model's training data) used, so the model's numbers mean what they say. */
 export const MODEL_RULES = { stopAtr: 1.5, rr: 1.5, maxBars: 48 } as const;
 /** How much of the usual size the IFA brain practises with, and how far above its usual rate a chance has to be. */

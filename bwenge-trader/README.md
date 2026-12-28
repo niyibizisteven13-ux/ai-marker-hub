@@ -220,6 +220,15 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 - **Honest verdict.** Under 30 finished trades it says "too early to judge"; after that it gives the result with its uncertainty. A simulated profit is not proof of a real one.
 - **Control.** `GET /api/bot`; `POST /api/bot/control | look | drop | fund | train` (header `X-Requested-With: bwenge`). With a login on, only the owner (password login) or `ADMIN_EMAIL` or the emails in `BOT_ADMINS` (default: `TRADER_ALLOWED_EMAILS`) can change it; everyone signed in can watch. `BOT=off` stops it. State lives in `data/bot.json`, the account in the paper book under the user `bot`. The agent's `bot_status` tool answers "how is the bot doing?".
 
+## Trend brain (coins, over weeks)
+
+Once a day it looks at every coin's last 1, 4 and 13 weeks and buys a little of each one that points up. It stays out of the rest and never sells short. It has $10,000 of paper money in a book of its own (`trend.json` in the data folder) and no way to a broker, whichever way in the bot uses. The bot's switch and its own switch stop it; `TREND_BRAIN=off` removes it.
+
+- **Size and stops come from a trained forecast of the move** (`apps/server/brain/trend.json`): how far a coin usually moves over the next week. A wilder coin gets less money, and the emergency stop sits three expected weekly moves away. On weeks it never saw since 2021 it explains 52% of the differences on the app's coins; last month alone explains 41%. The other brains keep the stops they were trained with.
+- **On the past** (15 coins, January 2021 to December 2026, 0.1% on every change, each year forecast from the years before): 19% a year, Sharpe 1.33, worst fall 18%. Holding the same coins: 39% a year, Sharpe 0.81, worst fall 87%. A coin toss in place of the trend loses money. By year: +93%, -8%, +18%, +26%, +2%, +3%.
+- **Read this with care.** Most of the gain is from 2021. Coins that are known today were chosen, which flatters the past. "Buy only" was chosen after seeing that selling short did worse (Sharpe 0.85).
+- **Training it again:** put 4-hour candles of each coin in a folder and run `tsx brain/trend.ts <folder> brain/trend.json` in `apps/server`. It prints the test above, using the live bot's own code.
+
 ## IFA brain (candles and chart patterns)
 
 A neural network of 4.8 million numbers with the body of the IFA language model (GPT style, 256 wide, 8 heads), reading candles in place of words. It runs on the server in its own thread; without `apps/server/brain/ifa-brain.bin`, or with `IFA_BRAIN=off`, everything else works as before.

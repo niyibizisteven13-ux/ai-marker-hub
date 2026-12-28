@@ -6,6 +6,7 @@ import { mdHm } from '../lib/tz.js';
 import { Col, Curve, Row } from './PaperPanel.js';
 import { Spark } from './Spark.js';
 import { LearningCard } from './LearningCard.js';
+import { TrendCard } from './TrendCard.js';
 import { BotChoice, BotRules, BotSetups } from './BotEntry.js';
 import { brokerMoney, type useBroker } from '../lib/useBroker.js';
 
@@ -45,6 +46,7 @@ export function BotPanel({ bot, broker }: { bot: ReturnType<typeof useBot>; brok
     {c.mode !== 'real' && <div className="score"><Col title="Model brain" s={s.byBrain.model} tone="ai" /><Col title="Engine brain" s={s.byBrain.engine} tone="engine" />{s.byBrain.stops && <Col title="Buy/sell stops" s={s.byBrain.stops} tone="ai" />}{s.markets.map((m) => <Col key={m} title={specOf(m).name} s={s.byMarket[m]!} tone="manual" />)}</div>}
     {(!stops || (c.mode !== 'real' && mine.length > 0)) && <><h4>Open now ({mine.length})</h4>
     {mine.length ? mine.map((o) => <Row key={o.id} o={o} />) : <p className="tiny">No open trades. It waits for its rules to agree.</p>}</>}
+    {s.trend && <TrendCard t={s.trend} on={c.on && c.brains.trend !== false} can={ctl} set={(on) => void bot.act('control', { brains: { trend: on } })} />}
     <h4>Models</h4>
     <div className="botmodels">{s.markets.map((m) => <ModelCard key={m} sym={m} m={s.models[m]!} />)}</div>
     {s.learning && <LearningCard l={s.learning} />}
