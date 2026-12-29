@@ -1,4 +1,4 @@
-import { ideaFrom } from './liteAgent.js';
+import { hourIdea, ideaFrom } from './liteAgent.js';
 import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CheckedPlan } from '@bwenge/core';
@@ -43,4 +43,11 @@ describe('the plan of this moment', () => {
 it('never puts a stop where the spread would take most of it', () => {
   const places = { below: [{ low: 1.0670, high: 1.0671, label: 'Support' }], above: [] } as never, at = (cost: number, atr: number) => ideaFrom({ bias: 'up', places, price: 1.0672, atr, cost, say: (n) => n.toFixed(5) });
   expect(at(0.0001, 0.0002)).toMatchObject({ direction: 'long' }); const i = at(0.0001, 0.0002); if (typeof i !== 'string') expect(i.entry - i.stop).toBeGreaterThanOrEqual(0.0005 - 1e-9); expect(at(0.0002, 0.0002)).toContain('too quiet');
+});
+
+describe('plans on the 1-hour chart', () => {
+  const H = 3_600_000, hours = Array.from({ length: 200 }, (_, i) => { const m = 3600 + 30 * Math.sin(i / 6); return { time: T0 + i * H, open: m - 1, high: m + 4, low: m - 4, close: m + 1, volume: 1 }; });
+  it('puts the stop two average hours away and the target twice as far', () => { let n = 0; for (let i = 80; i < 200; i++) for (const bias of ['up', 'down']) { const c = hours.slice(0, i), p = hourIdea({ bias, hours: c, price: c.at(-1)!.close, say }); if (typeof p === 'string') continue; n++; const s = p.direction === 'long' ? 1 : -1, risk = s * (p.entry - p.stop); expect(p.direction).toBe(bias === 'up' ? 'long' : 'short'); expect(risk).toBeGreaterThan(14); expect(risk).toBeLessThan(24); expect(s * (p.targets[0]! - p.entry)).toBeCloseTo(2 * risk, 6); expect(s * (c.at(-1)!.close - p.entry)).toBeGreaterThanOrEqual(0); } expect(n).toBeGreaterThan(10); });
+  it('says why there is none', () => { const c = hours.slice(0, 150), o = { hours: c, price: c.at(-1)!.close, say }; expect(hourIdea({ ...o, bias: 'range' })).toContain('sideways'); expect(hourIdea({ ...o, bias: 'up', cost: 9 })).toContain('too quiet'); expect(hourIdea({ ...o, bias: 'up', price: 3900 })).toMatch(/not clear yet|too far away/); });
+  it('is what the AI plans with, and the risk check lets it through beside quiet small candles', () => { const small = Array.from({ length: 60 }, (_, i) => k(i, 0, 0, 0, 0)); let n = 0; for (let i = 80; i < 200; i++) { const c = hours.slice(0, i), px = c.at(-1)!.close, p = planNow({ run: { bias: 'up' } as never, candles: small.map((x) => ({ ...x, open: px, high: px + 1, low: px - 1, close: px })), hours: c, digits: 2, open: true }); if (typeof p !== 'string') { n++; expect(p.risk).toBeGreaterThan(14); } } expect(n).toBeGreaterThan(5); });
 });

@@ -84,3 +84,20 @@ describe('manual market orders', () => {
   });
   it('an AI-confirmed order counts in the AI column', () => { const b = mk(); b.openMarket('u', { ...ord, source: 'ai' }, T0); b.advance([bar(1, 2401, 2411)]); expect(b.snapshot('u', 2411).score.ai.trades).toBe(1); });
 });
+
+describe('the AI does not pay for one idea twice', () => {
+  const plan = (entry: number, direction: 'long' | 'short' = 'long') => ({ direction, entry, stop: direction === 'long' ? 1411.33 : 1435, targets: [direction === 'long' ? 1445 : 1390], reason: 'Support', rr: 2, rr2: null, risk: 10 }), at = { time: T0, open: 1425, high: 1426, low: 1424, close: 1425 };
+  const go = (b: PaperBook, entry: number, dir?: 'long' | 'short') => b.aiPlan('u', plan(entry, dir), at, 'M15', M, 'XPTUSD'), ais = (b: PaperBook) => b.aiTrades('u', 'XPTUSD');
+  it('replaces the plan that still waits with the newer one', () => { const b = mk(); for (const e of [1422.3, 1421.8, 1422.05]) expect(typeof go(b, e)).toBe('object'); expect(ais(b).map((o) => o.signal.entryPrice)).toEqual([1422.05]); expect(b.account('u').orders.filter((o) => o.status === 'cancelled').map((o) => o.pnl)).toEqual([0, 0]); });
+  it('adds nothing while a trade is open there, and still trades another market', () => { const b = mk(); go(b, 1422); b.advance([{ time: T0 + M, open: 1423, high: 1424, low: 1420, close: 1421 }], 'XPTUSD'); expect(ais(b)[0]!.status).toBe('open'); expect(go(b, 1421)).toBe('busy'); expect(go(b, 1424, 'short')).toBe('busy'); expect(ais(b)).toHaveLength(1); expect(typeof b.aiPlan('u', { ...plan(2399), stop: 2393, targets: [2411] }, bar(0, 2399, 2401), 'M15', M)).toBe('object'); });
+  it('never takes the place of an order the person asked for', () => { const b = mk(); b.waitFor('u', { direction: 'long', entry: 1420, stop: 1410, target: 1440, rr: 2, risk: 10, wait: 'limit', source: 'ai', symbol: 'XPTUSD' }, at, 'M15', M); expect(go(b, 1422)).toBe('busy'); expect(ais(b).map((o) => o.signal.entryPrice)).toEqual([1420]); });
+  it('refuses a second Confirm of the same idea, in words, and lets the other side and the ticket through', () => {
+    const b = mk(), o = { direction: 'long' as const, entry: 1422, stop: 1411.33 }; expect(b.twice('u', 'XPTUSD', o)).toBeNull(); b.openMarket('u', { source: 'manual', ...o, target: 1445, rr: 2, symbol: 'XPTUSD' }, T0); expect(b.twice('u', 'XPTUSD', o)).toBeNull();
+    b.openMarket('u', { source: 'ai', ...o, target: 1445, rr: 2, symbol: 'XPTUSD' }, T0); expect(b.twice('u', 'XPTUSD', { ...o, entry: 1421.8 })).toContain("The AI's Platinum buy is open already."); expect(b.twice('u', 'XPTUSD', { direction: 'short', entry: 1422, stop: 1430 })).toBeNull(); expect(b.twice('u', 'BTCUSD', o)).toBeNull();
+    const w = mk(); go(w, 1422); expect(w.twice('u', 'XPTUSD', { direction: 'long', entry: 1422, stop: 1411.33 })).toBe('same');
+  });
+  it('rests until tomorrow after three losses in a row, and a win ends the row', () => {
+    let t = T0; const run = (results: number[]) => { t = T0; const b = new PaperBook(join(mkdtempSync(join(tmpdir(), 'paper-')), 'p.json'), { now: () => t }); for (const r of results) { t += 1000; const o = b.openMarket('u', { source: 'ai', direction: 'long', entry: 2400, stop: 2395, target: 2410, rr: 2 }, T0); if (typeof o === 'string') throw new Error(o); b.cancel('u', o.id, r > 0 ? 2408 : 2396); } return b; };
+    expect(run([-1, -1]).resting('u')).toBe(false); expect(run([-1, -1, 1]).resting('u')).toBe(false); const b = run([1, -1, -1, -1]); expect(go(b, 1422)).toBe('resting'); expect(b.snapshot('u', 2400).resting).toBe(true); expect(b.describe('u', 2400)).toContain('rest until tomorrow'); t = T0 + 86_400_000; expect(b.resting('u')).toBe(false); expect(typeof go(b, 1422)).toBe('object');
+  });
+});

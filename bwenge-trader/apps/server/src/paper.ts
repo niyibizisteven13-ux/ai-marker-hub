@@ -17,10 +17,12 @@ export interface PaperOrder {
 export interface StopOrder { /** The plan it belongs to. */ setup: string; /** When it fills, the other order of the same plan is cancelled. */ oco: boolean; expires: number; /** Closed at the market after this time. */ until: number; holdMs: number; spread: number; slip: number; /** The level asked for; the fill can be worse. */ level: number; /** The last price that was looked at. */ seen: number; /** Part of the usual risk: many small orders count for less in the day's limit. */ part?: number; filledAt?: number; exit?: number }
 export interface PaperAccount { start: number; riskPercent: number; autoFollow: { engine: boolean; ai: boolean }; /** False when this person does not want the AI to learn from when they trade. */ teach?: boolean; orders: PaperOrder[]; lastPlan?: { plan: CheckedPlan; at: number; symbol?: string; ctx?: TradeContext }; /** Orders that could not be opened (a refused Confirm, an AI plan the account could not follow), newest last. */ refusals?: Array<{ at: number; text: string }>; createdAt: number }
 export interface Stats { trades: number; wins: number; winRate: number; ci: [number, number]; avgR: number; totalR: number; profitFactor: number | null; maxDrawdownR: number; reliable: boolean; curve: number[] }
-export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; teach: boolean; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null; /** The market of that plan. */ symbol?: string }; score: { ai: Stats; engine: Stats; manual: Stats; bot: Stats; all: Stats } }
+export interface PaperSnapshot { balance: number; equity: number; floating: number; start: number; riskPercent: number; autoFollow: PaperAccount['autoFollow']; /** AI plans rest until tomorrow after losses in a row. */ resting?: boolean; teach: boolean; open: Array<PaperOrder & { floatingR: number | null; floatingPnl: number | null }>; closed: PaperOrder[]; ideas: { plan: CheckedPlan | null; /** The market of that plan. */ symbol?: string }; score: { ai: Stats; engine: Stats; manual: Stats; bot: Stats; all: Stats } }
 
 /** How long an order the person set waits for its price. */
 const WAIT_MS = 72 * 3_600_000;
+/** How long an AI plan waits for its price. */
+const PLAN_WAIT = 24 * 3_600_000;
 const MAX_OPEN = 6, MAX_KEEP = 500, MIN_TRADES = 30;
 const wilson = (w: number, n: number): [number, number] => { if (!n) return [0, 0]; const z = 1.96, p = w / n, d = 1 + (z * z) / n, c = p + (z * z) / (2 * n), m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n)); return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)]; };
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -31,6 +33,10 @@ const digitsOf = (symbol: string) => (specOf(symbol).decimals === 2 ? {} : { dig
 export const symbolOf = (o: PaperOrder): string => o.signal.symbol || 'XAUUSD';
 export type Prices = number | null | ((symbol: string) => number | null);
 const priceFor = (p: Prices, symbol: string) => (typeof p === 'function' ? p(symbol) : symbol === 'XAUUSD' ? p : null);
+/** What an order the person asked for says as its reason. A plan of the AI gives its own. */
+const ASKED = 'You asked for it';
+/** After this many losing AI trades in a row in one day (UTC), AI plans are not followed until the next. */
+export const AI_REST = 3;
 const REASON = { full: 'too many open trades (6).', too_big: 'that size risks more than 5% of the account.' } as const;
 
 /** The numbers that matter, from finished trades only. Fewer than 30 trades is flagged as too few to trust. */
@@ -68,27 +74,40 @@ export class PaperBook {
     a.orders.push(o); if (a.orders.length > MAX_KEEP) a.orders = a.orders.filter((x) => x.status === 'pending' || x.status === 'open').concat(a.orders.filter((x) => x.status !== 'pending' && x.status !== 'open').slice(-MAX_KEEP)); this.save(); this.opened(user, o); return o;
   }
   private opened(user: string, o: PaperOrder) { try { this.opts.onOpen?.(user, o); } catch { /* remembering never breaks the book */ } }
+  /** The AI's trades that are open or waiting in one market. */
+  aiTrades(user: string, symbol: string): PaperOrder[] { return this.account(user).orders.filter((o) => o.source === 'ai' && (o.status === 'pending' || o.status === 'open') && symbolOf(o) === symbol); }
+  /** Is this AI order the same idea again? `same`: that very order is waiting already. A sentence: why it is not taken. Null: go on. */
+  twice(user: string, symbol: string, o: Pick<CheckedOrder, 'direction' | 'entry' | 'stop' | 'pair'>): 'same' | string | null {
+    const has = this.aiTrades(user, symbol).find((x) => !!o.pair || x.signal.direction === o.direction); if (!has) return null; if (has.status === 'pending' && has.signal.entryPrice === o.entry && has.signal.stopLoss === o.stop) return 'same';
+    return `The AI's ${specOf(symbol).name} ${has.signal.direction === 'long' ? 'buy' : 'sell'} is ${has.status === 'open' ? 'open' : 'waiting'} already. One at a time: close it first, or use the order ticket.`;
+  }
+  /** True after too many losing AI trades in a row today. */
+  resting(user: string): boolean { const day = Math.floor(this.now() / 86_400_000), last = this.account(user).orders.filter((o) => o.source === 'ai' && o.status === 'closed' && o.outcome !== 'expired' && Math.floor((o.closedAt ?? 0) / 86_400_000) === day).sort((a, b) => a.closedAt! - b.closedAt!).slice(-AI_REST); return last.length === AI_REST && last.every((o) => (o.rNet ?? 0) < 0); }
   /** An AI plan: always remembered as the latest idea, and followed automatically when that switch is on (gold and bitcoin alike). */
-  aiPlan(user: string, plan: CheckedPlan, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol = 'XAUUSD', ctx?: TradeContext): PaperOrder | 'duplicate' | 'full' | 'too_big' | 'off' | 'nodata' {
+  aiPlan(user: string, plan: CheckedPlan, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number, symbol = 'XAUUSD', ctx?: TradeContext): PaperOrder | 'duplicate' | 'full' | 'too_big' | 'off' | 'nodata' | 'busy' | 'resting' {
     const a = this.account(user); a.lastPlan = { plan, at: this.now(), symbol, ...(ctx ? { ctx } : {}) }; this.save(); if (!a.autoFollow.ai) return 'off';
     const what = `The AI ${plan.direction === 'long' ? 'buy' : 'sell'} plan on ${specOf(symbol).name} (entry ${plan.entry}, stop ${plan.stop})`;
     if (!lastCandle) { this.noteRefusal(user, `${what} was not followed: no market data.`, true); return 'nodata'; }
-    const r = this.follow(user, 'ai', aiSignal(plan, lastCandle.time, tf, barMs, symbol), lastCandle.time, ctx);
+    // One idea, one trade: a newer plan takes the place of the one still waiting, and nothing is added to a trade that is open or that the person ordered.
+    const mine = this.aiTrades(user, symbol); if (mine.some((o) => o.status === 'open' || o.stop || o.signal.reasons[0] === ASKED)) { this.noteRefusal(user, `${what} was not followed: the AI has a trade on ${specOf(symbol).name} already.`); return 'busy'; }
+    if (this.resting(user)) { this.noteRefusal(user, `${what} was not followed: ${AI_REST} AI trades in a row lost today, so AI plans rest until tomorrow.`); return 'resting'; }
+    const r = this.follow(user, 'ai', { ...aiSignal(plan, lastCandle.time, tf, barMs, symbol), expiresAt: lastCandle.time + PLAN_WAIT }, lastCandle.time, ctx);
+    if (typeof r !== 'string') for (const o of mine) { this.drop(o, 'cancelled', this.now(), 'A newer plan took its place.'); this.save(); this.ended(user, [o]); }
     if (r === 'full' || r === 'too_big') this.noteRefusal(user, `${what} was not followed: ${REASON[r]}`, true); return r;
   }
   /** The AI changed its own idea, or took it off. No order is made, moved or closed by this. */
   setPlan(user: string, symbol: string, plan: CheckedPlan | null, ctx?: TradeContext) { const a = this.account(user); if (plan) a.lastPlan = { plan, at: this.now(), symbol, ...(ctx ? { ctx } : {}) }; else if ((a.lastPlan?.symbol ?? 'XAUUSD') === symbol) delete a.lastPlan; this.save(); }
   /** An order the person confirmed that waits for its price: a pullback (limit), or a break (stop, with one on the other side if there is a pair). It ends by itself at the stop or the target. */
   waitFor(user: string, o: CheckedOrder & { source: 'manual' | 'ai'; symbol: string }, last: Candle, tf: Parameters<typeof planToSignal>[2], barMs: number, ctx?: TradeContext): PaperOrder | 'duplicate' | 'full' | 'too_big' {
-    const spec = specOf(o.symbol), t = this.now(); if (o.wait === 'limit') return this.follow(user, o.source, { ...aiSignal({ direction: o.direction, entry: o.entry, stop: o.stop, targets: [o.target], rr: o.rr, reason: 'You asked for it' } as CheckedPlan, last.time, tf, barMs, o.symbol), expiresAt: t + WAIT_MS }, last.time, ctx, undefined, o.lots);
-    const setup = `${o.source}-${t}`, leg = (long: boolean, x: { entry: number; stop: number; target: number }) => this.waitStop(user, { side: long ? 'buy' : 'sell', ...x, ...(o.lots ? { lots: o.lots } : {}), symbol: o.symbol, timeframe: tf, why: 'You asked for it', tag: 'stops', setup, oco: !!o.pair, expires: t + WAIT_MS, holdMs: 8 * 86_400_000, spread: spec.spread, slip: spec.slippage, source: o.source }, t, ctx);
+    const spec = specOf(o.symbol), t = this.now(); if (o.wait === 'limit') return this.follow(user, o.source, { ...aiSignal({ direction: o.direction, entry: o.entry, stop: o.stop, targets: [o.target], rr: o.rr, reason: ASKED } as CheckedPlan, last.time, tf, barMs, o.symbol), expiresAt: t + WAIT_MS }, last.time, ctx, undefined, o.lots);
+    const setup = `${o.source}-${t}`, leg = (long: boolean, x: { entry: number; stop: number; target: number }) => this.waitStop(user, { side: long ? 'buy' : 'sell', ...x, ...(o.lots ? { lots: o.lots } : {}), symbol: o.symbol, timeframe: tf, why: ASKED, tag: 'stops', setup, oco: !!o.pair, expires: t + WAIT_MS, holdMs: 8 * 86_400_000, spread: spec.spread, slip: spec.slippage, source: o.source }, t, ctx);
     const one = leg(o.direction === 'long', o); if (typeof one === 'string' || !o.pair) return one; const two = leg(o.direction !== 'long', o.pair); if (typeof two === 'string') { this.takeOff(user, one.id, 'The other order could not be made.'); return two; } return one;
   }
   /** The market of the latest AI plan, so the caller can pass that market's candle to followLastPlan. */
   lastPlanSymbol(user: string): string { return this.account(user).lastPlan?.symbol ?? 'XAUUSD'; }
   /** Is the latest plan still the one this person was looking at? */
   isLastPlan(user: string, seen: { symbol: string; entry: number }): boolean { const l = this.account(user).lastPlan; return !!l && (l.symbol ?? 'XAUUSD') === seen.symbol && l.plan.entry === seen.entry; }
-  followLastPlan(user: string, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number) { const a = this.account(user); if (!a.lastPlan || !lastCandle) return 'nodata' as const; const sym = a.lastPlan.symbol ?? 'XAUUSD'; return this.follow(user, 'ai', aiSignal(a.lastPlan.plan, lastCandle.time, tf, barMs, sym), lastCandle.time, a.lastPlan.ctx); }
+  followLastPlan(user: string, lastCandle: Candle | undefined, tf: Parameters<typeof planToSignal>[2], barMs: number) { const a = this.account(user); if (!a.lastPlan || !lastCandle) return 'nodata' as const; const sym = a.lastPlan.symbol ?? 'XAUUSD', p = a.lastPlan.plan, twice = this.twice(user, sym, p); if (twice) return twice === 'same' ? 'duplicate' as const : 'busy' as const; return this.follow(user, 'ai', aiSignal(a.lastPlan.plan, lastCandle.time, tf, barMs, sym), lastCandle.time, a.lastPlan.ctx); }
   /** Takes a waiting order off, or closes an open trade at `price` (its real result, costs included). */
   cancel(user: string, id: string, prices?: Prices): boolean {
     const o = this.account(user).orders.find((x) => x.id === id); if (!o || (o.status !== 'pending' && o.status !== 'open')) return false; const price = prices === undefined ? undefined : priceFor(prices, symbolOf(o));
@@ -215,7 +234,7 @@ export class PaperBook {
     const a = this.account(user), balance = this.balance(a);
     const open = a.orders.filter((o) => o.status === 'pending' || o.status === 'open').map((o) => { const risk = Math.abs(o.signal.entryPrice - o.signal.stopLoss), mid = priceFor(prices, symbolOf(o)), price = mid !== null && o.stop ? mid - ((o.signal.direction === 'long' ? 1 : -1) * o.stop.spread) / 2 : mid, fr = o.status === 'open' && price !== null && risk > 0 ? ((price - o.signal.entryPrice) * (o.signal.direction === 'long' ? 1 : -1)) / risk : null; return { ...o, floatingR: fr === null ? null : r2(fr), floatingPnl: fr === null ? null : r2(fr * o.riskAmount) }; });
     const floating = r2(open.reduce((s, o) => s + (o.floatingPnl ?? 0), 0)), closed = a.orders.filter((o) => o.status === 'closed' || o.status === 'cancelled').slice(-60).reverse();
-    return { balance, equity: r2(balance + floating), floating, start: a.start, riskPercent: a.riskPercent, autoFollow: a.autoFollow, teach: a.teach !== false, open, closed, ideas: { plan: a.lastPlan?.plan ?? null, ...(a.lastPlan ? { symbol: a.lastPlan.symbol ?? 'XAUUSD' } : {}) }, score: { ai: statsOf(a.orders.filter((o) => o.source === 'ai')), engine: statsOf(a.orders.filter((o) => o.source === 'engine')), manual: statsOf(a.orders.filter((o) => o.source === 'manual')), bot: statsOf(a.orders.filter((o) => o.source === 'bot')), all: statsOf(a.orders) } };
+    return { balance, equity: r2(balance + floating), floating, start: a.start, riskPercent: a.riskPercent, autoFollow: a.autoFollow, ...(a.autoFollow.ai && this.resting(user) ? { resting: true } : {}), teach: a.teach !== false, open, closed, ideas: { plan: a.lastPlan?.plan ?? null, ...(a.lastPlan ? { symbol: a.lastPlan.symbol ?? 'XAUUSD' } : {}) }, score: { ai: statsOf(a.orders.filter((o) => o.source === 'ai')), engine: statsOf(a.orders.filter((o) => o.source === 'engine')), manual: statsOf(a.orders.filter((o) => o.source === 'manual')), bot: statsOf(a.orders.filter((o) => o.source === 'bot')), all: statsOf(a.orders) } };
   }
 }
 /** An AI plan as a signal on its own market (the id carries the market so a gold and a bitcoin plan never collide). */

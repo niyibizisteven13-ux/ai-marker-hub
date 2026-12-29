@@ -1,4 +1,4 @@
-import { alternate, clusterLevels, findSwings, TF_MS, type Candle, type Signal, type Timeframe } from '@bwenge/engine';
+import { alternate, atr as atrOf, clusterLevels, findSwings, TF_MS, type Candle, type Signal, type Timeframe } from '@bwenge/engine';
 import { marketIn, SYMBOL_IDS, specOf, takeMarket, type SymbolId } from '@bwenge/data';
 import { asksView, depthOf, EASY, explainApp, noAddress, readApp, type AiMark, type AppAct, type RunState } from '@bwenge/core';
 import { findLessons } from './liteLessons.js';
@@ -205,5 +205,19 @@ export function ideaFrom(o: { signal?: Signal; /** The side they asked for, what
   if (way[0] !== undefined && Math.abs(way[0] - entry) < 1.5 * risk) return `No good ${long ? 'buy' : 'sell'} now. ${fits ? `One at ${o.say(entry)} fits the trend` : `It could start at ${o.say(entry)}`}, but ${o.say(way[0])} is in the way and leaves less than 1.5 times the risk.`;
   const first = way.find((x) => Math.abs(x - entry) <= 4 * risk) ?? entry + sign * 2 * risk;
   return { direction: side, entry, stop, targets: [first], reason: `${spot.zone ? spot.label : long ? 'Support' : 'Resistance'} ${fits ? `with the ${long ? 'rising' : 'falling'} trend` : 'close by'}` };
+}
+/** The stop of the AI's own plans, in average 1-hour candles, and the target in units of that stop. */
+export const HOUR_PLAN = { stop: 2, pays: 2, near: 1.5, from: 60 } as const;
+/**
+ * The AI's own plan, on 1-hour candles: wait at the nearest place on the side of the trend, stop two average candles behind it, target twice as far.
+ * Replayed on eight markets since 2021 it came out about even after costs. The 15-minute plans before it lost more than a tenth of the risk on every trade.
+ */
+export function hourIdea(o: { /** The side they asked for, whatever the trend. */ want?: 'long' | 'short'; bias?: string; hours: Candle[]; price: number; cost?: number; say: (n: number) => string }): Idea | string {
+  const c = o.hours.slice(-300), atr = atrOf(c, 14).at(-1) ?? NaN; if (!(atr > 0)) return 'There are no fresh candles.'; if (5 * (o.cost ?? 0) > HOUR_PLAN.stop * atr) return 'No trade now. The market is too quiet: it moves so little that the spread would take most of a win.';
+  const places = placesNear({ price: o.price, atr, sets: [c] }), side = o.want ?? (o.bias === 'up' ? 'long' : o.bias === 'down' ? 'short' : null), fits = !o.want || (o.want === 'long') === (o.bias === 'up');
+  if (!side) return `No trade now. The bigger trend is sideways, so neither side has an edge.${places.below[0] && places.above[0] ? ` Watch ${o.say(places.below[0].high)} below and ${o.say(places.above[0].low)} above.` : ''}`;
+  const long = side === 'long', s = long ? 1 : -1, spot = (long ? places.below : places.above)[0], entry = spot ? (long ? Math.min(spot.high, o.price) : Math.max(spot.low, o.price)) : NaN;
+  if (!spot || Math.abs(entry - o.price) > HOUR_PLAN.near * atr) return `No good place to ${long ? 'buy' : 'sell'} near the price. ${fits ? `The trend is ${long ? 'up' : 'down'}, but the` : 'The'} next ${long ? 'support' : 'resistance'} is ${spot ? `at ${o.say(entry)}, too far away to plan yet. Say "alert me at the entry" and I tell you when it gets there` : 'not clear yet'}.`;
+  const risk = HOUR_PLAN.stop * atr; return { direction: side, entry, stop: entry - s * risk, targets: [entry + s * HOUR_PLAN.pays * risk], reason: `${long ? 'Support' : 'Resistance'} on the 1-hour chart ${fits ? `with the ${long ? 'rising' : 'falling'} trend` : 'close by'}` };
 }
 export const nameOf = (id: SymbolId) => specOf(id).name;

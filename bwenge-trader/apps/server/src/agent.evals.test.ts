@@ -46,6 +46,11 @@ describe('agent evaluation scenarios', () => {
     ['market closed', GOOD, SAT, /closed/i], ['entry far from the price', { ...GOOD, entry: 2450, stop: 2444, targets: [2470] }, WED, /too far/], ['stop too tight', { ...GOOD, stop: 2398.5 }, WED, /too tight/], ['stop too wide', { ...GOOD, stop: 2370 }, WED, /too wide/],
     ['poor reward', { ...GOOD, targets: [2402] }, WED, /1\.5R/], ['wrong order for a long', { ...GOOD, stop: 2405 }, WED, /stop must be below/], ['target on the wrong side', { ...GOOD, targets: [2390] }, WED, /targets must be above/], ['numbers as words', { ...GOOD, entry: 'high' }, WED, /positive numbers/], ['no targets', { ...GOOD, targets: [] }, WED, /at least one target/],
   ];
+  it('refuses a stop closer than one average hour once the 1-hour chart is loaded, and takes one that fits', async () => {
+    const hours = Array.from({ length: 80 }, (_, i) => ({ time: WED - (80 - i) * 3_600_000, open: 2400, high: 2405, low: 2395, close: 2400 })), get = { getCandles: (tf: string) => (tf === 'H1' ? hours : []) } as never;
+    const tight = model([[use('plan_position', GOOD)], [text('No trade.')]]), a = await agent(tight.f, WED, get).agent('plan a buy', [], '1.1.1.7'); expect(a.plan).toBeNull(); expect(results(tight.seen, 1)).toMatch(/1-hour chart, with the stop at least 10/);
+    const wide = model([[use('plan_position', { ...GOOD, stop: 2379, targets: [2439] })], [text('Done.')]]), b = await agent(wide.f, WED, get).agent('plan a buy', [], '1.1.1.8'); expect(b.plan).toMatchObject({ entry: 2399, stop: 2379, risk: 20 });
+  });
   it.each(rejects)('rejects a plan: %s, and tells the model why', async (_n, plan, when, why) => {
     const m = model([[use('plan_position', plan)], [text('No trade.')]]); const r = await agent(m.f, when).agent('plan a buy', [], '1.1.1.1');
     expect(r.plan).toBeNull(); expect(results(m.seen, 1)).toMatch(why); expect(r.steps).toContain('Plan rejected by risk rules');

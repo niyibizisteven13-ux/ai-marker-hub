@@ -12,7 +12,7 @@ export type AiMark =
   | { kind: 'vline'; bars: number; label: string }
   | { kind: 'note'; bars: number; price: number; text: string };
 export const MAX_MARKS = 12;
-export interface PlanContext { price: number; /** Decimals in this market's prices. */ digits?: number; atr: number; open: boolean; minRR?: number; /** Set when planning must wait, for example big news within 30 minutes. */ blocked?: string | null }
+export interface PlanContext { price: number; /** Decimals in this market's prices. */ digits?: number; atr: number; /** The average 1-hour candle, when it is known. Plans may be as wide as that chart asks for. */ hour?: number; /** The closest stop allowed, in price. */ least?: number; open: boolean; minRR?: number; /** Set when planning must wait, for example big news within 30 minutes. */ blocked?: string | null }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const rounder = (digits = 2) => (n: number) => Number(n.toFixed(digits));
@@ -34,10 +34,11 @@ export function validatePlan(p: AiPlan, c: PlanContext): { ok: true; plan: Check
   if (!(sign * (p.entry - p.stop) > 0)) return { ok: false, error: long ? 'For a long, the stop must be below the entry.' : 'For a short, the stop must be above the entry.' };
   if (!targets.every((t) => sign * (t - p.entry) > 0)) return { ok: false, error: long ? 'For a long, targets must be above the entry.' : 'For a short, targets must be below the entry.' };
   if (targets.length === 2 && !(sign * (targets[1]! - targets[0]!) > 0)) return { ok: false, error: 'The second target must be further than the first.' };
-  if (Math.abs(p.entry - c.price) > 1.5 * c.atr) return { ok: false, error: `The entry ${p.entry} is too far from the price ${px(c.price)} (more than 1.5 ATR = ${px(1.5 * c.atr)}).` };
+  const wide = Math.max(c.atr, c.hour ?? 0); if (Math.abs(p.entry - c.price) > 1.5 * wide) return { ok: false, error: `The entry ${p.entry} is too far from the price ${px(c.price)} (more than 1.5 ATR = ${px(1.5 * wide)}).` };
   const risk = Math.abs(p.entry - p.stop);
   if (risk < 0.5 * c.atr) return { ok: false, error: `The stop is too tight: ${px(risk)} is under 0.5 ATR (${px(0.5 * c.atr)}). Normal noise would hit it.` };
-  if (risk > 3 * c.atr) return { ok: false, error: `The stop is too wide: ${px(risk)} is over 3 ATR (${px(3 * c.atr)}).` };
+  if (c.least && risk < 0.99 * c.least) return { ok: false, error: `The stop is too tight: ${px(risk)}. Plan on the 1-hour chart, with the stop at least ${px(c.least)} away and the target twice as far.` };
+  if (risk > 3 * wide) return { ok: false, error: `The stop is too wide: ${px(risk)} is over 3 ATR (${px(3 * wide)}).` };
   const rr = Math.abs(targets[0]! - p.entry) / risk, minRR = c.minRR ?? 1.5;
   if (rr < minRR) return { ok: false, error: `The first target pays only ${rr.toFixed(2)}R. At least ${minRR}R is required.` };
   return { ok: true, plan: { direction: p.direction, entry: px(p.entry), stop: px(p.stop), targets: targets.map(px), reason: String(p.reason ?? '').slice(0, 160), rr: r2(rr), rr2: targets[1] === undefined ? null : r2(Math.abs(targets[1] - p.entry) / risk), risk: px(risk) } };
@@ -93,7 +94,7 @@ export function marksToDrawings(marks: AiMark[], price: number, now: number, tf:
 /** An order on the paper account at the current market price. */
 export interface OrderRequest { direction: 'long' | 'short'; /** Lots. Left out = sized from the account's risk setting. */ lots?: number; stop: number; target?: number; /** Wait for this price instead of trading now. */ entry?: number; /** The order on the other side of a range. When one fills, the other is taken off. */ pair?: WaitLeg }
 export interface WaitLeg { entry: number; stop: number; target: number }
-export interface OrderContext { price: number; /** Decimals in this market's prices. */ digits?: number; atr: number; open: boolean; /** Smallest reward to risk accepted for the target (0 for manual orders, 1.5 for AI proposals). */ minRR: number }
+export interface OrderContext { price: number; /** Decimals in this market's prices. */ digits?: number; atr: number; /** The average 1-hour candle, when it is known. */ hour?: number; open: boolean; /** Smallest reward to risk accepted for the target (0 for manual orders, 1.5 for AI proposals). */ minRR: number }
 export interface CheckedOrder { direction: 'long' | 'short'; lots?: number; entry: number; stop: number; target: number; rr: number; risk: number; /** limit: waits for a pullback. stop: waits for a break. Neither: at the market price. */ wait?: 'limit' | 'stop'; pair?: WaitLeg }
 /**
  * The same kind of check as validatePlan, for an order at the market price: market open, stop on the right side and a sensible distance (0.3 to 4 ATR),
@@ -108,7 +109,7 @@ export function validateOrder(o: OrderRequest, c: OrderContext): { ok: true; ord
   const waits = Number.isFinite(o.entry) && Math.abs(o.entry! - c.price) > 0.02 * c.atr, at = waits ? o.entry! : c.price, wait = waits ? (sign * (c.price - at) > 0 ? 'limit' as const : 'stop' as const) : undefined, most = wait === 'stop' ? 40 : wait ? 8 : 4;
   if (waits && Math.abs(at - c.price) / c.price > 0.15) return { ok: false, error: 'That entry is more than 15% away from the price.' };
   if (!(sign * (at - o.stop) > 0)) return { ok: false, error: long ? 'For a buy, the stop must be below the price.' : 'For a sell, the stop must be above the price.' };
-  const risk = Math.abs(at - o.stop); if (risk < 0.3 * c.atr) return { ok: false, error: `The stop is too close: ${px(risk)} is under 0.3 ATR (${px(0.3 * c.atr)}).` }; if (risk > most * c.atr) return { ok: false, error: `The stop is too far: ${px(risk)} is over ${most} ATR (${px(most * c.atr)}).` };
+  const risk = Math.abs(at - o.stop); if (risk < 0.3 * c.atr) return { ok: false, error: `The stop is too close: ${px(risk)} is under 0.3 ATR (${px(0.3 * c.atr)}).` }; const far = Math.max(most * c.atr, 3 * (c.hour ?? 0)); if (risk > far * 1.0001) return { ok: false, error: `The stop is too far: ${px(risk)} is over ${most} ATR (${px(far)}).` };
   const target = o.target === undefined || !Number.isFinite(o.target) ? at + sign * 2 * risk : o.target; if (!(sign * (target - at) > 0)) return { ok: false, error: long ? 'For a buy, the target must be above the price.' : 'For a sell, the target must be below the price.' };
   const rr = Math.abs(target - at) / risk; if (rr < c.minRR) return { ok: false, error: `The target pays only ${rr.toFixed(2)}R. At least ${c.minRR}R is required.` };
   if (o.lots !== undefined && (!Number.isFinite(o.lots) || o.lots < 0.01 || o.lots > 5)) return { ok: false, error: 'Lots must be between 0.01 and 5.' };
