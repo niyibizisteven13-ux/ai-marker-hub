@@ -5,10 +5,10 @@ import { readWhole, writeWhole } from './file.js';
 import { topicName, type BigMove } from './newsMind.js';
 
 /** What a person asked to be emailed about. Nobody gets any of it until they switch it on. */
-export interface MailPrefs { signals: boolean; moves: boolean; /** Only these markets. Empty: all of them. */ markets: SymbolId[] }
+export interface MailPrefs { signals: boolean; moves: boolean; /** Their own plans and trades: the entry is reached, the plan changed, how it ended. */ plans: boolean; /** Only these markets. Empty: all of them. */ markets: SymbolId[] }
 interface Person extends MailPrefs { email: string }
 interface Saved { secret: string; people: Record<string, Person>; /** Signals already dealt with. */ seen: string[] | null; sent: { day: string; n: Record<string, number> } }
-export type Note = { kind: 'signal'; row: BoardRow; /** They may see its side and prices. */ open: boolean; news: string | null } | { kind: 'move'; move: BigMove };
+export type Note = { kind: 'signal'; row: BoardRow; /** They may see its side and prices. */ open: boolean; news: string | null } | { kind: 'move'; move: BigMove } | { kind: 'plan'; /** The finished email. */ card: unknown };
 export interface MailAlertsOptions {
   file: string; rows: () => BoardRow[]; sees: (user: string, signalId: string) => boolean; closed?: (user: string) => boolean; /** Someone else already sends this one. */ skip?: (email: string, symbol: SymbolId) => boolean;
   /** The last big news on a market. */ news?: (symbol: SymbolId) => string | null; send: (email: string, note: Note, stop: string) => Promise<boolean>; baseUrl: string; perDay?: number; now?: () => number; log?: (m: string) => void;
@@ -24,13 +24,18 @@ export function createMailAlerts(o: MailAlertsOptions) {
   };
   const wants = (k: 'signals' | 'moves', symbol: SymbolId) => Object.entries(s.people).filter(([, p]) => p[k] && (!p.markets.length || p.markets.includes(symbol)));
   return {
-    get: (user: string): MailPrefs => { const p = s.people[user]; return { signals: !!p?.signals, moves: !!p?.moves, markets: p?.markets ?? [] }; },
+    get: (user: string): MailPrefs => { const p = s.people[user]; return { signals: !!p?.signals, moves: !!p?.moves, plans: !!p?.plans, markets: p?.markets ?? [] }; },
     set(user: string, email: string, x: unknown): MailPrefs | null {
       const j = x as Partial<Record<keyof MailPrefs, unknown>> | null; if (!j || typeof j.signals !== 'boolean' || typeof j.moves !== 'boolean' || !Array.isArray(j.markets) || j.markets.length > 60 || !j.markets.every((m) => isSymbolId(m as string)) || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return null;
-      if (j.signals || j.moves) s.people[user] = { email: email.toLowerCase(), signals: j.signals, moves: j.moves, markets: [...new Set(j.markets as SymbolId[])] }; else delete s.people[user]; save(); return this.get(user);
+      const plans = typeof j.plans === 'boolean' ? j.plans : !!s.people[user]?.plans; if (j.signals || j.moves || plans) s.people[user] = { email: email.toLowerCase(), signals: j.signals, moves: j.moves, plans, markets: [...new Set(j.markets as SymbolId[])] }; else delete s.people[user]; save(); return this.get(user);
     },
     /** Whose link is this? Null when it was changed. */
     who(u: string, k: string): string | null { let user = ''; try { user = Buffer.from(u, 'base64url').toString('utf8'); } catch { return null; } const want = Buffer.from(seal(user)), got = Buffer.from(k); return user && want.length === got.length && timingSafeEqual(want, got) ? user : null; },
+    /** Sent at once about their own plan or trade. It has its own count, so signals never take its place. */
+    async plan(user: string, symbol: SymbolId, card: () => unknown): Promise<boolean> {
+      const p = s.people[user]; if (!p?.plans || o.closed?.(user) || (p.markets.length && !p.markets.includes(symbol))) return false; const day = new Date(now()).toISOString().slice(0, 10), key = `plan|${user}`; if (s.sent.day !== day) s.sent = { day, n: {} }; if ((s.sent.n[key] ?? 0) >= 20) return false; s.sent.n[key] = (s.sent.n[key] ?? 0) + 1; save();
+      const ok = await o.send(p.email, { kind: 'plan', card: card() }, stopUrl(user)).catch(() => false); if (!ok) log('mail alerts: one email was not sent'); return ok;
+    },
     stop(user: string) { delete s.people[user]; save(); },
     count: () => Object.keys(s.people).length,
     /** New signals since the last look. The very first look only learns what is there. */

@@ -9,7 +9,7 @@ export interface Hands {
   /** The phone's own layout: some panels are only on a computer. */ phone: boolean; live: boolean; symbol: SymbolId; tfs: readonly string[]; studies: Study[]; compared: SymbolId[]; starred: SymbolId[]; replaying: boolean; alerts: number; trades: number;
   open(id: string): boolean; close(): void; market(symbol?: SymbolId, tf?: string): void; has(symbol: SymbolId): boolean; step(by: 1 | -1): void; setStudies(l: Study[]): void; grid(id: string): boolean; compare(symbol: SymbolId): void; star(symbol: SymbolId): void;
   replay(on: boolean, at?: number): void; play(on: boolean): void; span(id: string): void; date(at: number): void; full(on: boolean): void; drawings(on: boolean): void; wipe(): void; undo(): void; redo(): void; magnet(on: boolean): void; tool(id: string): void;
-  zone(id: string): void; save(as: 'image' | 'copy' | 'csv' | 'memory'): void; settings(p: { riskPercent?: number; accountSize?: number }): void; mail(what: 'signals' | 'moves' | 'both', on: boolean): Promise<string | null>; noAlerts(): Promise<string | null>; noTrades(): Promise<string | null>;
+  zone(id: string): void; save(as: 'image' | 'copy' | 'csv' | 'memory'): void; settings(p: { riskPercent?: number; accountSize?: number }): void; mail(what: 'signals' | 'moves' | 'both' | 'plans', on: boolean): Promise<string | null>; noAlerts(): Promise<string | null>; noTrades(): Promise<string | null>;
   sure(question: string): boolean; wait(): Promise<void>;
 }
 const LINES = new Set(['ema', 'sma', 'wma', 'hma', 'rma', 'dema', 'tema', 'vwma']);
