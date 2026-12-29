@@ -14,7 +14,7 @@ import { pack } from './stopLab.js';
 export const SOURCES: Record<string, string> = { XAUUSD: 'PAXGUSDT', EURUSD: 'EURUSDT', GBPUSD: 'GBPUSDT', BTCUSD: 'BTCUSDT', ETHUSD: 'ETHUSDT', SOLUSD: 'SOLUSDT', XRPUSD: 'XRPUSDT', BNBUSD: 'BNBUSDT' };
 const BASE = 'https://data-api.binance.vision/api/v3/klines', STEP = TF_MS.M15, PAGE = 1000, WEEK = 7 * 86_400_000; export const CUT = Date.UTC(2025, 0, 1);
 type Row = [number, number, number, number, number, number];
-const fileOf = (dir: string, id: string) => join(dir, `${id}-M15.json.gz`);
+export const fileOf = (dir: string, id: string) => join(dir, `${id}-M15.json.gz`);
 export const readRows = (file: string): Row[] => (existsSync(file) ? (JSON.parse(gunzipSync(readFileSync(file)).toString()) as Row[]) : []);
 const save = (file: string, rows: Row[]) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, gzipSync(JSON.stringify(rows))); };
 
@@ -39,7 +39,7 @@ export async function getHistory(id: string, file: string, o: { fetcher?: typeof
 
 export const candlesOf = (id: string, rows: Row[]): Candle[] => { const always = specOf(id).hours === 'always'; return rows.filter((x) => always || ![0, 6].includes(new Date(x[0]).getUTCDay())).map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })); };
 
-export interface Played { t: number; r: number; /** The same trade with no costs. */ raw: number; end: 'target' | 'stop' | 'time' }
+export interface Played { t: number; r: number; /** The same trade with no costs. */ raw: number; end: 'target' | 'stop' | 'time'; /** When it was over. */ out: number }
 /** Plays one entry on the 15-minute candles after it. `cost` is one way, in price. If one candle holds both the stop and the target, the stop counts. Null when a waiting order never filled, or the prices end first. */
 export function play(m: Candle[], e: Entry, ms: number, cost: number, hold = 48): Played | null {
   const t = e.time + ms, long = e.side === 'long', s = long ? 1 : -1, risk = Math.abs(e.price - e.stop); let lo = 0, hi = m.length; while (lo < hi) { const k = (lo + hi) >> 1; if (m[k]!.time < t) lo = k + 1; else hi = k; }
@@ -48,7 +48,7 @@ export function play(m: Candle[], e: Entry, ms: number, cost: number, hold = 48)
     const until = t + (e.wait ?? 1) * ms; for (; ; n++) { const b = m[n]; if (!b || b.time >= until) return null; const filled = long ? b.high >= e.price : b.low <= e.price, off = e.cancel !== undefined && (long ? b.low <= e.cancel : b.high >= e.cancel); if (off) { if (filled) break; return null; } if (filled) break; }
     at = long ? Math.max(e.price, m[n]!.open) : Math.min(e.price, m[n]!.open);
   } else if ((at - e.stop) * s <= 0) return null;
-  const done = (price: number, end: Played['end']): Played => { const raw = ((price - at) * s) / risk; return { t, raw, r: raw - (2 * cost) / risk, end }; }, first = n, limit = m[n]!.time + hold * ms;
+  const done = (price: number, end: Played['end']): Played => { const raw = ((price - at) * s) / risk; return { t, raw, r: raw - (2 * cost) / risk, end, out: m[n]!.time + STEP }; }, first = n, limit = m[n]!.time + hold * ms;
   for (; n < m.length; n++) {
     const b = m[n]!; if (long ? b.low <= e.stop : b.high >= e.stop) return done(n > first && (long ? b.open < e.stop : b.open > e.stop) ? b.open : e.stop, 'stop');
     if ((n > first || e.how === 'now') && (long ? b.high >= e.target : b.low <= e.target)) return done(e.target, 'target'); if (b.time >= limit) return done(b.close, 'time');
@@ -61,10 +61,13 @@ export function sum(x: Array<{ t: number; r: number }>): { n: number; mean: numb
   const g = by.size; return { n, mean, error: g > 1 ? Math.sqrt(([...by.values()].reduce((a, v) => a + v * v, 0) * g) / (g - 1)) / n : Infinity };
 }
 
+/** What one way in or out costs, in price. A coin was worth far less years ago, so its cost goes with its price. */
+export const costOf = (id: string, lastPrice: number) => { const s = specOf(id), way = s.spread / 2 + s.slippage; return (p: number) => (s.group === 'crypto' ? (way / lastPrice) * p : way); };
+
 export interface Tried extends Played { id: string; tf: string; kind: string; side: string }
 /** `luck` is the yardstick: a trade every seven candles, both ways, chosen by nothing. */
 export function tryAll(id: string, m: Candle[], tf: 'M15' | 'H1' | 'H4'): { tried: Tried[]; found: number } {
-  const ms = TF_MS[tf], c = tf === 'M15' ? m : pack(m, ms), a = atrOf(c, 14), spec = specOf(id), way = spec.spread / 2 + spec.slippage, last = m.at(-1)!.close, cost = (p: number) => (spec.group === 'crypto' ? (way / last) * p : way), entries = findEntries(c), tried: Tried[] = [];
+  const ms = TF_MS[tf], c = tf === 'M15' ? m : pack(m, ms), a = atrOf(c, 14), cost = costOf(id, m.at(-1)!.close), entries = findEntries(c), tried: Tried[] = [];
   const go = (e: Entry, kind: string) => { const p = play(m, e, ms, cost(e.price)); if (p) tried.push({ ...p, id, tf, kind, side: e.side }); };
   for (const e of entries) go(e, e.kind);
   for (let i = ENTRY_RULES.warmUp; i < c.length; i += 7) for (const s of [1, -1]) { const x = c[i]!, risk = 1.5 * a[i]!; go({ i, time: x.time, kind: 'pullback', side: s > 0 ? 'long' : 'short', how: 'now', price: x.close, stop: x.close - s * risk, target: x.close + s * 2 * risk, atr: a[i]! }, 'luck'); }

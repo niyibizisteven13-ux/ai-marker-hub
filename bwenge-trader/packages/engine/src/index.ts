@@ -22,3 +22,4 @@ export * from './chartPatterns.js';
 export * from './regime.js';
 export * from './forecast.js';
 export * from './entries.js';
+export * from './judge.js';

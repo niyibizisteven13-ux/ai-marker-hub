@@ -10,7 +10,7 @@ import { DEFAULT_BREAKOUT, HOLD_BARS, plansFor, sessionKey, type BreakoutConfig 
  */
 export interface LabRule { name: string; cfg: Partial<BreakoutConfig>; /** Only orders with the average of this many H4 candles. */ trend?: number; /** Hold this many candles instead of the usual. */ hold?: number; /** Move the stop to the entry after this many R. */ even?: number; /** Follow the best price at this many ATR. */ trail?: number }
 export interface LabTrade { at: number; side: 'buy' | 'sell'; r: number; costR: number; ses: string }
-export const pack = (c: Candle[], ms: number): Candle[] => { const out: Candle[] = []; for (const x of c) { const t = Math.floor(x.time / ms) * ms, l = out.at(-1); if (l && l.time === t) { l.high = Math.max(l.high, x.high); l.low = Math.min(l.low, x.low); l.close = x.close; } else out.push({ ...x, time: t }); } return out; };
+export const pack = (c: Candle[], ms: number): Candle[] => { const out: Candle[] = []; for (const x of c) { const t = Math.floor(x.time / ms) * ms, l = out.at(-1); if (l && l.time === t) { l.high = Math.max(l.high, x.high); l.low = Math.min(l.low, x.low); l.close = x.close; if (x.volume) l.volume = (l.volume ?? 0) + x.volume; } else out.push({ ...x, time: t }); } return out; };
 export function replay(symbol: string, m5: Candle[], rule: LabRule): LabTrade[] {
   const spec = specOf(symbol), cfg = { ...DEFAULT_BREAKOUT, ...rule.cfg }, ms = TF_MS[cfg.tf], ref = pack(m5, ms), h4 = pack(m5, TF_MS.H4), line = rule.trend ? ema(h4.map((x) => x.close), rule.trend) : [], out: LabTrade[] = []; let j = 0, k = 0, busy = 0;
   const half = spec.spread / 2, slip = spec.slippage;
