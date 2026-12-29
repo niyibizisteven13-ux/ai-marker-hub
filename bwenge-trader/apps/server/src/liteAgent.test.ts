@@ -51,6 +51,11 @@ describe('the app itself', () => {
   });
   it('reads the prices of a signal from the signal', () => { for (const q of ['Tell me the entry price of the signal', 'what is the stop loss for this trade?', 'where is the stop?', "what's the target"]) expect([q, tools(q)]).toEqual([q, ['signal_now']]); for (const q of ['What is a stop loss?', 'why is the stop there?', 'where is my stop?', 'should I move the stop of the trade?']) expect([q, tools(q)?.includes('signal_now') ?? false]).toEqual([q, false]); });
   it('answers the state of the market from the numbers, and leaves the rest', () => { for (const q of ['is the trend up?', 'what is the trend on 4h', 'is gold bullish', 'price?', 'which way is gold going', 'is the market open?']) expect([q, tools(q)]).toEqual([q, ['market_now']]); for (const q of ['Which way does a triangle break?', 'why is the trend up?', 'will the trend change?', 'is the trend strong enough to buy?', 'what is the trend of bitcoin']) expect([q, tools(q)?.includes('market_now') ?? false]).toEqual([q, false]); expect(tools('What should I do on this market?')).toEqual(['signal_now']); });
+  it('looks at an open trade and the chart when a trade hurts, and at the chart for a strategy', () => {
+    for (const q of ['my trade is losing what should i do', 'should i close my losing position', 'my position is going against me', 'should i hold or close', 'do i cut this loss']) { expect(tools(q), q).toEqual(['my_orders', 'technical_read']); expect(route(q, gold)!.exact, q).toBe(false); }
+    for (const q of ['what is the best strategy for gold in london session', 'where is liquidity on gold right now?', 'how should i trade this today']) expect(tools(q), q).toEqual(['technical_read']);
+    expect(tools('why do i keep losing') ?? []).not.toContain('technical_read'); expect(tools('close my trade when it reaches 2410') ?? []).not.toContain('technical_read');
+  });
   it('knows a question from an alert', () => { expect(tools('tell me if the trend is up') ?? []).not.toContain('ask_price'); expect(tools('tell me if it breaks 2410')).toEqual(['set_watch']); expect(tools('tell me when it moves')).toEqual(['ask_price']); });
   const at = { symbol: 'XAUUSD' as const, price: 2403.7 };
   it('does what the rules read, and lets the model use only what is easy to undo', () => {

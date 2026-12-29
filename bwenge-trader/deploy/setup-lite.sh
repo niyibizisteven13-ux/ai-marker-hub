@@ -4,6 +4,7 @@
 # Safe to run again. It builds llama.cpp for this processor, downloads Qwen3.5 (Apache 2.0) and checks it, runs both as the service fidx-lite,
 # which only this machine can reach, and switches Lite on in .env. The first time takes a while.
 # MODEL=4b or MODEL=2b picks the size; otherwise 4b, or 2b where the memory is too small for it.
+# What it learned in our own training (apps/server/brain/chat) is laid over the model when that file is there. OWN=off leaves it out.
 # To switch it off:  bash bwenge-trader/deploy/setup-lite.sh off
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."; LITE_DIR=/opt/fidx-lite; PORT=8099
@@ -52,7 +53,15 @@ if [ ! -f "$LITE_DIR/$MODEL.gguf" ]; then
   $SUDO mv "$LITE_DIR/$MODEL.part" "$LITE_DIR/$MODEL.gguf"; $SUDO chmod 644 "$LITE_DIR/$MODEL.gguf"
 else echo "Already here."; fi
 
+# Our own training: a small file over the model. Used only when it is whole and made for this size.
+LEARNED=""; TRAINED="apps/server/brain/chat/fidx-chat-$MODEL"
+if [ "${OWN:-on}" != off ] && [ -f "$TRAINED.gguf" ] && [ -f "$TRAINED.json" ]; then
+  WANT="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sha256??"")' "$TRAINED.json")"
+  if [ "$(sha256sum "$TRAINED.gguf" | cut -d' ' -f1)" = "$WANT" ]; then $SUDO install -m 644 "$TRAINED.gguf" "$LITE_DIR/$MODEL-own.gguf"; LEARNED=" --lora $LITE_DIR/$MODEL-own.gguf"; echo "With our own training."; else echo "The training file is damaged, so it is left out."; fi
+fi
+
 say "Starting it"
+start() {
 $SUDO tee /etc/systemd/system/fidx-lite.service >/dev/null <<UNIT
 # Lite, the free small AI of the trader site. Made by deploy/setup-lite.sh. Check it with:  systemctl status fidx-lite
 [Unit]
@@ -60,7 +69,7 @@ Description=Fidxtrade Lite (Qwen3.5 $MODEL)
 After=network.target
 
 [Service]
-ExecStart=$LITE_DIR/llama-server -m $LITE_DIR/$MODEL.gguf --host 127.0.0.1 --port $PORT -c 40960 -np 3 --kv-unified -t $THREADS -tb $CPUS --jinja --reasoning-budget 0 --cache-ram 256$FAST
+ExecStart=$LITE_DIR/llama-server -m $LITE_DIR/$MODEL.gguf --host 127.0.0.1 --port $PORT -c 40960 -np 3 --kv-unified -t $THREADS -tb $CPUS --jinja --reasoning-budget 0 --cache-ram 256$FAST$LEARNED
 DynamicUser=yes
 Restart=always
 RestartSec=5
@@ -79,6 +88,9 @@ WantedBy=multi-user.target
 UNIT
 $SUDO systemctl daemon-reload; $SUDO systemctl enable -q fidx-lite; $SUDO systemctl restart fidx-lite
 for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break; sleep 2; done
+curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1
+}
+if ! start && [ -n "$LEARNED" ]; then echo "It does not start with our training. Going on without it."; LEARNED=""; start || true; fi
 curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null || { $SUDO journalctl -u fidx-lite -n 15 --no-pager; echo "Lite did not start. The site was not changed."; exit 1; }
 SPEED="$(curl -fsS "http://127.0.0.1:$PORT/v1/chat/completions" -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"Explain a stop loss in three sentences."}],"max_tokens":120,"chat_template_kwargs":{"enable_thinking":false}}' | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log((JSON.parse(s).timings?.predicted_per_second??0).toFixed(1)))')"
 echo "It writes $SPEED tokens a second here."
