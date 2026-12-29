@@ -2,7 +2,7 @@ import { readSaved, writeSaved } from './saved.js';
 import { createTyper } from './typer.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { CheckedOrder, CheckedPlan } from '@bwenge/core';
+import type { CheckedOrder, CheckedPlan, Leg } from '@bwenge/core';
 import type { Drawing, Timeframe } from '@bwenge/engine';
 import { asksView, explainApp, marksToDrawings, readApp, smallTalk, viewLine, type AppAct, type AppView } from '@bwenge/core';
 import { isSymbolId, takeMarket } from '@bwenge/data';
@@ -11,7 +11,7 @@ import { reloadMarkets } from './markets.js';
 import { mergeDrawings, parseDrawCommand } from './drawcmd.js';
 export interface AiLayer { drawings: Drawing[]; plan: CheckedPlan | null }
 export const EMPTY_LAYER: AiLayer = { drawings: [], plan: null };
-export interface AiMessage { /** The AI wrote first, about something that was planned. */ first?: boolean; /** The small AI wrote it. `more`: they also have the main one. */ lite?: { more: boolean; /** Why the main one did not answer. */ why?: string }; /** The person pressed Stop: what was written so far. */ stopped?: boolean; /** Set on an answer that Auto mode asked for (a new signal appeared). */ auto?: boolean; /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; /** Plans and orders, each with the market it was made for. The chart may show another one by now. */ plans?: Array<CheckedPlan & { symbol: string }>; proposals?: Array<CheckedOrder & { symbol: string; reason: string }>; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string; /** What to open to go on. */ wall?: Wall }
+export interface AiMessage { /** The AI wrote first, about something that was planned. */ first?: boolean; /** The small AI wrote it. `more`: they also have the main one. */ lite?: { more: boolean; /** Why the main one did not answer. */ why?: string }; /** The person pressed Stop: what was written so far. */ stopped?: boolean; /** Set on an answer that Auto mode asked for (a new signal appeared). */ auto?: boolean; /** Set on an answer that has just arrived, so the page can reveal it quickly instead of dropping it in. */ fresh?: boolean; role: 'user' | 'assistant'; text: string; steps?: string[]; /** Plans and orders, each with the market it was made for. The chart may show another one by now. */ /** Orders of the AI's decision, for the demo account. */ decisions?: Array<{ symbol: string; legs: Leg[] }>; plans?: Array<CheckedPlan & { symbol: string }>; proposals?: Array<CheckedOrder & { symbol: string; reason: string }>; /** Alerts the agent asked the server to watch for (or why it could not). */ alerts?: Array<{ ok: boolean; id?: string; text: string; email?: string | null; warning?: string }>; unverified?: string[]; error?: boolean; credits?: number; link?: string; /** What to open to go on. */ wall?: Wall }
 export interface Agent { verdict: 'buy' | 'sell' | 'wait'; headline: string; answer: string; signalId?: string; marketClosed?: boolean; credits?: number }
 export interface Account { owner: boolean; email: string; credits: { plan: string; wallet: number; dayUsed: number; dayLimit: number | null } | null }
 /** What the AI drew stays on the chart (per market, on this device) until it is cleared or replaced, and for at most a week. */
@@ -24,9 +24,9 @@ export function saveLayer(symbol: string, l: AiLayer, now = Date.now()) { try { 
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'bwenge' };
 
 /** The plans and orders in an answer, each with its own market. `asked` is the market the question was asked on. */
-export function madeFor(j: { symbol?: string; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { symbol?: string; reason: string }) | null; parts?: unknown }, asked: string): Pick<AiMessage, 'plans' | 'proposals'> {
-  const all = (Array.isArray(j.parts) ? j.parts : [j]) as Array<typeof j>, plans = all.flatMap((p) => (p.plan ? [{ ...p.plan, symbol: p.symbol ?? asked }] : [])), proposals = all.flatMap((p) => (p.proposal ? [{ ...p.proposal, symbol: p.proposal.symbol ?? p.symbol ?? asked }] : []));
-  return { ...(plans.length ? { plans } : {}), ...(proposals.length ? { proposals } : {}) };
+export function madeFor(j: { symbol?: string; plan?: CheckedPlan | null; proposal?: (CheckedOrder & { symbol?: string; reason: string }) | null; decision?: { symbol: string; legs: Leg[] } | null; parts?: unknown }, asked: string): Pick<AiMessage, 'plans' | 'proposals' | 'decisions'> {
+  const all = (Array.isArray(j.parts) ? j.parts : [j]) as Array<typeof j>, plans = all.flatMap((p) => (p.plan ? [{ ...p.plan, symbol: p.symbol ?? asked }] : [])), proposals = all.flatMap((p) => (p.proposal ? [{ ...p.proposal, symbol: p.proposal.symbol ?? p.symbol ?? asked }] : [])), decisions = all.flatMap((p) => (p.decision?.legs?.length ? [p.decision] : []));
+  return { ...(plans.length ? { plans } : {}), ...(proposals.length ? { proposals } : {}), ...(decisions.length ? { decisions } : {}) };
 }
 /** The AI analyst chat: asks the server (which holds the key and the engine's current view) and keeps the conversation. */
 export function useAi(symbol: string = 'XAUUSD') {

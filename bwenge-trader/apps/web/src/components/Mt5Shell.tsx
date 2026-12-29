@@ -42,7 +42,7 @@ export function Mt5Shell(p: Mt5Props) {
   type Item = [IconName, string, () => void, string?];
   const a = useAccess(), groups: Item[][] = [
     ...(a ? [[...(a.plan ? [['bolt', 'Plan', () => openWall('plans'), a.plan] as Item] : []), ['lock', 'AI keys', () => openWall('key'), keyText(a)] as Item, ...(a.admin ? [['chart', 'Admin', () => window.location.assign('/admin')] as Item] : [])]] : []),
-    [...(p.hasAi ? [['ai', 'Ask AI', () => p.setSub('ai')] as Item] : []), ['bolt', 'AI bot', () => p.setSub('bot')], ['folder', 'Chart memory', () => p.setSub('memory')], ['list', 'Agent log', () => p.setSub('runs')]],
+    [...(p.hasAi ? [['ai', 'Ask AI', () => p.setSub('ai')] as Item] : []), ['target', 'Decision', () => p.setSub('signal')], ['bolt', 'AI bot', () => p.setSub('bot')], ['folder', 'Chart memory', () => p.setSub('memory')], ['list', 'Agent log', () => p.setSub('runs')]],
     [['news', 'News', () => p.setSub('news')], ['calendar', 'Weekly brief', () => p.setSub('brief')], ['candle', 'Backtest', () => p.setSub('backtest')], ['clock', 'Signal log', () => p.setSub('log')], ['chart', 'Performance', () => p.setSub('stats')]],
     [['live', 'Broker', () => p.setSub('broker'), p.brokerState], ['dollar', 'Paper account', () => p.setSub('paper')], ['sliders', 'Strategies and risk', () => p.setSub('strategy')], ['news', 'Emails', () => p.setSub('mail')], ...(p.alerts.supported ? [['bell', 'Alerts', p.alerts.toggle, p.alerts.on ? 'On' : 'Off'] as Item] : []), ['layers', 'Classic layout', p.onSkin]],
   ];

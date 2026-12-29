@@ -23,3 +23,4 @@ export * from './regime.js';
 export * from './forecast.js';
 export * from './entries.js';
 export * from './judge.js';
+export * from './channel.js';

@@ -14,6 +14,8 @@ import { pack } from './stopLab.js';
 export const SOURCES: Record<string, string> = { XAUUSD: 'PAXGUSDT', EURUSD: 'EURUSDT', GBPUSD: 'GBPUSDT', BTCUSD: 'BTCUSDT', ETHUSD: 'ETHUSDT', SOLUSD: 'SOLUSDT', XRPUSD: 'XRPUSDT', BNBUSD: 'BNBUSDT' };
 const BASE = 'https://data-api.binance.vision/api/v3/klines', STEP = TF_MS.M15, PAGE = 1000, WEEK = 7 * 86_400_000; export const CUT = Date.UTC(2025, 0, 1);
 type Row = [number, number, number, number, number, number];
+/** Coins used only to check a rule on prices it was not made on. */
+export const MORE: Record<string, string> = Object.fromEntries(['DOGE', 'ADA', 'LINK', 'LTC', 'AVAX', 'NEAR', 'AAVE', 'SUI', 'ZEC'].map((c) => [`${c}USD`, `${c}USDT`]));
 export const fileOf = (dir: string, id: string) => join(dir, `${id}-M15.json.gz`);
 export const readRows = (file: string): Row[] => (existsSync(file) ? (JSON.parse(gunzipSync(readFileSync(file)).toString()) as Row[]) : []);
 const save = (file: string, rows: Row[]) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, gzipSync(JSON.stringify(rows))); };
@@ -22,7 +24,7 @@ export async function getHistory(id: string, file: string, o: { fetcher?: typeof
   const ask = o.fetcher ?? fetch, now = o.now ?? Date.now(), sleep = o.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))), rows = readRows(file), had = rows.length; let from = had ? rows.at(-1)![0] + STEP : 0, pages = 0;
   const page = async (start: number): Promise<Row[]> => {
     for (let go = 0; ; go++) {
-      const r = await ask(`${BASE}?symbol=${SOURCES[id]}&interval=15m&startTime=${start}&limit=${PAGE}`).catch(() => null);
+      const r = await ask(`${BASE}?symbol=${(SOURCES[id] ?? MORE[id])}&interval=15m&startTime=${start}&limit=${PAGE}`).catch(() => null);
       if (r?.ok) return ((await r.json()) as unknown[][]).map((x) => x.slice(0, 6).map(Number) as Row).filter((x) => x.every(Number.isFinite) && x[4] > 0 && x[0] + STEP <= now);
       if (go === 4) throw new Error(`${id}: the price history answered ${r?.status ?? 'nothing'}.`); await sleep(r?.status === 429 || r?.status === 418 ? 65_000 : 2000 * (go + 1));
     }

@@ -1,3 +1,4 @@
+import { DecisionOrders } from './DecisionCard.js';
 import { useEffect, useRef, useState } from 'react';
 import { px } from '../lib/markets.js';
 import { specOf } from '@bwenge/data';
@@ -29,7 +30,7 @@ export function OrderCard({ p, onConfirm }: { p: Order; onConfirm?: (p: Order) =
   </div>;
 }
 
-export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: Order) => Promise<string | null> }) {
+export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: Order) => Promise<string | null>; /** Puts the orders of a decision on the demo account. */ onDecide?: (path: string, body: object) => Promise<string | null> }) {
   const [gone, setGone] = useState<Record<string, boolean>>({});
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
@@ -57,6 +58,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnT
               {m.role === 'assistant' && !m.error ? <RichText text={m.text} /> : <p>{m.text}</p>}
               {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
               {m.plans?.map((p) => <div key={p.symbol} className={`planmini ${p.direction}`}><b>{p.direction === 'long' ? 'Buy' : 'Sell'}</b><span><em>Market</em>{specOf(p.symbol).name}</span><span><em>Entry</em>{px(p.symbol, p.entry)}</span><span><em>Stop</em>{px(p.symbol, p.stop)}</span><span><em>Target</em>{px(p.symbol, p.targets[0]!)}</span><span><em>RR</em>{p.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>)}
+              {onDecide && m.decisions?.map((d) => <DecisionOrders key={d.symbol} symbol={d.symbol} legs={d.legs} act={onDecide} />)}
               {m.proposals?.map((p) => <OrderCard key={p.symbol} p={p} {...(onConfirmOrder ? { onConfirm: onConfirmOrder } : {})} />)}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
               {m.lite && i === ai.messages.length - 1 && !ai.busy && <LiteLine more={m.lite.more} {...(m.lite.why ? { why: m.lite.why } : {})} onMain={() => void ai.ask(ai.messages[i - 1]?.text ?? '', { main: true })} />}
