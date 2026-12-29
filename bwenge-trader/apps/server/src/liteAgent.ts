@@ -12,7 +12,7 @@ export { marketIn };
 export interface Job { tool: string; input: Record<string, unknown> }
 export interface Route { jobs: Job[]; /** The results say it all: no model is needed to answer. */ exact: boolean }
 /** Tools whose result is already the answer. */
-const EXACT = new Set(['clear_drawings', 'set_watch', 'open_market', 'set_view', 'draw_levels', 'draw_trend', 'draw_fib', 'draw_marks', 'position_size', 'paper_order', 'auto_trade', 'plan_trade', 'signal_now', 'scan_markets', 'run_backtest', 'ask_price', 'market_state', 'why_move', 'news_effect', 'research', 'use_app', 'app_help', 'market_now', 'entry_alert', 'mail_signals', 'wait_trade', 'stop_pair', 'about_me', 'no_answer', 'forget', 'my_plan', 'write_first', 'other_market']);
+const EXACT = new Set(['clear_drawings', 'set_watch', 'open_market', 'set_view', 'draw_levels', 'draw_trend', 'draw_fib', 'draw_marks', 'position_size', 'paper_order', 'auto_trade', 'plan_trade', 'signal_now', 'scan_markets', 'run_backtest', 'ask_price', 'market_state', 'why_move', 'news_effect', 'research', 'use_app', 'app_help', 'market_now', 'entry_alert', 'mail_signals', 'wait_trade', 'stop_pair', 'about_me', 'no_answer', 'forget', 'my_plan', 'write_first']);
 /** These answer a "why" by themselves. */
 const FOUND = new Set(['ask_price', 'market_state', 'why_move', 'news_effect', 'research']);
 

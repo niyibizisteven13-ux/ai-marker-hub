@@ -5,22 +5,23 @@ export interface Turn { role: 'user' | 'assistant'; text: string }
 export interface SaidPlan { side: 'long' | 'short'; name: string; entry: number; stop: number; target: number; /** Answers given since. 0: it is the last thing that was said. */ ago: number }
 const n = (s: string) => Number(s.replace(/,/g, ''));
 /** The newest plan in the conversation, read from the answer it was told in. */
-export function lastPlan(history: Turn[], side?: 'long' | 'short'): SaidPlan | null {
+export function lastPlan(history: Turn[], side?: 'long' | 'short', name?: string): SaidPlan | null {
   const told = history.filter((h) => h.role === 'assistant').slice(-8).reverse();
-  for (const [ago, h] of told.entries()) { const m = /\*\*(Buy|Sell) ([^*\n,]{2,40}), waiting at ([\d.,]+)\*\*\s*\n[-*] Stop ([\d.,]+)\s*\n[-*] Target ([\d.,]*\d)/.exec(h.text); if (m && (!side || (m[1] === 'Buy') === (side === 'long'))) return { side: m[1] === 'Buy' ? 'long' : 'short', name: m[2]!, entry: n(m[3]!), stop: n(m[4]!), target: n(m[5]!), ago }; }
+  // One answer can hold a plan for each of several markets: then the one that was asked for counts.
+  for (const [ago, h] of told.entries()) { const all = [...h.text.matchAll(/\*\*(Buy|Sell) ([^*\n,]{2,40}), waiting at ([\d.,]+)\*\*\s*\n[-*] Stop ([\d.,]+)\s*\n[-*] Target ([\d.,]*\d)/g)].filter((m) => !side || (m[1] === 'Buy') === (side === 'long')), m = all.find((x) => x[2] === name) ?? all[0]; if (m) return { side: m[1] === 'Buy' ? 'long' : 'short', name: m[2]!, entry: n(m[3]!), stop: n(m[4]!), target: n(m[5]!), ago }; }
   return null;
 }
 const ASK = /^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|please|pls|now|then|and|so|great|good|can you|could you|will you|let'?s|just|go ahead(?: and)?)[ ,]+)*/;
 /** A request that only makes sense after what was said before: "do a buy too", "sell it when it gets there", "move the stop to 3605". Null when it stands alone. */
 export function followUp(typed: string, history: Turn[], name: string): Route | null {
-  const p = lastPlan(history), t = typed.toLowerCase().replace(/\s+/g, ' ').trim(), words = t.split(' ').length; if (!p || p.name !== name || words > 18 || /\b(?:why|explain|backtest|should i|signals?)\b/.test(t)) return null;
+  const p = lastPlan(history, undefined, name), t = typed.toLowerCase().replace(/\s+/g, ' ').trim(), words = t.split(' ').length; if (!p || p.name !== name || words > 18 || /\b(?:why|explain|backtest|should i|signals?)\b/.test(t)) return null;
   const go = (tool: string, input: Job['input']): Route => ({ jobs: [{ tool, input }], exact: true }), same = { direction: p.side, entry: p.entry, stop: p.stop, target: p.target }, rest = t.replace(ASK, ''), sides = [...new Set([...t.matchAll(/\b(buy|long|sell|short)\b/g)].map((m) => (m[1] === 'buy' || m[1] === 'long' ? 'long' : 'short')))];
   const tell = /\b(?:tell|alert|notify|e-?mail|remind|message|ping|let me know)\b/.test(t), when = /\b(?:when|once|if|as soon as|after)\b.*\b(?:reach\w*|hits?|gets?|touch\w*|comes?|arriv\w*|there|target|entry)\b/.test(t), digits = /\d{2,}/.test(t);
   if (tell && !digits && p.ago < 3 && /\b(?:it|there|entry|price|that|this)\b/.test(t)) return go('set_watch', { at: 'plan', price: p.entry });
   const part = (re: string) => { const m = new RegExp(String.raw`\b(?:${re})\b\D{0,16}?(\d[\d,]*(?:\.\d+)?)`).exec(t); return m ? n(m[1]!) : undefined; }, stop = part('stop(?: ?loss)?|sl'), target = part('target|tp|take ?profit'), entry = part('entry|enter at');
   if (p.ago < 3 && (stop ?? target ?? entry) !== undefined && /\b(?:move|change|make|set|put|use|with|raise|lower|tighten|widen|but)\b/.test(t)) return go('plan_trade', { given: { ...same, ...(entry ? { entry } : {}), ...(stop ? { stop } : {}), ...(target ? { target } : {}) } });
   if (digits || tell) return null;
-  if (p.ago < 3 && when && /\b(?:sell|buy|enter|open|close|exit|take|place|execute|trade|do it|get (?:in|out))\b/.test(t)) { const named = sides.length === 1 && sides[0] !== p.side && !/\btarget\b/.test(t) ? lastPlan(history, sides[0]) : null, use = named && named.name === name && named.ago < 3 ? named : p; return go('wait_trade', { direction: use.side, entry: use.entry, stop: use.stop, target: use.target }); }
+  if (p.ago < 3 && when && /\b(?:sell|buy|enter|open|close|exit|take|place|execute|trade|do it|get (?:in|out))\b/.test(t)) { const named = sides.length === 1 && sides[0] !== p.side && !/\btarget\b/.test(t) ? lastPlan(history, sides[0], name) : null, use = named && named.name === name && named.ago < 3 ? named : p; return go('wait_trade', { direction: use.side, entry: use.entry, stop: use.stop, target: use.target }); }
   if (p.ago === 0 && (/^(?:place|take|open|execute|enter|confirm|activate|do|start|use|follow|trade|buy|sell|set) (?:it|this|that|(?:the|this|that) (?:trade|order|plan|idea|position|one|entry))\b/.test(rest) || (words <= 3 && /^(?:do it|go ahead|yes(?: please)?|yes do it|let'?s do it)$/.test(t.replace(/[.!,]/g, ''))))) return go('wait_trade', same);
   if (/\b(?:the )?(?:other side|opposite(?: side)?|reverse (?:it|that)|other way)\b/.test(t)) return go('plan_trade', { direction: p.side === 'long' ? 'short' : 'long' });
   if (words <= 10 && sides.length === 1 && (/\b(?:also|too|as well|instead|what about|how about|and|another)\b/.test(t) || /^(?:do|make|plan|give|show|find|a|the)\b.*\b(?:buy|long|sell|short)\b/.test(rest))) return go('plan_trade', { direction: sides[0]! });

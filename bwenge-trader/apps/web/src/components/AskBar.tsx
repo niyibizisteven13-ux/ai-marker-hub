@@ -34,7 +34,7 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools, left, quiet }: { /** A
             {answer?.link && <a className="upgrade" href={answer.link} target="_blank" rel="noopener noreferrer">Renew credits</a>}
             {answer?.unverified && answer.unverified.length > 0 && <span className="flag" title={`Not levels from the engine: ${answer.unverified.join(', ')}`}><Icon name="info" size={12} /> check prices</span>}
           </div>
-          {answer && <button className="ib" onClick={onOpenChat} aria-label={answer.proposal ? 'Review order' : 'Open chat'} title={answer.proposal ? 'Review order' : 'Open chat'}><Icon name="expand" size={14} /></button>}
+          {answer && <button className="ib" onClick={onOpenChat} aria-label={answer.proposals ? 'Review order' : 'Open chat'} title={answer.proposals ? 'Review order' : 'Open chat'}><Icon name="expand" size={14} /></button>}
           {answer && <button className="ib" onClick={() => { setOpen(false); input.current?.focus(); }} aria-label="Close answer" title="Close"><Icon name="x" size={14} /></button>}
         </div>
       )}
