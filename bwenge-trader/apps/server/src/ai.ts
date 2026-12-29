@@ -279,6 +279,8 @@ export function createAnalyst(o: AiOptions) {
     };
   }
   /** One job for Lite. `fact` is what the model is told, `say` what the person is told when no model is needed. */
+  /** No price, or only one saved long ago (just after a restart) while the market is open: then the data is loaded before anything is said. */
+  const stale = (id: SymbolId) => { const r = o.getRun(id); return !r?.price || (o.getPrice !== undefined && o.getPrice(id) === undefined && statusFor(id, now()).open && now() - (r.updatedAt || 0) > 20 * 60_000); };
   /** What a question asks of the news. Null: it is about something else, and everything goes on as before. */
   async function newsFor(q: string, said: string, here: SymbolId, history: LiteTurn[]): Promise<(Told & { /** One story, and not a list. */ one: boolean }) | null> {
     const room = o.news!, one = (t: Told | null) => (t ? { ...t, one: t.fact.startsWith('A NEWS STORY') } : null); if (!isEnglish(q) && !NEWSY.test(q) && !room.pasted(q)) return null; if (room.pasted(q)) return one(await room.ask(q, here, said));
@@ -424,7 +426,7 @@ export function createAnalyst(o: AiOptions) {
       const sp = specOf(symbol);
       const q = question.replace(/\s+/g, ' ').trim().slice(0, 2000); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.'); gate(ip); keep(user, noAddress(q));
       const parts = settled ? null : await namedMarkets(noAddress(q), sp.id); if (typeof parts === 'string') { live.onText?.(parts); return { answer: parts, unverified: [], steps: [] }; } if (parts) return eachMarket(parts, (p, onText) => this.agent(p.q, history, ip, p.symbol, onStep, user, { ...live, onText }, true), live.onText);
-      if (!o.getRun(sp.id)?.price) await o.ensureData?.(sp.id).catch(() => {});
+      if (stale(sp.id)) await o.ensureData?.(sp.id).catch(() => {});
       const b = bench(sp, user, onStep), spent: Spent = { input: 0, output: 0 };
       const messages: ClaudeMessage[] = [...recentTurns(history, KEEP).map((h) => ({ role: h.role, content: h.text })), { role: 'user', content: `${live.view ? `ON THEIR SCREEN NOW: ${live.view}\n\n` : ''}${aboutPerson(user, sp.id, q)}` }];
       let answer = '';
@@ -444,7 +446,7 @@ export function createAnalyst(o: AiOptions) {
     async chat(question: string, history: AiTurn[], ip: string, symbol?: string, live: Live = {}): Promise<AiReply> {
       const sp = specOf(symbol);
       const q = question.replace(/\s+/g, ' ').trim().slice(0, 500); if (q.length < 2) throw new AiError('EMPTY', 'Ask a question first.'); gate(ip);
-      if (!o.getRun(sp.id)?.price) await o.ensureData?.(sp.id).catch(() => {});
+      if (stale(sp.id)) await o.ensureData?.(sp.id).catch(() => {});
       const ctx = buildContext(o.getRun(sp.id), now(), sp.id), dn = o.dataNote?.(sp.id); if (dn) ctx.text = `${dn}\n${ctx.text}`; const nl = sp.full ? o.getNewsLine?.(now()) : undefined; if (nl) ctx.text += `\n${nl}`; const tl = o.getTechLine?.(sp.id); if (tl) ctx.text += `\n${tl}`; const story = o.news ? await newsFor(q, history.at(-1)?.role === 'assistant' ? history.at(-1)!.text : '', sp.id, history.map((h) => ({ role: h.role, text: h.text }))) : null; if (story) ctx.text += `\n${story.fact}`; return ask(`CONTEXT (from the rules engine):\n${ctx.text}\n\nUSER QUESTION:\n${q}`, history, ctx.allowed, forSymbol(SYSTEM, sp), live);
     },
     /**
@@ -470,7 +472,7 @@ export function createAnalyst(o: AiOptions) {
       const known = x.jobs?.length || story ? null : lookUp(q, history);
       if (known && !x.jobs && (known.whole || known.unknown)) { if (lite.spent(user)) throw new AiError('LIMIT', 'That is all from Lite today. It is back tomorrow.'); lite.counted(user); const answer = known.unknown ? UNKNOWN : known.facts[0]!.text; x.onText?.(answer); return { answer, unverified: [], steps: ['Looked it up'], usage: { model: 'lite', input: 0, output: 0 } }; }
       // What the news says, word for word as it was read. A question about it is then answered from that story.
-      if (!o.getRun(sp.id)?.price) await o.ensureData?.(sp.id).catch(() => {});
+      if (stale(sp.id)) await o.ensureData?.(sp.id).catch(() => {});
       const b = bench(sp, user, x.onStep, x.sees);
       // "Add RSI and tell me if it is stretched": the first half is done now, the second is the question.
       if (x.agent && !x.jobs) { const app = readApp(q, takeMarket, b.t); if (app.acts.length && app.rest) { lead = `${b.app(app.acts)}\n\n`; q = app.rest; x.onText?.(lead); } }

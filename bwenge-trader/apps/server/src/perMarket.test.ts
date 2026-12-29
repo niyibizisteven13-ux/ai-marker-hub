@@ -47,6 +47,10 @@ describe('orders keep their market', () => {
     const l = createLite({ url: 'http://x', fetcher: (async () => new Response('ok')) as unknown as typeof fetch }); await l.check(); l.stop(); const ai = createAnalyst({ apiKey: 'k', getPrice: () => 87_700, getRun: (s) => runOf(s ?? 'XAUUSD'), getCandles: (_tf, s) => bars(at(s ?? 'XAUUSD')), now: () => WED });
     expect((await ai.lite(l, 'buy bitcoin', [], 'XAUUSD', 'u', { agent: true })).proposal).toMatchObject({ symbol: 'BTCUSD', entry: 87_700 });
   });
+  it('a price saved long ago is loaded again before an order is made from it', async () => {
+    const l = createLite({ url: 'http://x', fetcher: (async () => new Response('ok')) as unknown as typeof fetch }); await l.check(); l.stop(); let price = 88_000, seen = WED - 3_600_000, loads = 0;
+    const ai = createAnalyst({ apiKey: 'k', getPrice: () => undefined, getRun: () => ({ ...runOf('BTCUSD'), price, updatedAt: seen }), getCandles: () => bars(price), ensureData: async () => { loads++; price = 87_000; seen = WED; }, now: () => WED }), r = await ai.lite(l, 'buy it', [], 'BTCUSD', 'u', { agent: true }); expect(loads).toBe(1); expect(r.proposal?.entry).toBe(87_000);
+  });
   it('an alert for another market is set on that market', async () => { const r = await (await lite())('alert me when bitcoin reaches 90000'); expect(r).toMatchObject({ symbol: 'BTCUSD', watches: [{ kind: 'above', price: 90_000 }] }); expect(r.ui).toBeUndefined(); });
   it('"sell it when it gets there" uses the plan of the market on the chart', () => {
     const say = (n: string, a: number, b: number, c: number) => `**Buy ${n}, waiting at ${a}**\n- Stop ${b}\n- Target ${c}`, h = [{ role: 'assistant' as const, text: `### Gold\n${say('Gold', 3490, 3480, 3510)}\n\n### Bitcoin\n${say('Bitcoin', 87000, 86000, 89000)}` }];
