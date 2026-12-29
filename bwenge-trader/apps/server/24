@@ -1,0 +1,4 @@
+import type { Methods } from './thesis.js';
+
+/** How each method did, written by channelLab.ts on 2026-12-29. Never typed by hand. */
+export const METHODS: Methods = {"breakout":{"commodities":{"before":{"n":47,"won":0.277,"r":-0.006,"give":0.434,"worst":8.255},"since":{"n":21,"won":0.476,"r":0.404,"give":0.895,"worst":4.395},"markets":["XAUUSD"]},"forex":{"before":{"n":103,"won":0.243,"r":-0.227,"give":0.258,"worst":26.204},"since":{"n":25,"won":0.24,"r":-0.412,"give":0.268,"worst":10.294},"markets":["EURUSD","GBPUSD"]},"crypto":{"before":{"n":1201,"won":0.396,"r":0.478,"give":0.234,"worst":33.924},"since":{"n":419,"won":0.358,"r":0.227,"give":0.361,"worst":26.219},"markets":["BTCUSD","ETHUSD","SOLUSD","XRPUSD","BNBUSD","DOGEUSD","ADAUSD","LINKUSD","LTCUSD","AVAXUSD","NEARUSD","AAVEUSD","SUIUSD","ZECUSD"]}}};

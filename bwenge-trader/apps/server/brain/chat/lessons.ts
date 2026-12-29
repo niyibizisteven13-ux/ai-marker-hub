@@ -139,7 +139,7 @@ for (let n = 0, tries = 0; n < 260 && tries < 900; tries++) { const x = one(mome
 
 // Which tool. Several requests make one lesson, because the fixed rules before them are long.
 const NAMES: Array<[string, string[]]> = [['XAUUSD', ['gold', 'xau']], ['XAGUSD', ['silver']], ['EURUSD', ['eurusd', 'euro dollar']], ['GBPUSD', ['gbpusd', 'the pound']], ['USDJPY', ['usdjpy', 'dollar yen']], ['BTCUSD', ['bitcoin', 'btc']], ['ETHUSD', ['ethereum', 'eth']], ['SOLUSD', ['solana', 'sol']], ['TSLA', ['tesla']], ['NVDA', ['nvidia']], ['AAPL', ['apple']], ['US500', ['s&p 500', 'sp500']], ['US100', ['nasdaq']]], picks: Array<[string, string]> = [];
-for (const [tools, asks, more = {}] of ASKS) for (const ask of asks) for (let n = 0; n < (more.market || more.price ? 9 : 5); n++) {
+for (const [tools, asks, more = {}] of ASKS) for (const ask of asks) for (let n = 0; n < (more.market || more.price ? 9 : 6); n++) {
   const [id, names] = one(NAMES), p = one(['2412', '3580.5', '64500', '1.0920', '182.4', '4150', '71000', '3655']), q = typed(ask.replace('{m}', one(names)).replace('{id}', id.toLowerCase()).replace('{p}', p)); if (inExam(q)) { miss('in the exam'); continue; }
   const line = { tools: tools.split(' ').filter(Boolean), ...(more.market ? { market: id } : {}), ...(more.tf ? { timeframe: more.tf } : {}), ...(more.price ? { price: Number(p) } : {}), ...(more.do ? { do: more.do } : {}) }, got = cleanPlan(JSON.stringify(line), q, { symbol: 'XAUUSD', price: 3580 }).jobs; if (line.tools.length && !got.length) { miss(`tools: ${tools} is dropped by the app`); if (process.env.WHY) console.log(q, line); } picks.push([q, JSON.stringify(line)]);
 }

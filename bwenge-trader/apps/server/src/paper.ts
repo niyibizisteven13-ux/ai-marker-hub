@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { advanceSignal, CHANNEL, channelPlan, channelStop, resultR, type Candle, type ChannelLevels, type Signal } from '@bwenge/engine';
-import { planToSignal, suggestedLots, type CheckedOrder, type CheckedPlan, type Leg } from '@bwenge/core';
+import { advanceSignal, TF_MS, CHANNEL, channelPlan, channelStop, resultR, type Candle, type ChannelLevels, type Signal } from '@bwenge/engine';
+import { planToSignal, suggestedLots, type CheckedOrder, type CheckedPlan, type Frame, type Leg } from '@bwenge/core';
+import { SPAN } from './thesis.js';
 import { lotValue, specOf } from '@bwenge/data';
 import { explainOutcome, type TradeContext } from './lessons.js';
 
@@ -69,7 +70,7 @@ export class PaperBook {
   /** The two waiting orders of one break are one trade: only one of them can fill. */
   private openCount(a: PaperAccount) { const on = a.orders.filter((o) => o.status === 'pending' || o.status === 'open'), pairs = new Set<string>(); return on.filter((o) => { if (o.tag !== BREAK || o.status !== 'pending' || !o.stop) return true; if (pairs.has(o.stop.setup)) return false; pairs.add(o.stop.setup); return true; }).length; }
   /** What the AI's decision has to know about one account. */
-  standing(user: string) { const a = this.account(user); return { trades: a.orders.filter((o) => o.source === 'ai' && (o.status === 'pending' || o.status === 'open')).map((o) => ({ symbol: symbolOf(o), side: o.signal.direction, status: o.status as 'open' | 'pending', stop: o.signal.stopLoss, broken: o.tag === BREAK })), full: this.openCount(a) >= MAX_OPEN, resting: this.resting(user), done: a.orders.filter((o) => o.tag === BREAK && o.status === 'closed' && o.outcome !== 'expired' && Math.floor((o.closedAt ?? 0) / 86_400_000) === Math.floor(this.now() / 86_400_000)).map((o) => symbolOf(o)) }; }
+  standing(user: string) { const a = this.account(user); return { trades: a.orders.filter((o) => o.source === 'ai' && (o.status === 'pending' || o.status === 'open')).map((o) => ({ symbol: symbolOf(o), side: o.signal.direction, status: o.status as 'open' | 'pending', stop: o.signal.stopLoss, broken: o.tag === BREAK, frame: o.signal.timeframe })), full: this.openCount(a) >= MAX_OPEN, resting: this.resting(user), done: a.orders.filter((o) => o.tag === BREAK && o.status === 'closed' && o.outcome !== 'expired' && Math.floor((o.closedAt ?? 0) / TF_MS[o.signal.timeframe]) === Math.floor(this.now() / TF_MS[o.signal.timeframe])).map((o) => `${symbolOf(o)}|${o.signal.timeframe}`) }; }
 
   /** Starts following a signal. Returns the order, or a reason it was not taken. */
   follow(user: string, source: PaperSource, signal: Signal, lastCandleTime: number, ctx?: TradeContext, tag?: string, lots?: number): PaperOrder | 'duplicate' | 'full' | 'too_big' {
@@ -108,16 +109,18 @@ export class PaperBook {
     const setup = `${o.source}-${t}`, leg = (long: boolean, x: { entry: number; stop: number; target: number }) => this.waitStop(user, { side: long ? 'buy' : 'sell', ...x, ...(o.lots ? { lots: o.lots } : {}), symbol: o.symbol, timeframe: tf, why: ASKED, tag: 'stops', setup, oco: !!o.pair, expires: t + WAIT_MS, holdMs: 8 * 86_400_000, spread: spec.spread, slip: spec.slippage, source: o.source }, t, ctx);
     const one = leg(o.direction === 'long', o); if (typeof one === 'string' || !o.pair) return one; const two = leg(o.direction !== 'long', o.pair); if (typeof two === 'string') { this.takeOff(user, one.id, 'The other order could not be made.'); return two; } return one;
   }
-  /** The orders of the AI's decision: one on each side of the last 20 days, or one side when it is breaking now. When one fills, the other is taken off. They wait a month, and `renew` moves them every day. */
-  breakout(user: string, symbol: string, legs: Leg[], ctx?: TradeContext): PaperOrder[] | 'full' | 'too_big' | 'busy' {
+  /** The orders of the AI's decision: one on each side of the last 20 candles, or one side when it is breaking now. When one fills, the other is taken off. They wait for 30 candles, and `renew` moves them with every new one. */
+  breakout(user: string, symbol: string, legs: Leg[], ctx?: TradeContext, frame: Frame = 'D1'): PaperOrder[] | 'full' | 'too_big' | 'busy' {
     if (!legs.length || this.aiTrades(user, symbol).length) return 'busy'; if (this.openCount(this.account(user)) >= MAX_OPEN) return 'full'; const t = this.now(), sp = specOf(symbol), made: PaperOrder[] = [];
-    for (const l of legs) { const r = this.waitStop(user, { ...l, symbol, timeframe: 'D1', why: l.side === 'buy' ? 'Above the highest price of 20 days' : 'Below the lowest price of 20 days', tag: BREAK, setup: `break-${symbol}-${t}`, oco: legs.length > 1, expires: t + 30 * 86_400_000, holdMs: CHANNEL.days * 86_400_000, spread: sp.spread, slip: sp.slippage, source: 'ai' }, t, ctx); if (typeof r === 'string') { for (const x of made) this.takeOff(user, x.id, 'The other order could not be made.'); return r === 'duplicate' ? 'busy' : r; } r.stop!.first = l.stop; made.push(r); }
+    for (const l of legs) { const r = this.waitStop(user, { ...l, symbol, timeframe: frame, why: `${l.side === 'buy' ? 'Above the highest' : 'Below the lowest'} price of ${SPAN[frame]}`, tag: BREAK, setup: `break-${symbol}-${t}`, oco: legs.length > 1, expires: t + 30 * TF_MS[frame], holdMs: CHANNEL.days * TF_MS[frame], spread: sp.spread, slip: sp.slippage, source: 'ai' }, t, ctx); if (typeof r === 'string') { for (const x of made) this.takeOff(user, x.id, 'The other order could not be made.'); return r === 'duplicate' ? 'busy' : r; } r.stop!.first = l.stop; made.push(r); }
     this.save(); return made;
   }
-  /** After another day: waiting orders go to the new edges, and the stop of an open trade follows. Returns how many changed. */
-  renew(symbol: string, l: ChannelLevels): number {
+  /** The shorter candles that orders of the decision hang on, in every account. */
+  following(): Array<{ symbol: string; frame: Frame }> { const m = new Map<string, { symbol: string; frame: Frame }>(); for (const a of Object.values(this.accounts)) for (const o of a.orders) if (o.tag === BREAK && (o.status === 'pending' || o.status === 'open') && o.signal.timeframe !== 'D1') m.set(`${symbolOf(o)}|${o.signal.timeframe}`, { symbol: symbolOf(o), frame: o.signal.timeframe as Frame }); return [...m.values()]; }
+  /** After another candle: waiting orders go to the new edges, and the stop of an open trade follows. Returns how many changed. */
+  renew(symbol: string, l: ChannelLevels, frame: Frame = 'D1'): number {
     let n = 0; const d = 10 ** specOf(symbol).decimals, r = (x: number) => Math.round(x * d) / d; for (const a of Object.values(this.accounts)) for (const o of a.orders) {
-      if (o.tag !== BREAK || !o.stop || symbolOf(o) !== symbol) continue; const s = o.signal;
+      if (o.tag !== BREAK || !o.stop || symbolOf(o) !== symbol || o.signal.timeframe !== frame) continue; const s = o.signal;
       if (o.status === 'open') { const stop = r(channelStop(l, s.direction, s.stopLoss)); if (stop === s.stopLoss) continue; o.signal = Object.freeze({ ...s, stopLoss: stop }); n++; continue; } if (o.status !== 'pending') continue;
       const p = channelPlan(l, s.direction), entry = r(p.entry), stop = r(p.stop), target = r(p.target); if (entry === s.entryPrice && stop === s.stopLoss) continue; const contract = lotValue(symbol, entry), fit = suggestedLots(this.balance(a), a.riskPercent, entry, stop, { contractSize: contract, lotStep: specOf(symbol).lotStep }); if (!(target > 0) || !(stop > 0) || fit.tooBig || !(fit.lots > 0)) continue;
       o.signal = Object.freeze({ ...s, entryPrice: entry, stopLoss: stop, invalidationLevel: stop, takeProfits: Object.freeze([target]) }) as Signal; o.stop.level = entry; o.stop.first = stop; o.lots = fit.lots; o.riskAmount = r2(fit.lots * Math.abs(entry - stop) * contract); n++;

@@ -11,5 +11,8 @@ export interface Check { ask: string; ok: 'yes' | 'no' | 'note'; say: string }
 export interface Tested { n: number; won: number; /** Average result for each 1 at risk. */ r: number; give: number }
 export interface Method { id: string; name: string; /** `trial`: good enough for paper money. `failed`: tried and lost. `untested`: never tried here. */ status: 'trial' | 'failed' | 'untested'; say: string; before?: Tested; since?: Tested }
 export interface Leg { side: 'buy' | 'sell'; entry: number; stop: number; target: number }
+/** The candles a decision is made on. Each has its own test. */
+export type Frame = 'D1' | 'H4' | 'H1';
+export const FRAMES: Frame[] = ['D1', 'H4', 'H1'], FRAME_NAME: Record<Frame, string> = { D1: 'Day', H4: '4 hours', H1: '1 hour' };
 export type Decision = 'buy' | 'sell' | 'wait' | 'hold' | 'none';
-export interface Thesis { symbol: string; name: string; group: string; at: number; price: number | null; decision: Decision; /** One sentence. */ why: string; /** What this market is and what it costs. */ facts: string[]; reports: Report[]; scenarios: Scenario[]; methods: Method[]; /** The orders of the decision. */ legs: Leg[]; checks: Check[] }
+export interface Thesis { symbol: string; name: string; group: string; at: number; price: number | null; decision: Decision; frame: Frame; /** How the method did on each size of candle here: average result for each 1 at risk since 2025. Empty where nothing passed. */ frames: Array<{ frame: Frame; since: number }>; /** One sentence. */ why: string; /** What this market is and what it costs. */ facts: string[]; reports: Report[]; scenarios: Scenario[]; methods: Method[]; /** The orders of the decision. */ legs: Leg[]; checks: Check[] }
