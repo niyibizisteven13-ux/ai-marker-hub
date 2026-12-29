@@ -8,7 +8,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 p = argparse.ArgumentParser(); p.add_argument('model'); p.add_argument('lessons'); p.add_argument('keep')
 p.add_argument('--hours', type=float, default=3.0); p.add_argument('--epochs', type=float, default=2.0); p.add_argument('--rank', type=int, default=8); p.add_argument('--lr', type=float, default=2e-4)
-p.add_argument('--tokens', type=int, default=6000, help='tokens in one batch'); p.add_argument('--gather', type=int, default=4, help='batches in one step'); p.add_argument('--every', type=int, default=50); p.add_argument('--kind', choices=['fp32', 'bf16', 'fp16'], help='left out, the machine decides'); p.add_argument('--longest', type=int, default=4096)
+p.add_argument('--tokens', type=int, default=6000, help='tokens in one batch'); p.add_argument('--gather', type=int, default=4, help='batches in one step'); p.add_argument('--every', type=int, default=50); p.add_argument('--kind', choices=['fp32', 'bf16', 'fp16'], help='left out, the machine decides'); p.add_argument('--start', default='', help='an earlier keep folder to build on'); p.add_argument('--longest', type=int, default=4096)
 o = p.parse_args(); os.makedirs(o.keep, exist_ok=True); random.seed(7); torch.manual_seed(7); gpu = torch.cuda.is_available(); where = 'cuda' if gpu else 'cpu'
 # A T4 has no real bf16: there half precision needs its losses scaled.
 kind = torch.float32 if not gpu else torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
@@ -70,6 +70,9 @@ def save():
     torch.save({'net': get_peft_model_state_dict(net), 'opt': opt.state_dict(), 'scale': scale.state_dict(), 'step': step, 'spent': spent, 'best': best, 'before': before, 'total': total}, saved + '.part'); os.replace(saved + '.part', saved)
 if os.path.exists(saved):
     k = torch.load(saved, map_location='cpu', weights_only=True); set_peft_model_state_dict(net, k['net']); opt.load_state_dict(k['opt']); scale.load_state_dict(k['scale']); step, spent, best, before, total = k['step'], k['spent'], k['best'], k['before'], k['total']; print(f'Going on from step {step} of {total}.', flush=True)
+elif o.start and os.path.exists(f'{o.start}/best/adapter_model.safetensors'):
+    from safetensors.torch import load_file
+    set_peft_model_state_dict(net, load_file(f'{o.start}/best/adapter_model.safetensors')); print('Building on what was learned before.', flush=True)
 began = time.time()
 def wider():
     """Half precision overflowed. bf16 has room for larger numbers. Slower on a T4, but it learns."""
@@ -80,7 +83,7 @@ def wider():
 if before is None:
     before = judge()
     if not math.isfinite(before): wider(); before = judge()
-    print(f'Before any training, the error on the test lessons is {before:.3f}.', flush=True)
+    print(f'Before this training, the error on the test lessons is {before:.3f}.', flush=True)
     judging = time.time() - began
 else: judging = 0.0
 bad = 0
