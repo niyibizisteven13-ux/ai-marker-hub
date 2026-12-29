@@ -26,7 +26,7 @@ import { PLACES, readAd, type Place } from './ads.js';
 import { createDesk, type DeskOptions } from './desk.js';
 import type { Admin } from './admin.js';
 import { createFront, type FrontOptions } from './front.js';
-import { page, restPage, signPage } from './pages.js';
+import { page, tradePage, restPage, signPage } from './pages.js';
 import type { Switch } from './control.js';
 import { describe as describeWatch, Watches } from './watches.js';
 import { screen } from './screener.js';
@@ -102,6 +102,7 @@ export interface AppOptions {
   brain?: BrainApi;
   /** Every market at a glance: price, change, live signal and measured record. */ board?: { rows(): BoardRow[] };
   /** Headlines as they arrive, and the calendar's coming events. */ wire?: { list(limit?: number): WireItem[]; status(): { at: number; feeds: number }; events(): Array<{ time: number; title: string; country: string; impact: string; forecast?: string; previous?: string }> };
+  /** Demo trades confirmed from an email. */ confirm?: import('./mailConfirm.js').MailConfirm;
   /** Why markets moved and what news did to them. */ mind?: import('./newsMind.js').NewsMind; /** Emails people switch on for themselves. */ mailAlerts?: import('./mailAlerts.js').MailAlerts; /** Where the owner's own go: they sign in without an address. */ ownerEmail?: string;
   /** The numbers behind NFP, CPI and the like. */ macro?: import('./macro.js').Macro; /** The pictures of the stories. */ pictures?: import('./pictures.js').Pictures; /** What a headline may do to prices, by the AI. */ reads?: import('./newsread.js').NewsReader;
   /** People, signing in by email and Google, and money. */ accounts?: import('./accounts.js').Accounts; google?: FrontOptions['google']; sendCode?: FrontOptions['sendCode']; pay?: import('./pay.js').Pay; business?: FrontOptions['business']; health?: DeskOptions['health'];
@@ -319,7 +320,7 @@ export function createApp(opts: AppOptions) {
       return json(res, 200, { ...rest, ...(alerts?.length ? { alerts } : {}), ...(credits !== null ? { credits } : {}) }); };
     try {
       const wantsStream = String(req.headers.accept ?? '').includes('application/x-ndjson'), line = (o: object) => { if (res.writableEnded || res.destroyed) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP }); res.write(`${JSON.stringify(o)}\n`); };
-      const mine = me?.e || (user === 'owner' || user === 'local' ? opts.ownerEmail ?? '' : ''), view = viewLine(body?.view, isSymbolId), live = { signal: gone.signal, ...(view ? { view } : {}), mail: { can: !!opts.canEmail?.(me?.e), to: mine, ...(opts.mailAlerts && mine ? { signals: (id: SymbolId) => { const acc = opts.accounts?.get(user), was = opts.mailAlerts!.get(user); if (acc && !acc.proved && user !== 'owner') return false; return !!opts.mailAlerts!.set(user, mine, { ...was, signals: true, markets: was.signals && !was.markets.length ? [] : [...new Set([...was.markets, id])] }); } } : {}) }, ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
+      const mine = me?.e || (user === 'owner' || user === 'local' ? opts.ownerEmail ?? '' : ''), view = viewLine(body?.view, isSymbolId), live = { signal: gone.signal, ...(view ? { view } : {}), mail: { can: !!opts.canEmail?.(me?.e), to: mine, ...(opts.mailAlerts && mine ? { signals: (id: SymbolId) => { const acc = opts.accounts?.get(user), was = opts.mailAlerts!.get(user); if (acc && !acc.proved && user !== 'owner') return false; return !!opts.mailAlerts!.set(user, mine, { ...was, signals: true, markets: was.signals && !was.markets.length ? [] : [...new Set([...was.markets, id])] }); }, plans: (id: SymbolId) => { const acc = opts.accounts?.get(user), was = opts.mailAlerts!.get(user); if (acc && !acc.proved && user !== 'owner') return false; return !!opts.mailAlerts!.set(user, mine, { ...was, plans: true, markets: !was.markets.length ? [] : [...new Set([...was.markets, id])] }); } } : {}) }, ...(wantsStream ? { onText: (text: string) => { wrote += text.length; line({ text }); } } : {}) };
       if (lite) {
         const more = { lite: { more: lite.more, ...(lite.why ? { why: lite.why } : {}) } }, sees = (id: string) => !opts.access || opts.access.sees(user, id), as = (r: Awaited<ReturnType<Analyst['chat']>>) => ({ ...r, ...more }) as Awaited<ReturnType<Analyst['chat']>>;
         if (path === '/api/ai/analyse') { asked = 'Analyse now'; const r = brain.call(symbol, (id) => sees(id) || !!opts.access?.openSignal(user, id)); return r === 'shut' ? json(res, 402, { error: 'Your free signal is used.', wall: 'signal' }) : await finish(as(r), 'analyse'); }
@@ -549,7 +550,11 @@ export function createApp(opts: AppOptions) {
       if (path === '/stop-emails' && opts.mailAlerts && (req.method === 'GET' || req.method === 'POST')) {
         if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' }); const user = opts.mailAlerts.who(url.searchParams.get('u')?.slice(0, 200) ?? '', url.searchParams.get('k')?.slice(0, 80) ?? ''), html = { 'Cache-Control': 'no-store' };
         if (!user) return send(res, 400, page('Emails', '<h1>That link does not work</h1><p class="lead">Switch the emails off in Settings.</p><a class="go" href="/">Open Fidxtrade</a>'), 'text/html; charset=utf-8', html); if (req.method === 'POST') { opts.mailAlerts.stop(user); return send(res, 200, page('Emails', '<h1>Stopped</h1><p class="lead">You get no more of these emails. Price alerts you set yourself still come.</p><a class="go" href="/">Open Fidxtrade</a>'), 'text/html; charset=utf-8', html); }
-        return send(res, 200, page('Emails', '<h1>Stop these emails?</h1><p class="lead">New signals and why markets moved. Price alerts you set yourself still come.</p><form method="post"><button class="go" type="submit">Stop them</button></form>'), 'text/html; charset=utf-8', html);
+        return send(res, 200, page('Emails', '<h1>Stop these emails?</h1><p class="lead">New signals, why markets moved, and your own trades. Price alerts you set yourself still come.</p><form method="post"><button class="go" type="submit">Stop them</button></form>'), 'text/html; charset=utf-8', html);
+      }
+      // A trade offered in an email. Opening the link only shows it; the button takes it, on the demo account.
+      if (path === '/trade' && opts.confirm && (req.method === 'GET' || req.method === 'POST')) {
+        if (busy(req)) return json(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '60' }); const key = url.searchParams.get('k')?.slice(0, 80) ?? '', r = req.method === 'POST' ? await opts.confirm.take(key) : opts.confirm.look(key); return send(res, r.state === 'gone' ? 404 : 200, tradePage(r, req.method === 'POST'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
       }
       if (req.method === 'POST' && path === '/api/broker/sync') return await brokerSync(req, res);
       const oldHost = !!opts.mainUrl && (opts.oldHosts ?? []).includes(String(req.headers.host ?? '').toLowerCase());

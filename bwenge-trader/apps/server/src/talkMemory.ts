@@ -27,6 +27,26 @@ export function followUp(typed: string, history: Turn[], name: string): Route | 
   return null;
 }
 
+/** What the AI wrote by itself when a plan changed, while people are still talking about it. */
+export function planChange(history: Turn[]): { text: string; market: string; why: string; next: string | null; order: boolean } | null {
+  const told = history.filter((h) => h.role === 'assistant').slice(-4).reverse(); for (const h of told) {
+    const m = /^\*\*(?:I changed the (.+?) plan|The (.+?) (?:buy|sell) plan is off|There is a new (.+?) entry)\.\*\* ([^\n]+)/.exec(h.text); if (m) return { text: h.text, market: (m[1] ?? m[2] ?? m[3])!, why: m[4]!, next: /\*\*(?:Buy|Sell) [^\n]+waiting at[^\n]+\n[^]*?(?=\n\n(?!Why here)|$)/.exec(h.text)?.[0] ?? null, order: /still waits/.test(h.text) };
+    if (/\*\*(?:Buy|Sell) [^*\n]+, waiting at/.test(h.text)) return null;
+  } return null;
+}
+/** "Do it", when something else was said since the plan: the plan is shown again and asked about, never taken for granted. */
+export function whichPlan(typed: string, history: Turn[]): string | null {
+  const p = lastPlan(history); if (!p || p.ago === 0 || p.ago > 3 || !/^(?:(?:ok|okay|yes|please|now|so) )*(?:do it|go ahead|place it|take it|place the order)(?: please| now)?$/.test(typed.toLowerCase().replace(/[.!,?]/g, '').trim())) return null;
+  const m = history.filter((h) => h.role === 'assistant').slice(-1 - p.ago)[0]!, block = /\*\*(?:Buy|Sell) [^\n]+, waiting at [^\n]+\n[-*] Stop [^\n]+\n[-*] Target [^\n]+/.exec(m.text)?.[0]; return block ? `Do you mean this one?\n\n${block}\n\nSay "do it" again and I prepare the order.` : null;
+}
+/** "Why did you change it", "where do I enter now": answered from that message, so no number can go wrong. */
+export function aboutChange(typed: string, history: Turn[]): string | null {
+  const c = planChange(history); if (!c) return null; const t = typed.toLowerCase().replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim(); if (t.split(' ').length > 14) return null;
+  if (/^(?:(?:but|and|so|ok|okay) )*(?:why|how come|what happened|what changed|what s the reason|what is the reason|because of what|the reason|reason)(?: (?:did|do|have|has|is|was|you|the|it|this|that|my|our|your|of|for|to|with|a|an|new|old|plan|entry|trade|idea|setup|target|stop|chang\w*|move[ds]?|cancel\w*|remove[ds]?|off|again|now|then|here|there|gold|bitcoin|from|before|what|happened|take|took|down|different|so))*$/.test(t)) return `${c.why}\n\n${c.next ? 'So I moved the entry to a place that fits what the market shows now. If a candle closes past the new stop, that one is wrong too, and I will tell you.' : 'So there is no entry I can stand behind right now. I look again after every closed candle and write when there is one.'}`;
+  if (/^(?:(?:but|and|so|ok|okay) )*(?:(?:are you|you) (?:really )?sure|(?:is|will) (?:this|it|that|the new)(?: new)?(?: one| plan| entry)? (?:be )?(?:better|good|safe|right|sure|work\w*)|can i trust|how sure)\b/.test(t)) { const stop = c.next && /\n- Stop ([\d.,]*\d)/.exec(c.next)?.[1], long = c.next?.startsWith('**Buy'); return c.next && stop ? `No, and nobody can be. It fits what the market shows now, and the old one no longer did.\n\nIf a candle closes ${long ? 'below' : 'above'} ${stop}, it is wrong too. So risk the same small part as before, about 1% of your account.` : `I am sure of one thing only: the old place did not hold. A new one has to form first, and I would rather wait than guess.`; }
+  if (/^(?:(?:but|and|so|ok|okay|then) )*(?:where|what|which|show|give|tell)\b.*\b(?:entry|enter|new plan|new one|new entry|buy|sell|get in|stop|target|now what|should i do|do i do|do now)\b/.test(t) && !/\d/.test(t)) return c.next ? `${c.next}\n\nSay "do it" and I prepare the order.${c.order ? ' Your old order still waits. Take it off under Trades first.' : ''}` : `Nothing to enter on ${c.market} right now. The last plan broke, and I do not have a better place yet.${c.order ? ' Your old order still waits, so take it off under Trades if you agree.' : ''}\n\nI look after every closed candle and write the moment there is one.`;
+  return null;
+}
 /** Something a person says about how they trade, worth keeping. One per topic: a new one takes the place of the old. */
 export function factsIn(q: string): Array<{ topic: string; text: string }> {
   const out: Array<{ topic: string; text: string }> = [], take = (topic: string, re: RegExp) => { const m = re.exec(q); if (m && !/\b(?:this|that) (?:trade|one|time|order)\b/i.test(q.slice(m.index, m.index + m[0].length + 24))) { const text = m[0].replace(/\s+/g, ' ').trim(); out.push({ topic, text: text[0]!.toUpperCase() + text.slice(1) }); } };
