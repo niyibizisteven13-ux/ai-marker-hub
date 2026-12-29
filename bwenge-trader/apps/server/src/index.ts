@@ -307,7 +307,7 @@ const placeDecision = async (u: string, sym: SymbolId, seen?: number[]): Promise
 };
 /** Looks at every market a method may trade, and enters for the people who let the AI trade their demo account by itself. */
 const decideAll = async () => {
-  await decisions?.round(async () => { for (const u of book.users()) { if (u === 'bot' || !book.account(u).autoFollow.ai || access.limited(u)) continue; for (const sym of decisions.traded) { const h = decisions.held(sym); if (!h?.legs.length) continue; /* it is worked out again before anything is placed */ const r = await placeDecision(u, sym).catch(() => null); if (r?.result === 'ok') log(`breakout ${sym}: orders on the demo account of one person`); if (r?.result === 'full') break; } } });
+  await decisions?.round(async () => { for (const u of book.users()) { if (u === 'bot' || !book.account(u).autoFollow.ai || access.limited(u)) continue; for (const sym of [...decisions.traded].sort((a, b) => Number(decisions.held(a)?.decision === 'wait') - Number(decisions.held(b)?.decision === 'wait'))) { /* what breaks now goes before what waits */ const h = decisions.held(sym); if (!h?.legs.length) continue; /* it is worked out again before anything is placed */ const r = await placeDecision(u, sym).catch(() => null); if (r?.result === 'ok') log(`breakout ${sym}: orders on the demo account of one person`); if (r?.result === 'full') break; } } });
 };
 if (decisions && env.DECISIONS !== 'off') { setTimeout(() => void decideAll(), 90_000); setInterval(() => void decideAll(), 15 * 60_000); }
 if (bgHistory) { setTimeout(() => void states.tick(), 60_000); setInterval(() => void states.tick(), 10 * 60_000); }

@@ -43,13 +43,13 @@ export function createThesisDesk(o: ThesisDeskOptions) {
   const get = (symbol: string, later = false): Promise<Thesis> => { const h = held.get(symbol); if (h && now() - h.at < MIN) return Promise.resolve(h); let g = going.get(symbol); if (!g) { g = make(symbol, later).then((t) => { held.set(symbol, t); note(t); return t; }).finally(() => going.delete(symbol)); going.set(symbol, g); } return g; };
   /** The markets a method may trade. */
   const traded = SYMBOL_IDS.filter((s) => methodsFor(s, o.methods).some((m) => m.status === 'trial'));
-  const levels = async (symbol: string) => { const c = (await candles(symbol, 'D1', 400, true)).filter((x) => x.time + DAY <= now()); return c.length && now() - (c.at(-1)!.time + DAY) < DAY ? channelOf(c) : null; };
+  const levels = async (symbol: string) => { const c = (await candles(symbol, 'D1', 400, false)).filter((x) => x.time + DAY <= now()); return c.length && now() - (c.at(-1)!.time + DAY) < DAY ? channelOf(c) : null; };
   return {
     get, traded, held: (symbol: string) => held.get(symbol) ?? null, turns: (symbol?: string, n = 20) => turns.filter((x) => !symbol || x.symbol === symbol).slice(-n).reverse(),
     /** Every market in one line: the decision where there is one, and why not where no method passed. */
     board: () => SYMBOL_IDS.map((s) => { const t = held.get(s), sp = specOf(s), can = traded.includes(s); return { symbol: s, name: sp.name, group: sp.group, tested: can, decision: t?.decision ?? null, legs: t?.legs ?? [], price: t?.price ?? null, at: t?.at ?? null }; }),
     /** Looks at every market, one after the other: first those a method may trade. */
-    async round(/** Called when those are done, before the rest. */ ready?: () => Promise<void>) { if (busy) return; busy = true; try { for (const s of [...traded, null, ...SYMBOL_IDS.filter((x) => !traded.includes(x))]) try { if (s === null) { await ready?.(); continue; } if (traded.includes(s)) { const l = await levels(s); if (l) o.onDay?.(s, l); } await get(s, true); } catch (e) { o.log?.(`decision ${s ?? 'orders'}: ${(e as Error).message}`); } } finally { busy = false; } },
+    async round(/** Called when those are done, before the rest. */ ready?: () => Promise<void>) { if (busy) return; busy = true; try { for (const s of [...traded, null, ...SYMBOL_IDS.filter((x) => !traded.includes(x))]) try { if (s === null) { await ready?.(); continue; } if (traded.includes(s)) { const l = await levels(s); if (l) o.onDay?.(s, l); } /* few and light, and orders hang on them: these do not wait behind the bulk loading */ await get(s, !traded.includes(s)); } catch (e) { o.log?.(`decision ${s ?? 'orders'}: ${(e as Error).message}`); } } finally { busy = false; } },
   };
 }
 export type ThesisDesk = ReturnType<typeof createThesisDesk>;
