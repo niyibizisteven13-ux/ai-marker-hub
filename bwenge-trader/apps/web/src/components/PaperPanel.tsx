@@ -48,7 +48,7 @@ export function Row({ o, onCancel }: { o: PaperOrder; onCancel?: () => void }) {
 export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnType<typeof usePaper>; ideas: Idea[]; followed: Set<string>; market?: Market }) {
   const { snap, busy, msg, act } = paper; const [confirm, setConfirm] = useState(false);
   if (!snap) return <div className="stack" data-testid="paper"><Skeleton cards={3} label="Loading your paper account" /></div>;
-  const plan = snap.ideas.plan, all = snap.score.all;
+  const plan = snap.ideas.plan, planOn = snap.ideas.symbol ?? 'XAUUSD', all = snap.score.all;
   return (
     <div className="stack" data-testid="paper">
       <div className="card paperhead">
@@ -68,7 +68,7 @@ export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnTy
         <p className="tiny">{all.trades === 0 ? 'No finished trades yet.' : all.reliable ? `All ${all.trades} trades · profit factor ${all.profitFactor ?? '–'} · worst drop ${all.maxDrawdownR.toFixed(1)}R` : 'Under 30 trades: too few to trust either number.'}</p>
       </div>
       {(plan || ideas.length > 0) && <div className="card"><h4><Icon name="target" size={14} />Ideas</h4>
-        {plan && <div className="prow"><span className={`dir ${plan.direction === 'long' ? 'buy' : 'sell'}`}>{plan.direction === 'long' ? 'BUY' : 'SELL'}</span><span className="src ai">AI</span><div className="pmid"><b>{px(market?.symbol, plan.entry)}</b><small>S/L {px(market?.symbol, plan.stop)} · T/P {px(market?.symbol, plan.targets[0]!)} · RR {plan.rr}</small></div><div className="pres"><button className="followbtn" disabled={busy} onClick={() => void act('follow', { source: 'ai' })}>Follow</button></div></div>}
+        {plan && <div className="prow"><span className={`dir ${plan.direction === 'long' ? 'buy' : 'sell'}`}>{plan.direction === 'long' ? 'BUY' : 'SELL'}</span><span className="src ai">AI</span><div className="pmid"><b>{specOf(planOn).name} {px(planOn, plan.entry)}</b><small>S/L {px(planOn, plan.stop)} · T/P {px(planOn, plan.targets[0]!)} · RR {plan.rr}</small></div><div className="pres"><button className="followbtn" disabled={busy} onClick={() => void act('follow', { source: 'ai', symbol: planOn, entry: plan.entry })}>Follow</button></div></div>}
         {ideas.map((i) => <div key={i.id} className="prow"><span className={`dir ${i.dir}`}>{i.dir.toUpperCase()}</span><span className="src engine">Engine</span><div className="pmid"><b>{px(market?.symbol, i.entry)}</b><small>S/L {px(market?.symbol, i.stop)} · T/P {px(market?.symbol, i.target)} · RR {i.rr.toFixed(1)}</small></div><div className="pres">{followed.has(i.id) ? <small>Following</small> : <button className="followbtn" disabled={busy} onClick={() => void act('follow', { signalId: i.id })}>Follow</button>}</div></div>)}
       </div>}
       <div className="card"><h4><Icon name="bolt" size={14} />Open ({snap.open.length})</h4>{snap.open.length === 0 ? <p className="tiny">Nothing open. Plans and signals you follow appear here.</p> : snap.open.map((o) => <Row key={o.id} o={o} onCancel={() => void act('cancel', { id: o.id })} />)}</div>

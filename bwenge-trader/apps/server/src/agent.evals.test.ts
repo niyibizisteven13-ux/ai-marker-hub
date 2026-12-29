@@ -69,7 +69,7 @@ describe('agent evaluation scenarios', () => {
     expect(results(m.seen, 1)).toContain('Unknown tool'); expect(r.plan).toBeNull(); expect(r.answer).toBe('Done.');
   });
   it('the model can only read, draw, plan, propose and test: no tool opens an order (paper_order only proposes)', async () => {
-    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['app_help', 'auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'market_state', 'my_orders', 'news_brief', 'news_effect', 'open_market', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'read_candles', 'recall_similar', 'remember', 'research', 'run_backtest', 'scan_markets', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'use_app', 'weekly_brief', 'why_move']);
+    const m = model([[text('hi')]]); await agent(m.f, WED).agent('hello there', [], '6.6.6.6'); expect(m.seen[0].tools.map((t: any) => t.name).sort()).toEqual(['app_help', 'auto_trade', 'bot_status', 'chart_memory', 'clear_drawings', 'draw_marks', 'edge_stats', 'market_snapshot', 'market_state', 'my_orders', 'news_brief', 'news_effect', 'open_market', 'paper_order', 'past_conversations', 'plan_position', 'position_size', 'read_candles', 'read_news', 'recall_similar', 'remember', 'research', 'run_backtest', 'scan_markets', 'set_view', 'set_watch', 'technical_read', 'trade_memory', 'use_app', 'weekly_brief', 'why_move']);
   });
   it('switches auto-trading on for the person who asked, and only paper', async () => {
     const calls: Array<[string, { engine?: boolean; ai?: boolean }]> = [];

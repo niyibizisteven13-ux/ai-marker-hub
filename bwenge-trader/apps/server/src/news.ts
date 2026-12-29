@@ -1,6 +1,6 @@
 /** The world's news for gold: the economic calendar (CPI, jobs, Fed) and the latest headlines. Free public feeds, cached, and the app keeps working if they fail. */
 export interface CalEvent { time: number; title: string; country: string; impact: 'high' | 'medium' | 'low'; forecast?: string; previous?: string }
-export interface Headline { title: string; source: string; time: number; url?: string; /** The feed's own picture for the story. */ pic?: string }
+export interface Headline { title: string; source: string; time: number; url?: string; /** The feed's own picture for the story. */ pic?: string; /** The paper's own short summary. */ text?: string }
 
 const clean = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
 const cdata = (s: string) => s.replace(/^<!\[CDATA\[|\]\]>$/g, '');
@@ -21,13 +21,19 @@ function picOf(item: string): string | undefined {
   const u = tags[0]?.url ?? /<img[^>]+src\s*=\s*["'](https:[^"']+)/i.exec(item.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"'))?.[1]; return u && /^https:\/\//.test(u) && u.length < 1000 ? u.replace(/&amp;/g, '&') : undefined;
 }
 /** Headlines from an RSS feed. Text only: tags are removed and the length is capped, because headlines are untrusted. */
+/** A paper's own summary of a story: plain words, short, and nothing when it only repeats the title. */
+export function summaryOf(item: string, title: string): string | undefined {
+  const raw = /<description>([\s\S]*?)<\/description>/.exec(item)?.[1]; if (!raw || /news\.google\.com/.test(raw)) return undefined;
+  const t = clean(clean(cdata(raw.trim())).replace(/&nbsp;|&#160;/g, ' ').replace(/&#x?[\da-f]+;/gi, "'")).replace(/\s*(?:continue reading|read more|the post .* appeared first on).*$/i, '').trim(), low = title.toLowerCase();
+  if (t.length < 40 || t.toLowerCase() === low) return undefined; return t.length > 480 ? `${t.slice(0, 478).replace(/\s\S*$/, '')}…` : t;
+}
 export function parseRss(xml: string, max = 12): Headline[] {
   const out: Headline[] = [];
   for (const m of xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/g)) {
     const item = m[1]!, title = /<title>([\s\S]*?)<\/title>/.exec(item)?.[1], date = /<pubDate>([\s\S]*?)<\/pubDate>/.exec(item)?.[1], src = /<source[^>]*>([\s\S]*?)<\/source>/.exec(item)?.[1], link = /<link>([\s\S]*?)<\/link>/.exec(item)?.[1];
     const time = Date.parse(date ?? ''); if (!title || !Number.isFinite(time)) continue;
     let t = clean(cdata(title)); const source = clean(cdata(src ?? '')); if (source && t.endsWith(` - ${source}`)) t = t.slice(0, -(source.length + 3));
-    out.push({ title: t.slice(0, 140), source: source.slice(0, 30), time, ...(link ? { url: clean(cdata(link.trim())) } : {}), ...((p) => (p ? { pic: p } : {}))(picOf(item)) });
+    out.push({ title: t.slice(0, 180), source: source.slice(0, 30), time, ...(link ? { url: clean(cdata(link.trim())) } : {}), ...((p) => (p ? { pic: p } : {}))(picOf(item)), ...((s) => (s ? { text: s } : {}))(summaryOf(item, t)) });
   }
   return out.sort((a, b) => b.time - a.time).slice(0, max);
 }

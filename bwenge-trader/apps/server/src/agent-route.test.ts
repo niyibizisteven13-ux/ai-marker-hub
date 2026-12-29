@@ -57,12 +57,13 @@ describe('agent runs, the run log and the paper account together', () => {
     const r = await post(b, c, '/api/ai/agent', { question: 'buy gold with a stop' }); const j = (await r.json()) as { proposal: { entry: number; stop: number; target: number; rr: number }; plan: unknown; steps: string[] };
     expect(j.proposal).toMatchObject({ entry: 2400, stop: 2393, target: 2414, rr: 2 }); expect(j.steps).toContain('Proposed a paper buy');
     const snap = async () => (await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { open: Array<{ source: string; lots: number }> }; expect((await snap()).open).toHaveLength(0);
-    const ok = await post(b, c, '/api/paper/open', { direction: 'long', stop: 2393, target: 2414, from: 'ai' }); expect(ok.status).toBe(200); const open = (await snap()).open; expect(open).toHaveLength(1); expect(open[0]!.source).toBe('ai');
-    const bad = await post(b, c, '/api/paper/open', { direction: 'long', stop: 2405, from: 'ai' }); expect(bad.status).toBe(409); expect(((await bad.json()) as { error: string }).error).toMatch(/stop must be below/);
-    const poor = await post(b, c, '/api/paper/open', { direction: 'long', stop: 2393, target: 2402, from: 'ai' }); expect(poor.status).toBe(409);
+    const ok = await post(b, c, '/api/paper/open', { symbol: 'XAUUSD', direction: 'long', stop: 2393, target: 2414, from: 'ai' }); expect(ok.status).toBe(200); const open = (await snap()).open; expect(open).toHaveLength(1); expect(open[0]!.source).toBe('ai');
+    const bad = await post(b, c, '/api/paper/open', { symbol: 'XAUUSD', direction: 'long', stop: 2405, from: 'ai' }); expect(bad.status).toBe(409); expect(((await bad.json()) as { error: string }).error).toMatch(/stop must be below/);
+    const lost = await post(b, c, '/api/paper/open', { direction: 'long', stop: 2393, target: 2414, from: 'ai' }); expect(lost.status).toBe(400); expect(((await lost.json()) as { error: string }).error).toContain('does not say its market');
+    const poor = await post(b, c, '/api/paper/open', { symbol: 'XAUUSD', direction: 'long', stop: 2393, target: 2402, from: 'ai' }); expect(poor.status).toBe(409);
   });
   it('a manual order opens at the market with the chosen size, can be closed at the market for its real result, and counts in its own scorecard column', async () => {
-    const { b, c } = await boot(); const r = await post(b, c, '/api/paper/open', { direction: 'short', lots: 0.2, stop: 2406, target: 2388 }); expect(r.status).toBe(200);
+    const { b, c } = await boot(); const r = await post(b, c, '/api/paper/open', { symbol: 'XAUUSD', direction: 'short', lots: 0.2, stop: 2406, target: 2388 }); expect(r.status).toBe(200);
     const snap = (await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { open: Array<{ id: string; source: string; lots: number; status: string; riskAmount: number }> }; expect(snap.open[0]).toMatchObject({ source: 'manual', lots: 0.2, status: 'open' }); expect(snap.open[0]!.riskAmount).toBeCloseTo(120, 0);
     await post(b, c, '/api/paper/cancel', { id: snap.open[0]!.id }); const after = (await (await fetch(`${b}/api/paper`, { headers: { Cookie: c } })).json()) as { open: unknown[]; closed: Array<{ outcome: string; pnl: number }>; score: { manual: { trades: number } } };
     expect(after.open).toHaveLength(0); expect(after.closed[0]!.outcome).toBe('manual'); expect(after.closed[0]!.pnl).toBeLessThan(0); expect(after.score.manual.trades).toBe(1);

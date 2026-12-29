@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { px } from '../lib/markets.js';
+import { specOf } from '@bwenge/data';
 import { openWall } from '../lib/access.js';
 import { AiMark, Icon } from '@bwenge/ui';
 import { useAi, type AiMessage } from '../lib/useAi.js';
@@ -15,8 +16,21 @@ function CreditLine({ c }: { c: NonNullable<NonNullable<ReturnType<typeof useAi>
   return <div className="creditline" data-testid="credits" title={`${c.plan} plan · ${c.dayUsed} used today${c.wallet ? ` · ${c.wallet} bought credits` : ''}`}><Icon name="bolt" size={12} /><span>{left === null ? 'Unlimited' : <><b>{left.toLocaleString()}</b> of {c.dayLimit!.toLocaleString()} left today</>}{c.wallet > 0 && <> · +{c.wallet.toLocaleString()}</>}</span><i aria-hidden><u style={{ width: `${pct}%` }} /></i></div>;
 }
 
-export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { symbol: string; ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: NonNullable<AiMessage['proposal']>) => Promise<string | null> }) {
-  const [decided, setDecided] = useState<Record<number, string>>({}); const [working, setWorking] = useState<number | null>(null); const [gone, setGone] = useState<Record<string, boolean>>({});
+type Order = NonNullable<AiMessage['proposals']>[number];
+/** One order, for one market, that waits for a person's yes. The market is on the card and goes with the order, whatever is on the chart. */
+export function OrderCard({ p, onConfirm }: { p: Order; onConfirm?: (p: Order) => Promise<string | null> }) {
+  const [done, setDone] = useState<string | null>(null), [working, setWorking] = useState(false), name = specOf(p.symbol).name;
+  return <div className={`proposal ${p.direction}`} data-testid="order-card">
+    <div className="ph"><b>{p.direction === 'long' ? 'Buy' : 'Sell'}</b><span>{name}</span><small>{p.pair ? 'Buy stop and sell stop, paper' : p.wait ? 'Waiting paper order' : 'Paper order at market'}</small></div>
+    <div className="pl"><span><em>{p.wait ? 'Waits for' : 'Price'}</em>{px(p.symbol, p.entry)}</span><span><em>Stop</em>{px(p.symbol, p.stop)}</span><span><em>Target</em>{px(p.symbol, p.target)}</span><span><em>RR</em>{p.rr}</span></div>
+    {p.pair && <div className="pl"><span><em>{p.direction === 'long' ? 'Sell stop' : 'Buy stop'}</em>{px(p.symbol, p.pair.entry)}</span><span><em>Stop</em>{px(p.symbol, p.pair.stop)}</span><span><em>Target</em>{px(p.symbol, p.pair.target)}</span></div>}
+    {done ? <small role="status">{done}</small> : <div className="pa"><button className="go" disabled={working || !onConfirm} aria-label={`Confirm ${p.direction === 'long' ? 'buy' : 'sell'} ${name}`} onClick={async () => { if (!onConfirm) return; setWorking(true); const problem = await onConfirm(p); setWorking(false); setDone(problem ? `Not opened: ${problem}` : p.wait ? 'Waiting on your paper account.' : 'Opened on your paper account.'); }}>{working ? 'Opening' : 'Confirm'}</button><button disabled={working} onClick={() => setDone('Dismissed. Nothing was opened.')}>Dismiss</button></div>}
+    {!done && <small>Nothing is opened until you confirm. Simulated money.</small>}
+  </div>;
+}
+
+export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder }: { ai: ReturnType<typeof useAi>; seed: string | null; onSeedUsed: () => void; onConfirmOrder?: (p: Order) => Promise<string | null> }) {
+  const [gone, setGone] = useState<Record<string, boolean>>({});
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
   useEffect(() => { if (seed && ai.available && sent.current !== seed) { sent.current = seed; void ai.ask(seed); onSeedUsed(); } if (!seed) sent.current = null; }, [seed, ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -42,14 +56,8 @@ export function AskPanel({ symbol, ai, seed, onSeedUsed, onConfirmOrder }: { sym
               {m.auto && <span className="autotag"><Icon name="bolt" size={11} />Auto · new signal</span>}
               {m.role === 'assistant' && !m.error ? <RichText text={m.text} /> : <p>{m.text}</p>}
               {m.steps && m.steps.length > 0 && <div className="steps">{m.steps.map((x, k) => <span key={k}><Icon name="check" size={11} />{x}</span>)}</div>}
-              {m.plan && <div className={`planmini ${m.plan.direction}`}><b>{m.plan.direction === 'long' ? 'Buy' : 'Sell'}</b><span><em>Entry</em>{px(symbol, m.plan.entry)}</span><span><em>Stop</em>{px(symbol, m.plan.stop)}</span><span><em>Target</em>{px(symbol, m.plan.targets[0]!)}</span><span><em>RR</em>{m.plan.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>}
-              {m.proposal && <div className={`proposal ${m.proposal.direction}`}>
-                <div className="ph"><b>{m.proposal.direction === 'long' ? 'Buy' : 'Sell'}</b>{m.proposal.pair ? 'Buy stop and sell stop, paper' : m.proposal.wait ? 'Waiting paper order' : 'Paper order at market'}</div>
-                <div className="pl"><span><em>{m.proposal.wait ? 'Waits for' : 'Price'}</em>{px(symbol, m.proposal.entry)}</span><span><em>Stop</em>{px(symbol, m.proposal.stop)}</span><span><em>Target</em>{px(symbol, m.proposal.target)}</span><span><em>RR</em>{m.proposal.rr}</span></div>
-                {m.proposal.pair && <div className="pl"><span><em>{m.proposal.direction === 'long' ? 'Sell stop' : 'Buy stop'}</em>{px(symbol, m.proposal.pair.entry)}</span><span><em>Stop</em>{px(symbol, m.proposal.pair.stop)}</span><span><em>Target</em>{px(symbol, m.proposal.pair.target)}</span></div>}
-                {decided[i] ? <small role="status">{decided[i]}</small> : <div className="pa"><button className="go" disabled={working === i || !onConfirmOrder} onClick={async () => { if (!onConfirmOrder) return; setWorking(i); const problem = await onConfirmOrder(m.proposal!); setWorking(null); setDecided((d) => ({ ...d, [i]: problem ? `Not opened: ${problem}` : m.proposal!.wait ? 'Waiting on your paper account.' : 'Opened on your paper account.' })); }}>{working === i ? 'Opening' : 'Confirm'}</button><button disabled={working === i} onClick={() => setDecided((d) => ({ ...d, [i]: 'Dismissed. Nothing was opened.' }))}>Dismiss</button></div>}
-                {!decided[i] && <small>Nothing is opened until you confirm. Simulated money.</small>}
-              </div>}
+              {m.plans?.map((p) => <div key={p.symbol} className={`planmini ${p.direction}`}><b>{p.direction === 'long' ? 'Buy' : 'Sell'}</b><span><em>Market</em>{specOf(p.symbol).name}</span><span><em>Entry</em>{px(p.symbol, p.entry)}</span><span><em>Stop</em>{px(p.symbol, p.stop)}</span><span><em>Target</em>{px(p.symbol, p.targets[0]!)}</span><span><em>RR</em>{p.rr}</span><i title="Drawn on the chart"><Icon name="layers" size={12} /></i></div>)}
+              {m.proposals?.map((p) => <OrderCard key={p.symbol} p={p} {...(onConfirmOrder ? { onConfirm: onConfirmOrder } : {})} />)}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
               {m.lite && i === ai.messages.length - 1 && !ai.busy && <LiteLine more={m.lite.more} {...(m.lite.why ? { why: m.lite.why } : {})} onMain={() => void ai.ask(ai.messages[i - 1]?.text ?? '', { main: true })} />}
               {m.wall && <button className="upgrade" onClick={() => openWall(m.wall!)}>{m.wall === 'key' ? 'AI key' : 'Continue'}</button>}
