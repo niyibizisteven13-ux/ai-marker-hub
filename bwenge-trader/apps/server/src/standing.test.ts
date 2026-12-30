@@ -32,6 +32,10 @@ describe('the watch', () => {
     const t = s.told('XAUUSD')!; expect(t.side).not.toBe('long'); expect(t.fact).toMatch(/Changed: /); expect(s.calls().filter((x) => x.end && x.side === 'long').some((x) => x.r! < 0)).toBe(true); w.go(w.now() + 2 * HOUR); expect(s.told('XAUUSD')).toBeNull();
   });
   it('a closed market keeps the last view and gets no new trade', async () => { const w = watch(walk(2400, () => 0.3)), s = w.make(); await s.tick(); w.shut(); w.go(w.now() + 30 * HOUR); await s.tick(); const t = s.told('XAUUSD')!; expect(t.fact).toContain('closed now'); expect(s.calls()).toHaveLength(1); });
+  it('does not wait for slow daily prices: it looks at once, and goes on paper when they are there', async () => {
+    const c = walk(2400, () => 0.3), t = c.at(-1)!.time + M5, all = setsOf(c) as { D1: Candle[] }; let come: (d: Candle[]) => void = () => {}; const s = createStanding({ file: join(mkdtempSync(join(tmpdir(), 'st-')), 's.json'), ids: () => ['XAUUSD'], sets: () => all as never, days: () => new Promise((r) => { come = r; }), open: () => true, now: () => t });
+    await s.tick(); expect(s.told('XAUUSD')).not.toBeNull(); expect(s.calls()).toHaveLength(0); come(all.D1); await new Promise((r) => setTimeout(r, 5)); await s.tick(); expect(s.calls()).toHaveLength(1);
+  });
   it('never places an order: it knows nothing that could', () => { const src = readFileSync(join(process.cwd(), 'src/standing.ts'), 'utf8'); expect(src).not.toMatch(/broker|ctrader|pending\.js|paper\.js|fetch\(/i); });
 });
 describe('asked', () => {

@@ -39,12 +39,14 @@ export interface Record1 { n: number; won: number; r: number }
 export const recordOf = (calls: Call[]): Record1 => { const d = calls.filter((c) => c.r !== undefined); return { n: d.length, won: d.filter((c) => c.r! > 0).length, r: d.length ? d.reduce((a, c) => a + c.r!, 0) / d.length : 0 }; };
 
 export function createStanding(o: StandingOptions) {
-  interface Saved { views: Record<string, View>; calls: Call[] } const now = o.now ?? Date.now, log = o.log ?? (() => {}), had = readWhole<Saved>(o.file, log), views = new Map<string, View>(Object.entries(had?.views ?? {})), days = new Map<string, { at: number; c: Candle[] }>(); let calls: Call[] = had?.calls ?? [], busy = false;
+  interface Saved { views: Record<string, View>; calls: Call[] } const now = o.now ?? Date.now, log = o.log ?? (() => {}), had = readWhole<Saved>(o.file, log), views = new Map<string, View>(Object.entries(had?.views ?? {})), days = new Map<string, { at: number; c: Candle[] }>(); let calls: Call[] = had?.calls ?? [], busy = false, first = false;
   const save = () => { try { writeWhole(o.file, JSON.stringify({ views: Object.fromEntries(views), calls })); } catch (e) { log(`standing watch not saved: ${String(e)}`); } };
   const f = (sym: string, n: number) => n.toFixed(specOf(sym).decimals), openCall = (sym: string) => calls.find((c) => c.symbol === sym && !c.end);
   /** The board's candles, with enough days for the day and the week. */
   const full = (sym: string, sets: CandleSet): CandleSet => { const d = days.get(sym)?.c; return d && d.length > (sets.D1?.length ?? 0) ? { ...sets, D1: d } : sets; };
-  const loadDays = async (sym: string) => { const h = days.get(sym), t = now(); if (h && t - h.at < 2 * HOUR) return; const c = await o.days(sym).catch(() => null); if (c?.length) days.set(sym, { at: t, c }); else if (h) h.at = t - HOUR; };
+  /** Asked for once at a time, and never waited for long: just after a start everything queues for prices, and the first look must not. */
+  const asking = new Map<string, Promise<void>>(), loadDays = (sym: string) => { const h = days.get(sym); if (h && now() - h.at < 2 * HOUR) return; let p = asking.get(sym); if (!p) { p = fetchDays(sym).finally(() => asking.delete(sym)); asking.set(sym, p); } let t: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<void>((r) => { t = setTimeout(r, 1000); })]).finally(() => clearTimeout(t)); };
+  const fetchDays = async (sym: string) => { const h = days.get(sym), t = now(), c = await o.days(sym).catch(() => null); if (c?.length) days.set(sym, { at: t, c }); else if (h) h.at = t - HOUR; };
   /** One look at one market. */
   function look(sym: string): View | null {
     const got = o.sets(sym), t = now(), m15 = got?.M15, last = m15?.at(-1); if (!got || !last || t - last.time > 90 * 60_000 || !o.open(sym)) return null;
@@ -58,7 +60,7 @@ export function createStanding(o: StandingOptions) {
     const news = o.news?.(sym); if (news && !was?.notes.slice(-6).some((n) => n.text === `news: ${news}` && t - n.at < 6 * HOUR)) notes.push({ at: t, text: `news: ${news}` });
     // The call that runs, then a new one when it has a side and none runs.
     const run = openCall(sym), next = run ? follow(run, m15!, TF_MS.M15, t) : null; if (run && next) { calls = calls.map((x) => (x === run ? next : x)); if (next.end) notes.push({ at: t, text: `my ${next.side} on paper ended, ${next.r! > 0 ? '+' : ''}${next.r!.toFixed(1)} for each 1 at risk` }); }
-    const lastAt = calls.filter((x) => x.symbol === sym).at(-1)?.at ?? 0; if (mine.side !== 'wait' && mine.strength && !openCall(sym) && t - lastAt >= AGAIN && h1?.atr) {
+    const lastAt = calls.filter((x) => x.symbol === sym).at(-1)?.at ?? 0; if (mine.side !== 'wait' && mine.strength && days.has(sym) && !openCall(sym) && t - lastAt >= AGAIN && h1?.atr) {
       const s = mine.side === 'long' ? 1 : -1, risk = STOP * h1.atr, sp = specOf(sym), round = (n: number) => Number(n.toFixed(sp.decimals)); calls = [...calls, { symbol: sym, side: mine.side, strength: mine.strength, at: t, entry: r.price, stop: round(r.price - s * risk), target: round(r.price + s * PAYS * risk), cost: Math.round(((sp.spread + sp.slippage) / risk) * 1000) / 1000, seen: last.time + TF_MS.M15 }].slice(-4000);
       notes.push({ at: t, text: `I went ${mine.side} on paper at ${f(sym, r.price)}` });
     }
@@ -74,7 +76,7 @@ export function createStanding(o: StandingOptions) {
   return {
     full, held: fresh, calls: () => calls,
     /** Goes round the markets. It gives way between them, so nobody waits for it. */
-    async tick() { if (busy) return; busy = true; let any = false; try { for (const sym of o.ids()) { if (!o.open(sym)) continue; await loadDays(sym); try { if (look(sym)) any = true; } catch (e) { log(`standing watch: ${sym}, ${(e as Error).message}`); } await new Promise((r) => setImmediate(r)); } if (any) save(); } finally { busy = false; } },
+    async tick() { if (busy) return; busy = true; let any = false; try { for (const sym of o.ids()) { if (!o.open(sym)) continue; await loadDays(sym); try { if (look(sym)) any = true; } catch (e) { log(`standing watch: ${sym}, ${(e as Error).message}`); } await new Promise((r) => setImmediate(r)); } if (any) save(); if (!first && any) { first = true; log(`own watch: ${views.size} markets looked at`); } } finally { busy = false; } },
     /** What it holds on this market, ready to be told. Null when it has not looked for a while. */
     told(sym: string, price?: number): (Told & { side: Side; line: string }) | null {
       const v = fresh(sym); if (!v) return null; const p = price ?? v.price, c = openCall(sym), own = calls.filter((x) => x.strength === (v.strength ?? 'strong')), rec = recordOf(own), notes = v.notes.slice(-4).reverse(), Side1 = v.side === 'long' ? 'Long' : v.side === 'short' ? 'Short' : 'No side', weak = v.strength === 'weak' ? ', weak' : '', T = FRAMES.filter((k) => v.trends[k]).map((k) => `${NAME[k]} ${WORD[v.trends[k]!]}`).join(', ');
