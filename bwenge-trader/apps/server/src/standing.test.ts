@@ -36,6 +36,10 @@ describe('the watch', () => {
     const c = walk(2400, () => 0.3), t = c.at(-1)!.time + M5, all = setsOf(c) as { D1: Candle[] }; let come: (d: Candle[]) => void = () => {}; const s = createStanding({ file: join(mkdtempSync(join(tmpdir(), 'st-')), 's.json'), ids: () => ['XAUUSD'], sets: () => all as never, days: () => new Promise((r) => { come = r; }), open: () => true, now: () => t });
     await s.tick(); expect(s.told('XAUUSD')).not.toBeNull(); expect(s.calls()).toHaveLength(0); come(all.D1); await new Promise((r) => setTimeout(r, 5)); await s.tick(); expect(s.calls()).toHaveLength(1);
   });
+  it('asks for no daily prices of a market the board has not filled yet, and joins old days to the newest ones', async () => {
+    let asked = 0; const day = (i: number, close: number): Candle => ({ time: T0 + i * 24 * HOUR, open: close, high: close, low: close, close, volume: 1 }), s = createStanding({ file: join(mkdtempSync(join(tmpdir(), 'st-')), 's.json'), ids: () => ['XAUUSD'], sets: () => undefined, days: async () => { asked++; return []; }, open: () => true }); await s.tick(); expect(asked).toBe(0);
+    const c = walk(2400, () => 0.3), all = setsOf(c) as never as { M15: Candle[] }, k = createStanding({ file: join(mkdtempSync(join(tmpdir(), 'st-')), 's.json'), ids: () => ['XAUUSD'], sets: () => all as never, days: async () => [0, 1, 2, 3].map((i) => day(i, 1)), open: () => true, now: () => c.at(-1)!.time + M5 }); await k.tick(); expect(k.full('XAUUSD', { D1: [day(2, 9), day(3, 9), day(4, 9)] } as never).D1!.map((x) => x.close)).toEqual([1, 1, 1, 9, 9]);
+  });
   it('never places an order: it knows nothing that could', () => { const src = readFileSync(join(process.cwd(), 'src/standing.ts'), 'utf8'); expect(src).not.toMatch(/broker|ctrader|pending\.js|paper\.js|fetch\(/i); });
 });
 describe('asked', () => {

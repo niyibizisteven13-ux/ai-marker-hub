@@ -43,10 +43,10 @@ export function createStanding(o: StandingOptions) {
   const save = () => { try { writeWhole(o.file, JSON.stringify({ views: Object.fromEntries(views), calls })); } catch (e) { log(`standing watch not saved: ${String(e)}`); } };
   const f = (sym: string, n: number) => n.toFixed(specOf(sym).decimals), openCall = (sym: string) => calls.find((c) => c.symbol === sym && !c.end);
   /** The board's candles, with enough days for the day and the week. */
-  const full = (sym: string, sets: CandleSet): CandleSet => { const d = days.get(sym)?.c; return d && d.length > (sets.D1?.length ?? 0) ? { ...sets, D1: d } : sets; };
+  const full = (sym: string, sets: CandleSet): CandleSet => { const d = days.get(sym)?.c, own = sets.D1 ?? [], from = own[0]?.time; if (!d || d.length <= own.length) return sets; /* older days from the store, the newer ones from the board, which is current; its first day may be cut */ return { ...sets, D1: from === undefined ? d : [...d.filter((c) => c.time <= from), ...own.filter((c) => c.time > from)] }; };
   /** Asked for once at a time, and never waited for long: just after a start everything queues for prices, and the first look must not. */
-  const asking = new Map<string, Promise<void>>(), loadDays = (sym: string) => { const h = days.get(sym); if (h && now() - h.at < 2 * HOUR) return; let p = asking.get(sym); if (!p) { p = fetchDays(sym).finally(() => asking.delete(sym)); asking.set(sym, p); } let t: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<void>((r) => { t = setTimeout(r, 1000); })]).finally(() => clearTimeout(t)); };
-  const fetchDays = async (sym: string) => { const h = days.get(sym), t = now(), c = await o.days(sym).catch(() => null); if (c?.length) days.set(sym, { at: t, c }); else if (h) h.at = t - HOUR; };
+  const asking = new Map<string, Promise<void>>(), loadDays = (sym: string) => { const h = days.get(sym); if (h && now() - h.at < 12 * HOUR) return; let p = asking.get(sym); if (!p) { p = fetchDays(sym).finally(() => asking.delete(sym)); asking.set(sym, p); } let t: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<void>((r) => { t = setTimeout(r, 1000); })]).finally(() => clearTimeout(t)); };
+  const fetchDays = async (sym: string) => { const h = days.get(sym), t = now(), c = await o.days(sym).catch(() => null); if (c?.length) days.set(sym, { at: t, c }); else if (h) h.at = t - 11 * HOUR; };
   /** One look at one market. */
   function look(sym: string): View | null {
     const got = o.sets(sym), t = now(), m15 = got?.M15, last = m15?.at(-1); if (!got || !last || t - last.time > 90 * 60_000 || !o.open(sym)) return null;
@@ -76,7 +76,7 @@ export function createStanding(o: StandingOptions) {
   return {
     full, held: fresh, calls: () => calls,
     /** Goes round the markets. It gives way between them, so nobody waits for it. */
-    async tick() { if (busy) return; busy = true; let any = false; try { for (const sym of o.ids()) { if (!o.open(sym)) continue; await loadDays(sym); try { if (look(sym)) any = true; } catch (e) { log(`standing watch: ${sym}, ${(e as Error).message}`); } await new Promise((r) => setImmediate(r)); } if (any) save(); if (!first && any) { first = true; log(`own watch: ${views.size} markets looked at`); } } finally { busy = false; } },
+    async tick() { if (busy) return; busy = true; let any = false; try { for (const sym of o.ids()) { if (!o.open(sym) || !o.sets(sym)?.M15?.length) continue; await loadDays(sym); try { if (look(sym)) any = true; } catch (e) { log(`standing watch: ${sym}, ${(e as Error).message}`); } await new Promise((r) => setImmediate(r)); } if (any) save(); if (!first && any) { first = true; log(`own watch: ${views.size} markets looked at`); } } finally { busy = false; } },
     /** What it holds on this market, ready to be told. Null when it has not looked for a while. */
     told(sym: string, price?: number): (Told & { side: Side; line: string }) | null {
       const v = fresh(sym); if (!v) return null; const p = price ?? v.price, c = openCall(sym), own = calls.filter((x) => x.strength === (v.strength ?? 'strong')), rec = recordOf(own), notes = v.notes.slice(-4).reverse(), Side1 = v.side === 'long' ? 'Long' : v.side === 'short' ? 'Short' : 'No side', weak = v.strength === 'weak' ? ', weak' : '', T = FRAMES.filter((k) => v.trends[k]).map((k) => `${NAME[k]} ${WORD[v.trends[k]!]}`).join(', ');
