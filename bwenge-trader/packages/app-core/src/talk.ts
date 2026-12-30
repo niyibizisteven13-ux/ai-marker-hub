@@ -24,6 +24,6 @@ export type Depth = 'short' | 'normal' | 'deep';
 export function depthOf(q: string): Depth {
   const t = noAddress(q).toLowerCase().replace(/\s+/g, ' ').trim(), n = t.split(' ').length;
   if (/\b(?:briefly|in short|short answer|quick(?:ly)?|one (?:line|sentence|word)|yes or no|tl;?dr)\b/.test(t)) return 'short';
-  if (/\b(?:in (?:more )?detail|detailed|deep(?:ly|er)?|full (?:analysis|plan|picture|breakdown)|break ?down|step by step|pros and cons|scenarios?|compare|strategy for|everything|walk me through|analy[sz]e|analysis|what would (?:change|make)|both sides)\b/.test(t) || n >= 24 || (n >= 14 && /[,;?].*\b(?:and|then|also|but)\b/.test(t))) return 'deep';
+  if (/\b(?:in (?:more )?detail|detailed|deep(?:ly|er)?|full (?:analysis|plan|picture|breakdown)|break ?down|step by step|(?:every|each|all the) steps?|check ?list|(?:whole|full|complete) (?:procedure|process)|top down|big picture .*\bplan|pros and cons|scenarios?|compare|strategy for|everything|walk me through|analy[sz]e|analysis|what would (?:change|make)|both sides)\b/.test(t) || n >= 24 || (n >= 14 && /[,;?].*\b(?:and|then|also|but)\b/.test(t))) return 'deep';
   return n <= 7 && !/\b(?:why|how|explain|should|think|plan|pourquoi|comment|kwa nini|kuki)\b/.test(t) ? 'short' : 'normal';
 }
