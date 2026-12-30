@@ -71,6 +71,7 @@ const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
 const UpgradePage = lazyPage(() => import('./pages/UpgradePage'));
 const ConnectClaudePage = lazyPage(() => import('./pages/ConnectClaudePage'));
 const NotebooksPage = lazyPage(() => import('./pages/NotebooksPage'));
+const ConnectSignIn = lazyPage(() => import('./pages/ConnectSignIn'));
 const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
 const ModelPage = lazyPage(() => import('./pages/ModelPage'));
@@ -1533,6 +1534,11 @@ export default function App() {
         </div>
       </main>
     );
+  }
+
+  // Connecting an AI app: sign in first, then come back to the same request.
+  if (authStatus === 'anonymous' && /^\/(connect|connect-claude)\/?$/.test(window.location.pathname)) {
+    return <Suspense fallback={null}><ConnectSignIn onLoginSuccess={(user) => { if (user) setAuthenticatedUser(user); }} /></Suspense>;
   }
 
   if (authStatus === 'anonymous' && !publicForm && !upgradePageOpen && !adminOpen) {
