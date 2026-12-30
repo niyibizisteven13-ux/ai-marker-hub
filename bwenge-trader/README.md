@@ -315,6 +315,13 @@ Losing is expected; repeating the same loss is not. The bot keeps a **lesson** f
 
 Switch it off with `BOT_LEARNING=off` (the champion and rules then stay fixed). State is in `data/learning.json`. It cannot change the safety limits, the daily loss stop or the no-orders rule.
 
+## Learning from answers that went wrong
+The app watches its own chat all day (`apps/server/src/chatLearn.ts`). An answer is a possible mistake when somebody presses thumbs down, says it is wrong, asks the same again within minutes, or when it held a price that was not in the facts. Names, emails, numbers and links are taken out, nobody's account is kept with it, and answers about somebody's own trades are not kept at all. People can turn it off in the chat; that also takes back what is still waiting.
+
+The owner sees them at `/admin#answers`, worst first, and writes the right answer or picks what the AI should have opened. Nothing is learned before that. A right answer to a question that does not change with the market is used from the next question; so is a tool. A tool that orders, writes, mails or changes a setting cannot be taught.
+
+For the next training: download the lessons there, read them for private things, lay the file at `apps/server/brain/chat/checked.jsonl` and run `make.sh`. The repository is public, so that file is too. Training still starts by hand, and a new model still has to win the exams.
+
 ## World radar
 
 The Brief page has a **World radar** card. The server reads world headlines from free feeds (gold and the Fed, war and sanctions, bitcoin and crypto, the dollar and yields), sorts them into themes (war, rate cuts or hikes, dollar, tariffs, recession, central-bank gold buying, crypto ETF flows, hacks and bans), and weighs each by importance and age (half-life 6 hours). It reports **news heat** (calm, active, hot) and which way the news **leans** for gold and for bitcoin separately. The agent reads the same text. It is keyword reading of untrusted headlines: a hint, never a signal, and it places no orders. `TRADER_RADAR=off` disables it.

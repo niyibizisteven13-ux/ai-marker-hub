@@ -6,6 +6,7 @@ import { openWall } from '../lib/access.js';
 import { AiMark, Icon } from '@bwenge/ui';
 import { useAi, type AiMessage } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
+import { Rate, TeachLine } from './Rate.js';
 import { LiteLine, LiveAnswer, WorkWord } from './Working.js';
 
 const AGENT_SUGGESTIONS: string[] = ['Draw the key levels', 'What should I buy or sell now?', 'Plan a trade for me'];
@@ -48,6 +49,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { a
           <div className="askempty">
             <AiMark size={44} />
             <div className="sugg">{(ai.agentMode ? AGENT_SUGGESTIONS : SUGGESTIONS).map((q) => <button key={q} className="suggpill" onClick={() => void ai.ask(q)} disabled={ai.busy || ai.available !== true}>{q}<Icon name="up" size={14} /></button>)}</div>
+            {ai.available === true && <TeachLine />}
           </div>
         )}
         {ai.messages.map((m, i) => (
@@ -61,6 +63,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { a
               {onDecide && m.decisions?.map((d) => <DecisionOrders key={d.symbol} symbol={d.symbol} legs={d.legs} {...(d.frame ? { frame: d.frame } : {})} act={onDecide} />)}
               {m.proposals?.map((p) => <OrderCard key={p.symbol} p={p} {...(onConfirmOrder ? { onConfirm: onConfirmOrder } : {})} />)}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
+              {m.run && i === ai.messages.length - 1 && !ai.busy && <Rate key={m.run} id={m.run} />}
               {m.lite && i === ai.messages.length - 1 && !ai.busy && <LiteLine more={m.lite.more} {...(m.lite.why ? { why: m.lite.why } : {})} onMain={() => void ai.ask(ai.messages[i - 1]?.text ?? '', { main: true })} />}
               {m.wall && <button className="upgrade" onClick={() => openWall(m.wall!)}>{m.wall === 'key' ? 'AI key' : 'Continue'}</button>}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Renew credits</a>}

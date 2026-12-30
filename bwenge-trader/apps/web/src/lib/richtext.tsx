@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /** Safe, tiny formatting for AI replies: **bold**, "- " bullets, paragraphs, and gold chips for gold prices (like 2403.70). No HTML is ever inserted. */
-const PRICE = /\b\d{4}(?:\.\d{1,2})?\b/g;
+const PRICE = /(?<![\d.,])\d{4}(?:\.\d{1,2})?\b/g;
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = []; const parts = text.split(/(\*\*[^*]+\*\*)/g);
   parts.forEach((p, i) => {

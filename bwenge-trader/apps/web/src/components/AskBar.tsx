@@ -5,6 +5,7 @@ import type { useAi } from '../lib/useAi.js';
 import { AgentTools, type AgentToolsProps } from './AgentCard.js';
 import { RichText } from '../lib/richtext.js';
 import { tidy } from '../lib/typer.js';
+import { Rate } from './Rate.js';
 import { LiteLine, WorkWord } from './Working.js';
 
 const QUICK: Array<[label: string, question: string]> = [
@@ -29,6 +30,7 @@ export function AskBar({ ai, chatOpen, onOpenChat, tools, left, quiet }: { /** A
         <div className={`ab-answer${answer?.error ? ' err' : ''}`} role="status" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
           <AiMark size={18} busy={ai.busy} />
           <div className="ab-text">{answer ? (answer.error ? answer.text : <RichText text={answer.text} />) : ai.liveText ? <RichText text={tidy(ai.liveText)} /> : <WorkWord step={step} />}
+            {answer?.run && !ai.busy && <Rate key={answer.run} id={answer.run} />}
             {answer?.lite && <LiteLine more={answer.lite.more} {...(answer.lite.why ? { why: answer.lite.why } : {})} onMain={() => void ai.ask(ai.messages[ai.messages.length - 2]?.text ?? '', { main: true })} />}
             {answer?.wall && <button className="upgrade" onClick={() => openWall(answer.wall!)}>{answer.wall === 'key' ? 'AI key' : 'Continue'}</button>}
             {answer?.link && <a className="upgrade" href={answer.link} target="_blank" rel="noopener noreferrer">Renew credits</a>}
