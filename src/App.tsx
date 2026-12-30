@@ -1805,7 +1805,7 @@ export default function App() {
     return <ExamReviewPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} />;
   }
 
-  if (authenticatedUser && window.location.pathname === '/connect-claude') {
+  if (authenticatedUser && (window.location.pathname === '/connect-claude' || window.location.pathname === '/connect')) {
     return <ConnectClaudePage onBack={() => { window.history.replaceState({}, '', '/'); window.location.reload(); }} />;
   }
 

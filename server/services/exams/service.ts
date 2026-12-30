@@ -1167,7 +1167,7 @@ export function createExamService(deps: ExamDeps) {
       const results = Object.values(e.results);
       return {
         examId: e.id, title: e.title, updatedAt: e.updatedAt, candidates: e.submissions.length, marked: results.length,
-        released: results.filter((r) => isReleased(r)).length,
+        released: results.filter((r) => isReleased(r)).length, externalAi: !!e.externalAi?.enabled,
         needsReview: results.filter((r) => !isReleased(r) && r.questions.some((q) => openFlags(q).length || (q.ai?.confidence?.level === 'low'))).length,
       };
     });

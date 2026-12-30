@@ -12,7 +12,7 @@ export const ACCESS_TTL_MS = 60 * 60_000;
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
 export const REQUEST_TTL_MS = 10 * 60_000;
 export const CODE_TTL_MS = 5 * 60_000;
-export const SUPPORTED_SCOPES = ['assignments:read'] as const;
+export const SUPPORTED_SCOPES = ['assignments:read', 'exams:mark'] as const;
 const MAX_CLIENTS_PER_HOUR = 60;
 
 export interface McpClient { id: string; name: string; redirectUris: string[]; createdAt: Date }

@@ -257,4 +257,6 @@ export interface ExamRecord extends OwnedRecord {
   events?: ExamEvent[];
   eventSeq?: number;
   preferences?: MarkingPreferences;
+  /** The lecturer's consent to let their own Claude or ChatGPT read the scripts (registration numbers only) and propose marks. Off unless set. */
+  externalAi?: { enabled: boolean; at: string; by: string };
 }
