@@ -22,6 +22,8 @@ import { createHash } from 'node:crypto';
 import { streamExam } from '../services/exams/live.js';
 import { precheckFile } from '../services/exams/precheck.js';
 import { prisma } from '../db.js';
+import { verifyUploadLink, uploadPageHtml, livePageHtml } from '../services/exams/uploadLink.js';
+import { getFileUrlSecret } from '../auth/secrets.js';
 
 /**
  * Examination marking API (mounted behind requireAuth). Every lookup is owner-scoped; other users'
@@ -78,6 +80,43 @@ const filesOf = (req: Request, field: string) => ((req.files as Record<string, E
 const examRef = async (req: Request) => examService.load(userIdOf(req), req.params.examId);
 
 export const examsRouter = Router();
+
+/**
+ * Upload links for the AI connector: a signed, two-hour link opens a plain page where the lecturer drops a whole
+ * folder of scripts. It can only add scripts to one exam and reads nothing. Mounted at the site root, no sign-in.
+ */
+export function createUploadLinkRouter() {
+  const r = Router();
+  const claimsOf = (token: string) => verifyUploadLink(String(token), getFileUrlSecret());
+  r.get('/u/:token', async (req, res) => {
+    const c = claimsOf(req.params.token);
+    if (!c) return res.status(410).type('text/plain').send('This upload link has expired. Ask your AI app for a new one.');
+    const e = await examService.load(c.u, c.e).catch(() => null);
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }).type('html').send(uploadPageHtml(String(req.params.token), e?.title ?? 'Examination'));
+  });
+  const liveClaims = (token: string) => verifyUploadLink(String(token), getFileUrlSecret(), Date.now(), 'live');
+  r.get('/live/:token', async (req, res) => {
+    const c = liveClaims(req.params.token);
+    if (!c) return res.status(410).type('text/plain').send('This live link has expired. Ask your AI app for a new one.');
+    const e = await examService.load(c.u, c.e).catch(() => null);
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }).type('html').send(livePageHtml(String(req.params.token), e?.title ?? 'Examination'));
+  });
+  r.get('/api/live-link/:token', async (req, res) => {
+    const c = liveClaims(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED' });
+    try { res.set('Cache-Control', 'no-store').json(await externalMarking.progress(c.u, c.e)); } catch { res.status(404).json({ code: 'NOT_FOUND' }); }
+  });
+  r.post('/api/upload-link/:token', (req, res, next) => {
+    const c = claimsOf(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED', error: 'This upload link has expired.' });
+    (req as any).user = { userId: c.u }; (req as any).uploadExam = c.e; next();
+  }, withFiles([{ name: 'scripts', maxCount: 12 }]), async (req, res) => {
+    try {
+      const scripts = filesOf(req, 'scripts'); if (!scripts.length) return res.status(400).json({ code: 'INVALID_REQUEST', error: 'No files.' });
+      const out = await examService.addSubmissions(userIdOf(req), (req as any).uploadExam, scripts, []);
+      res.status(out.accepted.length ? 201 : 422).json({ accepted: out.accepted.map((s) => ({ candidateId: s.candidateId, pages: s.pages })), rejected: out.rejected });
+    } catch (err) { fail(req, res, err); }
+  });
+  return r;
+}
 examsRouter.get('/limits', (_req, res) => res.json(markingLimits));
 
 /**

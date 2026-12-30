@@ -85,6 +85,10 @@ export function createMcpHandler(tools: readonly McpTool[], info: McpServerInfo,
             tool.run(args.data as never, who),
             new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), TOOL_TIMEOUT_MS); }),
           ]);
+          if (out && typeof out === 'object' && '__mcpImage' in out) {
+            const im = (out as { __mcpImage: { text: string; data: string; mimeType: string } }).__mcpImage;
+            return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: im.text }, { type: 'image', data: im.data, mimeType: im.mimeType }] } };
+          }
           let text = JSON.stringify(out ?? null);
           if (text.length > MAX_RESULT_CHARS) text = JSON.stringify({ truncated: true, note: 'Result too large; narrow the request.', preview: text.slice(0, 2000) });
           return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } };
