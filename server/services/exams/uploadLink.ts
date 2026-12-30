@@ -5,7 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * opens it in the browser and drops the whole folder of scripts there. The link is bound to one lecturer and one
  * exam, expires, and can only add scripts to that exam. It reads nothing and marks nothing.
  */
-export type LinkPurpose = 'upload' | 'live';
+export type LinkPurpose = 'upload' | 'live' | 'notebook';
 export interface UploadLinkClaims { u: string; e: string; x: number; p: LinkPurpose }
 export const UPLOAD_LINK_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -31,7 +31,7 @@ export function verifyUploadLink(token: string, secret: string, now = Date.now()
 }
 
 /** The page the lecturer sees: plain, black and white, many files at once, sent in small batches so a big class does not fail as one request. */
-export const uploadPageHtml = (token: string, examTitle: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Upload scripts</title>
+export const uploadPageHtml = (token: string, examTitle: string, o: { heading?: string; hint?: string; endpoint?: string; accept?: string; exts?: string } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Upload</title>
 <style>*{box-sizing:border-box;margin:0}body{background:#000;color:#fff;font:15px/1.5 Inter,system-ui,sans-serif;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:20px}
 main{width:100%;max-width:520px}.drop svg{margin-bottom:12px}.logo{margin-bottom:28px}h1{font-size:28px;font-weight:600;letter-spacing:-.03em}p{color:#8b8b90;margin-top:6px}
 .drop{display:block;margin-top:24px;border:1.5px dashed rgba(255,255,255,.22);border-radius:22px;padding:44px 20px;text-align:center;background:rgba(255,255,255,.04);backdrop-filter:blur(20px);cursor:pointer}.drop.on{border-color:#fff;background:rgba(255,255,255,.09)}
@@ -39,15 +39,15 @@ main{width:100%;max-width:520px}.drop svg{margin-bottom:12px}.logo{margin-bottom
 #msg{margin-top:14px;min-height:22px}.row{display:flex;gap:10px;margin-top:18px}button{flex:1;border:0;border-radius:14px;padding:14px;font:600 15px Inter,system-ui,sans-serif;background:#fff;color:#000;cursor:pointer}button.o{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.2)}
 .n{color:#8b8b90;font-size:13px;margin-top:22px}</style></head><body><main>
 <svg class="logo" width="38" height="38" viewBox="0 0 64 64" fill="none"><path d="M11 42V12L32 54 53 12v30" stroke="#fff" stroke-width="7" stroke-linejoin="miter"/></svg>
-<h1>Upload scripts</h1><p>${examTitle.replace(/[<>&"]/g, '')}</p>
-<label class="drop" id="drop"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg>Drop files or a folder here<input id="f" type="file" multiple accept="application/pdf,image/*" hidden></label>
+<h1>${(o.heading ?? 'Upload scripts').replace(/[<>&"]/g, '')}</h1><p>${examTitle.replace(/[<>&"]/g, '')}</p>
+<label class="drop" id="drop"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg>Drop files or a folder here<input id="f" type="file" multiple accept="${o.accept ?? 'application/pdf,image/*'}" hidden></label>
 <div class="row"><button class="o" id="pick">Choose a folder</button><button id="go" disabled>Upload</button></div><div class="bar" id="bar"><i id="fill"></i></div><div id="msg"></div>
-<div class="n">Name each file with the registration number, for example <b>REG001.pdf</b>. This link works for one exam and expires in two hours.</div></main>
+<div class="n">${o.hint ?? 'Name each file with the registration number, for example <b>REG001.pdf</b>. This link works for one exam and expires in two hours.'}</div></main>
 <script>const T=${JSON.stringify(token)};let files=[];const $=id=>document.getElementById(id),msg=t=>{$('msg').textContent=t};
-const set=l=>{files=[...l].filter(f=>/\\.(pdf|png|jpe?g|webp|heic|tiff?)$/i.test(f.name));$('go').disabled=!files.length;msg(files.length?files.length+' files ready':'No scripts found')};
+const set=l=>{files=[...l].filter(f=>${o.exts ?? '/\\.(pdf|png|jpe?g|webp|heic|tiff?)$/i'}.test(f.name));$('go').disabled=!files.length;msg(files.length?files.length+' files ready':'No scripts found')};
 $('f').onchange=e=>set(e.target.files);$('pick').onclick=()=>{const i=document.createElement('input');i.type='file';i.webkitdirectory=true;i.onchange=()=>set(i.files);i.click()};
 const d=$('drop');['dragover','dragenter'].forEach(x=>d.addEventListener(x,e=>{e.preventDefault();d.classList.add('on')}));['dragleave','drop'].forEach(x=>d.addEventListener(x,e=>{e.preventDefault();d.classList.remove('on')}));d.addEventListener('drop',e=>set(e.dataTransfer.files));
-$('go').onclick=async()=>{$('go').disabled=true;$('bar').style.display='block';let ok=0,bad=[];for(let i=0;i<files.length;i+=8){const fd=new FormData();files.slice(i,i+8).forEach(f=>fd.append('scripts',f,f.name));try{const r=await fetch('/api/upload-link/'+encodeURIComponent(T),{method:'POST',body:fd});const j=await r.json().catch(()=>({}));if(r.status===410||r.status===404){msg('This link has expired. Ask for a new one.');return}ok+=(j.accepted||[]).length;bad.push(...(j.rejected||[]))}catch{bad.push({fileName:'a batch',reason:'network'})}$('fill').style.width=Math.min(100,(i+8)/files.length*100)+'%';msg(ok+' of '+files.length+' uploaded')}
+$('go').onclick=async()=>{$('go').disabled=true;$('bar').style.display='block';let ok=0,bad=[];for(let i=0;i<files.length;i+=8){const fd=new FormData();files.slice(i,i+8).forEach(f=>fd.append('scripts',f,f.name));try{const r=await fetch(${JSON.stringify(o.endpoint ?? '/api/upload-link/')}+encodeURIComponent(T),{method:'POST',body:fd});const j=await r.json().catch(()=>({}));if(r.status===410||r.status===404){msg('This link has expired. Ask for a new one.');return}ok+=(j.accepted||[]).length;bad.push(...(j.rejected||[]))}catch{bad.push({fileName:'a batch',reason:'network'})}$('fill').style.width=Math.min(100,(i+8)/files.length*100)+'%';msg(ok+' of '+files.length+' uploaded')}
 msg(ok+' uploaded'+(bad.length?', '+bad.length+' not accepted':'')+'. Go back to your AI app.')};</script></body></html>`;
 
 /** The live marking screen: black and white, refreshes every few seconds. Read-only: registration numbers and marks, no names. */

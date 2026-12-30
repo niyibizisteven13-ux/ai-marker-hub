@@ -110,6 +110,11 @@ import { memoryStore } from './server/services/mcp/oauth.js';
 import { prismaMcpStore } from './server/services/mcp/prismaStore.js';
 import { assignmentTools } from './server/services/mcp/tools.js';
 import { examTools, examPrompts } from './server/services/mcp/examTools.js';
+import { notebookTools, notebookPrompts } from './server/services/mcp/notebookTools.js';
+import { notebooks as notebooksService } from './server/services/educationRuntime.js';
+import { notebooksRouter } from './server/routes/notebookRoutes.js';
+import { signUploadLink as signNotebookLink } from './server/services/exams/uploadLink.js';
+import { getFileUrlSecret as notebookLinkSecret } from './server/auth/secrets.js';
 import { externalMarking } from './server/services/educationRuntime.js';
 import { generalLimiter, gradingLimiter, publicFormSubmitLimiter, batchGradingLimiter, assignmentSubmitLimiter, studentLiveLimiter } from './production/rateLimiter.js';
 import authRoutes from './server/routes/authRoutes.ts';
@@ -544,6 +549,7 @@ app.use('/api/jobs', requireAuth, jobsRouter);
 app.use('/api/documents', requireAuth, documentsRouter);
 app.use(createUploadLinkRouter());
 app.use('/api/exams', requireAuth, examsRouter);
+app.use('/api/notebooks', requireAuth, notebooksRouter);
 // Assignments: students hand in through the shared link without an account; the rest is the teacher's.
 app.post('/api/assignments/public/:token/submit', assignmentSubmitLimiter);
 app.use('/api/assignments/public', createPublicAssignmentsRouter());
@@ -554,7 +560,7 @@ if (mcpConnectorEnabled()) {
   const mcpStore = process.env.DATABASE_URL ? prismaMcpStore : memoryStore();
   const mcpIssuer = (process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '');
   const mcpExtra = (process.env.MCP_OAUTH_EXTRA_REDIRECTS || '').split(',').map((x) => x.trim()).filter(Boolean);
-  app.use(createMcpPublicRouter({ store: mcpStore, tools: [...assignmentTools({ list: (o) => assignmentService().list(o), get: (o, id) => assignmentService().get(o, id) } as any), ...examTools(externalMarking)], prompts: examPrompts, issuer: mcpIssuer, appUrl: mcpIssuer, extraRedirects: mcpExtra }));
+  app.use(createMcpPublicRouter({ store: mcpStore, tools: [...assignmentTools({ list: (o) => assignmentService().list(o), get: (o, id) => assignmentService().get(o, id) } as any), ...examTools(externalMarking), ...notebookTools(notebooksService, { uploadLink: (u, n) => { try { return `${mcpIssuer}/n/${signNotebookLink(u, n, notebookLinkSecret(), Date.now(), undefined, 'notebook')}`; } catch { return null; } }, pageUrl: (n) => `${mcpIssuer}/notebooks/${n}` })], prompts: [...examPrompts, ...notebookPrompts], issuer: mcpIssuer, appUrl: mcpIssuer, extraRedirects: mcpExtra }));
   app.use('/api/mcp-oauth', requireAuth, createMcpAccountRouter({ store: mcpStore, issuer: mcpIssuer, extraRedirects: mcpExtra }));
 }
 // Courses: the lecturer's named classes (roster, accommodations, tasks and quizzes, dashboard).

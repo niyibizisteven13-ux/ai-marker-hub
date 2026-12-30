@@ -99,8 +99,12 @@ export const examService = createExamService({
 });
 
 import { createExternalMarking } from './exams/external.js';
+import { createNotebooks, type NotebookRecord } from './notebooks/service.js';
 import { signUploadLink } from './exams/uploadLink.js';
 import { getFileUrlSecret } from '../auth/secrets.js';
+/** Notebooks: a person's sources, passages and cited notes (kept five years). */
+export const notebookStore = new OwnedRecordStore<NotebookRecord>(process.env.NOTEBOOKS_DIR ?? './data/notebooks', 5 * 365 * 24 * 60 * 60 * 1000);
+export const notebooks = createNotebooks({ store: notebookStore });
 /** Marking by the lecturer's own Claude or ChatGPT through the connector (consent per exam, proposals only). */
 export const externalMarking = createExternalMarking({
   store: examStore, documents: documentService,

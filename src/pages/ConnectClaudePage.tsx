@@ -29,6 +29,7 @@ const TAP = 'min-h-[44px]';
 
 const ALLOW: Record<string, Array<[keyof typeof PATHS, string]>> = {
   'assignments:read': [['file', 'See assignment counts']],
+  'notebooks:use': [['book', 'Search your notebooks and cite them'], ['edit', 'Add sources and save notes']],
   'exams:mark': [['book', 'Read your marking schemes'], ['file', 'Read scripts, only for exams you switch on'], ['edit', 'Save marks as proposals']],
 };
 const DENY: Array<[keyof typeof PATHS, string]> = [['x', 'Confirm or release marks'], ['x', 'Change a marking scheme'], ['x', 'Get student names from Makdive']];
@@ -108,7 +109,7 @@ export default function ConnectClaudePage({ onBack }: { onBack: () => void }) {
             <ul className="space-y-3 text-neutral-400">{DENY.map(([i, t]) => <li key={t} className="flex items-center gap-3 text-[15px]"><Icon n={i} />{t}</li>)}</ul>
           </>}
         </section>
-        {info.scopes.includes('exams:mark') && <p className="mt-4 flex gap-3 rounded-2xl border border-white/10 p-4 text-[13px] leading-5 text-neutral-400"><span className="mt-0.5 shrink-0 text-white"><Icon n="shield" size={18} /></span>Answers you switch on go to your AI provider under your own plan. Check that your school allows it.</p>}
+        {(info.scopes.includes('exams:mark') || info.scopes.includes('notebooks:use')) && <p className="mt-4 flex gap-3 rounded-2xl border border-white/10 p-4 text-[13px] leading-5 text-neutral-400"><span className="mt-0.5 shrink-0 text-white"><Icon n="shield" size={18} /></span>What you ask, and the passages or answers it needs, go to your AI provider under your own plan. Check that your school allows it.</p>}
         <div className="mt-6 grid grid-cols-2 gap-3">
           <button type="button" disabled={busy} onClick={() => decide(false)} className={`${TAP} rounded-2xl border border-white/15 text-[15px] font-medium hover:bg-white/10 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white`}>Deny</button>
           <button type="button" disabled={busy} onClick={() => decide(true)} className={`${TAP} rounded-2xl bg-white text-[15px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}>Allow</button>
