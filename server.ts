@@ -109,6 +109,8 @@ import { createMcpPublicRouter, createMcpAccountRouter, mcpConnectorEnabled } fr
 import { memoryStore } from './server/services/mcp/oauth.js';
 import { prismaMcpStore } from './server/services/mcp/prismaStore.js';
 import { assignmentTools } from './server/services/mcp/tools.js';
+import { examTools, examPrompts } from './server/services/mcp/examTools.js';
+import { externalMarking } from './server/services/educationRuntime.js';
 import { generalLimiter, gradingLimiter, publicFormSubmitLimiter, batchGradingLimiter, assignmentSubmitLimiter, studentLiveLimiter } from './production/rateLimiter.js';
 import authRoutes from './server/routes/authRoutes.ts';
 import traderInternalRoutes from './server/routes/traderInternal.ts';
@@ -551,7 +553,7 @@ if (mcpConnectorEnabled()) {
   const mcpStore = process.env.DATABASE_URL ? prismaMcpStore : memoryStore();
   const mcpIssuer = (process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '');
   const mcpExtra = (process.env.MCP_OAUTH_EXTRA_REDIRECTS || '').split(',').map((x) => x.trim()).filter(Boolean);
-  app.use(createMcpPublicRouter({ store: mcpStore, tools: assignmentTools({ list: (o) => assignmentService().list(o), get: (o, id) => assignmentService().get(o, id) } as any), issuer: mcpIssuer, appUrl: mcpIssuer, extraRedirects: mcpExtra }));
+  app.use(createMcpPublicRouter({ store: mcpStore, tools: [...assignmentTools({ list: (o) => assignmentService().list(o), get: (o, id) => assignmentService().get(o, id) } as any), ...examTools(externalMarking)], prompts: examPrompts, issuer: mcpIssuer, appUrl: mcpIssuer, extraRedirects: mcpExtra }));
   app.use('/api/mcp-oauth', requireAuth, createMcpAccountRouter({ store: mcpStore, issuer: mcpIssuer, extraRedirects: mcpExtra }));
 }
 // Courses: the lecturer's named classes (roster, accommodations, tasks and quizzes, dashboard).
