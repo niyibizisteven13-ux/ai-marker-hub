@@ -70,6 +70,7 @@ function lazyPage<P extends object>(load: () => Promise<{ default: React.Compone
 const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
 const UpgradePage = lazyPage(() => import('./pages/UpgradePage'));
 const ConnectClaudePage = lazyPage(() => import('./pages/ConnectClaudePage'));
+const NotebooksPage = lazyPage(() => import('./pages/NotebooksPage'));
 const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
 const ModelPage = lazyPage(() => import('./pages/ModelPage'));
@@ -1805,6 +1806,9 @@ export default function App() {
     return <ExamReviewPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} />;
   }
 
+  if (authenticatedUser && /^\/notebooks(\/|$)/.test(window.location.pathname)) {
+    return <Suspense fallback={null}><NotebooksPage onBack={() => { window.location.href = '/'; }} /></Suspense>;
+  }
   if (authenticatedUser && (window.location.pathname === '/connect-claude' || window.location.pathname === '/connect')) {
     return <ConnectClaudePage onBack={() => { window.history.replaceState({}, '', '/'); window.location.reload(); }} />;
   }
