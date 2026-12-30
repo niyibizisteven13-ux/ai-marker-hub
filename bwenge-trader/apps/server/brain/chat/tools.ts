@@ -1,5 +1,7 @@
+import { ASK_RISK } from './risk.js';
 /** Requests and the tools they need, written by hand in the words people use. {m} is a market name and {id} its code, {p} a price of the market on the screen. */
 export const ASKS: Array<[tools: string, asks: string[], more?: { market?: true; tf?: string; price?: true; do?: string; /** The market is named in the words themselves. */ id?: string }]> = [
+  ['my_watch', ASK_RISK],
   ['draw_levels', ['mark support and resistance for me', 'put lines where price turned before', 'show buyers and sellers zones on the chart', 'i want to see the strong areas', 'draw where it can bounce', 'can u draw zones', 'plot the walls above and below', 'highlight demand and supply', 'where should price react, draw it', 'paint the key areas pls', 'sketch the levels a pro would watch', 'trace les supports et résistances', 'dessine les niveaux importants', 'marca soporte y resistencia', 'pinta las zonas fuertes', 'nichoree maeneo muhimu', 'weka mistari ya msaada na upinzani']],
   ['draw_trend', ['draw a trend line', 'connect the lows with a line', 'put a line along the highs', 'show the slope of this move with a line', 'add trendline please', 'trace une ligne de tendance', 'dibuja la línea de tendencia', 'chora mstari wa mwelekeo']],
   ['draw_fib', ['put a fibonacci on the last move', 'draw fib', 'how much did it retrace, show me with fib', 'add the golden pocket', 'mets un fibonacci', 'pon un fibonacci', 'weka fibonacci']],

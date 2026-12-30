@@ -44,7 +44,7 @@ export function createRisk(o: RiskOptions) {
       if (o.switch.get() === null) return null; const no = (why: string): Size => ({ percent: 0, why }), done = (o.real?.() ?? []).map((r, i): Kept => ({ ...r, id: `${i}`, way: STOPS, percent: 1, why: '' })).sort((a, b) => a.end! - b.end!); if (paused(done)) return no('The real trades lost over the latest ones, so they are paused.');
       const a = accountOf(d, mine, now()); if (typeof a === 'string') return no(a); if (!x.sides.length || !(x.percent > 0)) return no('No size.'); const like = alike(); return x.sides.map((side) => room(a, { symbol: x.symbol, side }, like, RISK, x.percent)).reduce((p, q) => (q.percent < p.percent ? q : p));
     },
-    book: () => book,
+    book: () => book, /** How much two markets moved together lately. Null when there are too few days. */ alike: (a: string, b: string): number | null => { const n = (s: string) => o.days(s)?.length ?? 0; return Math.min(n(a), n(b)) < 25 ? null : alike()(a, b); },
     /** What it decided about the paper trade that runs here, in one sentence. */
     told(symbol: string, ids?: string[]): string | null { const x = book.filter((y) => y.symbol === symbol && !closed(y) && (!ids || ids.includes(y.way))).at(-1); return !x ? null : x.percent ? `My risk rules give it ${x.percent}% of a paper account.${x.why ? ` ${x.why}` : ''}` : `My risk rules leave it out. ${x.why}`; },
     /** For the owner's desk. */

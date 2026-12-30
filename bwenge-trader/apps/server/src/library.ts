@@ -3,6 +3,7 @@
  * names and dates makes them up. A plain question is answered with the text itself; anything more goes to the model with the text beside it.
  * Nothing in here may go stale in silence: no price of today, no holder of an office that changes, and a year wherever a number belongs to one.
  */
+import { riskHere } from './riskMind.js';
 export interface Fact { is: RegExp; text: string; /** The rules for live questions go first: "how is gold" is not "what is gold". */ market?: true; /** Its names, to compare it with another. */ named?: RegExp }
 const F = (is: string, text: string): Fact => ({ is: new RegExp(`\\b(?:${is})\\b`), text });
 /** A market is only explained when that is what was asked. */
@@ -220,6 +221,12 @@ export const LIBRARY: Fact[] = [
   F('dividends?', 'A dividend is a part of a company’s profit paid to its shareholders, often four times a year in the United States. On the day it is taken off, the share usually opens lower by about that amount.'),
   F('ipo', 'An IPO is the first sale of a company’s shares to the public. The first days are often wild, and there is no chart yet to lean on. Many trade below the first price within a year.'),
   F('p e ratio|pe ratio|price to earnings', 'The P/E ratio is the share price divided by the yearly profit per share. At 20 you pay 20 years of today’s profit. A high number means people expect growth, a low one that they doubt it. Compare it with similar companies only.'),
+  F('expectanc\\w+|(?:mathematical |trading |statistical )edge|positive edge', 'Expectancy is what a way of trading makes on average for each $1 at risk: win rate × average win − loss rate × average loss, after costs.\n\n40% wins at 1:2 gives 0.4 × 2 − 0.6 × 1 = +0.20. 70% wins at 1:0.4 gives 0.7 × 0.4 − 0.3 × 1 = −0.02, so it loses with a high win rate. Judge it on 100 trades or more, on prices it was not tuned on.'),
+  F('drawdowns?', 'Drawdown is how far an account falls from its highest point. A fall is harder to win back than it looks: 10% down needs +11%, 20% needs +25%, 50% needs +100%.\n\nThat is why the risk on each trade stays small.'),
+  F('risk of ruin|blow(?:ing)? (?:up )?(?:an |my |the )?accounts?', 'Accounts end from big risk on each trade, not from one bad idea. Ten losses in a row at 1% cost 9.6% of the account. At 5% they cost 40%, at 10% they cost 65%.\n\nTen in a row is rare with a good method, but over many trades long losing streaks do come.'),
+  F('risk manage\\w+|money management|capital preservation|protect (?:my |your |the )?(?:capital|account)', 'Risk management decides how much you can lose before you think about winning.\n\n- Risk a small, fixed part on each trade, 0.5% to 2%\n- Put the stop where the idea is wrong, then work out the size\n- Count trades that move together as one bet\n- Stop for the day or the week after a set loss\n- Never make the size bigger to win a loss back\n\nIt keeps losses small. It does not turn a losing method into a winning one.'),
+  F('profit factors?', 'Profit factor is all the money won divided by all the money lost. Above 1 it earned, below 1 it lost. With few trades it says little: one lucky trade can lift it.'),
+  F('trad(?:ing|e) journals?|journal(?:ing|l?ing)?', 'A trading journal holds every trade: entry, stop, target, reason, time, result and whether you kept to your rules. After some 100 trades it shows where you lose, for example on one weekday or in quiet hours. With few trades such patterns are mostly chance.'),
   F('correlat\\w+', 'Correlation says how often two markets move together, from -1 to +1. EUR/USD and GBP/USD often move the same way, EUR/USD and USD/CHF the opposite way. So buying both euro and pound is close to one double trade. These links change over time.'),
   F('(?:what is|what s|explain|read|use) (?:the |an? )?order ?book|depth of market|\\bdom\\b', 'The order book lists what buyers and sellers are waiting to do at each price. It helps for a few seconds, and large orders are often pulled before they are reached. Forex has no single book, because there is no single exchange.'),
   F('algo(?:rithmic)? trading|trading (?:algos?|algorithms?)|high frequency', 'In algorithmic trading a program follows fixed rules. Most of the volume in shares is done that way. It takes away emotion, not risk: rules that fit the past too well fail on new days. Test on data it has not seen, with costs.'),
@@ -243,6 +250,7 @@ const NONE: Found = { facts: [], whole: false, unknown: false, back: false, live
 /** A named person or thing that is not in the library: "who is John Carter". Not "who is buying" and not "who are you". */
 const WHO = /\bwho (?:is|was) (?!(?:you|your|he|she|it|this|that|there|they|in|on|at|buying|selling|winning|losing|right|better|stronger|weaker|moving|driving|controlling|behind|the)\b)([a-z]+(?: [a-z]+){0,3})$|\bhow (?:old|rich|tall|much money) (?:is|was|did|does) (?!(?:you|your|it|this|that|he|she|they|gold|bitcoin|forex|a|an|the|i)\b)([a-z]+ [a-z]+)\b|\b(?:net worth|biography|age|wife|birthday) of (?!(?:a|an|the)\b)([a-z]+(?: [a-z]+)?)\b/;
 export function lookUp(q: string, history: Turn[] = []): Found {
+  if (riskHere(q)) return NONE; // its own rules and sums are worked out (riskMind.ts)
   const t = flat(q), words = t.split(' ').length, live = LIVE.test(t), both = /\b(?:difference|differ|versus|vs|compare|better|or)\b/.test(t) ? LIBRARY.filter((f) => f.named?.test(t)) : [], facts = both.length > 1 && !live ? both.slice(0, 3) : findFacts(q);
   if (/^(?:so |ok |and |hey |please )*where (?:is|are|can|do)\b/.test(t)) return NONE; // that is a question about this app
   const pair = /\b(?:difference|differ|versus|vs|compare|compared|better|or|and)\b/.test(t) && facts.length > 1;

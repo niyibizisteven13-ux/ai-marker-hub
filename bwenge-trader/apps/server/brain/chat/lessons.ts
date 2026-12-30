@@ -6,8 +6,9 @@
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { basename, join } from 'node:path';
 import { DEFAULT_SETTINGS, depthOf, emptyRun, stepRun, type RunState } from '@bwenge/core'; import { specOf, type SymbolId } from '@bwenge/data'; import { checklist, sideFrom, technicalRead, type CandleSet, type Check, type Signal, type TechRead } from '@bwenge/engine';
 import { createAnalyst } from '../../src/ai.js'; import { createLite, LITE_SYSTEM, type LiteTurn } from '../../src/lite.js'; import { cleanPlan, PLAN_SYSTEM, type Job } from '../../src/liteAgent.js'; import { setsOf } from '../../src/marketLab.js';
-import { BOOKS } from './books.js'; import { AGAINST_ME, FORCED, HOWMUCH, NEWSINCE, SIDE, TRUST, TURN, WHYSIDE } from './watch.js'; import { createStanding, recordOf, type Call, type Standing, type View } from '../../src/standing.js';
+import { BOOKS as FOUR } from './books.js'; import { RISKY } from './risk.js'; import { AGAINST_ME, FORCED, HOWMUCH, NEWSINCE, SIDE, TRUST, TURN, WHYSIDE } from './watch.js'; import { createStanding, recordOf, type Call, type Standing, type View } from '../../src/standing.js';
 import { BIAS, COUNT, NEXT, STEPS, WALK } from './steps.js'; import { SMALL, TALK } from './talk.js'; import { ASKS } from './tools.js'; import { ABROAD, CHANGED, FOLLOW, TWISTS, VERSUS } from './world.js'; import { findFacts, LIBRARY } from '../../src/library.js';
+const BOOKS = [...FOUR, ...RISKY];
 
 const [from, out] = process.argv.slice(2) as [string, string]; let seed = 20261; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }, one = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!, maybe = (p: number, s: string) => (rnd() < p ? s : ''), join1 = (...s: string[]) => s.filter(Boolean).join(' '), paras = (...s: string[]) => s.filter(Boolean).join('\n\n');
 /** The questions of the two exams. None of them, and nothing nearly the same, may be learned. */

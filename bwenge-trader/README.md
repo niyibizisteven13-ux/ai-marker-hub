@@ -232,6 +232,8 @@ Fixed rules over every trade the AI takes by itself (`risk.ts`, `riskDesk.ts`). 
 
 It works on paper: the same trades are counted with and without the rules in the admin, under Models. It is also ready to stand in front of the bot's real buy stops and sell stops (`pending.ts` asks `hold`). The owner can switch that on only after the bot's stops passed on paper: 200 trades, 12 weeks, a clear profit, never more than 10% down, and a trade in the last 30 days. It can make a real order smaller or hold it back, and says no when a risk on the account is not known. Until then real orders work as before. It never switches real trading on, and the AI's own watch still has no way to place an order.
 
+Both AIs know these rules (`riskMind.ts`). Asked about its own risk, the AI reads out the rules, where they stand now and what they came to. Sums about risk (win rate with risk to reward, break even, losses in a row, winning back a loss) are worked out in code and never by a model. The lessons for the next training of the chat model are in `brain/chat/risk.ts`.
+
 On old prices (15 coins, hourly, 2021 to 2026, 0.15% costs) the watch's own rules lost about 0.05 for each 1 at risk. Without the rules an account fell 98%. With them the falls were 53% (2021 to 2023) and 23% (2024 to 2026), and the worst day went from 16% to about 2%. So the rules keep losses small, they do not make a losing way win. Staying out of the weekdays, hours and markets that lost did not help, so those are shown and not acted on. With every edge taken out, luck passed the exam 0 of 32 times in two years.
 
 ## Movement specialist (coins, over a day)
