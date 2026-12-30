@@ -42,6 +42,7 @@ describe('the steps before a trade', () => {
     for (const q of ['how do i review my trades', 'do indicators tell me when to buy', 'what hours should i trade in kigali', 'when is a chart pattern confirmed']) expect(route(q, gold)!.jobs, q).toEqual([]);
   });
   it('knows what is meant by everyday words', () => {
+    for (const q of ['how far could bitcoin move tomorrow', 'How much will ETH move today', 'how volatile will solana be tomorrow']) expect(picks(q)).toEqual(['market_state']); expect(picks('how much did my trades move today')).not.toEqual(['market_state']);
     expect(picks('Colour the spots where price reversed')).toEqual(['draw_levels']); expect(picks('pull up silver')).toEqual(['open_market']); expect(picks('Find a place to enter and message me when we are there')).toEqual(['entry_alert']); expect(picks('what is the worst of my closed trades')).toEqual(['chart_memory']); expect(picks('bullish or bearish here?')).toEqual(['market_state']);
   });
 });

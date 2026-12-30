@@ -226,6 +226,15 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 
 How the brains think and learn is shown to the owner only. Other people see the results. **Admin > Models** has every model on one page: whether the free AI and the main AI answer (with a button that asks a real question), and for each brain its score day by day on candles it had not studied, next to guessing. The server asks the free AI itself when nobody did for an hour; after two failures in a row the owner gets an email. The history is in `models.json` in the data folder.
 
+## Movement specialist (coins, over a day)
+
+Every hour it reads the last month of hourly candles of every coin and says how far each one may move in the next 24 hours. When it is sure, it also says which way, and follows that call on paper for a day. It has no way to place an order. `MOVEMENT=off` removes it. The code is `movement.ts`, `forest.ts` and `movementDesk.ts`; its test is `apps/server/brain/movement.ts`, which uses the same functions.
+
+- **How far: good.** On eight half-years it never saw (January 2023 to December 2026, 15 coins) it explains 57% of the differences in size. Yesterday alone explains 28%. About 7 days in 10 end within the size it gives.
+- **Which way: not proven.** Its sure calls were right 54% of the time and won 0.10% each after costs of 0.15%. Counted by day, the gain could still be luck, and it lost in two of seven half-years. So it is on paper, and is judged after 30 days with calls.
+- **Days count, not calls.** Coins move together, so ten calls on one day are close to one.
+- **It improves itself.** Once a week it studies five years of candles again, in a thread of its own, and keeps the new version only when it is better on the last four weeks, which neither version had studied.
+
 ## Trend brain (coins, over weeks)
 
 Once a day it looks at every coin's last 1, 4 and 13 weeks and buys a little of each one that points up. It stays out of the rest and never sells short. It has $10,000 of paper money in a book of its own (`trend.json` in the data folder) and no way to a broker, whichever way in the bot uses. The bot's switch and its own switch stop it; `TREND_BRAIN=off` removes it.

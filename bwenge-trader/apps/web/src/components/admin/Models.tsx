@@ -14,11 +14,13 @@ interface Day { day: number; open?: boolean; say: string[]; markets: Array<{ sym
 interface Chance { symbol: string; name: string; made: number; n: number; own: number | null; plain: number | null; side: number | null; test: { n: number; own: number; plain: number }; lessons: number; kept: number }
 interface Did { n: number; won: number; r: number }
 interface Own { markets: number; running: number; strong: Did; weak: Did; long: Did; short: Did }
-interface View { at: number; days?: Day[]; chances?: Chance[]; own?: Own | null; mails: boolean; ai: Record<Which, One>; brains: Brain[]; rules: { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> } | null; steps: Step[] }
+interface Moves { coins: number; open: number; calls: number; days: number; need: number; right: number | null; day: number | null; sizes: { n: number; own: number | null; plain: number | null }; past: { days: number; right: number; mean: number; far: number; plain: number } | null; now: Array<{ symbol: string; name: string; far: number; past: number; side: 'up' | 'down' | null }> }
+interface View { at: number; days?: Day[]; chances?: Chance[]; own?: Own | null; moves?: Moves | null; mails: boolean; ai: Record<Which, One>; brains: Brain[]; rules: { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> } | null; steps: Step[] }
 
-const NAME: Record<string, string> = { patterns: 'Patterns', trend: 'Trend', price: 'Price', news: 'News' };
+const NAME: Record<string, string> = { patterns: 'Patterns', trend: 'Trend', price: 'Price', news: 'News', movement: 'Movement' };
 const ABOUT: Record<string, { what: string; score: string; base: string; studied: string; none: string }> = {
   patterns: { what: 'Reads candles and chart shapes. Studies every market once a day.', score: 'Skill', base: 'Guessing', studied: 'moment', none: 'It is judged after enough new candles.' },
+  movement: { what: 'Says how far each coin may move in a day, from the last month of hourly candles. Studies once a week.', score: 'Moves explained, last four weeks', base: 'Yesterday alone', studied: 'past moment', none: 'It is judged after its first lesson.' },
   trend: { what: 'Says how far each coin may move in a week. Studies once a week.', score: 'Moves explained, last nine weeks', base: 'Last month alone', studied: 'past day', none: 'It is judged after its first lesson.' },
   price: { what: 'Weighs the bot’s entries on gold and bitcoin. Studies as new candles come.', score: 'Skill', base: 'Guessing', studied: 'past entry', none: 'It is judged after enough entries.' },
   news: { what: 'Reads every headline day and night, and measures what the price does next.', score: 'Right way an hour later', base: 'Guessing', studied: 'story', none: 'It is judged after 30 stories.' },
@@ -66,6 +68,15 @@ function OwnWatch({ w }: { w: Own }) {
     <dl className="ad-facts"><div><dt>Markets watched</dt><dd>{w.markets}</dd></div><div><dt>Open now</dt><dd>{w.running}</dd></div><div><dt>Strong</dt><dd>{say(w.strong)}</dd></div><div><dt>Weak</dt><dd>{say(w.weak)}</dd></div><div><dt>Long</dt><dd>{say(w.long)}</dd></div><div><dt>Short</dt><dd>{say(w.short)}</dd></div></dl></section>;
 }
 
+/** The movement specialist: how far each coin may go in a day, and how its sure calls did on paper. */
+function Movement({ m }: { m: Moves }) {
+  const more = (n: number) => `${n > 0 ? '+' : ''}${(n * 100).toFixed(2)}%`, ready = m.days >= m.need;
+  return <section className="md-card" data-testid="movement"><div className="md-top"><div><h3>Movement</h3><p>How far each coin may go in 24 hours. Gives a side only when it is sure. On paper only.</p></div></div>
+    <dl className="ad-facts"><div><dt>Open now</dt><dd>{m.open}</dd></div><div><dt>Closed</dt><dd>{m.calls} on {m.days} {m.days === 1 ? 'day' : 'days'}</dd></div><div><dt>Right side</dt><dd>{ready ? pct(m.right!) : `After ${m.need} days`}</dd></div><div><dt>A day, after costs</dt><dd>{ready ? more(m.day!) : `After ${m.need} days`}</dd></div><div><dt>Size</dt><dd>{m.sizes.n < 100 ? 'After 100' : m.sizes.own! < m.sizes.plain! ? 'Beats yesterday' : 'Behind yesterday'}</dd></div>{m.past && <div><dt>In tests</dt><dd>{pct(m.past.right)} right, {more(m.past.mean)} a call</dd></div>}</dl>
+    {m.now.length > 0 && <details className="md-all"><summary>Next 24 hours</summary><div className="md-scroll"><table><thead><tr><th scope="col">Coin</th><th scope="col">May move</th><th scope="col">Last day</th><th scope="col">Side</th></tr></thead><tbody>{m.now.map((x) => <tr key={x.symbol}><th scope="row">{x.name}</th><td>{(x.far * 100).toFixed(1)}%</td><td>{(x.past * 100).toFixed(1)}%</td><td>{x.side === 'up' ? 'Up' : x.side === 'down' ? 'Down' : '–'}</td></tr>)}</tbody></table></div></details>}
+  </section>;
+}
+
 /** The chances of the next day: how they did on old candles they had not seen, and how they do live. A smaller error is better. */
 function Chances({ list }: { list: Chance[] }) {
   const verdict = (own: number, plain: number) => (own < plain - 0.01 ? 'Ahead' : own > plain + 0.01 ? 'Behind' : 'Same');
@@ -99,9 +110,10 @@ export function Models({ fail }: { fail: (e: string | null) => void }) {
   return <><Head title={can ? 'The AI is answering' : !set ? 'No AI is set up' : v.ai.lite.last || v.ai.main.last ? 'The AI is not answering' : 'Checking the AI'}><p>{lost ? 'The server did not answer. Trying again.' : `Checked every hour.${v.mails && v.ai.lite.set ? ' You get an email if the free AI stops.' : ''}`}</p></Head>
     {v.days?.length ? <Report days={v.days} /> : null}
     {v.own ? <OwnWatch w={v.own} /> : null}
+    {v.moves ? <Movement m={v.moves} /> : null}
     {v.chances?.length ? <Chances list={v.chances} /> : null}
     <Answer w="lite" a={v.ai.lite} ask={(w) => void ask(w)} /><Answer w="main" a={v.ai.main} ask={(w) => void ask(w)} />
-    <div className="md-head"><h2>Learning</h2><p className="ad-note">Scores come from candles the model had not studied. Patterns and Trend keep a new version only when it is better.</p></div>
+    <div className="md-head"><h2>Learning</h2><p className="ad-note">Scores come from candles the model had not studied. Patterns, Trend and Movement keep a new version only when it is better.</p></div>
     {v.brains.map((b) => <BrainCard key={b.id} b={b} />)}
     {v.rules && <section className="md-card"><div className="md-top"><div><h3>Trade lessons</h3><p>Learns from how the bot’s paper trades end. Now uses {v.rules.best}.</p></div>{!v.rules.on && <span className="md-off">Off</span>}</div><dl className="ad-facts"><div><dt>Lessons</dt><dd>{v.rules.lessons.toLocaleString('en-US')}</dd></div><div><dt>Rules found</dt><dd>{v.rules.rules}</dd></div><div><dt>Ideas in test</dt><dd>{v.rules.tested}</dd></div></dl>{v.rules.events.length > 0 && <ul className="ad-list">{v.rules.events.map((e) => <li key={`${e.at}${e.text}`}><div><b>{e.text}</b><small>{date(e.at)}</small></div></li>)}</ul>}</section>}
     <section><h2>Latest lessons</h2>{v.steps.length ? <ul className="ad-list">{v.steps.slice(0, 12).map((s) => <li key={`${s.at}${s.id}${s.market}`}><div><b>{NAME[s.id]}{s.market ? `, ${s.market}` : ''}</b><small>{entries(s.n, ABOUT[s.id]!.studied)}. {s.better ? 'Better, kept.' : s.id === 'news' ? 'Measured again.' : s.id === 'price' ? 'Trained again.' : s.score === null ? 'Too early to judge.' : 'Not better, so the old one stays.'}</small></div><strong>{s.score === null ? '–' : pct(s.score)}</strong><time>{date(s.at) === date(Date.now()) ? clock(s.at) : date(s.at)}</time></li>)}</ul> : <p className="ad-note">Nothing yet. The first lessons start a few minutes after the server does.</p>}</section></>;
