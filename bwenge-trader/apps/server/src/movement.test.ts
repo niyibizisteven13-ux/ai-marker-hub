@@ -45,9 +45,9 @@ describe('the movement specialist', () => {
   it('gives how far a coin may go, and no direction when it is not sure', async () => {
     const d = desk(1000, file(), unsure), s = d.make(); expect(s.told('BTCUSD')).toBeNull(); await s.tick(); expect(s.told('BTCUSD')).toMatch(/In the next 24 hours BTC may move about \d+\.\d%.*It is not sure of the direction/); expect(s.calls()).toHaveLength(0); expect(s.record().coins).toBe(4); d.go(3); expect(s.told('BTCUSD')).toBeNull();
   });
-  it('follows a sure call for a day on paper, with costs in, also when the server was off, and never two at once', async () => {
-    const d = desk(1000, file(), sureUp), s = d.make(); await s.tick(); expect(s.calls()).toHaveLength(4); expect(s.told('ETHUSD')).toMatch(/It leans up\. It is on paper only and not proven/); d.go(1); await s.tick(); expect(s.calls()).toHaveLength(4);
-    d.go(30); const again = d.make(); await again.tick(); const c = again.calls().find((x) => x.symbol === 'ETHUSD')!, end = d.all.ETHUSD!.find((x) => x.time + HOUR >= c.at + DAY)!; expect(c.exit).toBe(end.close); expect(c.end).toBe(end.time + HOUR); expect(c.won).toBeCloseTo(Math.log(end.close / c.price) - MOVE.cost, 10); const r = again.record(); expect([r.calls, r.days, r.open]).toEqual([4, 1, 4]); expect(r.sizes.n).toBe(4);
+  it('follows a sure call for 12 hours on paper, with costs in, also when the server was off, and never two at once', async () => {
+    const d = desk(1000, file(), sureUp), s = d.make(); await s.tick(); expect(s.calls()).toHaveLength(4); expect(s.told('ETHUSD')).toMatch(/It leans up for the next 12 hours\. It is on paper only and not proven/); d.go(1); await s.tick(); expect(s.calls()).toHaveLength(4);
+    d.go(30); const again = d.make(); await again.tick(); const c = again.calls().find((x) => x.symbol === 'ETHUSD')!, end = d.all.ETHUSD!.find((x) => x.time + HOUR >= c.at + 12 * HOUR)!; expect(c.exit).toBe(end.close); expect(c.end).toBe(end.time + HOUR); expect(c.won).toBeCloseTo(Math.log(end.close / c.price) - MOVE.cost, 10); const r = again.record(); expect([r.calls, r.days, r.open]).toEqual([4, 1, 4]); expect(r.sizes.n).toBe(4);
   });
   it('waits when prices are missing, and keeps a better version after a restart', async () => {
     const d = desk(); const down = d.make({ candles: async () => { throw new Error('no'); } }); await down.tick(); expect(down.told('BTCUSD')).toBeNull();

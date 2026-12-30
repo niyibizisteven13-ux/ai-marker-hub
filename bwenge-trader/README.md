@@ -228,10 +228,10 @@ How the brains think and learn is shown to the owner only. Other people see the 
 
 ## Movement specialist (coins, over a day)
 
-Every hour it reads the last month of hourly candles of every coin and says how far each one may move in the next 24 hours. When it is sure, it also says which way, and follows that call on paper for a day. It has no way to place an order. `MOVEMENT=off` removes it. The code is `movement.ts`, `forest.ts` and `movementDesk.ts`; its test is `apps/server/brain/movement.ts`, which uses the same functions.
+Every hour it reads the last month of hourly candles of every coin and says how far each one may move in the next 24 hours. When it is sure, it also says which way for the next 12 hours, and follows that call on paper. It has no way to place an order. `MOVEMENT=off` removes it. The code is `movement.ts`, `forest.ts` and `movementDesk.ts`; its test is `apps/server/brain/movement.ts`, which uses the same functions.
 
 - **How far: good.** On eight half-years it never saw (January 2023 to December 2026, 15 coins) it explains 57% of the differences in size. Yesterday alone explains 28%. About 7 days in 10 end within the size it gives.
-- **Which way: not proven.** Its sure calls were right 54% of the time and won 0.10% each after costs of 0.15%. Counted by day, the gain could still be luck, and it lost in two of seven half-years. So it is on paper, and is judged after 30 days with calls.
+- **Which way: not proven.** Its sure calls were right 57% of the time and won 0.17% each after costs of 0.15%. Counted by day, the gain could still be luck, and it lost in four of eight half-years. Twelve hours was chosen on 2023 and 2024 and did better than a day again on 2025 and 2026; 4 hours did not pay its costs, and telling which coin beats the others was right 58% of the time and earned nothing. So it is on paper, and is judged after 30 days with calls.
 - **Days count, not calls.** Coins move together, so ten calls on one day are close to one.
 - **It improves itself.** Once a week it studies five years of candles again, in a thread of its own, and keeps the new version only when it is better on the last four weeks, which neither version had studied.
 

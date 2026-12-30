@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import type { Candle, Timeframe } from '@bwenge/engine';
 import { readWhole, writeWhole } from './file.js';
-import { DAY, HOUR, MOVE, barsOf, forecast, gridOf, soundModel, type Bars, type Forecast, type Lesson, type MovementModel } from './movement.js';
+import { DAY, HOUR, MOVE, WAY, barsOf, forecast, gridOf, soundModel, type Bars, type Forecast, type Lesson, type MovementModel } from './movement.js';
 
-/** One sure call, followed on paper for a day. */
-export interface MoveCall { id: string; symbol: string; side: 'up' | 'down'; at: number; price: number; /** Set when the day is over. */ end?: number; exit?: number; /** Won after costs, as a part of the price. */ won?: number }
+/** One sure call, followed on paper for 12 hours. */
+export interface MoveCall { id: string; symbol: string; side: 'up' | 'down'; at: number; price: number; /** Set when its time is over. */ end?: number; exit?: number; /** Won after costs, as a part of the price. */ won?: number }
 /** How far it said a coin would go, written down once a day and checked a day later. */
 interface Size { symbol: string; at: number; far: number; past: number; real?: number }
 interface Saved { calls: MoveCall[]; sizes: Size[]; tried: number; better: number; model?: MovementModel }
@@ -20,10 +20,10 @@ export function createMovement(o: MovementOpts) {
   let model = o.model, views = new Map<string, Forecast>(), hour = -1, busy = false, learning: Promise<void> | null = null; if (soundModel(had?.model) && had.model.trainedAt > o.model.trainedAt) { model = had.model; s.model = model; } else s.better = 0;
   const save = () => { s.calls = s.calls.slice(-KEEP); s.sizes = s.sizes.slice(-KEEP); writeWhole(o.file, JSON.stringify(s)); };
   const open = (sym: string) => s.calls.find((c) => c.symbol === sym && c.end === undefined);
-  /** Ends what is a day old at the close of that hour, also what ended while the server was down. */
+  /** Ends what is 12 hours old at the close of that hour, also what ended while the server was down. */
   const settle = (sym: string, c: Candle[]) => {
     const at = (t: number) => c.find((x) => x.time + HOUR >= t);
-    for (const k of s.calls) if (k.symbol === sym && k.end === undefined) { const x = at(k.at + DAY); if (x) { k.end = x.time + HOUR; k.exit = x.close; k.won = (k.side === 'up' ? 1 : -1) * Math.log(x.close / k.price) - MOVE.cost; } }
+    for (const k of s.calls) if (k.symbol === sym && k.end === undefined) { const x = at(k.at + WAY * HOUR); if (x) { k.end = x.time + HOUR; k.exit = x.close; k.won = (k.side === 'up' ? 1 : -1) * Math.log(x.close / k.price) - MOVE.cost; } }
     for (const z of s.sizes) if (z.symbol === sym && z.real === undefined && c.at(-1)!.time + HOUR >= z.at + DAY) { let q = 0, n = 0; for (let i = 1; i < c.length; i++) if (c[i]!.time >= z.at && c[i]!.time < z.at + DAY) { q += Math.log(c[i]!.close / c[i - 1]!.close) ** 2; n++; } z.real = n >= 20 ? Math.sqrt(q) : -1; }
     s.sizes = s.sizes.filter((z) => z.real !== -1);
   };
@@ -62,7 +62,7 @@ export function createMovement(o: MovementOpts) {
       const f = views.get(sym); if (!f || now() - f.at > 2 * HOUR) return null; const name = o.name(sym), r = record(), k = open(sym), ratio = f.far / f.past, how = ratio > 1.15 ? 'more than' : ratio < 0.87 ? 'less than' : 'about as much as';
       const size = `In the next 24 hours ${name} may move about ${pc(f.far)}, ${how} in the last day (${pc(f.past)}). About 7 days in 10 end within that.`;
       const live = r.days >= DAYS_TO_JUDGE ? `On paper it was right ${Math.round(r.right! * 100)}% of the time over ${r.days} days, ${r.day! >= 0 ? 'winning' : 'losing'} ${pc(Math.abs(r.day!))} a day after costs.` : `It is on paper only and not proven${model.past ? `: right ${Math.round(model.past.right * 100)}% of the time in tests` : ''}.`;
-      return `${size} ${f.side ? `It leans ${f.side}. ${live}` : 'It is not sure of the direction, so it gives none.'}${k && k.side !== f.side ? ` It still follows a paper call ${k.side} from ${o.price(sym, k.price)}.` : ''}`;
+      return `${size} ${f.side ? `It leans ${f.side} for the next 12 hours. ${live}` : 'It is not sure of the direction, so it gives none.'}${k && k.side !== f.side ? ` It still follows a paper call ${k.side} from ${o.price(sym, k.price)}.` : ''}`;
     },
   };
 }

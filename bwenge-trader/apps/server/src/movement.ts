@@ -1,11 +1,11 @@
 import { askForest, chance, growForest, sound, trim, type Forest } from './forest.js';
 
 /**
- * The movement specialist: it learns one thing only, how a coin moves over the next day. How far (it is good at that) and which way (a little better than a coin flip,
- * and only when it is sure). It studies hourly candles of every coin together. `brain/movement.ts` tests these same functions on months they never saw, so the test and the live one cannot drift apart.
+ * The movement specialist: it learns one thing only, how a coin moves. How far over the next day (it is good at that) and which way over the next 12 hours (a little better
+ * than a coin flip, and only when it is sure). It studies hourly candles of every coin together. `brain/movement.ts` tests these same functions on months they never saw, so the test and the live one cannot drift apart.
  * Paper only: nothing here can reach a broker.
  */
-export const HOUR = 3_600_000, DAY = 24 * HOUR, AHEAD = 24;
+export const HOUR = 3_600_000, DAY = 24 * HOUR, /** How far is said for a day ahead. */ AHEAD = 24, /** Which way is said for half a day: on months it never saw that held up better than a day, 4 hours or a week. */ WAY = 12;
 export const MOVE = { /** Hours it looks back over. */ back: 700, /** One example every so many hours. */ step: 6, /** Fee, spread and slip, in and out. */ cost: 0.0015, /** It speaks on the surest tenth only. */ surest: 0.9, /** Days no version has studied, kept to compare them on. */ held: 28, /** Days between lessons. */ every: 7, /** Five years. */ hours: 44_000 };
 const LOOKS = [1, 4, 12, 24, 72, 168, 672], CALM = [4, 24, 72, 168, 672], BUSY = [1, 4, 24, 168], PLACE = [24, 168, 672];
 export const WIDTH = LOOKS.length * 4 + CALM.length * 2 + BUSY.length + PLACE.length + 2;
@@ -45,10 +45,10 @@ export function lookAt(g: Grid, id: string, i: number, out: Float32Array, at = 0
 }
 
 /** Past moments and what came after. */
-export interface Study { x: Float32Array; n: number; /** When the last candle it saw had closed. */ t: Float64Array; coin: string[]; /** The move of the next day. */ y: Float64Array; /** How far it travelled in it. */ far: Float64Array; /** And in the day before. */ past: Float64Array }
+export interface Study { x: Float32Array; n: number; /** When the last candle it saw had closed. */ t: Float64Array; coin: string[]; /** The move of the next 12 hours. */ y: Float64Array; /** How far it travelled in it. */ far: Float64Array; /** And in the day before. */ past: Float64Array }
 export function studyOf(g: Grid, step = MOVE.step): Study {
   const most = g.coins.size * Math.ceil(g.n / step), x = new Float32Array(most * WIDTH), t: number[] = [], coin: string[] = [], y: number[] = [], far: number[] = [], past: number[] = []; let n = 0;
-  for (const [id, L] of g.coins) for (let i = Math.ceil((L.from + MOVE.back) / step) * step; i + AHEAD <= L.to; i += step) if (lookAt(g, id, i, x, n * WIDTH)) { n++; t.push(g.t0 + (i + 1) * HOUR); coin.push(id); y.push(over(L.s, i + AHEAD, AHEAD)); far.push(travel(L, i + AHEAD)); past.push(travel(L, i)); }
+  for (const [id, L] of g.coins) for (let i = Math.ceil((L.from + MOVE.back) / step) * step; i + AHEAD <= L.to; i += step) if (lookAt(g, id, i, x, n * WIDTH)) { n++; t.push(g.t0 + (i + 1) * HOUR); coin.push(id); y.push(over(L.s, i + WAY, WAY)); far.push(travel(L, i + AHEAD)); past.push(travel(L, i)); }
   return { x: x.slice(0, n * WIDTH), n, t: Float64Array.from(t), coin, y: Float64Array.from(y), far: Float64Array.from(far), past: Float64Array.from(past) };
 }
 export interface Past { /** Sure calls on months it never saw. */ calls: number; days: number; right: number; /** Won per call, after costs. */ mean: number; /** Half-years, and in how many it lost. */ parts: number; lost: number; /** Of the differences in how far coins move, this much was foreseen; and by yesterday alone. */ far: number; plain: number }
@@ -75,7 +75,7 @@ export function relearn(old: MovementModel, s: Study, now: number): Lesson | nul
 }
 export const soundModel = (m: MovementModel | null | undefined): m is MovementModel => !!m && m.v === 1 && Array.isArray(m.way) && m.way.length > 0 && m.way.every((f) => sound(f, WIDTH)) && sound(m.far, WIDTH) && m.sure > 0 && m.sure < 0.5;
 
-export interface Forecast { /** The close it was read at. */ at: number; /** The chance that it is higher a day later. */ up: number; side: 'up' | 'down' | null; /** About two days in three end within this much, as a part of the price. */ far: number; /** And how far the last day went. */ past: number }
+export interface Forecast { /** The close it was read at. */ at: number; /** The chance that it is higher 12 hours later. */ up: number; side: 'up' | 'down' | null; /** About two days in three end within this much, as a part of the price. */ far: number; /** And how far the last day went. */ past: number }
 export function forecast(m: MovementModel, g: Grid, id: string): Forecast | null {
   const i = g.n - 1, x = new Float32Array(WIDTH); if (!lookAt(g, id, i, x)) return null; const up = wayOf(m.way, x), off = Math.abs(up - 0.5);
   return { at: g.t0 + (i + 1) * HOUR, up, side: off < m.sure ? null : up > 0.5 ? 'up' : 'down', far: Math.exp(askForest(m.far, x)), past: Math.exp(pastTravel(g, id, i)) };
