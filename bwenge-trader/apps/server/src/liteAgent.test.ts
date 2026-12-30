@@ -30,6 +30,22 @@ describe('what a request needs', () => {
 /** A rise in steps: each low and high above the last. */
 const rise: Candle[] = Array.from({ length: 160 }, (_, i) => { const p = 2300 + i * 0.6 + 8 * Math.sin(i / 6), n = 2300 + (i + 1) * 0.6 + 8 * Math.sin((i + 1) / 6); return { time: i * 900_000, open: p, close: n, high: Math.max(p, n) + 0.5, low: Math.min(p, n) - 0.5 }; });
 const say = (n: number) => n.toFixed(2), zone = (low: number, high: number) => ({ low, high, kind: high < 2403.7 ? 'support' as const : 'resistance' as const, label: high < 2403.7 ? 'Demand' : 'Supply', zone: true });
+describe('the steps before a trade', () => {
+  const picks = (q: string) => route(q, gold)?.jobs.map((j) => j.tool) ?? [];
+  it('a question with both sides in it is never an order', () => {
+    for (const q of ['Choose for me: buy, sell or do nothing', 'long, short or sit out?', 'just tell me, buy, sell or wait', 'make a long or a short of it', 'put me long or short, your pick', 'buy or stay out']) expect(picks(q), q).not.toContain('paper_order');
+    for (const q of ['buy gold now', 'make a buy', 'open a short', 'sell 0.1 lots']) expect(picks(q), q).toContain('paper_order');
+  });
+  it('counts the steps on this chart, and explains the method without looking anything up', () => {
+    for (const q of ['go down the checklist for gold', 'which reasons are missing here', 'what is the daily bias on gold']) expect(picks(q), q).toEqual(['technical_read']);
+    expect(route('is there enough confluence on silver', gold)!.jobs[0]).toMatchObject({ tool: 'decide', input: { symbol: 'XAGUSD' } });
+    for (const q of ['how do i review my trades', 'do indicators tell me when to buy', 'what hours should i trade in kigali', 'when is a chart pattern confirmed']) expect(route(q, gold)!.jobs, q).toEqual([]);
+  });
+  it('knows what is meant by everyday words', () => {
+    expect(picks('Colour the spots where price reversed')).toEqual(['draw_levels']); expect(picks('pull up silver')).toEqual(['open_market']); expect(picks('Find a place to enter and message me when we are there')).toEqual(['entry_alert']); expect(picks('what is the worst of my closed trades')).toEqual(['chart_memory']); expect(picks('bullish or bearish here?')).toEqual(['market_state']);
+  });
+});
+
 describe('drawing and planning', () => {
   it('finds a rising line and the last real move', () => { const m = trendMark(rise, 'up')!; expect(m).toMatchObject({ kind: 'trend', label: 'Rising support' }); if (m.kind === 'trend') { expect(m.toPrice).toBeGreaterThan(m.fromPrice); expect(m.fromBars).toBeGreaterThan(m.toBars); expect(rise[159 - m.toBars]!.low).toBeCloseTo(m.toPrice, 5); } const f = fibMark(rise, 3)!; expect(Math.abs(f.fromPrice - f.toPrice)).toBeGreaterThanOrEqual(6); expect(trendMark(rise.slice(0, 5))).toBeNull(); });
   it('keeps one of two levels that say the same, and prefers the zone', () => { const run = { drawings: [{ type: 'zone', kind: 'demand', low: 2398, high: 2401 }, { type: 'zone', kind: 'demand', low: 2398.5, high: 2401.2 }, { type: 'zone', kind: 'supply', low: 2412, high: 2414 }, { type: 'zone', kind: 'supply', low: 2900, high: 2905 }] } as never, p = placesNear({ run, price: 2403.7, atr: 3, sets: [] }); expect(p.below).toHaveLength(1); expect(p.above.map((x) => x.low)).toEqual([2412]); });

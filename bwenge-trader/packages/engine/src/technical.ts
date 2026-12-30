@@ -3,6 +3,7 @@ import { adx, atr, ema, macd, rsi } from './indicators.js';
 import { alternate, findSwings, structureBreaks, trendFromSwings, trendOf, type Swing } from './structure.js';
 import { clusterLevels, previousDay, previousWeek } from './levels.js';
 import { patternsAt } from './patterns.js';
+import { checklist, checklistLine, sideFrom, weekTrend } from './checklist.js';
 
 /**
  * A technical read of the market the way a careful chart analyst does it, but measured: for each timeframe the trend and structure, the moving-average stack,
@@ -19,7 +20,7 @@ export interface TechLevel { price: number; touches: number; kind: 'support' | '
 export interface Fib { direction: 'up' | 'down'; from: number; to: number; levels: Array<{ ratio: number; price: number }>; extension: number }
 export interface TechRead {
   time: number; price: number; tfs: TfRead[]; bias: { score: number; label: 'bullish' | 'bearish' | 'neutral'; confidence: number; reasons: string[] };
-  regime: 'trending' | 'ranging' | 'volatile'; levels: TechLevel[]; fib: Fib | null; invalidation: number | null; summary: string[]; text: string; drawings: Drawing[];
+  regime: 'trending' | 'ranging' | 'volatile'; levels: TechLevel[]; fib: Fib | null; invalidation: number | null; /** From the daily candles, null with less than half a year of them. */ week: Trend | null; summary: string[]; text: string; drawings: Drawing[];
 }
 const W: Partial<Record<Timeframe, number>> = { D1: 0.25, H4: 0.3, H1: 0.3, M15: 0.15, M5: 0.1 };
 const ORDER: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
@@ -95,6 +96,7 @@ export function technicalRead(sets: CandleSet, now: number, digits = 2): TechRea
   const plan = label === 'bullish' ? `Plan: bias is bullish (${Math.round(score)}). Look for buys on a pullback${zone ? ` into the 50–61.8% zone (${zone.levels[1]!.price}–${zone.levels[2]!.price})` : sup[0] ? ` toward ${sup[0].price}` : ''}; the idea fails below ${invalidation ?? 'the last swing low'}.` : label === 'bearish' ? `Plan: bias is bearish (${Math.round(score)}). Look for sells on a bounce${zone ? ` into the 50–61.8% zone (${zone.levels[1]!.price}–${zone.levels[2]!.price})` : res[0] ? ` toward ${res[0].price}` : ''}; the idea fails above ${invalidation ?? 'the last swing high'}.` : `Plan: no clear bias (${Math.round(score)}). The timeframes disagree or the market is ranging: wait for a break of ${res[0]?.price ?? 'resistance'} or ${sup[0]?.price ?? 'support'} before taking a side.`;
   summary.push(plan);
   const drawings: Drawing[] = [...picked.map((l, i): Drawing => ({ type: 'line', id: `ta-sr-${i}`, kind: l.kind, timeframe: 'H1', price: l.price, from: now - 80 * 3_600_000, to: null, label: `${l.kind === 'support' ? 'S' : 'R'} ${l.price}${l.touches > 1 ? ` ×${l.touches}` : ''}` })), ...(fib ? fib.levels.map((l): Drawing => ({ type: 'line', id: `ta-fib-${Math.round(l.ratio * 1000)}`, kind: 'session', timeframe: 'H1', price: l.price, from: now - 60 * 3_600_000, to: null, label: `Fib ${Math.round(l.ratio * 1000) / 10}%` })) : [])];
-  const text = [`TECHNICAL READ (${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC, price ${px(price)}): bias ${label} (${Math.round(score)}/100, confidence ${conf}%), regime ${regime}.`, ...summary, `Why: ${reasons.join('; ')}.`].join('\n');
-  return { time: now, price: px(price), tfs: reads, bias: { score: Math.round(score), label, confidence: conf, reasons }, regime, levels: picked, fib, invalidation: invalidation === null ? null : px(invalidation), summary, text, drawings };
+  const text = [`TECHNICAL READ (${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC, price ${px(price)}): bias ${label} (${Math.round(score)}/100, confidence ${conf}%), regime ${regime}.`, ...summary, `Why: ${reasons.join('; ')}.`].join('\n'), week = sets.D1 ? weekTrend(sets.D1) : null;
+  const out: TechRead = { time: now, price: px(price), tfs: reads, bias: { score: Math.round(score), label, confidence: conf, reasons }, regime, levels: picked, fib, invalidation: invalidation === null ? null : px(invalidation), week, summary, text, drawings };
+  if (week) out.text += `\nWeekly trend: ${T(week)}.`; const day = sideFrom(out); if (day) out.text += `\n${checklistLine(checklist(out, day, now))}`; return out;
 }

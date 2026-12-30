@@ -12,7 +12,9 @@ interface Brain { id: string; on: boolean; size?: number; grown?: number; n: num
 interface Step { at: number; id: string; market: string | null; score: number | null; base: number; n: number; better: boolean }
 interface Day { day: number; open?: boolean; say: string[]; markets: Array<{ symbol: string; name: string; pct: number; times: number | null; why?: string }>; news: { stories: number; measured: number; effects: string[] }; learned: Array<{ id: string; lessons: number; better: number; score: number | null; was: number | null }>; ai: { answers: number; failed: number }; trades: Record<'bot' | 'people' | 'drawn', { n: number; won: number; r: number }>; candles: Array<{ name: string; n: number; right: number }> }
 interface Chance { symbol: string; name: string; made: number; n: number; own: number | null; plain: number | null; side: number | null; test: { n: number; own: number; plain: number }; lessons: number; kept: number }
-interface View { at: number; days?: Day[]; chances?: Chance[]; mails: boolean; ai: Record<Which, One>; brains: Brain[]; rules: { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> } | null; steps: Step[] }
+interface Did { n: number; won: number; r: number }
+interface Own { markets: number; running: number; strong: Did; weak: Did; long: Did; short: Did }
+interface View { at: number; days?: Day[]; chances?: Chance[]; own?: Own | null; mails: boolean; ai: Record<Which, One>; brains: Brain[]; rules: { on: boolean; lessons: number; rules: number; tested: number; best: string; events: Array<{ at: number; text: string }> } | null; steps: Step[] }
 
 const NAME: Record<string, string> = { patterns: 'Patterns', trend: 'Trend', price: 'Price', news: 'News' };
 const ABOUT: Record<string, { what: string; score: string; base: string; studied: string; none: string }> = {
@@ -57,6 +59,13 @@ function Report({ days }: { days: Day[] }) {
   </section>;
 }
 
+/** The sides the AI took by itself, on paper, and how they ended. */
+function OwnWatch({ w }: { w: Own }) {
+  const say = (d: Did) => (d.n ? `${d.won} of ${d.n} won, ${d.r > 0 ? '+' : ''}${d.r.toFixed(2)}R` : 'None closed yet');
+  return <section className="md-card" data-testid="own-watch"><div className="md-top"><div><h3>Its own trades</h3><p>It chooses long or short by itself on every market. On paper only.</p></div></div>
+    <dl className="ad-facts"><div><dt>Markets watched</dt><dd>{w.markets}</dd></div><div><dt>Open now</dt><dd>{w.running}</dd></div><div><dt>Strong</dt><dd>{say(w.strong)}</dd></div><div><dt>Weak</dt><dd>{say(w.weak)}</dd></div><div><dt>Long</dt><dd>{say(w.long)}</dd></div><div><dt>Short</dt><dd>{say(w.short)}</dd></div></dl></section>;
+}
+
 /** The chances of the next day: how they did on old candles they had not seen, and how they do live. A smaller error is better. */
 function Chances({ list }: { list: Chance[] }) {
   const verdict = (own: number, plain: number) => (own < plain - 0.01 ? 'Ahead' : own > plain + 0.01 ? 'Behind' : 'Same');
@@ -89,6 +98,7 @@ export function Models({ fail }: { fail: (e: string | null) => void }) {
   const can = (['lite', 'main'] as const).filter((w) => v.ai[w].set && v.ai[w].last?.ok && v.ai[w].live?.up !== false).length, set = v.ai.lite.set || v.ai.main.set;
   return <><Head title={can ? 'The AI is answering' : !set ? 'No AI is set up' : v.ai.lite.last || v.ai.main.last ? 'The AI is not answering' : 'Checking the AI'}><p>{lost ? 'The server did not answer. Trying again.' : `Checked every hour.${v.mails && v.ai.lite.set ? ' You get an email if the free AI stops.' : ''}`}</p></Head>
     {v.days?.length ? <Report days={v.days} /> : null}
+    {v.own ? <OwnWatch w={v.own} /> : null}
     {v.chances?.length ? <Chances list={v.chances} /> : null}
     <Answer w="lite" a={v.ai.lite} ask={(w) => void ask(w)} /><Answer w="main" a={v.ai.main} ask={(w) => void ask(w)} />
     <div className="md-head"><h2>Learning</h2><p className="ad-note">Scores come from candles the model had not studied. Patterns and Trend keep a new version only when it is better.</p></div>

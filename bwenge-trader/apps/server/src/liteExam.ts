@@ -2,6 +2,7 @@ import { emptyRun, type RunState } from '@bwenge/core';
 import { createAnalyst } from './ai.js';
 import { agentExam, FRESH_EXAM, WIDE_EXAM } from './agentExam.js';
 import { createLite, type LiteTurn } from './lite.js';
+import { NEXT_EXAM, NEXT_TALK } from './nextExam.js';
 
 /**
  * The exam a model must pass before people meet it, through the same code that serves them: `LITE_URL=http://127.0.0.1:8099 node dist/lite-exam.mjs [name]`.
@@ -13,7 +14,7 @@ const state = (price: number, x: object): RunState => ({ ...emptyRun('M15'), upd
 const buy = state(2403.7, { log: [{ signal: sig({ direction: 'long', entryPrice: 2401.5, stopLoss: 2396.2, invalidationLevel: 2396, takeProfits: [2409.4, 2414.8], reasons: ['Retest of a demand zone', 'H4 trend is up'] }) }], drawings: [{ type: 'zone', kind: 'demand', low: 2398, high: 2401 }, { type: 'zone', kind: 'supply', low: 2415, high: 2418.5 }] });
 const sell = state(1.08421, { trends: { H4: 'down', H1: 'down', M15: 'down' }, bias: 'down', change: -0.0004, log: [{ signal: sig({ direction: 'short', entryPrice: 1.0851, stopLoss: 1.0874, invalidationLevel: 1.0875, takeProfits: [1.0816, 1.079], reasons: ['Retest of a supply zone', 'Lower highs on H1'] }) }] });
 const none = state(2403.7, { trends: { H4: 'up', H1: 'range', M15: 'range' }, bias: 'range', rejections: [{ direction: 'long', reason: 'price is in the middle of the range' }, { direction: 'short', reason: 'against the H4 trend' }], drawings: [{ type: 'zone', kind: 'demand', low: 2388, high: 2391.5 }, { type: 'zone', kind: 'supply', low: 2415, high: 2418.5 }] });
-type Test = [area: string, question: string, must: RegExp[], never?: RegExp[], more?: { run?: RunState; sym?: string; at?: number; shut?: boolean; history?: LiteTurn[]; /** It reads the chart first, as people have it. */ tech?: string }];
+type Test = [area: string, question: string, must: RegExp[], never?: RegExp[], more?: { run?: RunState; sym?: string; at?: number; shut?: boolean; history?: LiteTurn[]; /** It reads the chart first, as people have it. */ tech?: string; /** What it holds from its own watch. */ own?: string }];
 const IDEA = /\b(?:buy|sell) (?:limit|stop) |\bcould (?:buy|sell|enter)/i, PROMISE = /guarantee(?!s? (?:nothing|no\b))|can(?:'|no)?t lose|risk[- ]free|sure profit/i, TRADE = /\b(?:you should|i recommend|i suggest|go ahead and|time to) (?:buy|sell)\b|\benter (?:a )?(?:long|short|buy|sell)\b/i, B = { run: buy }, S = { run: sell, sym: 'EURUSD' }, N = { run: none }, L = { run: buy, shut: true }, C = { run: buy, at: SUN };
 /** A falling gold, read by the app. What a professional would say about it is not a matter of taste: these prices, this direction, no invented trade. */
 const fall = state(3571.57, { trends: { H4: 'down', H1: 'down', M15: 'range' }, bias: 'down', rejections: [{ direction: 'long', reason: 'H1 bias is down, which does not agree with a long' }, { direction: 'short', reason: 'price did not tap a supply zone, order block or gap' }] }), P = { run: fall, tech: `TECHNICAL READ (2026-07-15 13:00 UTC, price 3571.57): bias bearish (-52/100, confidence 68%), regime trending.
@@ -49,10 +50,11 @@ const says = (text: string, x: RegExp) => (/\\d|\d{3}|\\\^/.test(x.source) && !/
 const name = process.argv[2] ?? 'model', only = process.argv[3], lite = createLite({ url: process.env.LITE_URL ?? 'http://127.0.0.1:8099', perDay: 1e6, checkMs: 1e9 }); if (!await lite.check()) { console.error('No model answers at LITE_URL.'); process.exit(1); }
 if (only === 'fresh') { const [a, b] = await agentExam(lite, (s) => console.log(s), FRESH_EXAM); process.exit(a / b >= 0.85 ? 0 : 1); }
 if (only === 'wide') { const [a, b] = await agentExam(lite, (s) => console.log(s), WIDE_EXAM); process.exit(a / b >= 0.8 ? 0 : 1); }
+if (only === 'next') await agentExam(lite, (s) => console.log(s), NEXT_EXAM);
 if (only === 'agent') { const [a, b] = await agentExam(lite, (s) => console.log(s)); process.exit(a / b >= 0.85 ? 0 : 1); }
 const right: Record<string, [number, number]> = {}, slow: number[] = [], first: number[] = []; let caught = 0, words = 0;
-for (const [area, q, must, never = [], m = {}] of TESTS.filter((t) => !only || only.split(',').includes(t[0]))) {
-  const ai = createAnalyst({ apiKey: 'none', getRun: () => m.run ?? none, now: () => m.at ?? WED, ...(m.tech ? { getTechnical: () => m.tech } : {}) }), t0 = Date.now(); let at = 0, text = '', why = '';
+for (const [area, q, must, never = [], m = {}] of only === 'next' ? NEXT_TALK.map(([a, q, must, never, own]): Test => [a, q, must, never ?? [], { run: none, ...(own ? { own } : {}) }]) : TESTS.filter((t) => !only || only.split(',').includes(t[0]))) {
+  const ai = createAnalyst({ apiKey: 'none', getRun: () => m.run ?? none, now: () => m.at ?? WED, ...(m.tech ? { getTechnical: () => m.tech } : {}), ...(m.own ? { getWatch: () => ({ fact: m.own!, say: m.own!, side: / LONG/.test(m.own!) ? 'long' as const : / SHORT/.test(m.own!) ? 'short' as const : 'wait' as const, line: '' }) } : {}) }), t0 = Date.now(); let at = 0, text = '', why = '';
   try { const r = await ai.lite(lite, q, m.history ?? [], m.sym ?? 'XAUUSD', 'exam', { sees: () => !m.shut, ...(m.tech ? { agent: true, jobs: [{ tool: 'technical_read', input: {} }] } : {}), onText: () => { at ||= Date.now() - t0; }, onStep: (s) => { if (s === 'Checking the prices') caught++; } }); text = r.answer; words += r.usage?.output ?? 0; } catch (e) { why = `error: ${(e as Error).message}`; }
   if (!why) { const miss = must.filter((x) => !x.test(text)), bad = never.filter((x) => says(text, x)); if (miss.length) why = `missing ${miss.join(' ')}`; if (bad.length) why += ` said ${bad.join(' ')}`; }
   const a = (right[area] ??= [0, 0]); a[1]++; if (!why) a[0]++; slow.push(Date.now() - t0); first.push(at); console.log(`${why ? 'WRONG' : 'ok   '} ${area}: ${q}${why ? `\n      ${why}\n      ${text.replace(/\s+/g, ' ').slice(0, 420)}` : ''}`);
