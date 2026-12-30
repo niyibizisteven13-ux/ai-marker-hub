@@ -5,6 +5,7 @@ import type { BotDesk, BrokerApi } from './broker.js';
 import type { TradeContext } from './lessons.js';
 import { tagOf } from './orders.js';
 import type { PaperBook } from './paper.js';
+import type { Mine, Size } from './risk.js';
 
 /**
  * Where the bot's buy stops and sell stops live after the decision. One desk, two ways to carry an order out: the paper book, or the owner's own
@@ -35,6 +36,7 @@ export function step(l: Leg, to: LegState, more: Partial<Leg> = {}): boolean { i
 export interface DeskOptions {
   book: PaperBook; broker: BrokerApi; setups: Setup[]; save(): void; now?: () => number; /** The owner allowed real accounts on this server. */ real: () => boolean;
   /** A line in the bot's log. */ note(symbol: string, text: string, own: boolean): void; /** A message: about real money it goes to `user` alone. */ tell(title: string, body: string, tag: string, user?: string): void;
+  /** The risk manager in front of real orders. Null: the owner has not switched it on. It can only make an order smaller or hold it back. */ hold?(d: BotDesk, mine: Mine[], x: { symbol: string; sides: Array<'long' | 'short'>; percent: number }): Size | null;
 }
 export function createPendingDesk(o: DeskOptions) {
   const now = o.now ?? Date.now, all = o.setups, px = (s: Setup, n: number) => n.toFixed(specOf(s.symbol).decimals), live = (s: Setup) => s.legs.some((l) => !over(l)), word = (l: Leg) => (l.side === 'buy' ? 'Buy stop' : 'Sell stop');
@@ -99,14 +101,20 @@ export function createPendingDesk(o: DeskOptions) {
       } else {
         const w = how.where; if (!w) return 'No account is chosen.'; const d = o.broker.bot(w.user, w.account); if (!d) return 'The account is not connected.'; if (!d.can) return d.why; if (!d.demo && !o.real()) return 'Real accounts are not open on this server.';
         const q = o.broker.price(w.user, w.account, p.symbol); if (!q) return 'No price from your broker yet.'; const gap = (q.bid + q.ask) / 2 - how.price; if (Math.abs(gap) > how.price * 0.01) return 'The price at your broker is too far from ours.'; s.where = w; s.name = q.name;
+        const held = o.hold?.(d, desk.mine(w.account), { symbol: p.symbol, sides: p.legs.map((l) => (l.side === 'buy' ? 'long' : 'short')), percent: how.percent * p.mult * (p.oco ? 1 : p.legs.length) }) ?? null; if (held && !held.percent) return `Risk manager: ${held.why}`;
+        // Under the risk manager the size always comes from the risk, also when a fixed size is set.
+        const size = held ? { percent: held.percent / (p.oco ? 1 : p.legs.length) } : { ...(how.lots !== undefined ? { lots: how.lots } : {}), percent: how.percent * p.mult };
         for (const l of p.legs) {
-          const tag = tagOf(id, l.side === 'buy', p.oco, p.expires), r = o.broker.pend(w.user, w.account, { do: 'place', name: q.name, long: l.side === 'buy', price: l.entry + gap, sl: l.stop + gap, tp: l.target + gap, ...(how.lots !== undefined ? { lots: how.lots } : {}), percent: how.percent * p.mult, tag, until: p.expires, spread: how.maxSpread }, o.real());
+          const tag = tagOf(id, l.side === 'buy', p.oco, p.expires), r = o.broker.pend(w.user, w.account, { do: 'place', name: q.name, long: l.side === 'buy', price: l.entry + gap, sl: l.stop + gap, tp: l.target + gap, ...size, tag, until: p.expires, spread: how.maxSpread }, o.real());
           if (typeof r === 'string') wrong.push(`${word(l as Leg)}: ${r}`); else s.legs.push({ side: l.side, entry: r.price, stop: r.sl, target: r.tp, lots: r.lots, risk: r.risk, state: 'sending', ref: r.id, note: '', tag });
         }
       }
       if (!s.legs.length) return wrong.join(' '); all.push(s); trim(); o.save(); const name = specOf(p.symbol).name, text = s.legs.map((l) => `${word(l)} ${px(s, l.entry)}`).join(', ');
       say(s, `${text}. ${wrong.length ? `${wrong.join(' ')} ` : ''}${p.why}`); if (!p.part) push(s, `${name}: ${text}`, `${place(s)}. ${p.why}`.slice(0, 220), `stops-${id}`); return s;
     },
+    /** What the bot has at risk in this account: open trades, and orders that wait or are on their way. Of two orders where one takes the other off, only the bigger counts. */
+    mine: (account: string): Mine[] => all.filter((s) => s.mode === 'real' && s.where!.account === account).flatMap((s) => { const l = s.legs.filter((x) => !over(x)), as = (x: Leg, risk = x.risk): Mine => ({ symbol: s.symbol, side: x.side === 'buy' ? 'long' : 'short', risk, ...(x.ticket ? { ticket: x.ticket } : {}), ...(x.tag ? { tag: x.tag } : {}) }); return s.oco && l.length === 2 ? l.map((x) => as(x, Math.max(...l.map((y) => y.risk)) / 2)) : l.map((x) => as(x)); }),
+    /** How the bot's real orders ended, for each 1 at risk. */ results: (): Array<{ at: number; end: number; symbol: string; side: 'long' | 'short'; r: number }> => all.filter((s) => s.mode === 'real').flatMap((s) => s.legs.flatMap((l) => (l.state === 'closed' && l.pnl !== undefined && l.risk > 0 ? [{ at: l.openedAt ?? s.at, end: l.endedAt ?? s.at, symbol: s.symbol, side: l.side === 'buy' ? 'long' as const : 'short' as const, r: l.pnl / l.risk }] : []))),
     /** Is there anything alive on this market in this account? */
     busy: (symbol: string, mode: Mode) => all.some((s) => s.symbol === symbol && s.mode === mode && live(s)), used: (plan: string, mode: Mode) => all.some((s) => s.plan === plan && s.mode === mode),
     /** No room for new orders here: something waits already, or enough trades are open. */

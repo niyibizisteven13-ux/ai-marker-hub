@@ -226,6 +226,25 @@ The **AI bot** page (More → AI bot; MetaTrader skin: menu → AI bot) is a sep
 
 How the brains think and learn is shown to the owner only. Other people see the results. **Admin > Models** has every model on one page: whether the free AI and the main AI answer (with a button that asks a real question), and for each brain its score day by day on candles it had not studied, next to guessing. The server asks the free AI itself when nobody did for an hour; after two failures in a row the owner gets an email. The history is in `models.json` in the data folder.
 
+## Risk manager
+
+Fixed rules over every trade the AI takes by itself (`risk.ts`, `riskDesk.ts`). It never picks a side and never makes a trade bigger. 0.5% of the account a trade, 1% for trades that move together (measured from the last 60 days), nothing new when the day could end more than 2% down or the week more than 5%, counting what the open trades can still lose. A way of trading that lost over its latest trades (100 or more) is paused, and is followed on until it earns its place back. Prices that jump over a stop can lose more than planned.
+
+It works on paper: the same trades are counted with and without the rules in the admin, under Models. It is also ready to stand in front of the bot's real buy stops and sell stops (`pending.ts` asks `hold`). The owner can switch that on only after the bot's stops passed on paper: 200 trades, 12 weeks, a clear profit, never more than 10% down, and a trade in the last 30 days. It can make a real order smaller or hold it back, and says no when a risk on the account is not known. Until then real orders work as before. It never switches real trading on, and the AI's own watch still has no way to place an order.
+
+Both AIs know these rules (`riskMind.ts`). Asked about its own risk, the AI reads out the rules, where they stand now and what they came to. Sums about risk (win rate with risk to reward, break even, losses in a row, winning back a loss) are worked out in code and never by a model. The lessons for the next training of the chat model are in `brain/chat/risk.ts`.
+
+On old prices (15 coins, hourly, 2021 to 2026, 0.15% costs) the watch's own rules lost about 0.05 for each 1 at risk. Without the rules an account fell 98%. With them the falls were 53% (2021 to 2023) and 23% (2024 to 2026), and the worst day went from 16% to about 2%. So the rules keep losses small, they do not make a losing way win. Staying out of the weekdays, hours and markets that lost did not help, so those are shown and not acted on. With every edge taken out, luck passed the exam 0 of 32 times in two years.
+
+## Movement specialist (coins, over a day)
+
+Every hour it reads the last month of hourly candles of every coin and says how far each one may move in the next 24 hours. When it is sure, it also says which way for the next 12 hours, and follows that call on paper. It has no way to place an order. `MOVEMENT=off` removes it. The code is `movement.ts`, `forest.ts` and `movementDesk.ts`; its test is `apps/server/brain/movement.ts`, which uses the same functions.
+
+- **How far: good.** On eight half-years it never saw (January 2023 to December 2026, 15 coins) it explains 57% of the differences in size. Yesterday alone explains 28%. About 7 days in 10 end within the size it gives.
+- **Which way: not proven.** Its sure calls were right 57% of the time and won 0.17% each after costs of 0.15%. Counted by day, the gain could still be luck, and it lost in four of eight half-years. Twelve hours was chosen on 2023 and 2024 and did better than a day again on 2025 and 2026; 4 hours did not pay its costs, and telling which coin beats the others was right 58% of the time and earned nothing. So it is on paper, and is judged after 30 days with calls.
+- **Days count, not calls.** Coins move together, so ten calls on one day are close to one.
+- **It improves itself.** Once a week it studies five years of candles again, in a thread of its own, and keeps the new version only when it is better on the last four weeks, which neither version had studied.
+
 ## Trend brain (coins, over weeks)
 
 Once a day it looks at every coin's last 1, 4 and 13 weeks and buys a little of each one that points up. It stays out of the rest and never sells short. It has $10,000 of paper money in a book of its own (`trend.json` in the data folder) and no way to a broker, whichever way in the bot uses. The bot's switch and its own switch stop it; `TREND_BRAIN=off` removes it.
