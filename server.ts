@@ -45,7 +45,7 @@ import { describeChatFailure } from './server/services/ai/chatFailure.js';
 import datasetRoutes from './server/routes/datasetRoutes.js';
 import { analyticsRouter, assessmentRouter, documentsRouter, jobsRouter } from './server/routes/educationRoutes.js';
 import { examChat, overnightJobQueue, startEducationRuntime } from './server/services/educationRuntime.js';
-import { examsRouter } from './server/routes/examRoutes.js';
+import { examsRouter, createUploadLinkRouter } from './server/routes/examRoutes.js';
 import { createAssignmentsRouter, createPublicAssignmentsRouter } from './server/routes/assignmentRoutes.js';
 import { createCoursesRouter } from './server/routes/courseRoutes.js';
 import { createPublicFormExamRouter, createOwnerFormExamRouter } from './server/routes/formExamRoutes.js';
@@ -542,6 +542,7 @@ app.use('/api/analytics', requireAuth, analyticsRouter);
 app.use('/api/assessment', requireAuth, assessmentRouter);
 app.use('/api/jobs', requireAuth, jobsRouter);
 app.use('/api/documents', requireAuth, documentsRouter);
+app.use(createUploadLinkRouter());
 app.use('/api/exams', requireAuth, examsRouter);
 // Assignments: students hand in through the shared link without an account; the rest is the teacher's.
 app.post('/api/assignments/public/:token/submit', assignmentSubmitLimiter);
