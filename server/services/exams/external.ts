@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { OwnedRecordStore } from '../storage/ownedRecordStore.js';
 import type { DocumentService } from '../documents/service.js';
 import { currentSummaries, openFlags, schemeOf, effectiveMarks } from './results.js';
@@ -44,7 +45,31 @@ export type ProposedQuestion = ModelMark;
 const EMPTY_MATCH: MatchResult = { elements: [], questions: {}, unassigned: [] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const REG_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$/;
+
+/**
+ * A rough guide to how much one chat can hold (an estimate, not a measurement; the working memory of a chat differs
+ * by app and plan). A page photo costs roughly 1,500 to 2,000 units, a transcript page about 700, and the marking
+ * notes for a script about 2,500. About 150,000 units are left for scripts after the rules and the scheme.
+ */
+export function chatCapacity(pagesPerScript: number, scripts: number, readBy: 'bwenge' | 'ai' = 'ai') {
+  const perPage = readBy === 'ai' ? 1800 : 700; const perScript = Math.max(1, pagesPerScript) * perPage + 2500;
+  const perChat = Math.max(1, Math.floor(150_000 / perScript));
+  return { scriptsPerChat: perChat, pagesPerChat: perChat * Math.max(1, pagesPerScript), chatsNeeded: Math.max(1, Math.ceil(scripts / perChat)), basis: readBy === 'ai' ? 'the AI reads page photos' : 'Bwenge has read the handwriting and the AI reads the text',
+    advice: scripts <= perChat ? 'This fits in one chat.' : scripts <= perChat * 4 ? `About ${perChat} scripts fit in one chat. When it gets long, open a fresh chat and say "continue marking"; nothing is lost.` : `${scripts} scripts need about ${Math.ceil(scripts / perChat)} chats and will hit your plan's limits. For a class this size, let Bwenge mark it automatically overnight instead.` };
+}
 const MAX_ANSWER_CHARS = 6000;
+
+/**
+ * A script marked from photos in the chat has no stored copy to check quotes against. The checks that need one are not
+ * applied (they would flag every question); instead the mark says so once, in its confidence, and keeps what the AI read.
+ */
+function chatMarked(ai: AiQuestionMark, m: ModelMark): AiQuestionMark {
+  const flags = ai.reviewFlags.filter((f) => f.code !== 'missing_evidence' && f.code !== 'unsupported_justification');
+  const model = typeof m.confidence === 'number' ? m.confidence : 0.75; const score = Math.round(Math.min(model, 0.75, ai.awardedMarks === null ? 0 : 1) * 100) / 100;
+  const basis = [...(ai.confidence?.basis ?? []).filter((b) => !/quote|marker estimate/.test(b)), `marker estimate ${Math.round(model * 100)}%`, 'marked from photos in the chat: quotes are the AI\u2019s own reading and were not checked against a stored copy'];
+  return { ...ai, reviewFlags: flags, evidenceQuotes: ai.evidenceQuotes.map((q) => ({ ...q, verified: false })), answerAsRead: m.evidenceQuotes.map((q) => q.quote).join('\n').slice(0, 2000), confidence: { level: score >= 0.8 ? 'high' : score >= 0.55 ? 'medium' : 'low', score, basis } };
+}
 
 export function createExternalMarking(deps: ExternalDeps) {
   const now = deps.now ?? (() => new Date().toISOString());
@@ -105,7 +130,7 @@ export function createExternalMarking(deps: ExternalDeps) {
     const e = await load(userId, examId); requireConsent(e);
     const sv = confirmedScheme(e); if (!sv?.scheme) return fail('NO_SCHEME', 'No confirmed marking scheme.');
     const scheme = sv.scheme; const problems = schemeProblems(scheme); if (problems.length) fail('SCHEME_PROBLEMS', 'The marking scheme needs fixing before marking.', problems);
-    const todo = e.submissions.filter((s) => s.state !== 'failed' && needsMarks(e, s.id, scheme)).sort((a, b) => a.candidateId.localeCompare(b.candidateId));
+    const todo = e.submissions.filter((s) => s.state !== 'failed' && !s.fromChat && needsMarks(e, s.id, scheme)).sort((a, b) => a.candidateId.localeCompare(b.candidateId));
     const start = after ? todo.findIndex((s) => s.candidateId.toLowerCase() === after.toLowerCase()) + 1 : 0;
     const group = todo.slice(start, start + Math.max(1, Math.min(10, limit)));
     const numberOf = new Map(scheme.questions.map((q) => [q.id, q.number]));
@@ -126,13 +151,21 @@ export function createExternalMarking(deps: ExternalDeps) {
   }
 
   /** Saves proposed marks for one script, checked by the same code that checks Bwenge's own marker. Never confirms or releases. */
-  async function proposeMarks(userId: string, examId: string, input: { registrationNumber: string; questions: ProposedQuestion[]; claimedTotal?: number; secondOpinion?: boolean }) {
-    const exam = await load(userId, examId); requireConsent(exam);
+  async function proposeMarks(userId: string, examId: string, input: { registrationNumber: string; questions: ProposedQuestion[]; claimedTotal?: number; secondOpinion?: boolean; scannedInChat?: { nameOnPaper?: string; pages?: number } }) {
+    let exam = await load(userId, examId); requireConsent(exam);
+    // A script photographed in the chat is not in the exam yet: record it, marks and notes only (no file is stored).
+    if (input.scannedInChat && !exam.submissions.some((s) => s.candidateId.toLowerCase() === input.registrationNumber.toLowerCase())) {
+      const reg = input.registrationNumber.trim(); if (!REG_RE.test(reg)) fail('BAD_REGISTRATION_NUMBER', 'The registration number may only have letters, digits and . _ / - (at most 40).');
+      const name = input.scannedInChat.nameOnPaper?.replace(/\s+/g, ' ').trim().slice(0, 80);
+      await deps.store.update(examId, userId, (e) => { if (e.submissions.some((s) => s.candidateId.toLowerCase() === reg.toLowerCase())) return; e.submissions.push({ id: randomUUID(), candidateId: reg, ...(name ? { candidateName: name } : {}), identity: 'message', fileId: '', fileName: `${reg} (marked in chat)`, mime: 'application/x-marked-in-chat', sha256: `chat:${reg.toLowerCase()}`, pages: Math.max(0, Math.min(200, Math.floor(input.scannedInChat?.pages ?? 0))), uploadedAt: now(), state: 'completed', stateAt: now(), fromChat: true }); });
+      exam = await load(userId, examId);
+    }
     const sv = confirmedScheme(exam); if (!sv?.scheme) return fail('NO_SCHEME', 'No confirmed marking scheme.');
     const scheme = sv.scheme; const sub = exam.submissions.find((s) => s.candidateId.toLowerCase() === input.registrationNumber.toLowerCase());
     if (!sub) return fail('UNKNOWN_SCRIPT', `No script with registration number "${input.registrationNumber}".`);
     const doc = sub.documentId ? await deps.documents.get(userId, sub.documentId).catch(() => null) : null;
     const match = doc ? matchAnswers(doc.result, doc.corrections, scheme) : EMPTY_MATCH;
+    const chat = !!sub.fromChat;
     const at = now(); const runId = `external-${at}`; const meta = { runId, schemeVersion: sv.version, model: EXTERNAL_ACTOR };
     const byQ = new Map<string, ModelMark>(); const errors: string[] = [];
     for (const m of input.questions) {
@@ -152,7 +185,7 @@ export function createExternalMarking(deps: ExternalDeps) {
     for (const [id, m] of byQ) {
       const q = scheme.questions.find((x) => x.id === id)!; const ai = finalizeQuestion(q, scheme.allowHalfMarks, m, match, meta);
       if (ai.awardedMarks === null && ai.reviewFlags.some((f) => f.code === 'marks_inconsistent')) errors.push(`Question ${q.number}: ${ai.reviewFlags.filter((f) => f.code === 'marks_inconsistent').map((f) => f.detail).join(' ')}`);
-      finalized.set(id, ai);
+      finalized.set(id, chat ? chatMarked(ai, m) : ai);
     }
     const total = r2([...finalized.values()].reduce((a, x) => a + (x.awardedMarks ?? 0), 0));
     if (!input.secondOpinion && input.claimedTotal !== undefined && Math.abs(input.claimedTotal - total) > 1e-9) errors.push(`Your total ${input.claimedTotal} does not match the criterion marks, which add up to ${total}. Check your addition.`);
@@ -200,6 +233,18 @@ export function createExternalMarking(deps: ExternalDeps) {
     };
   }
 
+  /** The marking notes of marked scripts, ready to paste into any AI: marks, reasons, feedback, flags. No student writing and no names. */
+  async function markingNotes(userId: string, examId: string, registrationNumbers?: string[]) {
+    const e = await load(userId, examId); requireConsent(e);
+    const { summaries, scheme } = currentSummaries(e); if (!scheme) return fail('NO_SCHEME', 'No marked scripts yet.');
+    const want = registrationNumbers?.length ? new Set(registrationNumbers.map((x) => x.toLowerCase())) : null;
+    const scripts = summaries.filter((s) => !want || want.has(s.candidateId.toLowerCase())).slice(0, 40).map((s) => {
+      const res = e.results[s.submissionId]; const how = e.submissions.find((x) => x.id === s.submissionId)?.fromChat ? 'marked in chat' : 'marked from a stored script';
+      return { registrationNumber: s.candidateId, total: s.total, maxTotal: s.maxTotal, percent: s.percent, how, confirmedByLecturer: res.questions.every((q) => q.confirmed || q.override), questions: res.questions.map((q) => { const a = q.ai; return { question: q.number, marks: effectiveMarks(q), maxMarks: q.maxMarks, lecturerChangedIt: !!q.override, reasons: (a?.criterionResults ?? []).map((c) => `${c.criterionId}: ${c.awardedMarks}/${c.maxMarks} ${c.reason}`.slice(0, 200)), feedback: a?.feedback ?? '', lostMarks: a?.lostMarks ?? '', confidence: a?.confidence?.level ?? null, flags: (a?.reviewFlags ?? []).map((f) => f.detail.slice(0, 140)), secondMarking: a?.secondOpinion ? { mark: a.secondOpinion.awardedMarks, agreed: a.secondOpinion.agreed } : null }; }) };
+    });
+    return { title: e.title, count: scripts.length, scripts, use: 'These are the saved marking notes. The lecturer can give them to any AI to explain a mark, check an appeal, compare markers or write feedback. They contain no student writing and no names.' };
+  }
+
   /** A signed link where the lecturer drops a whole folder of scripts in the browser. */
   async function createUploadLink(userId: string, examId: string) {
     const e = await load(userId, examId); const url = deps.uploadLink?.(userId, e.id);
@@ -232,10 +277,11 @@ export function createExternalMarking(deps: ExternalDeps) {
       confirmedByLecturer: results.filter((r) => r.questions.length && r.questions.every((q) => q.confirmed || q.override)).length,
       released: results.filter((r) => r.released && r.released.resultUpdatedAt === r.updatedAt).length,
       needLecturerAttention: summaries.filter((s) => s.openFlags > 0).length,
+      capacity: chatCapacity(Math.max(1, Math.round(e.submissions.reduce((a, s) => a + (s.pages || 0), 0) / Math.max(1, e.submissions.filter((s) => s.pages).length)) || 4), Math.max(0, total - results.length), e.submissions.some((s) => s.documentId) ? 'bwenge' : 'ai'),
       table: rows, struggledMost: hardest, liveScreen: deps.liveLink?.(userId, e.id) ?? null, markedPapers: deps.reviewUrl?.(e.id) ?? null,
       note: 'All marks are proposals until the lecturer confirms them in Bwenge. Show the lecturer the liveScreen link so they can watch the marking as it happens.',
     };
   }
-  return { setConsent, listExams, brief, nextScripts, proposeMarks, progress, schemeProblems, createUploadLink, scriptPage, finishMarking };
+  return { setConsent, listExams, brief, nextScripts, proposeMarks, progress, schemeProblems, createUploadLink, scriptPage, finishMarking, markingNotes };
 }
 export type ExternalMarking = ReturnType<typeof createExternalMarking>;

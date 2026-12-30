@@ -60,6 +60,8 @@ export interface Submission {
   typed?: boolean;
   /** Image-only paper kept for teacher review. */
   scanOnly?: boolean;
+  /** Marked in the lecturer's Claude or ChatGPT chat from photos taken there. No file is stored here: marks, reasons and notes only. */
+  fromChat?: boolean;
   originalFileId?: string;
 }
 

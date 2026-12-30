@@ -28,6 +28,7 @@ import { processedToViewed, viewedToPdf } from '../server/services/exams/pdfGeom
 import { cellText } from '../server/services/exams/workbook.js';
 import { renderExamReport, scriptJson, validateExamReport, type ReportData } from '../server/services/exams/report.js';
 import { candidateIdFromFileName, createExamService, parseManifest } from '../server/services/exams/service.js';
+import { createExternalMarking } from '../server/services/exams/external.js';
 import { createExamChat, parseCommand, type ExamChatContext } from '../server/services/exams/chat.js';
 import type { CandidateResult, ExamRecord, QuestionResult, Submission } from '../server/services/exams/types.js';
 import type { DocumentResult } from '../server/services/documents/pipeline.js';
@@ -1394,4 +1395,25 @@ test('one PDF with the whole class is split into one script per student and each
   const first = done.submissions.find((s) => s.id === accepted[0].id)!;
   assert.deepEqual([first.candidateId, first.candidateName], ['2024-015', 'Uwase Aline'], 'the name on the paper names the split script');
   assert.ok(accepted.every((a) => done.results[a.id]), 'every student was marked');
+});
+
+test('a script marked from photos in the chat is kept as marks and notes: it gets the report and workbook, no marked PDF, and the marker and review never touch it', async () => {
+  const user = 'chat-lecturer';
+  const exam = await exams.createExam(user, { title: 'Chat marked', passPercent: 50 });
+  await exams.setSchemeJson(user, exam.id, SCHEME, { confirm: true });
+  const ext = createExternalMarking({ store: examStore, documents });
+  await ext.setConsent(user, exam.id, true);
+  const mk = (id: string, c: Array<[string, number]>) => ({ questionId: id, answerFound: true, evidenceElementIds: [], evidenceQuotes: [{ elementId: 'x', quote: 'x = 4' }], path: null, level: null, holisticMarks: null, criterionResults: c.map(([criterionId, awardedMarks]) => ({ criterionId, awardedMarks, reason: 'ok' })), feedback: 'fine', lostMarks: '', correction: null, confidence: 0.9, readingConcern: null, mappingConcern: null, rubricConcern: null });
+  const saved = await ext.proposeMarks(user, exam.id, { registrationNumber: 'REG777', claimedTotal: 5, scannedInChat: { nameOnPaper: 'Uwase Aline', pages: 3 }, questions: [mk('Q1', [['Q1-M1', 1], ['Q1-A1', 2]]), mk('Q2', [['Q2-B1', 2]])] });
+  assert.equal(saved.total, 5); assert.deepEqual(saved.flagged, [], 'photos in the chat do not flag every question for having no stored copy to check');
+  const e = await exams.load(user, exam.id); const sub = e.submissions[0];
+  assert.deepEqual([sub.fromChat, sub.candidateId, sub.candidateName, sub.fileId, sub.pages], [true, 'REG777', 'Uwase Aline', '', 3]);
+  assert.ok(e.results[sub.id].questions.every((q) => (q.ai!.confidence!.score <= 0.75) && q.ai!.confidence!.basis.some((b) => /photos in the chat/.test(b))));
+  const tools = JSON.stringify([await ext.progress(user, exam.id), await ext.markingNotes(user, exam.id), await ext.nextScripts(user, exam.id)]);
+  assert.ok(!tools.includes('Uwase') && !tools.includes('Aline'), 'the name stays in Bwenge: no tool returns it');
+  await assert.rejects(() => exams.startMarking(user, exam.id), (err: { code?: string }) => err.code === 'NOTHING_TO_MARK', 'Bwenge\u2019s own marker never tries to mark a script that has no file');
+  await assert.rejects(() => exams.reviewCandidate(user, exam.id, sub.id), (err: { code?: string }) => err.code === 'MARKED_IN_CHAT');
+  const exp = await exams.requestExport(user, exam.id); if (exp.job) await waitJob(user, exp.job.id);
+  const after = await exams.load(user, exam.id); const set = after.artifacts[0];
+  assert.equal(set.status, 'ready'); assert.deepEqual(set.candidatePdfs, {}); assert.deepEqual(set.problems, [], 'no scary failure for a script that never had a file'); assert.ok(set.workbookFileId && set.htmlFileId && set.bundleFileId);
 });
