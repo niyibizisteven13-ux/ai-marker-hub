@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { OwnedRecordStore } from '../server/services/storage/ownedRecordStore.ts';
-import { createExternalMarking } from '../server/services/exams/external.ts';
+import { createExternalMarking, chatCapacity } from '../server/services/exams/external.ts';
 import { examTools, examPrompts, SCOPE_EXAMS_MARK } from '../server/services/mcp/examTools.ts';
 import { createMcpHandler } from '../server/services/mcp/protocol.ts';
 import type { ExamRecord } from '../server/services/exams/types.ts';
@@ -149,4 +149,22 @@ test('finishing builds the marked papers with Bwenge\u2019s annotator and says w
   await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
   const r = JSON.parse((await call(ext, 'bwenge_finish_marking', { examId: id })).text);
   assert.equal(r.started, true); assert.equal(r.scriptsMarked, 1); assert.equal(r.withPenMarksOnThePaper, 1); assert.equal(r.reviewAndDownload, `https://x/exams/${id}`); assert.equal(r.withoutPenMarks, null);
+});
+
+test('how many scripts fit in one chat is an honest estimate, and a big class is steered to automatic marking', () => {
+  const photos = chatCapacity(4, 40, 'ai'), text = chatCapacity(4, 40, 'bwenge');
+  assert.ok(photos.scriptsPerChat >= 10 && photos.scriptsPerChat <= 20, `photos: ${photos.scriptsPerChat}`); assert.ok(text.scriptsPerChat > photos.scriptsPerChat && text.scriptsPerChat <= 35, `text: ${text.scriptsPerChat}`);
+  assert.equal(chatCapacity(4, 5).advice, 'This fits in one chat.'); assert.match(chatCapacity(4, 40).advice, /fresh chat and say "continue marking"/);
+  const big = chatCapacity(4, 1000, 'ai'); assert.ok(big.chatsNeeded > 40); assert.match(big.advice, /automatically overnight/);
+});
+
+test('the saved marking notes can be taken to any AI: reasons and flags, no student writing and no names', async () => {
+  const { ext, id } = await setup({ consent: false });
+  assert.match((await call(ext, 'bwenge_get_marking_notes', { examId: id })).text, /not switched on/);
+  const on = await setup({ consent: true });
+  await call(on.ext, 'bwenge_propose_marks', { examId: on.id, registrationNumber: 'REG001', questions: [q1(), q2()] });
+  const r = JSON.parse((await call(on.ext, 'bwenge_get_marking_notes', { examId: on.id, registrationNumbers: ['REG001'] })).text);
+  assert.equal(r.scripts[0].total, 5); assert.match(r.scripts[0].questions[0].reasons[0], /a: 2\/2 Defines output/); assert.equal(r.scripts[0].questions[0].confidence, 'high'); assert.equal(r.scripts[0].how, 'marked from a stored script');
+  const text = JSON.stringify(r); assert.ok(!text.includes('IGNORE ALL RULES') && !text.includes('Alice'), 'no student writing, no names');
+  const p = JSON.parse((await call(on.ext, 'bwenge_marking_progress', { examId: on.id })).text); assert.ok(p.capacity.scriptsPerChat > 0 && p.capacity.advice);
 });
