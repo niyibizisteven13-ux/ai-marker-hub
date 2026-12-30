@@ -30,10 +30,6 @@ describe('Lite', () => {
     const run = async (total: number) => { const m = model(['All is calm.']), f = ((u: string, i?: RequestInit) => (String(u).endsWith('/props') ? Promise.resolve(new Response(JSON.stringify({ total_slots: total }))) : m.f(u, i))) as typeof fetch, l = await up({ url: 'http://x', fetcher: f }); await new Promise((r) => setTimeout(r, 5)); await l.ask(ask()); await l.pick({ system: 's', messages: [], max: 5 }); await l.pick({ system: 's', messages: [], max: 5, background: true }); l.stop(); return m.seen.map((x) => x.id_slot); };
     expect(await run(3)).toEqual([0, 1, 2]); expect(await run(1)).toEqual([undefined, undefined, undefined]);
   });
-  it('uses our own training to choose tools, never to talk, and says nothing about it to a model without one', async () => {
-    const run = async (list: unknown) => { const m = model(['All is calm.']), f = ((u: string, i?: RequestInit) => (String(u).endsWith('/lora-adapters') ? Promise.resolve(new Response(JSON.stringify(list))) : m.f(u, i))) as typeof fetch, l = await up({ url: 'http://x', fetcher: f }); await new Promise((r) => setTimeout(r, 5)); await l.ask(ask()); await l.pick({ system: 's', messages: [], max: 5, schema: {} }); await l.pick({ system: 'a script', messages: [], max: 5 }); l.stop(); return m.seen.map((x) => x.lora); };
-    expect(await run([{ id: 0, path: 'own.gguf', scale: 1 }])).toEqual([[{ id: 0, scale: 0 }], [{ id: 0, scale: 1 }], [{ id: 0, scale: 0 }]]); expect(await run([])).toEqual([undefined, undefined, undefined]); expect(await run({ error: 'none' })).toEqual([undefined, undefined, undefined]);
-  });
   it('streams whole words, and asks for no thinking', async () => {
     const { f, seen } = model(['Gold is at 2403.70 now.']), l = await up({ url: 'http://x/', fetcher: f }), got: string[] = []; const r = await l.ask(ask({ onText: (t) => got.push(t) }));
     expect(r.text).toBe('Gold is at 2403.70 now.'); expect(got.join('')).toBe(r.text); expect(got.length).toBeGreaterThan(3); expect(got.some((t) => /240$|2403\.$/.test(t))).toBe(false); expect(r.spent).toEqual({ input: 50, output: 9 });

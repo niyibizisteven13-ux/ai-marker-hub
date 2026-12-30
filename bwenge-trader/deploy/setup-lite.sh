@@ -54,10 +54,11 @@ if [ ! -f "$LITE_DIR/$MODEL.gguf" ]; then
 else echo "Already here."; fi
 
 # Our own training: a small file over the model. Used only when it is whole and made for this size.
+# At full strength it talks worse, so the .json says how strongly it is laid over the model. The exams chose that number.
 LEARNED=""; TRAINED="apps/server/brain/chat/fidx-chat-$MODEL"
 if [ "${OWN:-on}" != off ] && [ -f "$TRAINED.gguf" ] && [ -f "$TRAINED.json" ]; then
   WANT="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sha256??"")' "$TRAINED.json")"
-  if [ "$(sha256sum "$TRAINED.gguf" | cut -d' ' -f1)" = "$WANT" ]; then $SUDO install -m 644 "$TRAINED.gguf" "$LITE_DIR/$MODEL-own.gguf"; LEARNED=" --lora $LITE_DIR/$MODEL-own.gguf"; echo "With our own training."; else echo "The training file is damaged, so it is left out."; fi
+  if [ "$(sha256sum "$TRAINED.gguf" | cut -d' ' -f1)" = "$WANT" ]; then $SUDO install -m 644 "$TRAINED.gguf" "$LITE_DIR/$MODEL-own.gguf"; STRENGTH="$(node -e 'const s=Number(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).strength);console.log(s>0&&s<=1?s:1)' "$TRAINED.json")"; LEARNED=" --lora-scaled $LITE_DIR/$MODEL-own.gguf:$STRENGTH"; echo "With our own training, at strength $STRENGTH."; else echo "The training file is damaged, so it is left out."; fi
 fi
 
 say "Starting it"
