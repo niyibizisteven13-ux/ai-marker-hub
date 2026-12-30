@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { FileStoreError } from '../services/ai/files/FileStore.js';
 import { FileJobQueue, JobError } from '../services/ai/jobs/fileJobQueue.js';
 import { fileJobQueue } from '../services/AiService.js';
-import { examService } from '../services/educationRuntime.js';
+import { examService, externalMarking, notebooks } from '../services/educationRuntime.js';
+import { NotebookError } from '../services/notebooks/service.js';
 import { useExamsForTasks } from '../services/assignments/runtime.js';
 
 // Tasks with automatic marking use the same examination service.
@@ -22,6 +23,8 @@ import { createHash } from 'node:crypto';
 import { streamExam } from '../services/exams/live.js';
 import { precheckFile } from '../services/exams/precheck.js';
 import { prisma } from '../db.js';
+import { verifyUploadLink, uploadPageHtml, livePageHtml } from '../services/exams/uploadLink.js';
+import { getFileUrlSecret } from '../auth/secrets.js';
 
 /**
  * Examination marking API (mounted behind requireAuth). Every lookup is owner-scoped; other users'
@@ -78,6 +81,58 @@ const filesOf = (req: Request, field: string) => ((req.files as Record<string, E
 const examRef = async (req: Request) => examService.load(userIdOf(req), req.params.examId);
 
 export const examsRouter = Router();
+
+/**
+ * Upload links for the AI connector: a signed, two-hour link opens a plain page where the lecturer drops a whole
+ * folder of scripts. It can only add scripts to one exam and reads nothing. Mounted at the site root, no sign-in.
+ */
+export function createUploadLinkRouter() {
+  const r = Router();
+  const claimsOf = (token: string) => verifyUploadLink(String(token), getFileUrlSecret());
+  r.get('/u/:token', async (req, res) => {
+    const c = claimsOf(req.params.token);
+    if (!c) return res.status(410).type('text/plain').send('This upload link has expired. Ask your AI app for a new one.');
+    const e = await examService.load(c.u, c.e).catch(() => null);
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }).type('html').send(uploadPageHtml(String(req.params.token), e?.title ?? 'Examination'));
+  });
+  const liveClaims = (token: string) => verifyUploadLink(String(token), getFileUrlSecret(), Date.now(), 'live');
+  r.get('/live/:token', async (req, res) => {
+    const c = liveClaims(req.params.token);
+    if (!c) return res.status(410).type('text/plain').send('This live link has expired. Ask your AI app for a new one.');
+    const e = await examService.load(c.u, c.e).catch(() => null);
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }).type('html').send(livePageHtml(String(req.params.token), e?.title ?? 'Examination'));
+  });
+  r.get('/api/live-link/:token', async (req, res) => {
+    const c = liveClaims(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED' });
+    try { res.set('Cache-Control', 'no-store').json(await externalMarking.progress(c.u, c.e)); } catch { res.status(404).json({ code: 'NOT_FOUND' }); }
+  });
+  const nbClaims = (token: string) => verifyUploadLink(String(token), getFileUrlSecret(), Date.now(), 'notebook');
+  r.get('/n/:token', async (req, res) => {
+    const c = nbClaims(req.params.token);
+    if (!c) return res.status(410).type('text/plain').send('This upload link has expired. Ask your AI app for a new one.');
+    const nb = await notebooks.sources(c.u, c.e).catch(() => null);
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }).type('html').send(uploadPageHtml(String(req.params.token), nb?.notebook ?? 'Notebook', { heading: 'Add sources', hint: 'PDF, Word, slides, spreadsheets, text. This link adds to one notebook and expires in two hours.', endpoint: '/api/notebook-link/', accept: '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.rtf,.html', exts: '/\\.(pdf|docx?|pptx?|xlsx?|csv|txt|md|rtf|html?)$/i' }));
+  });
+  r.post('/api/notebook-link/:token', (req, res, next) => {
+    const c = nbClaims(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED', error: 'This upload link has expired.' });
+    (req as any).user = { userId: c.u }; (req as any).uploadExam = c.e; next();
+  }, withFiles([{ name: 'scripts', maxCount: 12 }]), async (req, res) => {
+    const accepted: Array<{ candidateId: string }> = []; const rejected: Array<{ fileName: string; reason: string }> = [];
+    for (const f of filesOf(req, 'scripts')) { try { const s = await notebooks.addFile(userIdOf(req), (req as any).uploadExam, f); accepted.push({ candidateId: s.id }); } catch (e) { rejected.push({ fileName: f.name, reason: e instanceof NotebookError ? e.message : 'Could not read this file.' }); } }
+    res.status(accepted.length ? 201 : 422).json({ accepted, rejected });
+  });
+  r.post('/api/upload-link/:token', (req, res, next) => {
+    const c = claimsOf(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED', error: 'This upload link has expired.' });
+    (req as any).user = { userId: c.u }; (req as any).uploadExam = c.e; next();
+  }, withFiles([{ name: 'scripts', maxCount: 12 }]), async (req, res) => {
+    try {
+      const scripts = filesOf(req, 'scripts'); if (!scripts.length) return res.status(400).json({ code: 'INVALID_REQUEST', error: 'No files.' });
+      const out = await examService.addSubmissions(userIdOf(req), (req as any).uploadExam, scripts, []);
+      res.status(out.accepted.length ? 201 : 422).json({ accepted: out.accepted.map((s) => ({ candidateId: s.candidateId, pages: s.pages })), rejected: out.rejected });
+    } catch (err) { fail(req, res, err); }
+  });
+  return r;
+}
 examsRouter.get('/limits', (_req, res) => res.json(markingLimits));
 
 /**
@@ -159,6 +214,17 @@ examsRouter.put('/:examId/preferences', async (req, res) => {
   try {
     const body = z.object({ credit: z.enum(['partial', 'strict']).optional(), corrections: z.boolean().optional(), feedback: z.enum(['brief', 'detailed']).optional(), instructions: z.string().max(2000).optional(), overnight: z.boolean().optional() }).strict().parse(req.body ?? {});
     res.json({ preferences: await examService.setPreferences(userIdOf(req), req.params.examId, body), requestId: rid(req) });
+  } catch (err) { fail(req, res, err); }
+});
+
+/** The lecturer's consent to let their own Claude or ChatGPT read this exam's scripts (registration numbers only) and propose marks. */
+examsRouter.get('/:examId/external-ai', async (req, res) => {
+  try { const e = await examRef(req); res.json({ enabled: !!e.externalAi?.enabled, at: e.externalAi?.at ?? null, requestId: rid(req) }); } catch (err) { fail(req, res, err); }
+});
+examsRouter.put('/:examId/external-ai', async (req, res) => {
+  try {
+    await examRef(req); const body = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+    res.json({ ...(await externalMarking.setConsent(userIdOf(req), req.params.examId, body.enabled)), requestId: rid(req) });
   } catch (err) { fail(req, res, err); }
 });
 

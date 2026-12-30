@@ -506,7 +506,7 @@ export function createExamService(deps: ExamDeps) {
     if (!deps.visionAvailable()) throw new ExamInputError('VISION_MODEL_UNAVAILABLE', 'Handwriting recognition needs a vision-capable model (set AI_AGENT_PROVIDER=anthropic).', 503);
     await requirePremium(userId);
     const requestedIds = (opts.submissionIds?.length ? opts.submissionIds : exam.submissions.filter((s) => opts.remarkAll || s.state === 'queued' || s.state === 'failed' || !exam.results[s.id] || exam.results[s.id].schemeVersion !== sv.version).map((s) => s.id))
-      .filter((id) => exam.submissions.some((s) => s.id === id));
+      .filter((id) => exam.submissions.some((s) => s.id === id && !s.fromChat));
     const ids = deps.disableScanGrading ? requestedIds.filter(id => !exam.submissions.find(s => s.id === id)?.scanOnly) : requestedIds;
     if (requestedIds.length && !ids.length) throw new ExamInputError('SCANNED_PAPER_GRADING_DISABLED', SCANNED_PAPER_MESSAGE, 422);
     if (!ids.length) throw new ExamInputError('NOTHING_TO_MARK', 'Every script is already marked with the current scheme. Ask to re-mark if you want a fresh run.', 409);
@@ -1046,7 +1046,7 @@ export function createExamService(deps: ExamDeps) {
       if (prev?.candidatePdfs[s.submissionId] && prev.candidatePdfStamps?.[s.submissionId] === pdfStamp(res, (exam.preferences ?? DEFAULT_PREFERENCES).corrections)) {
         try { pdf = (await deps.fileStore.read(prev.candidatePdfs[s.submissionId], userId)).data; set.candidatePdfs[s.submissionId] = prev.candidatePdfs[s.submissionId]; set.verified = (set.verified ?? 0) + 1; } catch { pdf = null; }
       }
-      if (!pdf) {
+      if (!pdf && !sub.fromChat) {
         try {
           const doc = sub.documentId ? await deps.documents.get(userId, sub.documentId) : null;
           if (!doc) throw new Error('The recognised script is no longer available.');
@@ -1167,7 +1167,7 @@ export function createExamService(deps: ExamDeps) {
       const results = Object.values(e.results);
       return {
         examId: e.id, title: e.title, updatedAt: e.updatedAt, candidates: e.submissions.length, marked: results.length,
-        released: results.filter((r) => isReleased(r)).length,
+        released: results.filter((r) => isReleased(r)).length, externalAi: !!e.externalAi?.enabled,
         needsReview: results.filter((r) => !isReleased(r) && r.questions.some((q) => openFlags(q).length || (q.ai?.confidence?.level === 'low'))).length,
       };
     });
@@ -1192,6 +1192,7 @@ export function createExamService(deps: ExamDeps) {
     const sub = findSub(exam, ref);
     const res = sub ? exam.results[sub.id] : undefined;
     if (!sub || !res) throw new ExamInputError('UNKNOWN_CANDIDATE', `No marked script for "${ref}".`, 404);
+    if (sub.fromChat) throw new ExamInputError('MARKED_IN_CHAT', 'This script was marked in Claude or ChatGPT from photos taken there. Its marks and notes are in the results; no scanned pages are stored here.', 409);
     const scheme = schemeOf(exam, res.schemeVersion)!;
     const summary = summarizeCandidate(res, sub, scheme, exam.passPercent);
     const doc = sub.documentId ? await deps.documents.get(userId, sub.documentId) : null;

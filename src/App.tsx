@@ -70,6 +70,8 @@ function lazyPage<P extends object>(load: () => Promise<{ default: React.Compone
 const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
 const UpgradePage = lazyPage(() => import('./pages/UpgradePage'));
 const ConnectClaudePage = lazyPage(() => import('./pages/ConnectClaudePage'));
+const NotebooksPage = lazyPage(() => import('./pages/NotebooksPage'));
+const ConnectSignIn = lazyPage(() => import('./pages/ConnectSignIn'));
 const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
 const ModelPage = lazyPage(() => import('./pages/ModelPage'));
@@ -1534,6 +1536,11 @@ export default function App() {
     );
   }
 
+  // Connecting an AI app: sign in first, then come back to the same request.
+  if (authStatus === 'anonymous' && /^\/(connect|connect-claude)\/?$/.test(window.location.pathname)) {
+    return <Suspense fallback={null}><ConnectSignIn onLoginSuccess={(user) => { if (user) setAuthenticatedUser(user); }} /></Suspense>;
+  }
+
   if (authStatus === 'anonymous' && !publicForm && !upgradePageOpen && !adminOpen) {
     return (
       <LandingPage
@@ -1805,7 +1812,10 @@ export default function App() {
     return <ExamReviewPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} />;
   }
 
-  if (authenticatedUser && window.location.pathname === '/connect-claude') {
+  if (authenticatedUser && /^\/notebooks(\/|$)/.test(window.location.pathname)) {
+    return <Suspense fallback={null}><NotebooksPage onBack={() => { window.location.href = '/'; }} /></Suspense>;
+  }
+  if (authenticatedUser && (window.location.pathname === '/connect-claude' || window.location.pathname === '/connect')) {
     return <ConnectClaudePage onBack={() => { window.history.replaceState({}, '', '/'); window.location.reload(); }} />;
   }
 

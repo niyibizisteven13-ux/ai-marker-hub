@@ -98,6 +98,22 @@ export const examService = createExamService({
   creditsFor: (model, input, output, batch, what, extra) => { const b = !!batch || isOvernight(); return Math.max(what === 'mark' && !b ? 2 : 1, creditsFor(model, input, output, b)) + (extra ?? []).filter((x) => x.input > 0 || x.output > 0).reduce((a, x) => a + creditsFor(x.model, x.input, x.output, b), 0); },
 });
 
+import { createExternalMarking } from './exams/external.js';
+import { createNotebooks, type NotebookRecord } from './notebooks/service.js';
+import { signUploadLink } from './exams/uploadLink.js';
+import { getFileUrlSecret } from '../auth/secrets.js';
+/** Notebooks: a person's sources, passages and cited notes (kept five years). */
+export const notebookStore = new OwnedRecordStore<NotebookRecord>(process.env.NOTEBOOKS_DIR ?? './data/notebooks', 5 * 365 * 24 * 60 * 60 * 1000);
+export const notebooks = createNotebooks({ store: notebookStore });
+/** Marking by the lecturer's own Claude or ChatGPT through the connector (consent per exam, proposals only). */
+export const externalMarking = createExternalMarking({
+  store: examStore, documents: documentService,
+  pageImage: (u, e, ref, page) => examService.pageImage(u, e, ref, page),
+  requestExport: async (u, e) => { const r = await examService.requestExport(u, e); return { fresh: r.fresh }; },
+  reviewUrl: (e) => `${(process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '')}/exams/${encodeURIComponent(e)}`,
+  liveLink: (u, e) => { try { return `${(process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '')}/live/${signUploadLink(u, e, getFileUrlSecret(), Date.now(), undefined, 'live')}`; } catch { return null; } },
+  uploadLink: (u, e) => { try { return `${(process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '')}/u/${signUploadLink(u, e, getFileUrlSecret())}`; } catch { return null; } },
+});
 export const examChat = createExamChat({
   service: examService, fileStore, queue: fileJobQueue, contexts: examChatContexts,
   agent: userId => userAgentTarget(userId, ''),
