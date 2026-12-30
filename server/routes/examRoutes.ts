@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { FileStoreError } from '../services/ai/files/FileStore.js';
 import { FileJobQueue, JobError } from '../services/ai/jobs/fileJobQueue.js';
 import { fileJobQueue } from '../services/AiService.js';
-import { examService, externalMarking } from '../services/educationRuntime.js';
+import { examService, externalMarking, notebooks } from '../services/educationRuntime.js';
+import { NotebookError } from '../services/notebooks/service.js';
 import { useExamsForTasks } from '../services/assignments/runtime.js';
 
 // Tasks with automatic marking use the same examination service.
@@ -104,6 +105,21 @@ export function createUploadLinkRouter() {
   r.get('/api/live-link/:token', async (req, res) => {
     const c = liveClaims(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED' });
     try { res.set('Cache-Control', 'no-store').json(await externalMarking.progress(c.u, c.e)); } catch { res.status(404).json({ code: 'NOT_FOUND' }); }
+  });
+  const nbClaims = (token: string) => verifyUploadLink(String(token), getFileUrlSecret(), Date.now(), 'notebook');
+  r.get('/n/:token', async (req, res) => {
+    const c = nbClaims(req.params.token);
+    if (!c) return res.status(410).type('text/plain').send('This upload link has expired. Ask your AI app for a new one.');
+    const nb = await notebooks.sources(c.u, c.e).catch(() => null);
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }).type('html').send(uploadPageHtml(String(req.params.token), nb?.notebook ?? 'Notebook', { heading: 'Add sources', hint: 'PDF, Word, slides, spreadsheets, text. This link adds to one notebook and expires in two hours.', endpoint: '/api/notebook-link/', accept: '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.rtf,.html', exts: '/\\.(pdf|docx?|pptx?|xlsx?|csv|txt|md|rtf|html?)$/i' }));
+  });
+  r.post('/api/notebook-link/:token', (req, res, next) => {
+    const c = nbClaims(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED', error: 'This upload link has expired.' });
+    (req as any).user = { userId: c.u }; (req as any).uploadExam = c.e; next();
+  }, withFiles([{ name: 'scripts', maxCount: 12 }]), async (req, res) => {
+    const accepted: Array<{ candidateId: string }> = []; const rejected: Array<{ fileName: string; reason: string }> = [];
+    for (const f of filesOf(req, 'scripts')) { try { const s = await notebooks.addFile(userIdOf(req), (req as any).uploadExam, f); accepted.push({ candidateId: s.id }); } catch (e) { rejected.push({ fileName: f.name, reason: e instanceof NotebookError ? e.message : 'Could not read this file.' }); } }
+    res.status(accepted.length ? 201 : 422).json({ accepted, rejected });
   });
   r.post('/api/upload-link/:token', (req, res, next) => {
     const c = claimsOf(req.params.token); if (!c) return res.status(410).json({ code: 'LINK_EXPIRED', error: 'This upload link has expired.' });
