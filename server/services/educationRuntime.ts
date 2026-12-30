@@ -98,6 +98,9 @@ export const examService = createExamService({
   creditsFor: (model, input, output, batch, what, extra) => { const b = !!batch || isOvernight(); return Math.max(what === 'mark' && !b ? 2 : 1, creditsFor(model, input, output, b)) + (extra ?? []).filter((x) => x.input > 0 || x.output > 0).reduce((a, x) => a + creditsFor(x.model, x.input, x.output, b), 0); },
 });
 
+import { createExternalMarking } from './exams/external.js';
+/** Marking by the lecturer's own Claude or ChatGPT through the connector (consent per exam, proposals only). */
+export const externalMarking = createExternalMarking({ store: examStore, documents: documentService });
 export const examChat = createExamChat({
   service: examService, fileStore, queue: fileJobQueue, contexts: examChatContexts,
   agent: userId => userAgentTarget(userId, ''),

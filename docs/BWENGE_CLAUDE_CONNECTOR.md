@@ -47,4 +47,18 @@ Not covered yet: the `/mcp` rate limit and OAuth limiter are in-memory per proce
 1. Test with Claude's custom-connector flow against a staging deployment; security review; cleanup job for expired rows.
 2. More read-only tools: course and class lists, MySEB exam summaries, form response counts, feedback text for a single student the teacher selects.
 
+## Marking with your own AI (Claude and ChatGPT)
 
+Bwenge is the record: exams, marking schemes, scripts, proposed marks, audit trail, review and release. The lecturer's own Claude or ChatGPT plan does the marking through this connector, so Bwenge pays no model cost for it. Bwenge's built-in marker stays as the default for lecturers without a paid plan.
+
+Scope `exams:mark`. Tools: `bwenge_list_exams`, `bwenge_marking_brief`, `bwenge_next_scripts`, `bwenge_propose_marks` (the only tool that saves anything; `readOnlyHint: false`), `bwenge_marking_progress`. Prompt: `mark_scripts` (the lecturer's marking rules). Code: `server/services/exams/external.ts`, `server/services/mcp/examTools.ts`, tests in `tests/mcp_exam_marking.test.ts`.
+
+Rules enforced in code, whatever the AI says:
+- Off per exam until the lecturer switches it on at `/connect` (`PUT /api/exams/:id/external-ai`). Without it, no script text is returned and nothing can be saved. Teacher-written material (the scheme) needs no switch.
+- Scripts are identified by registration number only. Names and file names are never returned.
+- Student text is labelled as data. Unreadable text ends with `[unclear]`.
+- Every mark is checked against the question maximum and the half/whole-mark step, every question must be given, and the total is added by code (a wrong total from the AI is rejected).
+- Marks are saved as AI proposals (`model: external-ai`, audit actor `external-ai`). The AI cannot confirm, override, release or change a scheme, and a mark the lecturer already set is never replaced.
+- A vague scheme or marks that do not add up (`problems`) block marking and are reported first.
+
+Not done: tested with a real Claude or ChatGPT client; the OAuth review above still applies; ChatGPT's callback address must be added to `MCP_OAUTH_EXTRA_REDIRECTS` (check OpenAI's current connector documentation for the exact address, do not guess it); page images are not sent yet, only the text Bwenge already read from the script; it is not an unattended batch (the lecturer drives the chat, and large classes should be marked in groups of about ten because of plan limits); the school's privacy position on sending answers to Anthropic or OpenAI is the lecturer's to confirm.
