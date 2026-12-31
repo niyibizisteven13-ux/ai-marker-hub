@@ -23,7 +23,7 @@ async function get(path: string, host: string, method = 'GET') {
 test('the Makdive page is served on its own hosts and nowhere else', async () => {
   for (const h of ['makdive.bwenge.space', 'makdive.com', 'www.makdive.com']) {
     const r = await get('/', h); assert.equal(r.status, 200, h);
-    const html = await r.text(); assert.match(html, /Marking that shows its work/); assert.match(String(r.headers['content-type'] ?? ''), /text\/html/);
+    const html = await r.text(); assert.match(html, /Marking,<br>made visible/); assert.match(String(r.headers['content-type'] ?? ''), /text\/html/);
   }
   assert.equal((await get('/', 'bwenge.space')).status, 204, 'the main site is untouched');
   assert.equal((await get('/', 'www.bwenge.space')).status, 204);
