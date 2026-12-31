@@ -7,7 +7,7 @@ import { BotPanel } from '../BotPanel.js';
 import { Earned, Waiting } from './Money.js';
 import { ask, clock, date, Head, many, Toggle, useSaved, type Desk, type Send, type SwitchId } from './kit.js';
 
-export type Page = 'today' | 'money' | 'people' | 'ads' | 'prices' | 'models' | 'bot' | 'controls' | 'activity' | 'system';
+export type Page = 'today' | 'money' | 'people' | 'ads' | 'prices' | 'models' | 'answers' | 'bot' | 'controls' | 'activity' | 'system';
 const SWITCH: Array<[SwitchId, string, string, string]> = [
   ['site', 'Site', 'Open to everybody', 'Closed. Only you can use it'], ['join', 'New accounts', 'Anybody can join', 'Only people who already joined'], ['ai', 'AI', 'Answers on your key', 'Only people with their own key'],
   ['ads', 'Ads', 'Shown to free people', 'Hidden everywhere'], ['orders', 'Broker orders', 'People can open trades', 'They can only close trades'], ['tests', 'Backtests', 'Open', 'Paused'],

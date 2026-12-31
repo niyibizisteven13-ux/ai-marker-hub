@@ -3,12 +3,14 @@
  * Every question goes through the app's own code, on real candles of the past, so the model studies exactly what it will read on the server.
  * An answer the app's own checks would stop (a price nobody gave, too long, going round in circles) never becomes a lesson.
  */
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { basename, join } from 'node:path';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { basename, join } from 'node:path';
 import { DEFAULT_SETTINGS, depthOf, emptyRun, stepRun, type RunState } from '@bwenge/core'; import { specOf, type SymbolId } from '@bwenge/data'; import { checklist, sideFrom, technicalRead, type CandleSet, type Check, type Signal, type TechRead } from '@bwenge/engine';
 import { createAnalyst } from '../../src/ai.js'; import { createLite, LITE_SYSTEM, type LiteTurn } from '../../src/lite.js'; import { cleanPlan, PLAN_SYSTEM, type Job } from '../../src/liteAgent.js'; import { setsOf } from '../../src/marketLab.js';
-import { BOOKS as FOUR } from './books.js'; import { RISKY } from './risk.js'; import { AGAINST_ME, FORCED, HOWMUCH, NEWSINCE, SIDE, TRUST, TURN, WHYSIDE } from './watch.js'; import { createStanding, recordOf, type Call, type Standing, type View } from '../../src/standing.js';
-import { BIAS, COUNT, NEXT, STEPS, WALK } from './steps.js'; import { SMALL, TALK } from './talk.js'; import { ASKS } from './tools.js'; import { ABROAD, CHANGED, FOLLOW, TWISTS, VERSUS } from './world.js'; import { findFacts, LIBRARY } from '../../src/library.js';
-const BOOKS = [...FOUR, ...RISKY];
+import { BOOKS as FOUR } from './books.js'; import { RISKY } from './risk.js'; import type { Lesson } from '../../src/chatLearn.js'; import { AGAINST_ME, FORCED, HOWMUCH, NEWSINCE, SIDE, TRUST, TURN, WHYSIDE } from './watch.js'; import { createStanding, recordOf, type Call, type Standing, type View } from '../../src/standing.js';
+import { BIAS, COUNT, NEXT, STEPS, WALK } from './steps.js'; import { SMALL, TALK } from './talk.js'; import { ASKS as WRITTEN } from './tools.js'; import { ABROAD, CHANGED, FOLLOW, TWISTS, VERSUS } from './world.js'; import { findFacts, LIBRARY } from '../../src/library.js';
+/** What the owner taught in the admin page Answers: checked.jsonl, downloaded there and laid beside this file. Read it for private things first, the lessons are public. */
+const checkedFile = join(process.env.SRC ?? 'src', '../brain/chat/checked.jsonl'), CHECKED = existsSync(checkedFile) ? readFileSync(checkedFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Lesson) : [];
+const BOOKS = [...FOUR, ...RISKY, ...CHECKED.filter((c) => c.answer).map((c) => [[c.q], [c.answer!]] as [string[], string[]])], ASKS = [...WRITTEN, ...CHECKED.filter((c) => c.tool).map((c) => [c.tool!, [c.q]] as (typeof WRITTEN)[number])];
 
 const [from, out] = process.argv.slice(2) as [string, string]; let seed = 20261; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }, one = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!, maybe = (p: number, s: string) => (rnd() < p ? s : ''), join1 = (...s: string[]) => s.filter(Boolean).join(' '), paras = (...s: string[]) => s.filter(Boolean).join('\n\n');
 /** The questions of the two exams. None of them, and nothing nearly the same, may be learned. */

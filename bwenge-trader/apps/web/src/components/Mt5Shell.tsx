@@ -3,6 +3,7 @@ import { AiMark, Icon, type IconName } from '@bwenge/ui';
 import { openWall, useAccess } from '../lib/access.js';
 import { keyText, SiteNote } from './Access.js';
 import type { PaperSnap } from '../lib/usePaper.js';
+import { ended, useLiveSnap } from '../lib/liveMoney.js';
 import { priceText, specOf, type SymbolId } from '@bwenge/data';
 import { full } from '../lib/tz.js';
 import { px } from '../lib/markets.js';
@@ -24,8 +25,22 @@ export interface Mt5Props {
   symbol: SymbolId; /** Paper orders and following ideas (any market). */ tradeEnabled: boolean; /** Price decimals of this market. */ digits: number; quotes: ReactNode; /** Every live signal in one line, at the top of Markets. */ strip: ReactNode; /** How many there are, on the Markets tab. */ live: number; /** The signal on this market now, if there is one. */ call: { long: boolean; open: () => void } | null; /** A live signal this person has not opened. */ onLocked?: () => void; onSearch: () => void;
   tab: M5Tab; setTab: (t: M5Tab) => void; sub: M5Sub; setSub: (s: M5Sub) => void; chartCol: ReactNode; quote: Quote; tf: string; tfs: readonly string[]; onTf: (t: string) => void;
   marketText: string | null; ohlc: string; ideas: Idea[]; deals: Deal[]; balance: number; email: string; hasAi: boolean;
-  /** 'On' while the person's own MetaTrader answers. */ brokerState?: string; paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => void; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
+  /** 'On' while the person's own MetaTrader answers. */ brokerState?: string; paper: PaperSnap | null; followed: Set<string>; onFollow: (id: string) => void; onCancel: (id: string) => Promise<string | null>; pages: Record<Exclude<M5Sub, null>, ReactNode>; onOpenIdea: (id: string) => void; alerts: { supported: boolean; on: boolean; toggle: () => void }; onSkin: () => void; authOn: boolean;
   /** Today's change in percent. */ pct: number | null; /** To the market before or after this one. */ onStep: (by: 1 | -1) => void; /** An AI call on the chart, at once. */ onAnalyse: () => void; aiBusy: boolean;
+}
+
+/** What the account is worth, moving with the market. */
+function Money({ s, balance }: { s: PaperSnap | null; balance: number }) {
+  const a = useLiveSnap(s), some = !!a?.open.length;
+  return <div className="m5-acct ph-bal"><small>{some ? 'Equity' : 'Balance'}, demo</small><b data-testid="equity">{money(some ? a!.equity : a?.balance ?? balance)}</b>{a && some && <span className={a.floating >= 0 ? 'up' : 'down'}>{a.floating >= 0 ? '+' : '−'}{money(Math.abs(a.floating))}<small>Balance {money(a.balance)}</small></span>}</div>;
+}
+/** Every open and waiting trade, each at its own market's price of this moment. */
+function Positions({ s, onCancel }: { s: PaperSnap | null; onCancel: (id: string) => Promise<string | null> }) {
+  const a = useLiveSnap(s), [no, setNo] = useState<string | null>(null), open = a?.open ?? [], of = (x: string | undefined, n: number) => priceText(specOf(x).id, n);
+  return <><div className="m5-sec"><span>Positions</span><em>{open.length}</em></div>
+    {!open.length && <p className="m5-empty">No open trades</p>}
+    {no && <p className="m5-empty" role="alert">{no}</p>}
+    {open.map((o) => { const wait = o.status === 'pending', pnl = o.floatingPnl ?? null, y = o.signal, long = y.direction === 'long'; return <div key={o.id} className="m5-pos static" data-testid="position"><div className="m5-l1"><b>{specOf(y.symbol).id}, <span className={long ? 'buy' : 'sell'}>{long ? 'buy' : 'sell'}</span> {Number(o.lots.toFixed(6))}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${wait || pnl === null ? '' : pnl >= 0 ? 'up' : 'down'}`}>{wait ? 'pending' : pnl === null ? '–' : `${pnl < 0 ? '−' : ''}${money(Math.abs(pnl))}`}</span></div><div className="m5-l2">{of(y.symbol, y.entryPrice)} → {o.mark?.price ? of(y.symbol, o.mark.price) : '–'}</div><div className="m5-l3">S/L: {of(y.symbol, y.stopLoss)}   T/P: {of(y.symbol, y.takeProfits[0]!)}   <button className="m5-x" onClick={() => void onCancel(o.id).then(setNo)}>{wait ? 'Cancel' : 'Close'}</button></div></div>; })}</>;
 }
 
 export function Mt5Shell(p: Mt5Props) {
@@ -68,11 +83,9 @@ export function Mt5Shell(p: Mt5Props) {
         </div>}
         {p.tab === 'trade' && <div className="m5-trade">
           {tradeHead}
-          <div className="m5-acct ph-bal"><small>{p.paper?.open.length ? 'Equity' : 'Balance'}, demo</small><b>{money(p.paper?.open.length ? p.paper.equity : p.paper?.balance ?? p.balance)}</b>{p.paper && p.paper.open.length > 0 && <span className={p.paper.floating >= 0 ? 'up' : 'down'}>{p.paper.floating >= 0 ? '+' : '−'}{money(Math.abs(p.paper.floating))}<small>Balance {money(p.paper.balance)}</small></span>}</div>
+          <Money s={p.paper} balance={p.balance} />
           {p.tradeEnabled ? <button className="m5-cta ph-cta" onClick={() => p.setSub('order')}>New order</button> : <p className="m5-empty">Paper trading is off.</p>}
-          <div className="m5-sec"><span>Positions</span><em>{p.paper?.open.length ?? 0}</em></div>
-          {(p.paper?.open.length ?? 0) === 0 && <p className="m5-empty">No open trades</p>}
-          {p.paper?.open.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>{specOf(o.signal.symbol).id}, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {Number(o.lots.toFixed(6))}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.floatingPnl ?? 0) >= 0 ? 'up' : 'down'}`}>{o.status === 'pending' ? 'pending' : money(o.floatingPnl ?? 0)}</span></div><div className="m5-l2">{of(o.signal.symbol, o.signal.entryPrice)} → {p.quote.price !== null ? (specOf(o.signal.symbol).id === p.symbol ? n2(p.quote.price) : '–') : '–'}</div><div className="m5-l3">S/L: {of(o.signal.symbol, o.signal.stopLoss)}   T/P: {of(o.signal.symbol, o.signal.takeProfits[0]!)}   <button className="m5-x" onClick={() => p.onCancel(o.id)}>Close</button></div></div>)}
+          <Positions s={p.paper} onCancel={p.onCancel} />
           <div className="m5-sec"><span>Ideas</span><em>{p.ideas.length}</em></div>
           {p.ideas.length === 0 && <p className="m5-empty">Nothing worth taking right now</p>}
           {p.ideas.map((i) => <div key={i.id} className="m5-pos static">
@@ -84,7 +97,7 @@ export function Mt5Shell(p: Mt5Props) {
         </div>}
         {p.tab === 'history' && <div className="m5-history">
           {tradeHead}
-          {p.paper && p.paper.closed.length > 0 ? <><dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.paper.balance - p.paper.start >= 0 ? 'up' : 'down'}>{money(p.paper.balance - p.paper.start)}</dd></div><div><dt>Deals:</dt><i /><dd>{p.paper.score.all.trades}</dd></div><div><dt>Win rate:</dt><i /><dd>{Math.round(p.paper.score.all.winRate * 100)}%</dd></div></dl>{p.paper.closed.map((o) => <div key={o.id} className="m5-pos static"><div className="m5-l1"><b>{specOf(o.signal.symbol).id}, <span className={o.signal.direction === 'long' ? 'buy' : 'sell'}>{o.signal.direction === 'long' ? 'buy' : 'sell'}</span> {Number(o.lots.toFixed(6))}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${(o.pnl ?? 0) >= 0 ? 'up' : 'down'}`}>{money(o.pnl ?? 0)}</span></div><div className="m5-l2">{of(o.signal.symbol, o.signal.entryPrice)} → {of(o.signal.symbol, o.outcome === 'tp' ? o.signal.takeProfits[0]! : o.outcome === 'sl' ? o.signal.stopLoss : o.signal.entryPrice)}</div><div className="m5-l3">{o.outcome === 'tp' ? 'Target' : o.outcome === 'sl' ? 'Stop' : o.outcome === 'expired' ? 'Not triggered' : 'Cancelled'} · {o.closedAt ? dt(o.closedAt) : ''}</div></div>)}</> : <>
+          {p.paper && p.paper.closed.length > 0 ? <><dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.paper.balance - p.paper.start >= 0 ? 'up' : 'down'}>{money(p.paper.balance - p.paper.start)}</dd></div><div><dt>Deals:</dt><i /><dd>{p.paper.score.all.trades}</dd></div><div><dt>Win rate:</dt><i /><dd>{Math.round(p.paper.score.all.winRate * 100)}%</dd></div></dl>{p.paper.closed.map((o) => { const x = ended(o), y = o.signal, long = y.direction === 'long'; return <div key={o.id} className="m5-pos static" data-testid="ended"><div className="m5-l1"><b>{specOf(y.symbol).id}, <span className={long ? 'buy' : 'sell'}>{long ? 'buy' : 'sell'}</span> {Number(o.lots.toFixed(6))}{o.source === 'ai' && <em>AI</em>}</b><span className={`m5-profit ${!x.opened ? '' : (o.pnl ?? 0) >= 0 ? 'up' : 'down'}`}>{x.opened ? `${(o.pnl ?? 0) < 0 ? '−' : ''}${money(Math.abs(o.pnl ?? 0))}` : '–'}</span></div><div className="m5-l2">{of(y.symbol, y.entryPrice)}{x.exit !== null && ` → ${of(y.symbol, x.exit)}`}</div><div className="m5-l3">{x.word} · {o.closedAt ? dt(o.closedAt) : ''}</div></div>; })}</> : <>
           <dl className="m5-acct"><div><dt>Profit:</dt><i /><dd className={p.deals.reduce((a, d) => a + d.r, 0) >= 0 ? 'up' : 'down'}>{p.deals.reduce((a, d) => a + d.r, 0).toFixed(2)} R</dd></div><div><dt>Deals:</dt><i /><dd>{p.deals.length}</dd></div><div><dt>Win rate:</dt><i /><dd>{p.deals.length ? Math.round((p.deals.filter((d) => d.r > 0).length / p.deals.length) * 100) : 0}%</dd></div></dl>
           {p.deals.length === 0 && <p className="m5-empty">No finished signals yet.</p>}
           {p.deals.map((d) => <div key={d.id} className="m5-pos static"><div className="m5-l1"><b>{p.symbol}, <span className={d.dir}>{d.dir}</span> {Number(d.lots.toFixed(6))}</b><span className={`m5-profit ${d.r >= 0 ? 'up' : 'down'}`}>{d.r >= 0 ? '+' : ''}{d.r.toFixed(2)} R</span></div><div className="m5-l2">{n2(d.entry)} → {n2(d.exit)}</div><div className="m5-l3">{dt(d.time)}</div></div>)}</>}

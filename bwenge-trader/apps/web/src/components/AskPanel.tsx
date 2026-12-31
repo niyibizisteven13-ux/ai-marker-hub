@@ -6,6 +6,7 @@ import { openWall } from '../lib/access.js';
 import { AiMark, Icon } from '@bwenge/ui';
 import { useAi, type AiMessage } from '../lib/useAi.js';
 import { RichText } from '../lib/richtext.js';
+import { Rate, TeachLine } from './Rate.js';
 import { LiteLine, LiveAnswer, WorkWord } from './Working.js';
 
 const AGENT_SUGGESTIONS: string[] = ['Draw the key levels', 'What should I buy or sell now?', 'Plan a trade for me'];
@@ -35,7 +36,9 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { a
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
   useEffect(() => { if (seed && ai.available && sent.current !== seed) { sent.current = seed; void ai.ask(seed); onSeedUsed(); } if (!seed) sent.current = null; }, [seed, ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [ai.messages.length, ai.busy]);
+  // A new answer is read from its first line, where the verdict is.
+  const count = useRef(ai.messages.length);
+  useEffect(() => { const fresh = ai.messages.length > count.current && !ai.busy && ai.messages.at(-1)?.role === 'assistant'; if (!ai.busy) count.current = ai.messages.length; const rows = end.current?.parentElement?.querySelectorAll('.row'), at = fresh && rows ? rows[Math.max(0, rows.length - 2)] : null; if (at) at.scrollIntoView({ block: 'start' }); else end.current?.scrollIntoView({ block: 'end' }); }, [ai.messages.length, ai.busy]);
   // Follows the words as they come, unless the person has scrolled up to read.
   useEffect(() => { const b = end.current?.parentElement; if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 90) end.current!.scrollIntoView({ block: 'end' }); }, [ai.liveText]);
   if (ai.available === false) return <div className="empty" data-testid="ai-off"><span className="emptyicon"><Icon name="ai" size={26} /></span><h3>AI analyst is off</h3><p className="tiny" style={{ justifyContent: 'center' }}>The server needs an Anthropic key (ANTHROPIC_API_KEY) to turn it on.</p></div>;
@@ -48,6 +51,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { a
           <div className="askempty">
             <AiMark size={44} />
             <div className="sugg">{(ai.agentMode ? AGENT_SUGGESTIONS : SUGGESTIONS).map((q) => <button key={q} className="suggpill" onClick={() => void ai.ask(q)} disabled={ai.busy || ai.available !== true}>{q}<Icon name="up" size={14} /></button>)}</div>
+            {ai.available === true && <TeachLine />}
           </div>
         )}
         {ai.messages.map((m, i) => (
@@ -61,6 +65,7 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { a
               {onDecide && m.decisions?.map((d) => <DecisionOrders key={d.symbol} symbol={d.symbol} legs={d.legs} {...(d.frame ? { frame: d.frame } : {})} act={onDecide} />)}
               {m.proposals?.map((p) => <OrderCard key={p.symbol} p={p} {...(onConfirmOrder ? { onConfirm: onConfirmOrder } : {})} />)}
               {m.alerts?.map((a, k) => <div key={k} className={`alertchip ${a.ok ? '' : 'bad'}`} data-testid="alert-chip"><Icon name="bell" size={13} /><span>{a.ok ? 'Alert set' : 'Alert not set'} · {a.text}{a.ok && a.email && <small> · emailed only to {a.email}</small>}{a.ok && !a.email && !a.warning && <small> · emailed to the owner address</small>}{a.warning && <small className="warn"> · {a.warning}</small>}</span>{a.ok && a.id && !gone[a.id] && <button type="button" aria-label="Cancel this alert" onClick={() => { void fetch('/api/watches/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'bwenge' }, body: JSON.stringify({ id: a.id }) }).then(() => setGone((g) => ({ ...g, [a.id!]: true }))); }}>Cancel</button>}{a.id && gone[a.id] && <small>cancelled</small>}</div>)}
+              {m.run && i === ai.messages.length - 1 && !ai.busy && <Rate key={m.run} id={m.run} />}
               {m.lite && i === ai.messages.length - 1 && !ai.busy && <LiteLine more={m.lite.more} {...(m.lite.why ? { why: m.lite.why } : {})} onMain={() => void ai.ask(ai.messages[i - 1]?.text ?? '', { main: true })} />}
               {m.wall && <button className="upgrade" onClick={() => openWall(m.wall!)}>{m.wall === 'key' ? 'AI key' : 'Continue'}</button>}
               {m.link && <a className="upgrade" href={m.link} target="_blank" rel="noopener noreferrer"><Icon name="bolt" size={13} /> Renew credits</a>}

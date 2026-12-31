@@ -193,6 +193,8 @@ The server keeps three things fresh and feeds them to the signals and the agent.
 
 ## Paper orders and Chat with Bwenge
 
+The paper account takes as many orders as you like (the bot's own account keeps a limit of six). A waiting order opens the moment the live price reaches it, and a trade ends the moment the price reaches its stop or target; closed candles settle what happened while no prices came in. An order that never opened shows as "Not opened" and counts neither as a win nor a loss.
+
 On the paper account you can open your own market order (Paper tab, **New order**: lots, stop, target, Buy or Sell; phone: Trade → New order), and close an open trade at the market price for its real result. The chat agent can **propose** a paper order (`paper_order`); it only proposes, a card shows price, stop, target and reward to risk, and nothing opens until you press **Confirm**; the server checks the order again at the moment you confirm (market open, stop and target on the right side, stop 0.3 to 4 ATR, 1.5R minimum for AI proposals, at most 5% of the account at risk, at most 6 open trades). Manual and AI-confirmed orders have their own scorecard columns. The **Chat with Bwenge** button sits on the chart, and the agent is on by default.
 
 ## Technical read
@@ -314,6 +316,13 @@ Losing is expected; repeating the same loss is not. The bot keeps a **lesson** f
 - **Diary.** Each UTC day it writes what it learned, shown on the AI bot page under "What it has learned".
 
 Switch it off with `BOT_LEARNING=off` (the champion and rules then stay fixed). State is in `data/learning.json`. It cannot change the safety limits, the daily loss stop or the no-orders rule.
+
+## Learning from answers that went wrong
+The app watches its own chat all day (`apps/server/src/chatLearn.ts`). An answer is a possible mistake when somebody presses thumbs down, says it is wrong, asks the same again within minutes, or when it held a price that was not in the facts. Names, emails, numbers and links are taken out, nobody's account is kept with it, and answers about somebody's own trades are not kept at all. People can turn it off in the chat; that also takes back what is still waiting.
+
+The owner sees them at `/admin#answers`, worst first, and writes the right answer or picks what the AI should have opened. Nothing is learned before that. A right answer to a question that does not change with the market is used from the next question; so is a tool. A tool that orders, writes, mails or changes a setting cannot be taught.
+
+For the next training: download the lessons there, read them for private things, lay the file at `apps/server/brain/chat/checked.jsonl` and run `make.sh`. The repository is public, so that file is too. Training still starts by hand, and a new model still has to win the exams.
 
 ## World radar
 
@@ -442,6 +451,17 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 - **Ask it to draw** and it always draws: the nearest support and resistance, the measured zones, and the zone to wait in (labelled "Wait for entry"), even when it proposes no trade; with a clear setup it also plans the entry, stop and targets. It never invents levels when a tool returns no price.
 - **Drawings stay**: what the AI drew is kept on this device per market (up to a week) and survives reloads and switching between gold and Bitcoin, until you press × on the AI layer bar or it draws again.
 - **Countdown** is counted on the candles' own clock, so it keeps running when the data vendor is a candle or two behind; it hides only when the newest candle is old (market closed, replay, stale data).
+
+### One set of facts for every answer
+
+Every answer about a market starts from `apps/server/src/marketFacts.ts`. It works out, once per question and from closed candles only: the trend of each timeframe, the move of today, one verdict (Buy, Sell or No trade), the levels, and the source and time of the prices.
+
+- **Verdict.** Buy or Sell only where a method passed its test on that market. Everywhere else No trade, with both sides of a possible break in full: candle, trigger, stop, target, what cancels it, and the word untested. The own watch goes on practising on paper, but its side is not told.
+- **Levels** come from the candles on the person's chart and the next bigger size. A tested method keeps its own candles, and says which.
+- **Reasons.** Only a reported one with a source and a time. Otherwise: no confirmed reason. Prices older than 30 minutes in an open market mean No trade.
+- **The check** (`answerCheck.ts`) reads each sentence of an AI before it is shown. A wrong trend, a second verdict, half a setup or an unsourced reason ends it there, and what code wrote stands. It reads words, so an unusual wording can still slip past. It knows English best, and some French, Spanish and Swahili.
+- **The break rule** on 5-minute, 15-minute and 1-hour candles did not pass (`breakLab.ts`, `breaks.ts`): with spread and slippage it lost before 2025 with every stop and target tried, and it has no proven gain since. It stays labelled that way. There is no Silver history to test on yet.
+- **Tests** run on real prices saved in `apps/server/src/fixtures/ask`: a rally inside a downtrend, a range, a breakout, a big move without news, and old prices.
 
 ### A chart assistant that does what you ask
 

@@ -82,3 +82,4 @@
 /* The bar steps aside while someone reads on. */
 .mt5-nav { transition: transform .34s cubic-bezier(.32, .72, 0, 1), opacity .2s; } .mt5.away .mt5-nav { transform: translateY(calc(100% + 24px + env(safe-area-inset-bottom))); opacity: 0; } .mt5.away .mt5-nav:has(:focus-visible) { transform: none; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .mt5-nav { transition: none; } }
+.m5-l2 { font-variant-numeric: tabular-nums; }

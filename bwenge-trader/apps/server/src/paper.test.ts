@@ -24,7 +24,7 @@ describe('paper trading', () => {
     const b = mk(); const o = b.follow('u1', 'engine', sig(), T0); if (typeof o === 'string') throw new Error(o);
     expect(o.lots).toBeCloseTo(0.2, 2); expect(o.riskAmount).toBeCloseTo(100, 0); expect(o.status).toBe('pending');
     b.advance([bar(1, 2399, 2402)]); expect(b.account('u1').orders[0]!.status).toBe('open');
-    const mid = b.snapshot('u1', 2405); expect(mid.open[0]!.floatingR).toBe(1); expect(mid.equity).toBeCloseTo(10_100, 0);
+    const mid = b.snapshot('u1', 2405); expect(mid.open[0]!.floatingR).toBe(0.92); expect(mid.equity).toBeCloseTo(10_092, 0); expect(mid.open[0]!.mark).toMatchObject({ price: 2405 }); // costs included
     b.advance([bar(2, 2401, 2411)]); const s = b.snapshot('u1', 2411); const c = s.closed[0]!;
     expect(c.outcome).toBe('tp'); expect(c.rNet).toBeCloseTo(2 - 0.4 / 5, 2); expect(c.pnl).toBeCloseTo(192, 0); expect(s.balance).toBeCloseTo(10_192, 0); expect(s.open).toHaveLength(0);
     expect(s.score.engine).toMatchObject({ trades: 1, wins: 1, reliable: false }); expect(s.score.ai.trades).toBe(0);
@@ -38,9 +38,9 @@ describe('paper trading', () => {
     b.advance([bar(30, 2405, 2408)]); const c = b.snapshot('u1', 2406).closed[0]!; expect(c.outcome).toBe('expired'); expect(c.pnl).toBe(0);
     expect(b.advance([bar(1, 2399, 2402)])).toBe(0);
   });
-  it('refuses duplicates, caps open orders, can cancel, and respects the AI auto-follow switch', () => {
+  it('refuses duplicates, takes as many orders as you like, can cancel, and respects the AI auto-follow switch', () => {
     const b = mk(); expect(typeof b.follow('u1', 'engine', sig(), T0)).toBe('object'); expect(b.follow('u1', 'engine', sig(), T0)).toBe('duplicate');
-    for (let i = 0; i < 5; i++) b.follow('u1', 'engine', sig({ id: `x${i}` }), T0); expect(b.follow('u1', 'engine', sig({ id: 'x9' }), T0)).toBe('full');
+    for (let i = 0; i < 40; i++) expect(typeof b.follow('u1', 'engine', sig({ id: `x${i}` }), T0)).toBe('object');
     expect(b.cancel('u1', 'engine-s1')).toBe(true); expect(b.cancel('u1', 'engine-s1')).toBe(false); expect(b.snapshot('u1', 2400).closed[0]!.outcome).toBe('cancelled');
     const plan = validatePlan({ direction: 'long', entry: 2399, stop: 2393, targets: [2410], reason: 'x' }, { price: 2400, atr: 4, open: true }); if (!plan.ok) throw new Error('x');
     b.setAuto('u2', { ai: false }); expect(b.aiPlan('u2', plan.plan, bar(0, 2399, 2401), 'M15', M)).toBe('off'); expect(b.snapshot('u2', 2400).ideas.plan?.entry).toBe(2399); expect(typeof b.followLastPlan('u2', bar(0, 2399, 2401), 'M15', M)).toBe('object');
@@ -80,7 +80,7 @@ describe('manual market orders', () => {
     const w = b.follow('u', 'engine', sig({ id: 'wait' }), T0); if (typeof w === 'string') throw new Error(w); expect(b.cancel('u', w.id, 2405)).toBe(true); expect(b.snapshot('u', 2405).closed.find((x) => x.id === w.id)!.pnl).toBe(0);
   });
   it('refuses an order that risks more than 5% of the account, and a seventh open trade', () => {
-    expect(mk().openMarket('u', { ...ord, lots: 2 }, T0)).toBe('too_big'); const b = mk(); for (let i = 0; i < 6; i++) expect(typeof b.openMarket('u', { ...ord, entry: 2400 + i * 0.01 }, T0)).toBe('object'); expect(b.openMarket('u', ord, T0)).toBe('full');
+    expect(mk().openMarket('u', { ...ord, lots: 2 }, T0)).toBe('too_big'); const b = mk(); for (let i = 0; i < 40; i++) expect(typeof b.openMarket('u', { ...ord, entry: 2400 + i * 0.01 }, T0)).toBe('object');
   });
   it('an AI-confirmed order counts in the AI column', () => { const b = mk(); b.openMarket('u', { ...ord, source: 'ai' }, T0); b.advance([bar(1, 2401, 2411)]); expect(b.snapshot('u', 2411).score.ai.trades).toBe(1); });
 });
@@ -93,7 +93,7 @@ describe('the AI does not pay for one idea twice', () => {
   it('never takes the place of an order the person asked for', () => { const b = mk(); b.waitFor('u', { direction: 'long', entry: 1420, stop: 1410, target: 1440, rr: 2, risk: 10, wait: 'limit', source: 'ai', symbol: 'XPTUSD' }, at, 'M15', M); expect(go(b, 1422)).toBe('busy'); expect(ais(b).map((o) => o.signal.entryPrice)).toEqual([1420]); });
   it('refuses a second Confirm of the same idea, in words, and lets the other side and the ticket through', () => {
     const b = mk(), o = { direction: 'long' as const, entry: 1422, stop: 1411.33 }; expect(b.twice('u', 'XPTUSD', o)).toBeNull(); b.openMarket('u', { source: 'manual', ...o, target: 1445, rr: 2, symbol: 'XPTUSD' }, T0); expect(b.twice('u', 'XPTUSD', o)).toBeNull();
-    b.openMarket('u', { source: 'ai', ...o, target: 1445, rr: 2, symbol: 'XPTUSD' }, T0); expect(b.twice('u', 'XPTUSD', { ...o, entry: 1421.8 })).toContain("The AI's Platinum buy is open already."); expect(b.twice('u', 'XPTUSD', { direction: 'short', entry: 1422, stop: 1430 })).toBeNull(); expect(b.twice('u', 'BTCUSD', o)).toBeNull();
+    b.openMarket('u', { source: 'ai', ...o, target: 1445, rr: 2, symbol: 'XPTUSD' }, T0); expect(b.twice('u', 'XPTUSD', { ...o, entry: 1421.8 })).toContain("The AI's Platinum buy is open already"); expect(b.twice('u', 'XPTUSD', { direction: 'short', entry: 1422, stop: 1430 })).toBeNull(); expect(b.twice('u', 'BTCUSD', o)).toBeNull();
     const w = mk(); go(w, 1422); expect(w.twice('u', 'XPTUSD', { direction: 'long', entry: 1422, stop: 1411.33 })).toBe('same');
   });
   it('rests until tomorrow after three losses in a row, and a win ends the row', () => {
