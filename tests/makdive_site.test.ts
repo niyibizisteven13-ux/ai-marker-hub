@@ -44,3 +44,14 @@ test('hosts can be set from the environment', () => {
   assert.deepEqual([...makdiveHosts(' A.example , b.example ,')], ['a.example', 'b.example']);
   assert.ok(makdiveHosts('').has('makdive.bwenge.space'));
 });
+
+test('Log in and Get started go to the Makdive sign-in, not the Bwenge home page', async () => {
+  const html = await (await get('/', 'makdive.bwenge.space')).text();
+  assert.match(html, /href="\/login"/); assert.match(html, /href="\/signup"/);
+  assert.doesNotMatch(html, /href="https:\/\/bwenge\.space"[^>]*>(Log in|Get started)/);
+});
+test('the browser recognises the Makdive hosts', async () => {
+  const { isMakdiveHost } = await import('../src/auth/makdiveHost.ts');
+  for (const h of ['makdive.bwenge.space', 'makdive.com', 'www.makdive.com', 'makdive.localhost']) assert.ok(isMakdiveHost(h), h);
+  for (const h of ['bwenge.space', 'www.bwenge.space', 'notmakdive.com', 'makdive.com.evil.example', 'research.bwenge.space']) assert.ok(!isMakdiveHost(h), h);
+});

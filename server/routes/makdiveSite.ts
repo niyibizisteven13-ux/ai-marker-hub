@@ -90,13 +90,13 @@ const page = () => `<!doctype html>
 <style>${CSS}</style></head><body>
 <nav><div class="wrap"><a class="brand" href="/">${M(22)}makdive</a>
 <a class="l hide" href="#how">How it works</a><a class="l hide" href="#ai">Your AI</a><a class="l hide" href="#control">Control</a>
-<div class="r"><a class="l hide" href="${APP}">Log in</a><a class="btn sm" href="${APP}">Get started</a></div></div></nav>
+<div class="r"><a class="l hide" href="/login">Log in</a><a class="btn sm" href="/signup">Get started</a></div></div></nav>
 
 <header class="hero"><div class="wrap">
 <div class="pill">Early access</div>
 <h1>Marking,<br>made visible.</h1>
 <p class="lead">Marked papers that look marked.<br>You approve.</p>
-<div class="cta"><a class="btn" href="${APP}">Get started</a><a class="link" href="#how">How it works &rsaquo;</a></div>
+<div class="cta"><a class="btn" href="/signup">Get started</a><a class="link" href="#how">How it works &rsaquo;</a></div>
 </div>
 <div class="stage"><div class="paper" role="img" aria-label="Illustration of a marked answer page with a tick, a cross and a partial mark"><span class="tag">ILLUSTRATION</span>
 <p class="q">Question 2</p>
@@ -139,11 +139,11 @@ const page = () => `<!doctype html>
 
 <section class="center"><div class="wrap">
 <h2>Try a few scripts.</h2>
-<div class="cta" style="margin-top:34px"><a class="btn" href="${APP}">Get started</a></div>
+<div class="cta" style="margin-top:34px"><a class="btn" href="/signup">Get started</a></div>
 </div></section>
 
 <footer><div class="wrap"><a class="brand" href="/">${M(18)}makdive</a><span>&copy; Makdive</span>
-<div class="r"><a href="${APP}/privacy">Privacy</a><a href="${APP}/terms">Terms</a><a href="${APP}">Log in</a></div></div></footer>
+<div class="r"><a href="${APP}/privacy">Privacy</a><a href="${APP}/terms">Terms</a><a href="/login">Log in</a></div></div></footer>
 </body></html>`;
 
 export function createMakdiveSiteRouter(hosts: Set<string> = makdiveHosts()) {

@@ -336,6 +336,8 @@ const baseOrigins = [
   process.env.APP_BASE_URL,
   'https://www.bwenge.com',
   'https://www.bwenge.space',
+  'https://makdive.bwenge.space',
+  'https://makdive.com',
   'http://localhost:3000',
   'http://localhost:5173',
 ].filter(Boolean).map((o) => String(o).replace(/\/+$/, ''));

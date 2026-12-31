@@ -71,6 +71,7 @@ const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
 const UpgradePage = lazyPage(() => import('./pages/UpgradePage'));
 const ConnectClaudePage = lazyPage(() => import('./pages/ConnectClaudePage'));
 const NotebooksPage = lazyPage(() => import('./pages/NotebooksPage'));
+import { isMakdiveHost, MAKDIVE_HOME } from './auth/makdiveHost';
 const ConnectSignIn = lazyPage(() => import('./pages/ConnectSignIn'));
 const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
@@ -1534,6 +1535,14 @@ export default function App() {
         </div>
       </main>
     );
+  }
+
+  // The Makdive site's own Log in and Get started.
+  if (isMakdiveHost() && /^\/(login|signup)\/?$/.test(window.location.pathname)) {
+    if (authStatus === 'authenticated') { window.location.replace(MAKDIVE_HOME); return null; }
+    if (authStatus === 'anonymous') {
+      return <Suspense fallback={null}><ConnectSignIn mode={window.location.pathname.startsWith('/signup') ? 'signup' : 'login'} onLoginSuccess={(user) => { if (user) setAuthenticatedUser(user); }} /></Suspense>;
+    }
   }
 
   // Connecting an AI app: sign in first, then come back to the same request.
