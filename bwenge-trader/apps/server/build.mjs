@@ -9,6 +9,7 @@ await build({ entryPoints: ['src/stopLab.ts'], outfile: 'dist/stop-lab.mjs', bun
 await build({ entryPoints: ['src/entryLab.ts'], outfile: 'dist/entry-lab.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/judgeLab.ts'], outfile: 'dist/judge-lab.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/channelLab.ts'], outfile: 'dist/channel-lab.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
+await build({ entryPoints: ['src/breakLab.ts'], outfile: 'dist/break-lab.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/ifaWorker.ts'], outfile: 'dist/ifaWorker.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/movementWorker.ts'], outfile: 'dist/movementWorker.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info' });
 await build({ entryPoints: ['src/evalcli.ts'], outfile: 'dist/eval.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'info', external: ['web-push', 'nodemailer', '@resvg/resvg-js'], banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });

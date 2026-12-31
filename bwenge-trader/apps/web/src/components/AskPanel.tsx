@@ -36,7 +36,9 @@ export function AskPanel({ ai, seed, onSeedUsed, onConfirmOrder, onDecide }: { a
   const [text, setText] = useState(''); const end = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
   const sent = useRef<string | null>(null);
   useEffect(() => { if (seed && ai.available && sent.current !== seed) { sent.current = seed; void ai.ask(seed); onSeedUsed(); } if (!seed) sent.current = null; }, [seed, ai.available]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [ai.messages.length, ai.busy]);
+  // A new answer is read from its first line, where the verdict is.
+  const count = useRef(ai.messages.length);
+  useEffect(() => { const fresh = ai.messages.length > count.current && !ai.busy && ai.messages.at(-1)?.role === 'assistant'; if (!ai.busy) count.current = ai.messages.length; const rows = end.current?.parentElement?.querySelectorAll('.row'), at = fresh && rows ? rows[Math.max(0, rows.length - 2)] : null; if (at) at.scrollIntoView({ block: 'start' }); else end.current?.scrollIntoView({ block: 'end' }); }, [ai.messages.length, ai.busy]);
   // Follows the words as they come, unless the person has scrolled up to read.
   useEffect(() => { const b = end.current?.parentElement; if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 90) end.current!.scrollIntoView({ block: 'end' }); }, [ai.liveText]);
   if (ai.available === false) return <div className="empty" data-testid="ai-off"><span className="emptyicon"><Icon name="ai" size={26} /></span><h3>AI analyst is off</h3><p className="tiny" style={{ justifyContent: 'center' }}>The server needs an Anthropic key (ANTHROPIC_API_KEY) to turn it on.</p></div>;

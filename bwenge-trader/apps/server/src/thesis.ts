@@ -81,6 +81,10 @@ export function think(i: ThinkInput): Thesis {
 }
 /** Which size of candle to go by when nobody chose one: the day, whose test was the best, unless only the 4 hours break right now. The hour pays least for each trade, so it is used when it is asked for. */
 export const choose = (all: Record<Frame, Thesis>): Thesis => (all.H4.decision === 'buy' || all.H4.decision === 'sell') && all.D1.decision === 'wait' ? all.H4 : all.D1;
+/** The decision for somebody who looks at these candles: a break that counts now is told as it is, and otherwise the levels of the tested size nearest to their chart. */
+export const forChart = (all: Record<Frame, Thesis>, chart: Timeframe): Thesis => {
+  const base = choose(all); if (base.decision === 'buy' || base.decision === 'sell') return base; const far = (f: Frame) => Math.abs(Math.log(TF_MS[f] / TF_MS[chart])), near = base.frames.map((f) => f.frame).sort((a, b) => far(a) - far(b))[0]; return near ? all[near] : base;
+};
 /** The same decision for one person's demo account. The account can only stop a trade, never start one. */
 export function forAccount(t: Thesis, a: { /** Their AI trades that are open or waiting. */ trades: Array<{ symbol: string; side: 'long' | 'short'; status: 'open' | 'pending'; stop: number }>; full: boolean; resting: boolean; /** Markets, with the candles used (BTCUSD|D1), where a break ended inside the candle of now. */ done?: string[] }): Thesis {
   const here = a.trades.filter((x) => x.symbol === t.symbol), f = (n: number) => n.toFixed(specOf(t.symbol).decimals), open = here.find((x) => x.status === 'open'); if (open) return { ...t, decision: 'hold', legs: [], why: `Your AI ${open.side === 'long' ? 'buy' : 'sell'} is open. The stop is at ${f(open.stop)} and only moves towards the profit.` };

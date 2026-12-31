@@ -97,6 +97,8 @@ export function createStanding(o: StandingOptions) {
       for (const [side, word] of [['long', 'Long'], ['short', 'Short']] as const) { const a = of(side, 'strong'), b = of(side, 'weak'); if (a.length) out.push(`- **${word}:** ${a.slice(0, 12).join(', ')}${a.length > 12 ? ` and ${a.length - 12} more` : ''}`); if (b.length) out.push(`- ${word}, weak: ${b.slice(0, 8).join(', ')}${b.length > 8 ? ` and ${b.length - 8} more` : ''}`); }
       const w = of('wait').length, text = `I watched ${v.length} markets.\n${out.join('\n')}${w ? `${out.length ? '\n' : ''}- No side: ${w} market${w > 1 ? 's' : ''}` : ''}\n\nThe number is the result of my paper trade now, for each 1 at risk. ${sayRecord(recordOf(calls.filter((c) => c.strength === 'strong')), 'strong calls')}. My own view, not proven.`; return { fact: `YOUR OWN WATCH of all markets. ${text}`, say: text };
     },
+    /** Its practice in numbers, without a side: what a person is told. */
+    practice(): Told { const n = o.ids().filter((s) => fresh(s)).length, text = `**My practice, on paper**\n- ${n} markets watched, ${calls.filter((c) => !c.end).length} practice trades open\n- ${sayRecord(recordOf(calls), 'practice trades')}`; return { fact: text, say: text }; },
     /** For the owner's desk: how its own choices did, by strength and by side. */
     record() { const by = (k: (c: Call) => boolean) => recordOf(calls.filter(k)); return { markets: o.ids().filter((s) => fresh(s)).length, running: calls.filter((c) => !c.end).length, strong: by((c) => c.strength === 'strong'), weak: by((c) => c.strength === 'weak'), long: by((c) => c.side === 'long'), short: by((c) => c.side === 'short') }; },
   };

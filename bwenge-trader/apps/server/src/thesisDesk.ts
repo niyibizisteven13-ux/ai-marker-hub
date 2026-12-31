@@ -2,7 +2,8 @@ import { channelOf, TF_MS, type Candle, type ChannelLevels, type Timeframe } fro
 import { SYMBOL_IDS, specOf } from '@bwenge/data';
 import { FRAMES, type Decision, type Frame, type Thesis } from '@bwenge/core';
 import { readWhole, writeWhole } from './file.js';
-import { choose, methodsFor, think, type Methods, type ThinkInput } from './thesis.js';
+import { factsOf, framesFor, type Facts, type Reported } from './marketFacts.js';
+import { choose, forChart, methodsFor, think, type Methods, type ThinkInput } from './thesis.js';
 
 /** Collects what is known about a market, asks for the decision, keeps it for a minute, and writes down every time it changes its mind. */
 const DAY = 86_400_000, MIN = 60_000, LEADERS = ['BTCUSD', 'XAUUSD', 'US500', 'US100', 'EURUSD', 'USOIL'];
@@ -22,7 +23,7 @@ export interface Turn { at: number; symbol: string; decision: Decision; price: n
 export interface ThesisDeskOptions {
   file: string; methods: Methods; /** Candles, oldest first. Throws when the source does not answer. `later` waits behind what people asked for. */ candles: (symbol: string, tf: Timeframe, limit: number, later: boolean) => Promise<Candle[]>;
   price: (symbol: string) => number | null | undefined; open: (symbol: string) => boolean; /** The rest of the evidence, already at hand. */ around: (symbol: string) => Pick<ThinkInput, 'news' | 'fresh' | 'event' | 'calendar' | 'figures' | 'chances'>;
-  fetcher?: typeof fetch; /** A new candle began: the levels for the orders that wait and the trades that are open. */ onNew?: (symbol: string, l: ChannelLevels, frame: Frame) => void; /** The shorter candles that orders hang on now. */ follow?: () => Array<{ symbol: string; frame: Frame }>; now?: () => number; log?: (m: string) => void;
+  /** How long a person waits for candles, in milliseconds. */ patience?: number; fetcher?: typeof fetch; /** A new candle began: the levels for the orders that wait and the trades that are open. */ onNew?: (symbol: string, l: ChannelLevels, frame: Frame) => void; /** The shorter candles that orders hang on now. */ follow?: () => Array<{ symbol: string; frame: Frame }>; now?: () => number; log?: (m: string) => void;
 }
 export function createThesisDesk(o: ThesisDeskOptions) {
   const now = o.now ?? Date.now, ask = o.fetcher ?? fetch, held = new Map<string, Record<Frame, Thesis>>(), going = new Map<string, Promise<Record<Frame, Thesis>>>(), bars = new Map<string, { at: number; c: Candle[] }>(), saved = readWhole<{ turns: Turn[] }>(o.file, o.log ?? (() => {}));
@@ -44,8 +45,16 @@ export function createThesisDesk(o: ThesisDeskOptions) {
   /** The markets a method may trade. */
   const traded = SYMBOL_IDS.filter((s) => methodsFor(s, o.methods).some((m) => m.status === 'trial'));
   const levels = async (symbol: string, frame: Frame) => { const step = TF_MS[frame], c = (await candles(symbol, frame, frame === 'D1' ? 400 : 300, false)).filter((x) => x.time + step <= now()); return c.length && now() - (c.at(-1)!.time + step) < step ? channelOf(c) : null; }, renew = async (s: string, frame: Frame) => { const l = await levels(s, frame); if (l) o.onNew?.(s, l, frame); };
+  /** The facts for an answer: see marketFacts.ts. The same candles as the decision, and only those that were closed when they were fetched. */
+  const facts = async (symbol: string, chart: Timeframe, x: { source: string; cause?: Reported | null; with?: string | null }, mine: (t: Thesis) => Thesis = (t) => t): Promise<{ facts: Facts; thesis: Thesis | null }> => {
+    /* A person is waiting. What does not come in time is told as such, and goes on loading for the next question. */ const soon = <T>(p: Promise<T>, other: () => T): Promise<T> => { let t: ReturnType<typeof setTimeout>; return Promise.race([p.catch(other), new Promise<T>((ok) => { t = setTimeout(() => ok(other()), o.patience ?? 4_000); })]).finally(() => clearTimeout(t)); };
+    const need = framesFor(chart), shut = async (tf: Timeframe) => { const c = await soon(candles(symbol, tf, tf === 'D1' ? 400 : 300, false), () => bars.get(`${symbol}|${tf}`)?.c ?? []), at = bars.get(`${symbol}|${tf}`)?.at ?? now(); return c.filter((y) => y.time + TF_MS[tf] <= at); };
+    const [a, ...got] = await Promise.all([soon<Record<Frame, Thesis> | null>(all(symbol), () => null), ...need.map(shut)]), sets = Object.fromEntries(need.map((tf, i) => [tf, got[i]!])) as Partial<Record<Timeframe, Candle[]>>, t = now(), tick = o.price(symbol), last = need.flatMap((tf) => { const c = sets[tf]?.at(-1); return c ? [{ at: c.time + TF_MS[tf], price: c.close }] : []; }).sort((p, q) => q.at - p.at)[0];
+    const thesis = a && mine(forChart(a, chart));
+    return { thesis, facts: factsOf({ symbol, now: t, open: o.open(symbol), price: tick ?? last?.price ?? null, priceAt: tick ? t : last?.at ?? null, sets, chart, source: x.source, loading: !thesis, tested: thesis && { decision: thesis.decision, frame: thesis.frame, why: thesis.why, legs: thesis.legs, passed: thesis.methods.some((m) => m.status === 'trial') }, cause: x.cause ?? null, with: x.with ?? null }) };
+  };
   return {
-    get, all, traded, held: kept, turns: (symbol?: string, n = 20) => turns.filter((x) => !symbol || x.symbol === symbol).slice(-n).reverse(),
+    facts, get, all, traded, held: kept, turns: (symbol?: string, n = 20) => turns.filter((x) => !symbol || x.symbol === symbol).slice(-n).reverse(),
     /** Every market in one line: the decision where there is one, and why not where no method passed. */
     board: () => SYMBOL_IDS.map((s) => { const t = kept(s), sp = specOf(s), can = traded.includes(s); return { symbol: s, name: sp.name, group: sp.group, tested: can, decision: t?.decision ?? null, legs: t?.legs ?? [], frame: t?.frame ?? null, price: t?.price ?? null, at: t?.at ?? null }; }),
     /** Looks at every market, one after the other: first those a method may trade. */

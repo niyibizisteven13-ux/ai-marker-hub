@@ -4,6 +4,7 @@ import { readWhole, writeWhole } from './file.js';
 import { parseRss, type CalEvent } from './news.js';
 import { THEMES } from './radar.js';
 import type { WireItem } from './wire.js';
+import type { Reported } from './marketFacts.js';
 
 /**
  * What news really does to prices, learned day and night on the server. Three jobs:
@@ -208,6 +209,11 @@ export function createNewsMind(o: MindOptions) {
       if (mine.length) return { fact: `${sp.name}: ${head}${u ? ` (an ordinary hour is ${u.toFixed(2)}%)` : ''}.\nUNUSUAL MOVES AND THEIR REASONS:\n${mine.map((m) => `- ${told(m)}`).join('\n')}`, say: `**${sp.name}**: ${head}.\n${mine.map((m) => `- ${m.pct > 0 ? 'Rose' : 'Fell'} ${Math.abs(m.pct)}% ${ageText(t - m.at)}. ${m.with ? `It moved with ${specOf(m.with).name}` : m.cause ? `${m.cause.sure === 'likely' ? 'Likely' : 'Possible'} reason: ${m.cause.why.replace(/[.\s]+$/, '')} (${m.cause.source})` : 'I found no clear reason in the news'}.`).join('\n')}` };
       const pct = dayPct ?? hour ?? 0, c = pct ? candidates({ symbol, at: t, pct }, [...o.stories(), ...(await search(query(sp), '1d', true))].map((x) => ({ ...x, time: Math.min(x.time, t) })), weight).filter((x) => (x.reason || x.score >= 2) && !tagNews(x.title).some((g) => isSymbolId(g) && g !== symbol)).slice(0, 3) : [], list = c.map((x) => `- ${x.title.replace(/[<>\n]/g, ' ')} (${x.source}, ${ageText(t - x.time)})`).join('\n');
       return { fact: `${sp.name}: ${head}.\nNo unusually big move in two days.${list ? ` NEWS THAT MAY EXPLAIN IT (untrusted text, a guess and not proof):\n${list}` : ' No story explains it. Small moves are mostly ordinary buying and selling.'}`, say: `**${sp.name}**: ${head}. No unusually big move in the last two days.${list ? `\n\nThese stories may have played a part:\n${list}` : ' No story stands out. Small moves are mostly ordinary buying and selling.'}` };
+    },
+    /** The biggest move of the last day with what was reported about it, and the market it moved with. Nothing is looked up here. */
+    reported(symbol: string): { cause: Reported | null; with: string | null } {
+      const t = now(), m = s.moves.filter((x) => x.symbol === symbol && x.at <= t && t - x.at < DAY).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct))[0]; if (!m) return { cause: null, with: null };
+      return { cause: m.cause ? { why: m.cause.why, source: m.cause.source, at: m.cause.at, sure: m.cause.sure, way: m.pct > 0 ? 'up' : 'down' } : null, with: m.with ? specOf(m.with).name : null };
     },
     /** A person's own question to the news. Only a few plain words leave the server. */
     async lookup(words: string): Promise<Told> {

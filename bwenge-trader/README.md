@@ -452,6 +452,17 @@ Like TradingView, the chart shows the time left in the forming candle under the 
 - **Drawings stay**: what the AI drew is kept on this device per market (up to a week) and survives reloads and switching between gold and Bitcoin, until you press × on the AI layer bar or it draws again.
 - **Countdown** is counted on the candles' own clock, so it keeps running when the data vendor is a candle or two behind; it hides only when the newest candle is old (market closed, replay, stale data).
 
+### One set of facts for every answer
+
+Every answer about a market starts from `apps/server/src/marketFacts.ts`. It works out, once per question and from closed candles only: the trend of each timeframe, the move of today, one verdict (Buy, Sell or No trade), the levels, and the source and time of the prices.
+
+- **Verdict.** Buy or Sell only where a method passed its test on that market. Everywhere else No trade, with both sides of a possible break in full: candle, trigger, stop, target, what cancels it, and the word untested. The own watch goes on practising on paper, but its side is not told.
+- **Levels** come from the candles on the person's chart and the next bigger size. A tested method keeps its own candles, and says which.
+- **Reasons.** Only a reported one with a source and a time. Otherwise: no confirmed reason. Prices older than 30 minutes in an open market mean No trade.
+- **The check** (`answerCheck.ts`) reads each sentence of an AI before it is shown. A wrong trend, a second verdict, half a setup or an unsourced reason ends it there, and what code wrote stands. It reads words, so an unusual wording can still slip past. It knows English best, and some French, Spanish and Swahili.
+- **The break rule** on 5-minute, 15-minute and 1-hour candles did not pass (`breakLab.ts`, `breaks.ts`): with spread and slippage it lost before 2025 with every stop and target tried, and it has no proven gain since. It stays labelled that way. There is no Silver history to test on yet.
+- **Tests** run on real prices saved in `apps/server/src/fixtures/ask`: a rally inside a downtrend, a range, a breakout, a big move without news, and old prices.
+
 ### A chart assistant that does what you ask
 
 - **Instant drawing, no model, no credits.** Typed commands are handled in the browser the moment you press Enter: `draw a line at 48,000`, `support at 47,000 and resistance at 49,000`, `draw a zone from 47,500 to 47,800`, `draw a trend line from 47,000 to 48,000 over 50 bars`, `draw fib from 46,000 to 48,500`, `clear all drawings`. A price more than 30% from the market is refused politely, and questions or analysis requests still go to the agent (`apps/web/src/lib/drawcmd.ts`).
