@@ -45,6 +45,7 @@ export function createMcpPublicRouter(deps: McpRouteDeps) {
       if (out.redirectError) {
         const e = out.redirectError; const u = new URL(e.redirectUri);
         u.searchParams.set('error', e.error); u.searchParams.set('error_description', e.description); if (e.state) u.searchParams.set('state', e.state);
+        u.searchParams.set('iss', deps.issuer.replace(/\/$/, ''));
         return res.redirect(302, u.toString());
       }
       return res.redirect(302, `${deps.appUrl.replace(/\/$/, '')}/connect-claude?request=${encodeURIComponent(out.requestId)}`);

@@ -113,3 +113,24 @@ test('garbage bearer tokens are rejected', async () => {
   const { o } = setup();
   for (const b of ['', 'abc', 'bwa_', 'bwa_' + 'x'.repeat(500)]) assert.equal(await o.authenticate(b), null);
 });
+
+const GPT = 'https://chatgpt.com/connector_platform_oauth_redirect';
+test('ChatGPT: its callbacks register, look-alikes do not', async () => {
+  for (const ok of [GPT, 'https://chatgpt.com/connector/oauth/abc123_X-y', 'https://chat.openai.com/aip/g-123/oauth/callback']) assert.ok(redirectAllowed(ok), ok);
+  for (const bad of ['https://chatgpt.com.evil.example/connector_platform_oauth_redirect', 'https://chatgpt.com/connector/oauth/a/b', `${GPT}?a=1`, 'http://chatgpt.com/connector_platform_oauth_redirect', 'https://evilchatgpt.com/connector/oauth/abc'])
+    assert.ok(!redirectAllowed(bad), bad);
+  const { o } = setup(); const reg: any = await o.register({ client_name: 'ChatGPT', redirect_uris: [GPT] }); assert.deepEqual(reg.redirect_uris, [GPT]);
+});
+test('ChatGPT: issuer in the response, offline_access and a trailing-slash resource are accepted', async () => {
+  const { o } = setup();
+  const meta: any = o.metadata.authorizationServer();
+  assert.equal(meta.authorization_response_iss_parameter_supported, true); assert.ok(meta.scopes_supported.includes('offline_access'));
+  const reg: any = await o.register({ client_name: 'ChatGPT', redirect_uris: [GPT] });
+  const v = verifier();
+  const start: any = await o.startAuthorization({ client_id: reg.client_id, redirect_uri: GPT, response_type: 'code', code_challenge: challenge(v), code_challenge_method: 'S256', state: 'z', scope: 'exams:mark offline_access', resource: 'https://www.bwenge.space/mcp/' });
+  assert.ok(start.requestId, JSON.stringify(start));
+  const to = new URL((await o.decide(start.requestId, 'u1', true)).redirectTo);
+  assert.equal(to.searchParams.get('iss'), 'https://www.bwenge.space'); assert.equal(to.searchParams.get('state'), 'z'); assert.ok(to.searchParams.get('code'));
+  const tok: any = await o.token({ grant_type: 'authorization_code', code: to.searchParams.get('code'), client_id: reg.client_id, redirect_uri: GPT, code_verifier: v, resource: 'https://www.bwenge.space/mcp' });
+  assert.ok(tok.access_token && tok.refresh_token); assert.equal(tok.scope, 'exams:mark');
+});
