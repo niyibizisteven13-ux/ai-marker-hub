@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Skeleton } from './Skeleton.js';
 import { Icon } from '@bwenge/ui';
 import type { usePaper, PaperOrder, PaperStats } from '../lib/usePaper.js';
+import { useLiveSnap } from '../lib/liveMoney.js';
 import { useRuns } from '../lib/useRuns.js';
 import { lotValue, specOf, type SymbolId } from '@bwenge/data';
 import { px } from '../lib/markets.js';
@@ -41,12 +42,12 @@ export function Col({ title, s, tone }: { title: string; s: PaperStats; tone: st
 export function Row({ o, onCancel }: { o: PaperOrder; onCancel?: () => void }) {
   const long = o.signal.direction === 'long', closed = o.status === 'closed' || o.status === 'cancelled', r = closed ? o.rNet ?? 0 : o.floatingR ?? null, p = closed ? o.pnl ?? 0 : o.floatingPnl ?? null;
   return <div className="prow"><span className={`dir ${long ? 'buy' : 'sell'}`}>{long ? 'BUY' : 'SELL'}</span><span className={`src ${o.source}`}>{`${specOf(o.signal.symbol).name}, `}{o.source === 'ai' ? 'AI' : o.source === 'manual' ? 'You' : o.source === 'bot' ? `Bot${o.tag ? ` ${o.tag}` : ''}` : 'Engine'}</span>
-    <div className="pmid"><b>{px(o.signal.symbol, o.signal.entryPrice)}</b><small>S/L {px(o.signal.symbol, o.signal.stopLoss)} · T/P {px(o.signal.symbol, o.signal.takeProfits[0]!)} · {Number(o.lots.toFixed(6))} {specOf(o.signal.symbol).unit}</small>{closed && <small>{o.outcome === 'tp' ? 'Target hit' : o.outcome === 'sl' ? 'Stopped' : o.outcome === 'manual' ? 'Closed by you' : o.outcome === 'expired' ? 'Never triggered' : o.outcome === 'timeout' ? 'Closed on time' : 'Cancelled'} · {o.closedAt ? stamp(o.closedAt) : ''}</small>}{closed && o.why && o.outcome !== 'tp' && <small className="why" title={o.why}>Why: {o.why}</small>}{!closed && <small>{o.status === 'pending' ? 'Waiting for the entry price' : 'Open'}</small>}</div>
+    <div className="pmid"><b>{px(o.signal.symbol, o.signal.entryPrice)}</b><small>S/L {px(o.signal.symbol, o.signal.stopLoss)} · T/P {px(o.signal.symbol, o.signal.takeProfits[0]!)} · {Number(o.lots.toFixed(6))} {specOf(o.signal.symbol).unit}</small>{closed && <small>{o.outcome === 'tp' ? 'Target hit' : o.outcome === 'sl' ? 'Stopped' : o.outcome === 'manual' ? 'Closed by you' : o.outcome === 'expired' ? 'Never triggered' : o.outcome === 'timeout' ? 'Closed on time' : 'Cancelled'} · {o.closedAt ? stamp(o.closedAt) : ''}</small>}{closed && o.why && o.outcome !== 'tp' && <small className="why" title={o.why}>Why: {o.why}</small>}{!closed && <small>{o.status === 'pending' ? 'Waiting for the entry price' : 'Open'}{o.mark?.price ? `, now ${px(o.signal.symbol, o.mark.price)}` : ''}</small>}</div>
     <div className="pres">{r !== null && <b className={r >= 0 ? 'up' : 'down'}>{R(r)}</b>}{p !== null && <small className={p >= 0 ? 'up' : 'down'}>{p >= 0 ? '+' : '−'}${money(Math.abs(p))}</small>}{onCancel && <button className="ghost" onClick={onCancel} aria-label={o.status === 'open' ? 'Close trade' : 'Cancel'}>{o.status === 'open' ? 'Close' : '×'}</button>}</div></div>;
 }
 
 export function PaperPanel({ paper, ideas, followed, market }: { paper: ReturnType<typeof usePaper>; ideas: Idea[]; followed: Set<string>; market?: Market }) {
-  const { snap, busy, msg, act } = paper; const [confirm, setConfirm] = useState(false);
+  const { busy, msg, act } = paper, snap = useLiveSnap(paper.snap); const [confirm, setConfirm] = useState(false);
   if (!snap) return <div className="stack" data-testid="paper"><Skeleton cards={3} label="Loading your paper account" /></div>;
   const plan = snap.ideas.plan, planOn = snap.ideas.symbol ?? 'XAUUSD', all = snap.score.all;
   return (

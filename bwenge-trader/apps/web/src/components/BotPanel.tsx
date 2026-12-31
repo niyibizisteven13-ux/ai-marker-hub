@@ -3,6 +3,7 @@ import { specOf } from '@bwenge/data';
 import { Icon } from '@bwenge/ui';
 import type { useBot, ModelInfo } from '../lib/useBot.js';
 import { mdHm } from '../lib/tz.js';
+import { useLiveSnap } from '../lib/liveMoney.js';
 import { Col, Curve, Row } from './PaperPanel.js';
 import { Spark } from './Spark.js';
 import { LearningCard } from './LearningCard.js';
@@ -28,10 +29,10 @@ function ModelCard({ sym, m }: { sym: string; m: ModelInfo }) {
 const tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 /** The AI bot: one bot, on paper money or on the owner's own broker account, with an honest verdict on whether it makes money. */
 export function BotPanel({ bot, broker, inside }: { bot: ReturnType<typeof useBot>; broker: ReturnType<typeof useBroker>; /** The owner's own page: also how the brains work and learn. */ inside?: boolean }) {
-  const s = bot.status; const [amount, setAmount] = useState('10000');
+  const s = bot.status; const [amount, setAmount] = useState('10000'), moving = useLiveSnap(s?.account ?? null);
   if (!s) return <div className="stack" data-testid="bot"><div className="btdata"><Spark size={12} /> Loading the bot</div></div>;
   if (s.off) return <div className="stack" data-testid="bot"><p className="tiny">The AI bot is not running on this server.</p></div>;
-  const a = s.account, c = s.config, ctl = s.canControl && !bot.busy, gain = a.equity - a.start, stops = c.entry === 'stops', real = c.mode === 'real' ? s.real : undefined, cur = real?.score.currency ?? 'USD', mine = a.open.filter((o) => o.tag !== 'stops');
+  const a = moving ?? s.account, c = s.config, ctl = s.canControl && !bot.busy, gain = a.equity - a.start, stops = c.entry === 'stops', real = c.mode === 'real' ? s.real : undefined, cur = real?.score.currency ?? 'USD', mine = a.open.filter((o) => o.tag !== 'stops');
   return <div className="stack botpanel" data-testid="bot">
     <div className="bothead">
       <div><b><Icon name="bolt" size={14} /> AI bot</b><small>{s.markets.map((m) => specOf(m).name).join(' and ')}, {real ? (real.demo ? 'MetaTrader demo account' : 'real money') : 'paper money'}</small></div>

@@ -24,7 +24,7 @@ describe('paper trading', () => {
     const b = mk(); const o = b.follow('u1', 'engine', sig(), T0); if (typeof o === 'string') throw new Error(o);
     expect(o.lots).toBeCloseTo(0.2, 2); expect(o.riskAmount).toBeCloseTo(100, 0); expect(o.status).toBe('pending');
     b.advance([bar(1, 2399, 2402)]); expect(b.account('u1').orders[0]!.status).toBe('open');
-    const mid = b.snapshot('u1', 2405); expect(mid.open[0]!.floatingR).toBe(1); expect(mid.equity).toBeCloseTo(10_100, 0);
+    const mid = b.snapshot('u1', 2405); expect(mid.open[0]!.floatingR).toBe(0.92); expect(mid.equity).toBeCloseTo(10_092, 0); expect(mid.open[0]!.mark).toMatchObject({ price: 2405 }); // costs included
     b.advance([bar(2, 2401, 2411)]); const s = b.snapshot('u1', 2411); const c = s.closed[0]!;
     expect(c.outcome).toBe('tp'); expect(c.rNet).toBeCloseTo(2 - 0.4 / 5, 2); expect(c.pnl).toBeCloseTo(192, 0); expect(s.balance).toBeCloseTo(10_192, 0); expect(s.open).toHaveLength(0);
     expect(s.score.engine).toMatchObject({ trades: 1, wins: 1, reliable: false }); expect(s.score.ai.trades).toBe(0);

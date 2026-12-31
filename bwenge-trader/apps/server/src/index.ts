@@ -426,12 +426,12 @@ function planCard(u: string, p: Planned, w: Say): OwnerMail {
   return { title, subject: w.key === 'reach' ? `Confirm? ${sideOf(setup, sp.name)} at ${priceText(sp.id, now.entry)}` : title, tone: now.side === 'long' ? 'up' : 'down', sub: `${none ? 'Was: ' : ''}${sideOf(setup, sp.name)}. Demo account`, ladder: setupSteps(setup), rows: [...setupRows(setup), ...(w.key === 'reach' ? [{ label: 'Why', value: l?.plan.reason ?? '' }].filter((x) => x.value) : [])], words, png: chartOf(p.symbol, { setup }), link: w.key === 'reach' ? { text: 'Confirm on demo', url: confirm.link({ user: u, symbol: p.symbol, name: sp.name, side: now.side, entry: now.entry, stop: now.stop, target: now.target, digits: sp.decimals }) } : { text: 'Open the chart', url: `${baseUrl}/?symbol=${sp.id}` } };
 }
 const paper: PaperApi = {
-  snapshot: (u) => book.snapshot(u, priceOf),
+  snapshot: (u) => book.snapshot(u, livePrice),
   follow: (u, id) => {
     const gold = store.load().run?.log.find((x) => x.signal.id === id)?.signal, hit = gold ? { symbol: 'XAUUSD', signal: gold } : board?.find(id) ?? [...deskCache].flatMap(([symbol, d]) => (d.run?.log ?? []).filter((x) => x.signal.id === id).map((x) => ({ symbol, signal: x.signal })))[0], c = hit && lastCandleOf(hit.symbol); if (!hit || !c) return 'nodata'; if (!isActive(hit.signal)) return 'closed';
     const r = book.follow(u, 'engine', hit.signal, c.time, ctxNow(hit.symbol, hit.signal.reasons[0])); return typeof r === 'string' ? r : 'ok'; },
   followPlan: (u, seen) => { if (seen && !book.isLastPlan(u, seen)) return 'changed'; const sym = book.lastPlanSymbol(u); const r = book.followLastPlan(u, lastCandleOf(sym), entryTf, barMs); return typeof r === 'string' ? r : 'ok'; },
-  cancel: (u, id) => { const o = book.account(u).orders.find((x) => x.id === id), ok = book.cancel(u, id, priceOf); if (ok && o && o.status === 'closed' && o.outcome === 'manual') remember(u, o); return ok; },
+  cancel: (u, id) => { const o = book.account(u).orders.find((x) => x.id === id), ok = book.cancel(u, id, livePrice); if (ok && o && o.status === 'closed' && o.outcome === 'manual') remember(u, o); return ok; },
   order: async (u, req) => {
     const sym = req.symbol ?? 'XAUUSD'; if (sym !== 'XAUUSD') { /* the candles load behind the order when there is a live price and candles of the last hour: nobody waits for them */ const fresh = desk.warm(sym).catch(() => {}).then(() => refreshFeed(sym)).catch(() => {}), c = lastCandleOf(sym), ready = !!ticks?.[sym]?.latest() && !!c && Date.now() - c.time < 3_600_000 && candlesOf(sym).length > 14; if (!ready) await (ticks?.[sym]?.latest() && c ? Promise.race([fresh, new Promise((ok) => setTimeout(ok, 3_000))]) : fresh); }
     const t = Date.now(), live = ticks?.[sym]?.latest()?.price, c = lastCandleOf(sym); if (!c) return { result: 'nodata', error: 'No market data yet.' }; const a = atrOf(candlesOf(sym), 14), atr = a.length ? a[a.length - 1]! : c.close * 0.0015;
