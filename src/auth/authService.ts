@@ -1,3 +1,4 @@
+import { isMakdiveHost } from './makdiveHost';
 import { authFetch, setAccessToken, getAccessToken, getApiUrl, refreshAccessToken, refreshFailure } from '../utils/authFetch';
 
 export interface User {
@@ -110,7 +111,9 @@ export const authService: AuthService = {
 
   loginWithGoogle(next?: string) {
     const nextParam = next ? `?next=${encodeURIComponent(next)}` : '';
-    window.location.href = getApiUrl(`/api/auth/google/start${nextParam}`);
+    // Google returns to one fixed address on bwenge.space, so from the Makdive site the sign-in starts there too.
+    const url = getApiUrl(`/api/auth/google/start${nextParam}`);
+    window.location.href = isMakdiveHost() && url.startsWith('/') ? `https://bwenge.space${url}` : url;
   },
 
   async updateProfile({ name, locale }) {
