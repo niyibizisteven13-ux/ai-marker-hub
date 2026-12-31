@@ -50,18 +50,26 @@ const secret = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64
 const id = () => randomBytes(16).toString('hex');
 const eq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-const DEFAULT_REDIRECTS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
+const DEFAULT_REDIRECTS = [
+  'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback',
+  // ChatGPT's shared callback (used because this server returns `iss`, RFC 9207).
+  'https://chatgpt.com/connector_platform_oauth_redirect', 'https://chat.openai.com/connector_platform_oauth_redirect',
+];
+/** ChatGPT also registers a callback of its own for each connector. */
+const CHATGPT_PER_CONNECTOR = [/^https:\/\/(chatgpt\.com|chat\.openai\.com)\/connector\/oauth\/[A-Za-z0-9_-]{1,80}$/, /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/aip\/[A-Za-z0-9_-]{1,80}\/oauth\/callback$/];
 /** Redirect URIs a client may register: Claude's callbacks, plus loopback for desktop tools. Others need an explicit allowlist entry. */
 export function redirectAllowed(uri: string, extra: string[] = []): boolean {
   let u: URL;
   try { u = new URL(uri); } catch { return false; }
   if (u.hash || u.username || u.password) return false;
   if ([...DEFAULT_REDIRECTS, ...extra].includes(u.origin + u.pathname) && u.protocol === 'https:' && !u.search) return true;
+  if (u.protocol === 'https:' && !u.search && CHATGPT_PER_CONNECTOR.some((re) => re.test(u.origin + u.pathname))) return true;
   return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
 }
 
 export function cleanScope(requested: string | undefined | null): string {
-  const asked = (requested ?? '').split(/\s+/).filter(Boolean);
+  // offline_access only asks for a refresh token, which is always issued; it is accepted and not stored.
+  const asked = (requested ?? '').split(/\s+/).filter((x) => x && x !== 'offline_access');
   if (!asked.length) return SUPPORTED_SCOPES.join(' ');
   const bad = asked.filter((s) => !(SUPPORTED_SCOPES as readonly string[]).includes(s));
   if (bad.length) throw new OAuthError('invalid_scope', 'Unsupported scope.');
@@ -75,11 +83,11 @@ export function createMcpOAuth(store: McpOAuthStore, opts: { issuer: string; ext
   return {
     resource,
     metadata: {
-      protectedResource: () => ({ resource, authorization_servers: [opts.issuer.replace(/\/$/, '')], bearer_methods_supported: ['header'], scopes_supported: [...SUPPORTED_SCOPES] }),
+      protectedResource: () => ({ resource, authorization_servers: [opts.issuer.replace(/\/$/, '')], bearer_methods_supported: ['header'], scopes_supported: [...SUPPORTED_SCOPES, 'offline_access'] }),
       authorizationServer: () => { const b = opts.issuer.replace(/\/$/, ''); return {
         issuer: b, authorization_endpoint: `${b}/oauth/authorize`, token_endpoint: `${b}/oauth/token`, registration_endpoint: `${b}/oauth/register`, revocation_endpoint: `${b}/oauth/revoke`,
         response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
-        token_endpoint_auth_methods_supported: ['none'], scopes_supported: [...SUPPORTED_SCOPES] }; },
+        token_endpoint_auth_methods_supported: ['none'], scopes_supported: [...SUPPORTED_SCOPES, 'offline_access'], authorization_response_iss_parameter_supported: true }; },
     },
 
     async register(body: { client_name?: unknown; redirect_uris?: unknown }) {
@@ -108,7 +116,7 @@ export function createMcpOAuth(store: McpOAuthStore, opts: { issuer: string; ext
       let scope: string;
       try { scope = cleanScope(str('scope')); } catch { return fail('invalid_scope', 'Unsupported scope.'); }
       const res = str('resource');
-      if (res && res !== resource) return fail('invalid_target', 'Unknown resource.');
+      if (res && res.replace(/\/$/, '') !== resource) return fail('invalid_target', 'Unknown resource.');
       const r: AuthRequest = { id: id(), clientId: client.id, redirectUri, state, codeChallenge: challenge, scope, resource: res || null, expiresAt: new Date(now().getTime() + REQUEST_TTL_MS), userId: null, codeHash: null, codeExpiresAt: null, usedAt: null };
       await store.saveRequest(r);
       return { requestId: r.id };
@@ -127,6 +135,7 @@ export function createMcpOAuth(store: McpOAuthStore, opts: { issuer: string; ext
       if (!r || r.expiresAt < now() || r.codeHash || r.usedAt) throw new OAuthError('invalid_request', 'This request has expired. Start again from Claude.', 404);
       const to = new URL(r.redirectUri);
       if (r.state) to.searchParams.set('state', r.state);
+      to.searchParams.set('iss', opts.issuer.replace(/\/$/, ''));
       if (!approve) { to.searchParams.set('error', 'access_denied'); await store.updateRequest(r.id, { usedAt: now() }); return { redirectTo: to.toString() }; }
       const code = secret('bwcode');
       await store.updateRequest(r.id, { userId, codeHash: sha(code), codeExpiresAt: new Date(now().getTime() + CODE_TTL_MS) });
