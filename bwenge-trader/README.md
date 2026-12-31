@@ -193,6 +193,8 @@ The server keeps three things fresh and feeds them to the signals and the agent.
 
 ## Paper orders and Chat with Bwenge
 
+The paper account takes as many orders as you like (the bot's own account keeps a limit of six). A waiting order opens the moment the live price reaches it, and a trade ends the moment the price reaches its stop or target; closed candles settle what happened while no prices came in. An order that never opened shows as "Not opened" and counts neither as a win nor a loss.
+
 On the paper account you can open your own market order (Paper tab, **New order**: lots, stop, target, Buy or Sell; phone: Trade → New order), and close an open trade at the market price for its real result. The chat agent can **propose** a paper order (`paper_order`); it only proposes, a card shows price, stop, target and reward to risk, and nothing opens until you press **Confirm**; the server checks the order again at the moment you confirm (market open, stop and target on the right side, stop 0.3 to 4 ATR, 1.5R minimum for AI proposals, at most 5% of the account at risk, at most 6 open trades). Manual and AI-confirmed orders have their own scorecard columns. The **Chat with Bwenge** button sits on the chart, and the agent is on by default.
 
 ## Technical read
