@@ -55,7 +55,7 @@ test('end to end over HTTP: discovery, register, authorize, consent, token, /mcp
     const tok: any = await (await j('/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: v, client_id: reg.client_id, redirect_uri: CB }) })).json();
     assert.match(tok.access_token, /^bwa_/);
 
-    const call = await (await j('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bwenge_list_assignments', arguments: {} } }) })).json() as any;
+    const call = await (await j('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'makdive_list_assignments', arguments: {} } }) })).json() as any;
     assert.match(call.result.content[0].text, /Essay of teacher-7/);
 
     const conns: any = await (await j('/api/mcp-oauth/connections', { headers: { 'x-test-user': 'teacher-7' } })).json();

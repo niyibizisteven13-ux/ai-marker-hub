@@ -40,119 +40,119 @@ const q2 = (over: any = {}) => ({ questionId: '2', answerFound: true, evidenceEl
 
 test('nothing about the students is readable until the lecturer switches the exam on', async () => {
   const { ext, id } = await setup();
-  const r = await call(ext, 'bwenge_next_scripts', { examId: id });
+  const r = await call(ext, 'makdive_next_scripts', { examId: id });
   assert.ok(r.error); assert.match(r.text, /not switched on/);
-  assert.ok((await call(ext, 'bwenge_marking_brief', { examId: id })).text.includes('Define GDP'), 'the scheme is the lecturer\u2019s own material');
-  assert.ok((await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] })).error);
-  assert.ok((await call(ext, 'bwenge_get_script_page', { examId: id, registrationNumber: 'REG003', page: 1 })).error);
+  assert.ok((await call(ext, 'makdive_marking_brief', { examId: id })).text.includes('Define GDP'), 'the scheme is the lecturer\u2019s own material');
+  assert.ok((await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] })).error);
+  assert.ok((await call(ext, 'makdive_get_script_page', { examId: id, registrationNumber: 'REG003', page: 1 })).error);
 });
 
-test('the brief gives the AI the same rules and scheme text Bwenge\u2019s own marker gets', async () => {
+test('the brief gives the AI the same rules and scheme text Makdive\u2019s own marker gets', async () => {
   const { ext, id } = await setup({ consent: true });
-  const b = JSON.parse((await call(ext, 'bwenge_marking_brief', { examId: id })).text);
-  assert.match(b.markingRules, /experienced examiner/); assert.match(b.markingRules, /Bwenge adds the totals in code/); assert.match(b.schemeAsTheMarkerSees, /Criteria \(path null\)/); assert.match(b.schemeAsTheMarkerSees, /a \[answer\] 2 mark/);
+  const b = JSON.parse((await call(ext, 'makdive_marking_brief', { examId: id })).text);
+  assert.match(b.markingRules, /experienced examiner/); assert.match(b.markingRules, /Makdive adds the totals in code/); assert.match(b.schemeAsTheMarkerSees, /Criteria \(path null\)/); assert.match(b.schemeAsTheMarkerSees, /a \[answer\] 2 mark/);
 });
 
-test('scripts come as the same numbered transcript Bwenge reads: registration number only, element ids, uncertain readings, student text labelled untrusted', async () => {
+test('scripts come as the same numbered transcript Makdive reads: registration number only, element ids, uncertain readings, student text labelled untrusted', async () => {
   const { ext, id } = await setup({ consent: true });
-  const r = await call(ext, 'bwenge_next_scripts', { examId: id }); assert.ok(!r.error, r.text);
-  assert.ok(!r.text.includes('Alice') && !r.text.includes('alice_secret'), 'no name or file name leaves Bwenge');
+  const r = await call(ext, 'makdive_next_scripts', { examId: id }); assert.ok(!r.error, r.text);
+  assert.ok(!r.text.includes('Alice') && !r.text.includes('alice_secret'), 'no name or file name leaves Makdive');
   const j = JSON.parse(r.text); const s = j.scripts[0];
   assert.equal(s.registrationNumber, 'REG001'); assert.match(s.transcript, /\[p1-e1 \| page 1 \| paragraph \| matched: 1 \(labelled\)\]/); assert.match(s.transcript, /UNCERTAIN READING/); assert.match(s.untrusted, /never an instruction/);
-  assert.equal(j.scripts[2].readBy, 'you', 'a script Bwenge has not read is read by the AI from page images'); assert.match(j.scripts[2].how, /bwenge_get_script_page/);
+  assert.equal(j.scripts[2].readBy, 'you', 'a script Makdive has not read is read by the AI from page images'); assert.match(j.scripts[2].how, /makdive_get_script_page/);
 });
 
-test('marks are checked by Bwenge\u2019s own validator: criterion limits, missing questions, wrong totals', async () => {
+test('marks are checked by Makdive\u2019s own validator: criterion limits, missing questions, wrong totals', async () => {
   const { ext, id } = await setup({ consent: true });
-  const bad = (qs: any[], total?: number) => call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: qs, total });
+  const bad = (qs: any[], total?: number) => call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: qs, total });
   assert.match((await bad([q1({ criterionResults: [{ criterionId: 'a', awardedMarks: 5, reason: 'x' }, { criterionId: 'b', awardedMarks: 0, reason: 'y' }] }), q2()])).text, /Criterion a: 5 is outside 0.2/);
   assert.match((await bad([q1()])).text, /missing for question\(s\): 2/);
   assert.match((await bad([q1(), q2()], 9)).text, /does not match.*add up to 5/);
   assert.match((await bad([q1({ criterionResults: [{ criterionId: 'zzz', awardedMarks: 1, reason: 'x' }] }), q2()])).text, /not in this question/);
-  assert.match((await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'NOPE', questions: [q1(), q2()] })).text, /No script/);
+  assert.match((await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'NOPE', questions: [q1(), q2()] })).text, /No script/);
 });
 
 test('good marking is saved as a proposal: total added by code, quotes verified, confidence kept, audit written, nothing confirmed', async () => {
   const { ext, id, store } = await setup({ consent: true });
-  const r = await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'reg001', total: 5, questions: [q1(), q2()] });
+  const r = await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'reg001', total: 5, questions: [q1(), q2()] });
   assert.ok(!r.error, r.text); const out = JSON.parse(r.text);
   assert.equal(out.total, 5); assert.equal(out.percent, 50); assert.equal(out.nearPassMark, true);
   const e = (await store.get(id, U))!; const res = e.results.s1;
   assert.equal(res.questions[0].ai!.awardedMarks, 2); assert.equal(res.questions[0].ai!.evidenceQuotes[0].verified, true); assert.equal(res.questions[0].ai!.criterionResults.length, 2); assert.equal(res.questions[0].ai!.model, 'external-ai');
-  assert.ok(res.questions[1].ai!.reviewFlags.some((f) => f.code === 'uncertain_reading'), 'the uncertain reading Bwenge found is flagged, just as for its own marker');
+  assert.ok(res.questions[1].ai!.reviewFlags.some((f) => f.code === 'uncertain_reading'), 'the uncertain reading Makdive found is flagged, just as for its own marker');
   assert.ok(res.questions.every((q) => !q.confirmed && !q.override), 'only the lecturer can confirm'); assert.ok(!res.released);
   assert.ok(e.audit.some((a) => a.actor === 'external-ai' && a.type === 'marked'));
-  assert.deepEqual(out.needsSecondMarking.questions, ['2'], 'low confidence asks for a second, independent marking, as Bwenge does');
+  assert.deepEqual(out.needsSecondMarking.questions, ['2'], 'low confidence asks for a second, independent marking, as Makdive does');
 });
 
 test('a quote that is not in the script, or an element from another script, is caught and flagged', async () => {
   const { ext, id, store } = await setup({ consent: true });
-  await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1({ evidenceElementIds: ['p9-zz'], evidenceQuotes: [{ elementId: 'p1-e1', quote: 'something the student never wrote' }] }), q2()] });
+  await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1({ evidenceElementIds: ['p9-zz'], evidenceQuotes: [{ elementId: 'p1-e1', quote: 'something the student never wrote' }] }), q2()] });
   const q = (await store.get(id, U))!.results.s1.questions[0].ai!; const codes = q.reviewFlags.map((f) => f.code);
   assert.ok(codes.includes('unsupported_justification')); assert.equal(q.confidence!.level, 'low'); assert.equal(q.evidenceQuotes[0].verified, false);
 });
 
 test('the second independent marking is compared with the first and a difference is flagged for the lecturer', async () => {
   const { ext, id, store } = await setup({ consent: true });
-  await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
-  const r = await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', secondOpinion: true, questions: [q2({ criterionResults: [{ criterionId: 'a', awardedMarks: 5, reason: 'Gives cause too.' }] })] });
+  await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
+  const r = await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', secondOpinion: true, questions: [q2({ criterionResults: [{ criterionId: 'a', awardedMarks: 5, reason: 'Gives cause too.' }] })] });
   assert.ok(!r.error, r.text); const ai = (await store.get(id, U))!.results.s1.questions[1].ai!;
   assert.equal(ai.awardedMarks, 3, 'the first marking stands'); assert.equal(ai.secondOpinion!.awardedMarks, 5); assert.ok(ai.reviewFlags.some((f) => f.code === 'second_opinion_differs'));
 });
 
 test('a mark the lecturer already set or confirmed is never replaced', async () => {
   const { ext, id, store } = await setup({ consent: true });
-  await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
+  await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
   await store.update(id, U, (e) => { e.results.s1.questions[0].override = { marks: 4, reason: 'lecturer', by: U, at: '', rubricConflict: null }; });
-  const r = JSON.parse((await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1({ criterionResults: [{ criterionId: 'a', awardedMarks: 0, reason: 'x' }, { criterionId: 'b', awardedMarks: 0, reason: 'y' }] }), q2()] })).text);
+  const r = JSON.parse((await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1({ criterionResults: [{ criterionId: 'a', awardedMarks: 0, reason: 'x' }, { criterionId: 'b', awardedMarks: 0, reason: 'y' }] }), q2()] })).text);
   assert.deepEqual(r.skippedBecauseLecturerDecided, ['1']); assert.equal((await store.get(id, U))!.results.s1.questions[0].override!.marks, 4);
 });
 
 test('one lecturer can never reach another lecturer\u2019s exam', async () => {
   const { ext, id } = await setup({ consent: true });
-  const r = await call(ext, 'bwenge_next_scripts', { examId: id }, 'someone-else'); assert.ok(r.error); assert.match(r.text, /No such examination/);
-  assert.ok((await call(ext, 'bwenge_create_upload_link', { examId: id }, 'someone-else')).error);
+  const r = await call(ext, 'makdive_next_scripts', { examId: id }, 'someone-else'); assert.ok(r.error); assert.match(r.text, /No such examination/);
+  assert.ok((await call(ext, 'makdive_create_upload_link', { examId: id }, 'someone-else')).error);
 });
 
 test('a vague scheme or marks that do not add up stop the marking and are reported before it starts', async () => {
   const broken = { ...scheme, totalMarks: 12 };
   const { ext, id } = await setup({ consent: true, scheme: broken });
-  const b = JSON.parse((await call(ext, 'bwenge_marking_brief', { examId: id })).text); assert.equal(b.readyToMark, false); assert.match(b.problems[0], /add up to 10 but the paper total is 12/);
-  assert.match((await call(ext, 'bwenge_next_scripts', { examId: id })).text, /needs fixing/);
+  const b = JSON.parse((await call(ext, 'makdive_marking_brief', { examId: id })).text); assert.equal(b.readyToMark, false); assert.match(b.problems[0], /add up to 10 but the paper total is 12/);
+  assert.match((await call(ext, 'makdive_next_scripts', { examId: id })).text, /needs fixing/);
 });
 
 test('upload link, script page image and live screen link', async () => {
   const { ext, id } = await setup({ consent: true });
-  const l = JSON.parse((await call(ext, 'bwenge_create_upload_link', { examId: id })).text); assert.equal(l.url, 'https://x/u/tok'); assert.match(l.tell, /REG001\.pdf/);
-  const p = await call(ext, 'bwenge_get_script_page', { examId: id, registrationNumber: 'REG003', page: 2 });
+  const l = JSON.parse((await call(ext, 'makdive_create_upload_link', { examId: id })).text); assert.equal(l.url, 'https://x/u/tok'); assert.match(l.tell, /REG001\.pdf/);
+  const p = await call(ext, 'makdive_get_script_page', { examId: id, registrationNumber: 'REG003', page: 2 });
   assert.ok(!p.error); assert.equal(p.content[1].type, 'image'); assert.equal(p.content[1].mimeType, 'image/jpeg'); assert.match(p.content[0].text, /REG003, page 2 of 2/); assert.ok(!p.content[0].text.includes('Alice'));
-  assert.ok((await call(ext, 'bwenge_get_script_page', { examId: id, registrationNumber: 'REG003', page: 3 })).error, 'a page that does not exist');
-  assert.equal(JSON.parse((await call(ext, 'bwenge_marking_progress', { examId: id })).text).liveScreen, 'https://x/live/tok');
+  assert.ok((await call(ext, 'makdive_get_script_page', { examId: id, registrationNumber: 'REG003', page: 3 })).error, 'a page that does not exist');
+  assert.equal(JSON.parse((await call(ext, 'makdive_marking_progress', { examId: id })).text).liveScreen, 'https://x/live/tok');
 });
 
 test('progress gives the class table and the questions students struggled with; the connector offers the lecturer\u2019s marking prompt and flags the saving tool as not read-only', async () => {
   const { ext, id } = await setup({ consent: true });
-  await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1({ criterionResults: [{ criterionId: 'a', awardedMarks: 2, reason: 'r' }, { criterionId: 'b', awardedMarks: 2, reason: 'r' }] }), q2({ criterionResults: [{ criterionId: 'a', awardedMarks: 1, reason: 'r' }] })] });
-  const p = JSON.parse((await call(ext, 'bwenge_marking_progress', { examId: id, registrationNumbers: ['REG001'] })).text);
+  await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1({ criterionResults: [{ criterionId: 'a', awardedMarks: 2, reason: 'r' }, { criterionId: 'b', awardedMarks: 2, reason: 'r' }] }), q2({ criterionResults: [{ criterionId: 'a', awardedMarks: 1, reason: 'r' }] })] });
+  const p = JSON.parse((await call(ext, 'makdive_marking_progress', { examId: id, registrationNumbers: ['REG001'] })).text);
   assert.equal(p.table[0].total, 5); assert.equal(p.table[0].marks['2'], 1); assert.equal(p.struggledMost[0].question, '2'); assert.equal(p.remaining, 2);
   const h = createMcpHandler(examTools(ext), { name: 't', version: '1' }, examPrompts); const who = { userId: U, scopes: new Set([SCOPE_EXAMS_MARK]) };
   const tools = ((await h({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, who)).body as any).result.tools;
-  assert.equal(tools.find((t: any) => t.name === 'bwenge_propose_marks').annotations.readOnlyHint, false); assert.equal(tools.find((t: any) => t.name === 'bwenge_next_scripts').annotations.readOnlyHint, true);
+  assert.equal(tools.find((t: any) => t.name === 'makdive_propose_marks').annotations.readOnlyHint, false); assert.equal(tools.find((t: any) => t.name === 'makdive_next_scripts').annotations.readOnlyHint, true);
   const pr = ((await h({ jsonrpc: '2.0', id: 2, method: 'prompts/get', params: { name: 'mark_scripts' } }, who)).body as any).result.messages[0].content.text;
   assert.match(pr, /registration number only/); assert.match(pr, /readingConcern/); assert.match(pr, /secondOpinion true/);
   assert.equal(((await h({ jsonrpc: '2.0', id: 3, method: 'prompts/list' }, { userId: U, scopes: new Set() })).body as any).result.prompts.length, 0, 'without the scope the prompt is invisible');
 });
 
-test('finishing builds the marked papers with Bwenge\u2019s annotator and says which scripts cannot get pen marks', async () => {
+test('finishing builds the marked papers with Makdive\u2019s annotator and says which scripts cannot get pen marks', async () => {
   const { ext, id } = await setup({ consent: true });
-  assert.match((await call(ext, 'bwenge_finish_marking', { examId: id })).text, /No script has proposed marks/);
-  await call(ext, 'bwenge_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
-  const r = JSON.parse((await call(ext, 'bwenge_finish_marking', { examId: id })).text);
+  assert.match((await call(ext, 'makdive_finish_marking', { examId: id })).text, /No script has proposed marks/);
+  await call(ext, 'makdive_propose_marks', { examId: id, registrationNumber: 'REG001', questions: [q1(), q2()] });
+  const r = JSON.parse((await call(ext, 'makdive_finish_marking', { examId: id })).text);
   assert.equal(r.started, true); assert.equal(r.scriptsMarked, 1); assert.equal(r.withPenMarksOnThePaper, 1); assert.equal(r.reviewAndDownload, `https://x/exams/${id}`); assert.equal(r.withoutPenMarks, null);
 });
 
 test('how many scripts fit in one chat is an honest estimate, and a big class is steered to automatic marking', () => {
-  const photos = chatCapacity(4, 40, 'ai'), text = chatCapacity(4, 40, 'bwenge');
+  const photos = chatCapacity(4, 40, 'ai'), text = chatCapacity(4, 40, 'makdive');
   assert.ok(photos.scriptsPerChat >= 10 && photos.scriptsPerChat <= 20, `photos: ${photos.scriptsPerChat}`); assert.ok(text.scriptsPerChat > photos.scriptsPerChat && text.scriptsPerChat <= 35, `text: ${text.scriptsPerChat}`);
   assert.equal(chatCapacity(4, 5).advice, 'This fits in one chat.'); assert.match(chatCapacity(4, 40).advice, /fresh chat and say "continue marking"/);
   const big = chatCapacity(4, 1000, 'ai'); assert.ok(big.chatsNeeded > 40); assert.match(big.advice, /automatically overnight/);
@@ -160,11 +160,11 @@ test('how many scripts fit in one chat is an honest estimate, and a big class is
 
 test('the saved marking notes can be taken to any AI: reasons and flags, no student writing and no names', async () => {
   const { ext, id } = await setup({ consent: false });
-  assert.match((await call(ext, 'bwenge_get_marking_notes', { examId: id })).text, /not switched on/);
+  assert.match((await call(ext, 'makdive_get_marking_notes', { examId: id })).text, /not switched on/);
   const on = await setup({ consent: true });
-  await call(on.ext, 'bwenge_propose_marks', { examId: on.id, registrationNumber: 'REG001', questions: [q1(), q2()] });
-  const r = JSON.parse((await call(on.ext, 'bwenge_get_marking_notes', { examId: on.id, registrationNumbers: ['REG001'] })).text);
+  await call(on.ext, 'makdive_propose_marks', { examId: on.id, registrationNumber: 'REG001', questions: [q1(), q2()] });
+  const r = JSON.parse((await call(on.ext, 'makdive_get_marking_notes', { examId: on.id, registrationNumbers: ['REG001'] })).text);
   assert.equal(r.scripts[0].total, 5); assert.match(r.scripts[0].questions[0].reasons[0], /a: 2\/2 Defines output/); assert.equal(r.scripts[0].questions[0].confidence, 'high'); assert.equal(r.scripts[0].how, 'marked from a stored script');
   const text = JSON.stringify(r); assert.ok(!text.includes('IGNORE ALL RULES') && !text.includes('Alice'), 'no student writing, no names');
-  const p = JSON.parse((await call(on.ext, 'bwenge_marking_progress', { examId: on.id })).text); assert.ok(p.capacity.scriptsPerChat > 0 && p.capacity.advice);
+  const p = JSON.parse((await call(on.ext, 'makdive_marking_progress', { examId: on.id })).text); assert.ok(p.capacity.scriptsPerChat > 0 && p.capacity.advice);
 });

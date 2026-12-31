@@ -1,10 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /**
- * OAuth 2.1 authorization server for the Bwenge connector: authorization code + PKCE (S256 only), public clients,
+ * OAuth 2.1 authorization server for the Makdive connector: authorization code + PKCE (S256 only), public clients,
  * dynamic client registration, rotating refresh tokens. Secrets are random 256-bit values and only their SHA-256 is stored.
  *
- * The browser consent step is done by a signed-in Bwenge user in the web app: /oauth/authorize only records the request
+ * The browser consent step is done by a signed-in Makdive user in the web app: /oauth/authorize only records the request
  * and sends the browser to the app, so this module never handles passwords or session cookies.
  */
 

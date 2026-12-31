@@ -46,7 +46,7 @@ import datasetRoutes from './server/routes/datasetRoutes.js';
 import { analyticsRouter, assessmentRouter, documentsRouter, jobsRouter } from './server/routes/educationRoutes.js';
 import { examChat, overnightJobQueue, startEducationRuntime } from './server/services/educationRuntime.js';
 import { examsRouter, createUploadLinkRouter } from './server/routes/examRoutes.js';
-import { createMakdiveSiteRouter } from './server/routes/makdiveSite.js';
+import { createMakdiveSiteRouter, makdiveHosts } from './server/routes/makdiveSite.js';
 import { createAssignmentsRouter, createPublicAssignmentsRouter } from './server/routes/assignmentRoutes.js';
 import { createCoursesRouter } from './server/routes/courseRoutes.js';
 import { createPublicFormExamRouter, createOwnerFormExamRouter } from './server/routes/formExamRoutes.js';
@@ -562,7 +562,8 @@ app.use('/api/assignments', requireAuth, createAssignmentsRouter());
 // Claude connector (MCP): off unless MCP_CONNECTOR_ENABLED=on. Read-only tools; sign-in is OAuth with a consent step in the app.
 if (mcpConnectorEnabled()) {
   const mcpStore = process.env.DATABASE_URL ? prismaMcpStore : memoryStore();
-  const mcpIssuer = (process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '');
+  // The connector can have its own public address (MCP_PUBLIC_URL, e.g. https://makdive.bwenge.space) so Claude and ChatGPT only ever see Makdive.
+  const mcpIssuer = (process.env.MCP_PUBLIC_URL || process.env.APP_BASE_URL || 'https://www.bwenge.space').replace(/\/$/, '');
   const mcpExtra = (process.env.MCP_OAUTH_EXTRA_REDIRECTS || '').split(',').map((x) => x.trim()).filter(Boolean);
   app.use(createMcpPublicRouter({ store: mcpStore, tools: [...assignmentTools({ list: (o) => assignmentService().list(o), get: (o, id) => assignmentService().get(o, id) } as any), ...examTools(externalMarking), ...notebookTools(notebooksService, { uploadLink: (u, n) => { try { return `${mcpIssuer}/n/${signNotebookLink(u, n, notebookLinkSecret(), Date.now(), undefined, 'notebook')}`; } catch { return null; } }, pageUrl: (n) => `${mcpIssuer}/notebooks/${n}` })], prompts: [...examPrompts, ...notebookPrompts], issuer: mcpIssuer, appUrl: mcpIssuer, extraRedirects: mcpExtra }));
   app.use('/api/mcp-oauth', requireAuth, createMcpAccountRouter({ store: mcpStore, issuer: mcpIssuer, extraRedirects: mcpExtra }));
@@ -3215,6 +3216,16 @@ async function startServer() {
     // any client that isn't a browser.
     app.use('/api', (req, res) => {
       res.status(404).json({ error: `No such endpoint: ${req.method} ${req.originalUrl}` });
+    });
+
+    // Makdive is its own product on its own address: same app files, Makdive's own name, icon and manifest in the head.
+    app.get('*', async (req, res, next) => {
+      if (!makdiveHosts().has(req.hostname.toLowerCase())) return next();
+      try {
+        const html = await fs.readFile(path.join(distPath, 'index.html'), 'utf8'); const { renderMakdiveShell } = await import('./server/services/makdiveShell.js');
+        res.type('html').setHeader('Cache-Control', 'no-cache'); res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        res.send(renderMakdiveShell(html, `https://${req.hostname}`));
+      } catch (error) { next(error); }
     });
 
     app.get('*', (req, res) => {

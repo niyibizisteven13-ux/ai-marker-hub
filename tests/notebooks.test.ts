@@ -62,18 +62,18 @@ const run = (h: ReturnType<typeof createMcpHandler>, name: string, args: unknown
 
 test('the connector gives an AI app notebook tools, the search and fetch pair ChatGPT looks for, and refuses invented citations', async () => {
   const nb = mk(); const h = createMcpHandler(notebookTools(nb, { uploadLink: (u, n) => `https://x/n/${u}.${n}`, pageUrl: (n) => `https://x/notebooks/${n}` }), { name: 't', version: '1' }, notebookPrompts);
-  const created = JSON.parse((await run(h, 'bwenge_create_notebook', { title: 'Study', kind: 'course' })).text); const id = created.id;
-  assert.ok(!(await run(h, 'bwenge_add_text_source', { notebookId: id, title: 'Lecture', text: GDP })).error);
-  const found = JSON.parse((await run(h, 'bwenge_search_notebook', { notebookId: id, query: 'inflation' })).text); assert.match(found.passages[0].text, /sustained rise/); assert.match(found.note, /cite them/);
+  const created = JSON.parse((await run(h, 'makdive_create_notebook', { title: 'Study', kind: 'course' })).text); const id = created.id;
+  assert.ok(!(await run(h, 'makdive_add_text_source', { notebookId: id, title: 'Lecture', text: GDP })).error);
+  const found = JSON.parse((await run(h, 'makdive_search_notebook', { notebookId: id, query: 'inflation' })).text); assert.match(found.passages[0].text, /sustained rise/); assert.match(found.note, /cite them/);
   const s = JSON.parse((await run(h, 'search', { query: 'unemployment' })).text); assert.ok(s.results.length >= 1); assert.deepEqual(Object.keys(s.results[0]).sort(), ['id', 'text', 'title', 'url']); assert.match(s.results[0].url, /notebooks\//);
   const f = JSON.parse((await run(h, 'fetch', { id: s.results[0].id })).text); assert.match(f.text, /without work/); assert.ok(f.title && f.url);
-  assert.match((await run(h, 'bwenge_save_note', { notebookId: id, text: 'Bad', citations: [{ source: 'S1', quote: 'not in the source at all' }] })).text, /not in the cited source|not in the source/);
-  assert.ok(!(await run(h, 'bwenge_save_note', { notebookId: id, text: 'Good', citations: [{ source: 'S1', quote: 'sustained rise in the general price level' }] })).error);
-  assert.equal(JSON.parse((await run(h, 'bwenge_get_notebook_upload_link', { notebookId: id })).text).expiresInMinutes, 120);
-  assert.ok((await run(h, 'bwenge_search_notebook', { notebookId: id, query: 'inflation' }, 'u2')).error, 'another person cannot read it');
+  assert.match((await run(h, 'makdive_save_note', { notebookId: id, text: 'Bad', citations: [{ source: 'S1', quote: 'not in the source at all' }] })).text, /not in the cited source|not in the source/);
+  assert.ok(!(await run(h, 'makdive_save_note', { notebookId: id, text: 'Good', citations: [{ source: 'S1', quote: 'sustained rise in the general price level' }] })).error);
+  assert.equal(JSON.parse((await run(h, 'makdive_get_notebook_upload_link', { notebookId: id })).text).expiresInMinutes, 120);
+  assert.ok((await run(h, 'makdive_search_notebook', { notebookId: id, query: 'inflation' }, 'u2')).error, 'another person cannot read it');
   assert.ok((await run(h, 'search', { query: 'inflation' }, 'u1', [])).error, 'without the scope the tools do not exist');
   const tools = ((await h({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { userId: 'u1', scopes: new Set([SCOPE_NOTEBOOKS]) })).body as any).result.tools;
-  assert.equal(tools.find((t: any) => t.name === 'search').annotations.readOnlyHint, true); assert.equal(tools.find((t: any) => t.name === 'bwenge_save_note').annotations.readOnlyHint, false);
+  assert.equal(tools.find((t: any) => t.name === 'search').annotations.readOnlyHint, true); assert.equal(tools.find((t: any) => t.name === 'makdive_save_note').annotations.readOnlyHint, false);
   const pr = ((await h({ jsonrpc: '2.0', id: 3, method: 'prompts/get', params: { name: 'study_notebook' } }, { userId: 'u1', scopes: new Set([SCOPE_NOTEBOOKS]) })).body as any).result.messages[0].content.text; assert.match(pr, /Answer only from the passages/);
 });
 

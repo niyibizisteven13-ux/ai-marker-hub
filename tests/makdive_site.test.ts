@@ -28,17 +28,16 @@ test('the Makdive page is served on its own hosts and nowhere else', async () =>
   assert.equal((await get('/', 'bwenge.space')).status, 204, 'the main site is untouched');
   assert.equal((await get('/', 'www.bwenge.space')).status, 204);
 });
-test('the page has no script, makes no claim with a number, and links to the app', async () => {
+test('the page has no script and makes no claim with a number', async () => {
   const html = await (await get('/', 'makdive.bwenge.space')).text();
   assert.doesNotMatch(html, /<script/i);
   const words = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ');
   assert.doesNotMatch(words, /\d+\s?%|accura|\d+x faster|trusted by|customers|\d{2,} (lecturers|universities|papers)/i);
-  assert.match(html, /https:\/\/bwenge\.space/);
+  assert.doesNotMatch(html.replace(/<style>[\s\S]*?<\/style>/, ''), /bwenge/i);
 });
-test('other paths and methods fall through to the app; legal pages go to the app', async () => {
+test('other paths and methods fall through to the app', async () => {
   assert.equal((await get('/api/exams', 'makdive.bwenge.space')).status, 204);
   assert.equal((await get('/', 'makdive.bwenge.space', 'POST')).status, 204);
-  const r = await get('/privacy', 'makdive.bwenge.space'); assert.equal(r.status, 302); assert.equal(r.headers.location, 'https://bwenge.space/privacy');
 });
 test('hosts can be set from the environment', () => {
   assert.deepEqual([...makdiveHosts(' A.example , b.example ,')], ['a.example', 'b.example']);
@@ -54,4 +53,24 @@ test('the browser recognises the Makdive hosts', async () => {
   const { isMakdiveHost } = await import('../src/auth/makdiveHost.ts');
   for (const h of ['makdive.bwenge.space', 'makdive.com', 'www.makdive.com', 'makdive.localhost']) assert.ok(isMakdiveHost(h), h);
   for (const h of ['bwenge.space', 'www.bwenge.space', 'notmakdive.com', 'makdive.com.evil.example', 'research.bwenge.space']) assert.ok(!isMakdiveHost(h), h);
+});
+
+test('Makdive has its own privacy and terms, its own icon and manifest, and links nowhere else', async () => {
+  for (const [path, word] of [['/privacy', /30 days/], ['/terms', /proposals/]] as const) {
+    const r = await get(path, 'makdive.bwenge.space'); assert.equal(r.status, 200, path);
+    const html = await r.text(); assert.match(html, word); assert.doesNotMatch(html, /<script/i);
+  }
+  const icon = await get('/favicon.svg', 'makdive.bwenge.space'); assert.equal(icon.status, 200); assert.match(String(icon.headers['content-type']), /svg/);
+  for (const sz of [180, 192, 512]) assert.equal((await get(`/icons-${sz}.png`, 'makdive.bwenge.space')).status, 200, String(sz));
+  const m = JSON.parse(await (await get('/manifest.webmanifest', 'makdive.bwenge.space')).text()); assert.equal(m.name, 'Makdive'); assert.equal(m.start_url, '/dashboard');
+  for (const path of ['/', '/privacy', '/terms']) {
+    const html = await (await get(path, 'makdive.bwenge.space')).text();
+    assert.doesNotMatch(html.replace(/<style>[\s\S]*?<\/style>/, ''), /bwenge/i, `${path} must not mention or link the other product`);
+  }
+  assert.equal((await get('/favicon.svg', 'bwenge.space')).status, 204, 'the main site keeps its own icon');
+});
+test('the app shell on a Makdive host carries Makdive, not Bwenge, in the head', async () => {
+  const { renderMakdiveShell } = await import('../server/services/makdiveShell.ts');
+  const out = renderMakdiveShell('<!doctype html><html><head><title>Bwenge.space | AI Tools</title><meta name="description" content="Bwenge.space tools"><meta property="og:title" content="Bwenge.space"><link rel="canonical" href="https://bwenge.space/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons-192.png"><meta name="theme-color" content="#060B12"><script type="application/ld+json">{"name":"Bwenge.space"}</script></head><body><div id="root"></div></body></html>', 'https://makdive.bwenge.space');
+  assert.match(out, /<title>Makdive/); assert.doesNotMatch(out.replace(/https?:\/\/[^"\s<]+/g, ''), /Bwenge/i, 'no Bwenge name or logo, only the address'); assert.match(out, /theme-color" content="#000000"/); assert.match(out, /<div id="root"><\/div>/);
 });

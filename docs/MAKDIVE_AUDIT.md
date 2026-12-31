@@ -22,7 +22,7 @@ TypeScript on both sides: Express server (`server.ts`, `server/`), React + Vite 
 | Dashboard of real activity | Missing | no overview page built from backend data |
 | Public website pages (features, how it works, ChatGPT, security, pricing, contact) | Missing | only landing, about, terms, privacy, our-story exist |
 | Marking batches with live status, retry without duplicates | Partial | runs, per-script states, retry, events; no batch page with counts |
-| Connector for Claude and ChatGPT | Partial | tools, consent, upload link, live page (see `BWENGE_CLAUDE_CONNECTOR.md`). Sign-in accepts Claude's redirect only; ChatGPT not yet (below) |
+| Connector for Claude and ChatGPT | Partial | tools, consent, upload link, live page (see `MAKDIVE_CONNECTOR.md`). Sign-in accepts Claude's redirect only; ChatGPT not yet (below) |
 | Relational model for exams, questions, scripts, results, annotations | Missing | these live in JSON files. Institution isolation is by owner, not by institution |
 | Institutions, roles, shared access | Partial | `Organization`, `OrganizationMember`, `User.role` exist; exams are not scoped to them |
 | S3-compatible storage, encryption at rest | Missing | `FileStore` on disk with signed URLs (swap points noted in the code) |

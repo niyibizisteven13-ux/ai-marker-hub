@@ -21,7 +21,7 @@ export interface McpRouteDeps { store: McpOAuthStore; tools: McpTool[]; prompts?
 /** Public endpoints: discovery, registration, authorize, token, revoke and /mcp itself. Mount at the site root. */
 export function createMcpPublicRouter(deps: McpRouteDeps) {
   const oauth = createMcpOAuth(deps.store, { issuer: deps.issuer, extraRedirects: deps.extraRedirects });
-  const handle = createMcpHandler(deps.tools, { name: 'bwenge', version: '1.1.0' }, deps.prompts ?? []);
+  const handle = createMcpHandler(deps.tools, { name: 'makdive', version: '1.1.0' }, deps.prompts ?? []);
   const r = Router();
   const mcpLimit = limiter(120, 60_000); const authLimit = limiter(30, 60_000);
   const metaUrl = `${deps.issuer.replace(/\/$/, '')}/.well-known/oauth-protected-resource`;

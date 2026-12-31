@@ -8,7 +8,7 @@ import { finalizeQuestion, preferenceLines, schemeBlock, secondOpinionCandidates
 import type { AiQuestionMark, ExamRecord, QuestionResult } from './types.js';
 
 /**
- * Marking by the lecturer's own Claude or ChatGPT (through the Bwenge connector). Bwenge keeps the records: the
+ * Marking by the lecturer's own Claude or ChatGPT (through the Makdive connector). Makdive keeps the records: the
  * scheme, the scripts, the proposed marks, the audit trail, the review and the release. The outside AI only reads
  * scripts and proposes marks; it can never confirm, override, release or change a scheme.
  *
@@ -33,14 +33,14 @@ export interface ExternalDeps {
   uploadLink?: (userId: string, examId: string) => string | null;
   /** Signs a short-lived link to the live marking screen for one exam. */
   liveLink?: (userId: string, examId: string) => string | null;
-  /** Starts Bwenge's own export: a marked PDF per script (ticks, crosses, circles, corrections), class report and workbook. */
+  /** Starts Makdive's own export: a marked PDF per script (ticks, crosses, circles, corrections), class report and workbook. */
   requestExport?: (userId: string, examId: string) => Promise<{ fresh: boolean }>;
   /** The signed-in lecturer's review page for one exam. */
   reviewUrl?: (examId: string) => string;
 }
 
 export const EXTERNAL_ACTOR = 'external-ai';
-/** One question's marking, in exactly the shape Bwenge's own marker returns (so it is checked by the same code). */
+/** One question's marking, in exactly the shape Makdive's own marker returns (so it is checked by the same code). */
 export type ProposedQuestion = ModelMark;
 const EMPTY_MATCH: MatchResult = { elements: [], questions: {}, unassigned: [] };
 
@@ -52,11 +52,11 @@ const REG_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$/;
  * by app and plan). A page photo costs roughly 1,500 to 2,000 units, a transcript page about 700, and the marking
  * notes for a script about 2,500. About 150,000 units are left for scripts after the rules and the scheme.
  */
-export function chatCapacity(pagesPerScript: number, scripts: number, readBy: 'bwenge' | 'ai' = 'ai') {
+export function chatCapacity(pagesPerScript: number, scripts: number, readBy: 'makdive' | 'ai' = 'ai') {
   const perPage = readBy === 'ai' ? 1800 : 700; const perScript = Math.max(1, pagesPerScript) * perPage + 2500;
   const perChat = Math.max(1, Math.floor(150_000 / perScript));
-  return { scriptsPerChat: perChat, pagesPerChat: perChat * Math.max(1, pagesPerScript), chatsNeeded: Math.max(1, Math.ceil(scripts / perChat)), basis: readBy === 'ai' ? 'the AI reads page photos' : 'Bwenge has read the handwriting and the AI reads the text',
-    advice: scripts <= perChat ? 'This fits in one chat.' : scripts <= perChat * 4 ? `About ${perChat} scripts fit in one chat. When it gets long, open a fresh chat and say "continue marking"; nothing is lost.` : `${scripts} scripts need about ${Math.ceil(scripts / perChat)} chats and will hit your plan's limits. For a class this size, let Bwenge mark it automatically overnight instead.` };
+  return { scriptsPerChat: perChat, pagesPerChat: perChat * Math.max(1, pagesPerScript), chatsNeeded: Math.max(1, Math.ceil(scripts / perChat)), basis: readBy === 'ai' ? 'the AI reads page photos' : 'Makdive has read the handwriting and the AI reads the text',
+    advice: scripts <= perChat ? 'This fits in one chat.' : scripts <= perChat * 4 ? `About ${perChat} scripts fit in one chat. When it gets long, open a fresh chat and say "continue marking"; nothing is lost.` : `${scripts} scripts need about ${Math.ceil(scripts / perChat)} chats and will hit your plan's limits. For a class this size, let Makdive mark it automatically overnight instead.` };
 }
 const MAX_ANSWER_CHARS = 6000;
 
@@ -75,7 +75,7 @@ export function createExternalMarking(deps: ExternalDeps) {
   const now = deps.now ?? (() => new Date().toISOString());
   const load = async (userId: string, examId: string) => deps.store.get(examId, userId).then((e) => e ?? fail('NOT_FOUND', 'No such examination.'));
   const confirmedScheme = (e: ExamRecord) => [...e.schemes].reverse().find((s) => s.status === 'confirmed' && s.scheme) ?? null;
-  const requireConsent = (e: ExamRecord) => { if (!e.externalAi?.enabled) fail('CONSENT_REQUIRED', 'The lecturer has not switched on marking with Claude or ChatGPT for this examination. Ask them to turn it on in Bwenge first.'); };
+  const requireConsent = (e: ExamRecord) => { if (!e.externalAi?.enabled) fail('CONSENT_REQUIRED', 'The lecturer has not switched on marking with Claude or ChatGPT for this examination. Ask them to turn it on in Makdive first.'); };
   const stepOk = (scheme: MarkingScheme, m: number) => (scheme.allowHalfMarks ? Number.isInteger(m * 2) : Number.isInteger(m));
 
   /** Problems that must be fixed before anyone marks: vague scheme or marks that do not add up. */
@@ -108,14 +108,14 @@ export function createExternalMarking(deps: ExternalDeps) {
   /** The marking scheme and the checks to run before marking. Teacher-written material, no student data, so no consent is needed. */
   async function brief(userId: string, examId: string) {
     const e = await load(userId, examId); const sv = confirmedScheme(e);
-    if (!sv?.scheme) return fail('NO_SCHEME', 'This examination has no confirmed marking scheme yet. The lecturer must upload and confirm it in Bwenge first.');
+    if (!sv?.scheme) return fail('NO_SCHEME', 'This examination has no confirmed marking scheme yet. The lecturer must upload and confirm it in Makdive first.');
     const s = sv.scheme; const problems = schemeProblems(s);
     return {
       examId: e.id, title: e.title, schemeVersion: sv.version, totalMarks: s.totalMarks, passPercent: e.passPercent, passMark: r2((s.totalMarks * e.passPercent) / 100), allowHalfMarks: s.allowHalfMarks, instructions: s.instructions,
       lecturerInstructions: e.preferences?.instructions ?? null,
       readyToMark: problems.length === 0, problems,
       questions: s.questions.map((q) => ({ id: q.id, number: q.number, text: q.text, maxMarks: q.maxMarks, marking: q.marking, criteria: q.criteria.map((c) => ({ id: c.id, description: c.description, marks: c.marks })), alternativePaths: q.alternativePaths.map((p) => ({ label: p.label, criteria: p.criteria.map((c) => ({ description: c.description, marks: c.marks })) })), levels: q.levels, acceptedAnswers: q.acceptedAnswers, errorCarriedForward: q.errorCarriedForward, workingRequired: q.workingRequired, noWorkingRule: q.noWorkingRule, notes: q.notes })),
-      markingRules: `${SYSTEM.replace('- Do not add up totals.', '- Bwenge adds the totals in code. If you report a total it is only cross-checked.')}\n\n${preferenceLines(e.preferences) || ''}`.trim(),
+      markingRules: `${SYSTEM.replace('- Do not add up totals.', '- Makdive adds the totals in code. If you report a total it is only cross-checked.')}\n\n${preferenceLines(e.preferences) || ''}`.trim(),
       schemeAsTheMarkerSees: s.questions.map((q) => schemeBlock(q, s.allowHalfMarks)).join('\n\n'),
     };
   }
@@ -125,7 +125,7 @@ export function createExternalMarking(deps: ExternalDeps) {
     return scheme.questions.some((q) => { const x = r.questions.find((y) => y.questionId === q.id); return !x || (!x.ai && !x.override); });
   };
 
-  /** The next scripts to mark. Each comes as the same numbered transcript Bwenge's own marker reads. Registration number only. */
+  /** The next scripts to mark. Each comes as the same numbered transcript Makdive's own marker reads. Registration number only. */
   async function nextScripts(userId: string, examId: string, limit = 5, after?: string) {
     const e = await load(userId, examId); requireConsent(e);
     const sv = confirmedScheme(e); if (!sv?.scheme) return fail('NO_SCHEME', 'No confirmed marking scheme.');
@@ -137,10 +137,10 @@ export function createExternalMarking(deps: ExternalDeps) {
     const scripts = [];
     for (const sub of group) {
       const doc = sub.documentId ? await deps.documents.get(userId, sub.documentId).catch(() => null) : null;
-      if (!doc) { scripts.push({ registrationNumber: sub.candidateId, pages: sub.pages, readBy: 'you', transcript: null, how: `Bwenge has not read this script. Call bwenge_get_script_page for pages 1 to ${sub.pages} and read the handwriting yourself. You cannot cite element ids, so the lecturer will see these marks flagged for review. Anything you cannot read: answerFound true with a readingConcern, never a guess.` }); continue; }
+      if (!doc) { scripts.push({ registrationNumber: sub.candidateId, pages: sub.pages, readBy: 'you', transcript: null, how: `Makdive has not read this script. Call makdive_get_script_page for pages 1 to ${sub.pages} and read the handwriting yourself. You cannot cite element ids, so the lecturer will see these marks flagged for review. Anything you cannot read: answerFound true with a readingConcern, never a guess.` }); continue; }
       const match = matchAnswers(doc.result, doc.corrections, scheme);
       scripts.push({
-        registrationNumber: sub.candidateId, pages: sub.pages, readBy: 'bwenge',
+        registrationNumber: sub.candidateId, pages: sub.pages, readBy: 'makdive',
         transcript: match.elements.map((el) => transcriptLine(el, numberOf).slice(0, MAX_ANSWER_CHARS)).join('\n'),
         unassignedElements: match.unassigned.length,
         howToCite: 'Each line starts with [elementId | page | matched question | flags]. Cite those element ids and copy short quotes exactly. UNCERTAIN READING means it may be a misread: mark the most plausible reading and describe the effect in readingConcern.',
@@ -150,7 +150,7 @@ export function createExternalMarking(deps: ExternalDeps) {
     return { remaining: todo.length, returned: scripts.length, scripts, next: group.length ? group[group.length - 1].candidateId : null };
   }
 
-  /** Saves proposed marks for one script, checked by the same code that checks Bwenge's own marker. Never confirms or releases. */
+  /** Saves proposed marks for one script, checked by the same code that checks Makdive's own marker. Never confirms or releases. */
   async function proposeMarks(userId: string, examId: string, input: { registrationNumber: string; questions: ProposedQuestion[]; claimedTotal?: number; secondOpinion?: boolean; scannedInChat?: { nameOnPaper?: string; pages?: number } }) {
     let exam = await load(userId, examId); requireConsent(exam);
     // A script photographed in the chat is not in the exam yet: record it, marks and notes only (no file is stored).
@@ -180,7 +180,7 @@ export function createExternalMarking(deps: ExternalDeps) {
     } else {
       for (const q of scheme.questions) if (byQ.has(q.id) && !prior?.questions.find((x) => x.questionId === q.id)?.ai) errors.push(`Question ${q.number} has no first marking to compare with.`);
     }
-    // The same checks as Bwenge's own marker: per-criterion steps, evidence that is really in the script, quotes that really match.
+    // The same checks as Makdive's own marker: per-criterion steps, evidence that is really in the script, quotes that really match.
     const finalized = new Map<string, AiQuestionMark>();
     for (const [id, m] of byQ) {
       const q = scheme.questions.find((x) => x.id === id)!; const ai = finalizeQuestion(q, scheme.allowHalfMarks, m, match, meta);
@@ -213,12 +213,12 @@ export function createExternalMarking(deps: ExternalDeps) {
       saved: true, registrationNumber: sub.candidateId, total, maxTotal: scheme.totalMarks, percent: r2((100 * total) / scheme.totalMarks), nearPassMark: Math.abs(total - pass) <= scheme.totalMarks * 0.03,
       confidence: Object.fromEntries([...finalized].map(([id, a]) => [scheme.questions.find((q) => q.id === id)!.number, a.confidence?.level ?? 'medium'])),
       flagged: [...finalized].filter(([, a]) => a.reviewFlags.length).map(([id, a]) => ({ question: scheme.questions.find((q) => q.id === id)!.number, why: a.reviewFlags[0].detail.slice(0, 140) })),
-      needsSecondMarking: secondQs.length ? { questions: secondQs, instruction: 'Mark these questions again independently, as a second examiner, from the scheme and the script only. Send them with secondOpinion true. Bwenge compares the two markings and flags any difference for the lecturer.' } : null,
-      skippedBecauseLecturerDecided: skipped, status: 'proposed: the lecturer must review and confirm in Bwenge',
+      needsSecondMarking: secondQs.length ? { questions: secondQs, instruction: 'Mark these questions again independently, as a second examiner, from the scheme and the script only. Send them with secondOpinion true. Makdive compares the two markings and flags any difference for the lecturer.' } : null,
+      skippedBecauseLecturerDecided: skipped, status: 'proposed: the lecturer must review and confirm in Makdive',
     };
   }
 
-  /** Builds the marked papers with Bwenge's own annotator, from the marks saved above. The AI never draws; Bwenge does, from checked marks. */
+  /** Builds the marked papers with Makdive's own annotator, from the marks saved above. The AI never draws; Makdive does, from checked marks. */
   async function finishMarking(userId: string, examId: string) {
     const e = await load(userId, examId); requireConsent(e);
     if (!deps.requestExport) return fail('EXPORT_UNAVAILABLE', 'Marked papers cannot be built on this server.');
@@ -227,7 +227,7 @@ export function createExternalMarking(deps: ExternalDeps) {
     const r = await deps.requestExport(userId, examId).catch((err: { message?: string }) => fail('EXPORT_FAILED', String(err?.message ?? 'The marked papers could not be started.').slice(0, 200)));
     return {
       started: true, alreadyUpToDate: r.fresh, scriptsMarked: marked, withPenMarksOnThePaper: withPaper,
-      withoutPenMarks: marked - withPaper ? `${marked - withPaper} script(s) were read by the AI from page images, so Bwenge has no positions to draw on. They still get their marks and a report, but no pen marks until Bwenge has read them.` : null,
+      withoutPenMarks: marked - withPaper ? `${marked - withPaper} script(s) were read by the AI from page images, so Makdive has no positions to draw on. They still get their marks and a report, but no pen marks until Makdive has read them.` : null,
       reviewAndDownload: deps.reviewUrl?.(e.id) ?? null,
       tell: 'Tell the lecturer to open the link: each script shows the scanned paper with ticks, crosses, circles and short corrections, and a marked PDF per script can be downloaded. The marks are proposals until the lecturer confirms them there.',
     };
@@ -277,9 +277,9 @@ export function createExternalMarking(deps: ExternalDeps) {
       confirmedByLecturer: results.filter((r) => r.questions.length && r.questions.every((q) => q.confirmed || q.override)).length,
       released: results.filter((r) => r.released && r.released.resultUpdatedAt === r.updatedAt).length,
       needLecturerAttention: summaries.filter((s) => s.openFlags > 0).length,
-      capacity: chatCapacity(Math.max(1, Math.round(e.submissions.reduce((a, s) => a + (s.pages || 0), 0) / Math.max(1, e.submissions.filter((s) => s.pages).length)) || 4), Math.max(0, total - results.length), e.submissions.some((s) => s.documentId) ? 'bwenge' : 'ai'),
+      capacity: chatCapacity(Math.max(1, Math.round(e.submissions.reduce((a, s) => a + (s.pages || 0), 0) / Math.max(1, e.submissions.filter((s) => s.pages).length)) || 4), Math.max(0, total - results.length), e.submissions.some((s) => s.documentId) ? 'makdive' : 'ai'),
       table: rows, struggledMost: hardest, liveScreen: deps.liveLink?.(userId, e.id) ?? null, markedPapers: deps.reviewUrl?.(e.id) ?? null,
-      note: 'All marks are proposals until the lecturer confirms them in Bwenge. Show the lecturer the liveScreen link so they can watch the marking as it happens.',
+      note: 'All marks are proposals until the lecturer confirms them in Makdive. Show the lecturer the liveScreen link so they can watch the marking as it happens.',
     };
   }
   return { setConsent, listExams, brief, nextScripts, proposeMarks, progress, schemeProblems, createUploadLink, scriptPage, finishMarking, markingNotes };
