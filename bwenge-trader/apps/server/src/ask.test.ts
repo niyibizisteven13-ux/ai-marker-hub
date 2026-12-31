@@ -8,6 +8,7 @@ import type { Lite, LiteAsk } from './lite.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { route } from './liteAgent.js';
 import { factsOf, headOf, sayFacts } from './marketFacts.js';
 import { METHODS } from './methods.js';
 import { createThesisDesk } from './thesisDesk.js';
@@ -59,5 +60,9 @@ describe('Ask, on real prices', () => {
       const live = { chart: 'M5' as Timeframe, onText: (t: string) => { seen += t; } }, r = way === 'chat' ? await a.chat('Is Silver a buy?', [], 'ip', s.symbol, live) : await a.agent('Is Silver a buy?', [], 'ip', s.symbol, undefined, 'ann', live);
       expect(r.answer.startsWith('**No trade: Silver**'), way).toBe(true); expect(r.answer, way).not.toMatch(/own view|41\.80|dollar/); expect(seen.trim(), way).toBe(r.answer.trim()); expect(sent[0], way).toContain('VERDICT: No trade');
     }
+  });
+  it('does not take "what should I do with my salary" for a trade', () => {
+    const at = { symbol: 'BTCUSD' as const, price: 66000 }; for (const q of ['What should I do with my first salary', 'what should i do with my life', 'what can i do for my mother']) expect(route(q, at)?.jobs ?? [], q).toEqual([]);
+    for (const q of ['what should i do', 'what should i do now', 'what should i do with this trade setup']) expect(route(q, at)?.jobs.length, q).toBeGreaterThan(0);
   });
 });
