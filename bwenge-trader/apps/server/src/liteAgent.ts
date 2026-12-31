@@ -3,6 +3,7 @@ import { marketIn, SYMBOL_IDS, specOf, takeMarket, type SymbolId } from '@bwenge
 import { asksView, depthOf, EASY, explainApp, FRAME_NAME, noAddress, readApp, type AiMark, type AppAct, type Frame, type RunState } from '@bwenge/core';
 import { findLessons } from './liteLessons.js';
 import { riskHere } from './riskMind.js';
+import { offMarket } from './marketTalk.js';
 export { marketIn };
 
 /**
@@ -122,7 +123,7 @@ export function route(typedText: string, at: { symbol: SymbolId; price: number }
   else if (!acted && !other && has(/^(?:please |can you |just |so )*(?:give|show|send|tell|what)\b/) && has(/\bentry\b/) && has(/\b(?:stops?|sl|targets?|tp)\b/) && !has(/\bplan\b/)) add('signal_now');
   else if (!acted && !has(/\b(?:my|why|explain|move|change|set|draw|mark|should|if|when|mean|plan)\b/) && ((!other && has(/\b(?:entry|stop(?: loss)?|sl|targets?|tp|take profit|side|direction)(?: price| level)? (?:of|for|on) (?:the|this|that) (?:live )?(?:signal|trade)\b/)) || bare)) add('signal_now');
   else if (!acted && !has(/^where (?:do|can) i (?:set|change|find)\b/) && has(/\b(?:plan|give|suggest|find|show|make|set)\b.*\b(?:trade|entry|position|setup)\b|^(?:please |can you |now )*(?:plan|find|suggest) (?:me )?(?:a |the )?(?:buy|sell|long|short)\b|\bwhere (?:do|should|can|could) i (?:enter|get in|buy|sell)\b/)) add('plan_trade', has(/\b(?:buy|long)\b/) === has(/\b(?:sell|short)\b/) ? {} : { direction: has(/\b(?:buy|long)\b/) ? 'long' : 'short' });
-  else if (!acted && !other && has(/\bwhat (?:should|can|do) i (?:buy|sell|trade|do)\b|\bbuy or (?:a )?sell\b|\b(?:any|is there a|got a|give me a?) ?(?:live )?signals?\b|\bshould i (?:buy|sell|trade|enter)\b|\b(?:good|right) time to (?:buy|sell)\b/)) add('signal_now');
+  else if (!acted && !other && !(offMarket(q) && /\bi do \w+ \w+/i.test(q)) && has(/\bwhat (?:should|can|do) i (?:buy|sell|trade|do)\b|\bbuy or (?:a )?sell\b|\b(?:any|is there a|got a|give me a?) ?(?:live )?signals?\b|\bshould i (?:buy|sell|trade|enter)\b|\b(?:good|right) time to (?:buy|sell)\b/)) add('signal_now');
   // "why did bitcoin fall" is about this market now; "why do prices fall" is a lesson and went out above.
   if (!acted && !search && has(/\b(?:why|what (?:made|caused|moved|drove|pushed|sent|is (?:moving|driving|pushing|happening (?:to|with))|happened))\b/) && has(/\b(?:drop\w*|fall\w*|fell|dump\w*|crash\w*|down|ris(?:e|es|ing|en)|rose|up|pump\w*|jump\w*|rall\w+|spik\w+|mov\w+|tank\w*|surg\w+|soar\w*|plung\w*|sell(?:ing)? ?off|slid\w*|sank|happen\w+|red|green|low|high)\b/) && !has(/\b(?:trend|signal|rsi|macd|my|you|bot|dollar|levels?|stop|target|order|usually|normally)\b/)) add('why_move', { symbol: market ?? at.symbol });
   if (!acted && has(/\bnews\b|\b(?:tariffs?|rate (?:cuts?|hikes?)|wars?|sanctions|inflation|cpi|nfp|fomc|hacks?|trump|elections?)\b/) && has(/\b(?:effects?|affects?|impacts?|really (?:move|matter)|(?:does|do|did|will|would|can|how (?:much|far))\b.*\b(?:move|matter|change|push|shake)s?|moves?\b.*\b(?:most|more)|which news|fear)\b/)) add('news_effect', { symbol: market ?? at.symbol });
