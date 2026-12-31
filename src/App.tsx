@@ -72,6 +72,7 @@ const UpgradePage = lazyPage(() => import('./pages/UpgradePage'));
 const ConnectClaudePage = lazyPage(() => import('./pages/ConnectClaudePage'));
 const NotebooksPage = lazyPage(() => import('./pages/NotebooksPage'));
 import { isMakdiveHost, MAKDIVE_HOME } from './auth/makdiveHost';
+const DashboardPage = lazyPage(() => import('./pages/DashboardPage'));
 const ConnectSignIn = lazyPage(() => import('./pages/ConnectSignIn'));
 const ExamReviewPage = lazyPage(() => import('./pages/ExamReviewPage'));
 const FormStudioPage = lazyPage(() => import('./pages/FormStudioPage'));
@@ -1819,6 +1820,10 @@ export default function App() {
 
   if (authenticatedUser && /^\/exams(\/|$)/.test(window.location.pathname)) {
     return <ExamReviewPage onBack={() => { window.history.pushState({}, '', '/'); window.location.reload(); }} />;
+  }
+
+  if (authenticatedUser && /^\/dashboard\/?$/.test(window.location.pathname)) {
+    return <Suspense fallback={null}><DashboardPage onBack={() => { window.location.href = '/chat'; }} /></Suspense>;
   }
 
   if (authenticatedUser && /^\/notebooks(\/|$)/.test(window.location.pathname)) {
