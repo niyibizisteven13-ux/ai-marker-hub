@@ -29,7 +29,7 @@ const json = async <T,>(r: Response): Promise<T> => { const j = await r.json().c
 
 function Mark({ size = 30 }: { size?: number }) { return <svg role="img" aria-label="Makdive" width={size} height={size} viewBox="0 0 64 64" fill="none"><path d="M11 42V12L32 54 53 12v30" stroke="currentColor" strokeWidth="7" strokeLinejoin="miter" /></svg>; }
 function Shell({ children }: { children: ReactNode }) {
-  return <main className="relative min-h-[100dvh] overflow-hidden bg-black text-white antialiased"><div aria-hidden className="pointer-events-none absolute -top-48 right-[-10rem] h-[32rem] w-[32rem] rounded-full bg-white/[0.06] blur-3xl" /><div className="relative mx-auto w-full max-w-6xl px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-6">{children}</div></main>;
+  return <main className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-contain bg-black text-white antialiased"><div aria-hidden className="pointer-events-none absolute -top-48 right-[-10rem] h-[32rem] w-[32rem] rounded-full bg-white/[0.06] blur-3xl" /><div className="relative mx-auto w-full max-w-6xl px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-6">{children}</div></main>;
 }
 function Highlight({ text, query }: { text: string; query: string }) {
   const terms = useMemo(() => [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 2))], [query]);
