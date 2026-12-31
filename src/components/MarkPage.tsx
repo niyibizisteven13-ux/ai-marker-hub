@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, Camera, Check, ChevronDown, Loader2, Moon, Pa
 import { authFetch } from '../utils/authFetch';
 import { FileThumb, PreviewDialog } from './FilePreview';
 import type { ChatAttachment } from '../types';
+import { BRAND } from '../brand';
 
 /** From this many scripts, overnight marking (half price) is chosen by default. */
 const OVERNIGHT_FROM = 15;
@@ -193,7 +194,7 @@ export default function MarkPage({ onClose, onMark, onScan, incoming, covered = 
       </header>
       <main className="mx-auto flex w-full max-w-[840px] flex-1 flex-col px-4 pb-28 sm:px-6 sm:pb-10">
         <h1 className="mt-1 text-center sm:mt-4 font-display text-[28px] font-medium tracking-tight sm:text-[32px]">What are we <span className="text-[var(--brand)]">marking</span> today?</h1>
-        <p className="mx-auto mt-2 hidden max-w-xl text-center text-[14px] text-neutral-400 sm:block">Add the students' scripts and the marking scheme or the question paper. Bwenge grades typed answers and shows each step in the chat.</p>
+        <p className="mx-auto mt-2 hidden max-w-xl text-center text-[14px] text-neutral-400 sm:block">Add the students' scripts and the marking scheme or the question paper. {BRAND} grades typed answers and shows each step in the chat.</p>
 
         <section className={`mt-5 overflow-hidden sm:mt-7 rounded-[20px] border bg-[var(--app-panel)] shadow-[0_12px_40px_rgba(0,0,0,.25)] transition-colors ${dragging ? 'border-[var(--brand)]/70' : 'border-white/[0.12]'}`}>
           {items.length === 0 ? (
@@ -263,7 +264,7 @@ export default function MarkPage({ onClose, onMark, onScan, incoming, covered = 
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--brand)] text-[11px] font-bold text-white">2</span>
                 Now add the marking scheme or the question paper
               </div>
-              <p className="mt-1 text-[12.5px] text-neutral-400">Bwenge marks against your scheme. With only the question paper, it writes the scheme first and shows it to you.</p>
+              <p className="mt-1 text-[12.5px] text-neutral-400">{BRAND} marks against your scheme. With only the question paper, it writes the scheme first and shows it to you.</p>
               <div role="radiogroup" aria-label="Which document" className="mt-2.5 grid max-w-sm grid-cols-2 gap-1 rounded-xl bg-white/[0.05] p-1 text-[12.5px]">
                 {(['scheme', 'paper'] as const).map((k) => (
                   <button key={k} type="button" role="radio" aria-checked={guideKind === k} onClick={() => setGuideKind(k)}
@@ -315,7 +316,7 @@ export default function MarkPage({ onClose, onMark, onScan, incoming, covered = 
 
         {items.length > 0 && (
           <section aria-label="Summary" className="mt-4 hidden grid-cols-2 gap-2.5 sm:grid sm:grid-cols-4">
-            <Stat value={scheme || paper ? '✓' : '!'} label={scheme ? 'marking scheme attached' : paper ? 'question paper: Bwenge writes the scheme from it' : 'add the marking scheme or the question paper'} tone={scheme || paper ? 'ok' : 'warn'} />
+            <Stat value={scheme || paper ? '✓' : '!'} label={scheme ? 'marking scheme attached' : paper ? `question paper: ${BRAND} writes the scheme from it` : 'add the marking scheme or the question paper'} tone={scheme || paper ? 'ok' : 'warn'} />
             <Stat value={summary.students || '—'} label={`student${summary.students === 1 ? '' : 's'} found`} />
             <Stat value={summary.checking ? '…' : summary.pages} label={summary.checking ? 'checking pages' : `pages, ${summary.handwritten} handwritten or scanned`} />
             <Stat value={summary.retake} label="photos to retake" tone={summary.retake ? 'warn' : undefined} />

@@ -18,7 +18,7 @@ const reader: AssignmentReader = {
       { marking: { state: 'marking', percent: null } }, {}] };
   },
 };
-const info = { name: 'bwenge', version: '1' };
+const info = { name: 'makdive', version: '1' };
 const who = (scopes: string[], userId = 'u1'): McpPrincipal => ({ userId, scopes: new Set(scopes) });
 const rpc = (method: string, params?: unknown, id: number | null = 1) => (id === null ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params });
 const text = (r: any) => r.body.result.content[0].text as string;
@@ -50,7 +50,7 @@ test('tools/list shows only tools the token has scope for, all read-only', async
 test('a tool outside the scopes looks exactly like a missing tool and never runs', async () => {
   calls.length = 0;
   const h = createMcpHandler(assignmentTools(reader), info);
-  const noScope: any = await h(rpc('tools/call', { name: 'bwenge_list_assignments', arguments: {} }), who([]));
+  const noScope: any = await h(rpc('tools/call', { name: 'makdive_list_assignments', arguments: {} }), who([]));
   const missing: any = await h(rpc('tools/call', { name: 'does_not_exist', arguments: {} }), who([SCOPE_ASSIGNMENTS_READ]));
   assert.deepEqual(noScope.body.error, missing.body.error);
   assert.deepEqual(calls, []);
@@ -59,23 +59,23 @@ test('a tool outside the scopes looks exactly like a missing tool and never runs
 test('tools only ever act for the principal, and results carry no student data', async () => {
   calls.length = 0;
   const h = createMcpHandler(assignmentTools(reader), info);
-  const l = await h(rpc('tools/call', { name: 'bwenge_list_assignments', arguments: { openOnly: true } }), who([SCOPE_ASSIGNMENTS_READ], 'u1'));
+  const l = await h(rpc('tools/call', { name: 'makdive_list_assignments', arguments: { openOnly: true } }), who([SCOPE_ASSIGNMENTS_READ], 'u1'));
   assert.deepEqual(calls, ['list:u1']);
   assert.equal(JSON.parse(text(l)).count, 1);
-  const s = await h(rpc('tools/call', { name: 'bwenge_assignment_summary', arguments: { id: 'a1' } }), who([SCOPE_ASSIGNMENTS_READ]));
+  const s = await h(rpc('tools/call', { name: 'makdive_assignment_summary', arguments: { id: 'a1' } }), who([SCOPE_ASSIGNMENTS_READ]));
   assert.deepEqual(JSON.parse(text(s)), { id: 'a1', title: 'Essay', open: true, dueAt: null, submissions: 4, late: 1, marked: 2, released: 1, percent: { average: 70, min: 60, max: 80 } });
 });
 
 test("another user's assignment is reported as not found, with no detail", async () => {
   const h = createMcpHandler(assignmentTools(reader), info);
-  const r: any = await h(rpc('tools/call', { name: 'bwenge_assignment_summary', arguments: { id: 'a1' } }), who([SCOPE_ASSIGNMENTS_READ], 'u2'));
+  const r: any = await h(rpc('tools/call', { name: 'makdive_assignment_summary', arguments: { id: 'a1' } }), who([SCOPE_ASSIGNMENTS_READ], 'u2'));
   assert.equal(r.body.result.isError, true);
   assert.equal(text(r), 'No such assignment.');
 });
 
 test('bad arguments are an error result, not a crash', async () => {
   const h = createMcpHandler(assignmentTools(reader), info);
-  const r: any = await h(rpc('tools/call', { name: 'bwenge_assignment_summary', arguments: { id: 5 } }), who([SCOPE_ASSIGNMENTS_READ]));
+  const r: any = await h(rpc('tools/call', { name: 'makdive_assignment_summary', arguments: { id: 5 } }), who([SCOPE_ASSIGNMENTS_READ]));
   assert.equal(r.body.result.isError, true);
   assert.match(text(r), /^Invalid arguments/);
 });

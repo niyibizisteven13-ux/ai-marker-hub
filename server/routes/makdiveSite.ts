@@ -1,13 +1,13 @@
 import { Router } from 'express';
+import { MAKDIVE_ICON_SVG, MAKDIVE_PNG } from '../services/makdiveAssets.js';
+import { makdiveManifest } from '../services/makdiveShell.js';
 
 /**
  * The Makdive public site. It answers only on the hosts listed in MAKDIVE_SITE_HOSTS (default makdive.bwenge.space,
  * makdive.com, www.makdive.com), so bwenge.space itself is unchanged. Everything is one self-contained page (inline CSS,
  * no scripts), which suits the app's content security policy. Any other path on those hosts falls through to the app.
- * Nothing here states a number, a customer or an accuracy figure: the product has not measured any yet.
+ * Nothing here states a number, a customer or an accuracy figure: the product has not measured any yet. It links nowhere else: Makdive is its own product, with its own privacy and terms.
  */
-const APP = 'https://bwenge.space';
-
 export function makdiveHosts(env: string | undefined = process.env.MAKDIVE_SITE_HOSTS): Set<string> {
   return new Set((env?.trim() ? env : 'makdive.bwenge.space,makdive.com,www.makdive.com').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
 }
@@ -143,8 +143,37 @@ const page = () => `<!doctype html>
 </div></section>
 
 <footer><div class="wrap"><a class="brand" href="/">${M(18)}makdive</a><span>&copy; Makdive</span>
-<div class="r"><a href="${APP}/privacy">Privacy</a><a href="${APP}/terms">Terms</a><a href="/login">Log in</a></div></div></footer>
+<div class="r"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/login">Log in</a></div></div></footer>
 </body></html>`;
+
+const legal = (title: string, body: string) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${title} · Makdive</title><meta name="theme-color" content="#000000"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>${CSS}.doc{max-width:720px;margin:0 auto;padding:56px 24px 96px}.doc h1{font-size:clamp(34px,6vw,52px);letter-spacing:-.045em;margin:0 0 6px;max-width:none}.doc h2{font-size:22px;letter-spacing:-.03em;margin:38px 0 8px}.doc p,.doc li{color:var(--mute);font-size:17px;line-height:1.55}.doc li{margin:6px 0}.doc .up{font-size:14px;margin:0 0 24px}</style></head><body>
+<nav><div class="wrap"><a class="brand" href="/">${M(22)}makdive</a><div class="r"><a class="l" href="/login">Log in</a></div></div></nav>
+<main class="doc">${body}</main>
+<footer><div class="wrap"><a class="brand" href="/">${M(18)}makdive</a><span>&copy; Makdive</span><div class="r"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div></div></footer></body></html>`;
+
+// What these pages say is what the code does. If a retention period or a data flow changes, change it here too.
+export const PRIVACY = legal('Privacy', `<h1>Privacy</h1><p class="up">Last updated 31 December 2026. Makdive is in early access.</p>
+<h2>What we keep</h2><ul>
+<li><b>Your account:</b> your email address and name, while your account exists.</li>
+<li><b>Your exams:</b> the question paper, the marking scheme, the scripts you add, the marks, your corrections and the marked papers.</li>
+<li><b>Your notebooks:</b> the sources you add and the notes you save.</li></ul>
+<h2>How long</h2><ul>
+<li>Exams and everything in them are deleted 30 days after the last change to the exam.</li>
+<li>Notebooks are kept for up to five years after the last change.</li>
+<li>A link for uploading scripts or notebook files stops working after two hours.</li></ul>
+<h2>AI</h2><p>Makdive uses AI models to read and mark scripts, so the content of a script is sent to those models to do that. If you connect your own Claude or ChatGPT, that AI works on your own plan and is given registration numbers, not student names. Marks from an AI are proposals; you check and approve them.</p>
+<h2>Who sees it</h2><p>Your exams and notebooks are private to your account. We do not sell your data, and we do not show other people your students&rsquo; work.</p>
+<h2>Cookies</h2><p>We use a sign-in cookie to keep you signed in. We do not use advertising cookies.</p>`);
+
+export const TERMS = legal('Terms', `<h1>Terms</h1><p class="up">Last updated 31 December 2026. Makdive is in early access.</p>
+<h2>Using Makdive</h2><p>Makdive helps lecturers mark scripts. Only add scripts and materials you have the right to use, and only for marking and teaching.</p>
+<h2>You decide</h2><p>AI can make mistakes. Marks from Makdive or from an AI you connect are proposals. You are responsible for checking them and for the marks you release to students.</p>
+<h2>Early access</h2><p>Makdive is new. Features can change, and records are deleted on the schedule in the privacy page. Keep your own copy of anything you need to keep, including marked papers and results you export.</p>
+<h2>Your account</h2><p>Keep your sign-in details to yourself. Do not use Makdive to break the law, to attack the service, or to access anyone else&rsquo;s account.</p>
+<h2>Changes</h2><p>We may update these terms and the privacy page. The date at the top shows the latest version.</p>`);
 
 export function createMakdiveSiteRouter(hosts: Set<string> = makdiveHosts()) {
   const r = Router();
@@ -155,8 +184,14 @@ export function createMakdiveSiteRouter(hosts: Set<string> = makdiveHosts()) {
       res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
       return res.send(page());
     }
-    if (req.path === '/robots.txt') return res.type('text/plain').send('User-agent: *\nAllow: /\n');
-    if (req.path === '/privacy' || req.path === '/terms') return res.redirect(302, `${APP}${req.path}`);
+    if (req.path === '/robots.txt') return res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /exams\nDisallow: /notebooks\n');
+    const html = (body: string) => res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(body);
+    if (req.path === '/privacy') return html(PRIVACY);
+    if (req.path === '/terms') return html(TERMS);
+    if (req.path === '/favicon.svg') return res.set('Cache-Control', 'public, max-age=86400').type('image/svg+xml').send(MAKDIVE_ICON_SVG);
+    const png = /^\/icons-(180|192|512)\.png$/.exec(req.path);
+    if (png) return res.set('Cache-Control', 'public, max-age=86400').type('image/png').send(MAKDIVE_PNG[Number(png[1]) as 180 | 192 | 512]);
+    if (req.path === '/manifest.webmanifest') return res.set('Cache-Control', 'public, max-age=3600').type('application/manifest+json').send(JSON.stringify(makdiveManifest()));
     return next();
   });
   return r;

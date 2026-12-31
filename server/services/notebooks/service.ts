@@ -8,7 +8,7 @@ import { splitDocumentIntoChunks } from '../ExtractionQualityService.js';
 
 /**
  * Notebooks: a person's own place for a subject, a course or a research project. Sources go in once (files, pasted
- * text), are cut into passages with their page, and every answer, whether from Bwenge or from the person's own Claude or
+ * text), are cut into passages with their page, and every answer, whether from Makdive or from the person's own Claude or
  * ChatGPT, is built from those passages and cites them. Notes are kept with their citations, and a citation is only
  * accepted when its quote really is in the source, so an AI cannot invent a reference.
  */

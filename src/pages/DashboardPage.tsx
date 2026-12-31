@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { authFetch } from '../utils/authFetch';
+import { isMakdiveHost } from '../auth/makdiveHost';
 import { attentionOf, hardestQuestion, summarizePercents, totalsOf, type ExamRow } from './dashboardMath';
 
 /**
@@ -158,7 +159,7 @@ export default function DashboardPage({ onBack }: { onBack?: () => void }) {
         <a className="dz-brand" href="/dashboard"><Logo />makdive</a>
         {NAV.map((n) => <a key={n.k} href={n.href} className={n.k === 'dash' ? 'on' : ''} aria-current={n.k === 'dash' ? 'page' : undefined}><Ic n={n.icon} />{n.label}</a>)}
         <span className="sp" />
-        <a href="/chat" onClick={onBack ? (e) => { e.preventDefault(); onBack(); } : undefined}><Ic n="chat" />Chat</a>
+        {!isMakdiveHost() && <a href="/chat" onClick={onBack ? (e) => { e.preventDefault(); onBack(); } : undefined}><Ic n="chat" />Chat</a>}
       </aside>
 
       <main className="dz-main">
