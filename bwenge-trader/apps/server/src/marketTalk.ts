@@ -14,6 +14,19 @@ const ELSE = /\b(?:my (?:trades?|orders?|account|balance|history|notes?|mistakes
 export const asksMarket = (q: string): boolean => MARKET.test(q) && !ELSE.test(q);
 /** Is there more in the question than how the market stands? Only then an AI has something to add to what code wrote. */
 export const asksMore = (q: string): boolean => /\b(?:i(?!\s+(?:buy|sell|do|trade|enter|go)\b)|i'?m|my|mine|if|how|explain|means?|compare\w*|versus|vs|risks?|lots?|news|because|than|between|\d+)\b/i.test(q.replace(/\b(?:should|can|do|could|would) i\b/gi, ''));
+const CHARTS = /\b(?:this|that|these|those|it|its|here|now|today|tonight|tomorrow|yesterday|week|month|(?:buy|sell)ers?|bulls?|bears?|volumes?|support|resistance|levels?|zones?|lines?|candles?|patterns?|momentum|strong(?:er|est)?|weak(?:er|est)?|strength|news|headlines?|events?|positions?|orders?|stops?|targets?|liquidity|analy\w+|decide|decision|research|update|recap|summary|situation|scan|watch\w*|look(?:ing)?|see|check|coins?|crypto|forex|stocks?|pairs?|gold|dollar|fed|rates?|risk\w*|trader?s?|play|structure|swing|scalp\w*|regime|state|volatil\w*|odds|chances?|likely|wait\w*|safe|ready|holding|open|closed?|timeframes?|pick|everything|protection|(?:want|get|got|go) in|h1|h4|d1|m5|m15|daily|hourly|weekly)\b/i;
+/** A question that has nothing to do with a market: about money in general, life, or the person. Whatever tool the small AI picks for it, a market report is no answer. */
+export const offMarket = (q: string): boolean => !MARKET.test(q) && !CHARTS.test(q) && !/\d/.test(q);
+/** "How can I be rich?" */
+export const asksRich = (q: string): boolean => /\b(?:(?:be|become|get|getting|becoming|make me|am i) (?:very |really |super |so )?(?:rich|wealthy|a (?:multi)?millionaire|a billionaire)|(?:make|earn|making|earning) (?:a lot of |lots of |more |some |big |good |easy |fast |quick |real |a living|a million)+ ?(?:money|cash|dollars|income)?|(?:make|earn|making|earning) money|(?:rich|wealthy|millionaire) (?:fast|quick(?:ly)?|soon|from|with|by)|financial(?:ly)? (?:free\w*|independen\w*)|quit my job)\b/i.test(q) && !/\b(?:did|today|week|this|bot|app|you|platform|fidx\w*|signals?|method)\b/i.test(q);
+export const RICH = `**No app, signal or AI can make you rich quickly.** Most people who day trade lose money. What builds wealth for most people is slow:
+
+- **Earn more than you spend.** A skill people pay for does more than any trade at the start
+- **Keep money aside** for about 3 to 6 months of living, and pay off costly debt first
+- **Invest what is left** every month, spread widely, for many years. Growth on growth does the work
+- **Keep trading small.** Use only money you can lose, about 1% of it at risk on one trade, and practise on the demo account first
+
+Be careful with anyone who promises fast or sure profit. This is general information, not personal advice.`;
 /** They ask why it moved. */
 export const asksWhy = (q: string): boolean => /\b(?:why|reason|cause[ds]?|what (?:moved|happened|pushed|made|drove)|because)\b/i.test(q);
 
