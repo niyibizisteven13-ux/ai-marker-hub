@@ -8,7 +8,7 @@ import type { Lite, LiteAsk } from './lite.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { headOf, sayFacts } from './marketFacts.js';
+import { factsOf, headOf, sayFacts } from './marketFacts.js';
 import { METHODS } from './methods.js';
 import { createThesisDesk } from './thesisDesk.js';
 
@@ -42,6 +42,15 @@ describe('Ask, on real prices', () => {
     const s = snapshot('rally'), late: Array<() => void> = [], d = createThesisDesk({ file: join(mkdtempSync(join(tmpdir(), 'desk-')), 'd.json'), methods: METHODS, now: () => s.now, open: () => true, price: () => s.price, patience: 30, around: () => ({ news: [], fresh: null, event: null, calendar: false, figures: [], chances: null }) as never, fetcher: (async () => new Response('', { status: 500 })) as unknown as typeof fetch, candles: (_id, tf) => (tf === 'M5' ? new Promise((ok) => late.push(() => ok(s.sets.M5!))) : Promise.resolve(s.sets[tf] ?? [])) });
     const a = (await d.facts('XAGUSD', 'M5', { source: 'Hyperliquid' })).facts; expect(a.ways).toBeNull(); expect(sayFacts(a)).toContain('The 5-minute candles are still loading, so I give no levels yet.'); expect(a.trends.map((t) => t.tf)).toEqual(['D1', 'H4', 'H1', 'M15']);
     late.forEach((f) => f()); await new Promise((r) => setTimeout(r, 5)); const b = (await d.facts('XAGUSD', 'M5', { source: 'Hyperliquid' })).facts; expect(b.ways).not.toBeNull(); expect(headOf(b)).toBe(headOf(factsAt(s, 'M5')));
+  });
+  it('a question that is not about a market gets no market report, whatever tool the AI picks', async () => {
+    const { s, a } = await desk('breakout'), got: LiteAsk[] = [], wrong = { ...ai('I am the assistant of this app.', got), pick: async () => ({ text: '{"tools":["decide"]}', spent: { input: 0, output: 0 } }) } as unknown as Lite, say = async (q: string) => (await a.lite(wrong, q, [], s.symbol, `u${n++}`, { agent: true, chart: 'M5' })).answer;
+    for (const q of ['How can I be rich', 'how do I get rich fast?', 'How can I make money']) { const t = await say(q); expect(t, q).toContain('No app, signal or AI can make you rich quickly.'); expect(t, q).not.toContain('Bitcoin'); }
+    expect(got).toHaveLength(0); expect(await say('who created you')).toBe('I am the assistant of this app.'); expect(got[0]!.facts).not.toMatch(/Bitcoin|VERDICT/); expect(await say('Should I buy or sell now?')).toContain('**Buy: Bitcoin**');
+  });
+  it('an open trade: nothing new is opened, in one sentence', () => {
+    const s = snapshot('breakout'), x = factsOf({ symbol: s.symbol, now: s.now, open: true, price: s.price, priceAt: s.priceAt, chart: 'M5', source: 'Binance', sets: s.sets, tested: { decision: 'hold', frame: 'D1', why: 'Your AI buy is open. The stop is at 46316.60 and only moves towards the profit.', legs: [], passed: true } });
+    expect(headOf(x)).toContain('Your AI buy is open with its stop at 46316.60, so I open nothing new. '); expect(x.verdict).toBe('No trade');
   });
   it('a greeting or a lesson gets no verdict', async () => { for (const q of ['hi', 'What is a stop loss?']) expect((await ask('rally', q, 'A stop loss closes a trade at a price you chose.')).answer, q).not.toContain('No trade'); });
   it('the other AI is held to the same facts, in the chat and with tools', async () => {
