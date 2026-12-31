@@ -12,7 +12,7 @@ export default function ConnectSignIn({ onLoginSuccess }: { onLoginSuccess: (use
   const here = `${window.location.pathname}${window.location.search}`;
   const asking = new URLSearchParams(window.location.search).has('request');
   return (
-    <main className="relative flex min-h-[100dvh] justify-center overflow-hidden bg-black px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))] text-white antialiased">
+    <main className="fixed inset-0 z-50 flex justify-center overflow-y-auto overflow-x-hidden overscroll-contain bg-black px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))] text-white antialiased">
       <div aria-hidden className="pointer-events-none absolute -top-40 right-[-8rem] h-[28rem] w-[28rem] rounded-full bg-white/[0.07] blur-3xl" />
       <div className="relative w-full max-w-md">
         <header className="mb-7 flex items-start gap-4">

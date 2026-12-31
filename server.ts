@@ -46,6 +46,7 @@ import datasetRoutes from './server/routes/datasetRoutes.js';
 import { analyticsRouter, assessmentRouter, documentsRouter, jobsRouter } from './server/routes/educationRoutes.js';
 import { examChat, overnightJobQueue, startEducationRuntime } from './server/services/educationRuntime.js';
 import { examsRouter, createUploadLinkRouter } from './server/routes/examRoutes.js';
+import { createMakdiveSiteRouter } from './server/routes/makdiveSite.js';
 import { createAssignmentsRouter, createPublicAssignmentsRouter } from './server/routes/assignmentRoutes.js';
 import { createCoursesRouter } from './server/routes/courseRoutes.js';
 import { createPublicFormExamRouter, createOwnerFormExamRouter } from './server/routes/formExamRoutes.js';
@@ -548,6 +549,7 @@ app.use('/api/assessment', requireAuth, assessmentRouter);
 app.use('/api/jobs', requireAuth, jobsRouter);
 app.use('/api/documents', requireAuth, documentsRouter);
 app.use(createUploadLinkRouter());
+app.use(createMakdiveSiteRouter());
 app.use('/api/exams', requireAuth, examsRouter);
 app.use('/api/notebooks', requireAuth, notebooksRouter);
 // Assignments: students hand in through the shared link without an account; the rest is the teacher's.
