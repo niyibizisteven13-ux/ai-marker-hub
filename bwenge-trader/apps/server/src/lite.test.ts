@@ -30,6 +30,13 @@ describe('Lite', () => {
     const run = async (total: number) => { const m = model(['All is calm.']), f = ((u: string, i?: RequestInit) => (String(u).endsWith('/props') ? Promise.resolve(new Response(JSON.stringify({ total_slots: total }))) : m.f(u, i))) as typeof fetch, l = await up({ url: 'http://x', fetcher: f }); await new Promise((r) => setTimeout(r, 5)); await l.ask(ask()); await l.pick({ system: 's', messages: [], max: 5 }); await l.pick({ system: 's', messages: [], max: 5, background: true }); l.stop(); return m.seen.map((x) => x.id_slot); };
     expect(await run(3)).toEqual([0, 1, 2]); expect(await run(1)).toEqual([undefined, undefined, undefined]);
   });
+  it('chooses tools with one training and answers with the other, when the server has both', async () => {
+    const first = { id: 0, path: '/opt/fidx-lite/2b-own.gguf', scale: 0.5 }, second = { id: 1, path: '/opt/fidx-lite/2b-answers-0.75.gguf', scale: 0 };
+    const run = async (list: unknown, total = 3) => { const m = model(['All is calm.']), f = ((u: string, i?: RequestInit) => (String(u).endsWith('/props') ? Promise.resolve(new Response(JSON.stringify({ total_slots: total }))) : String(u).endsWith('/lora-adapters') ? Promise.resolve(new Response(JSON.stringify(list))) : m.f(u, i))) as typeof fetch, l = await up({ url: 'http://x', fetcher: f }); await new Promise((r) => setTimeout(r, 5)); await l.ask(ask()); await l.pick({ system: 's', messages: [], max: 5 }); await l.pick({ system: 's', messages: [], max: 5, background: true }); l.stop(); return m.seen.map((x) => x.lora); };
+    const answers = [{ id: 0, scale: 0 }, { id: 1, scale: 0.75 }], tools = [{ id: 0, scale: 0.5 }, { id: 1, scale: 0 }];
+    expect(await run([first, second])).toEqual([answers, tools, tools]); expect(await run([first, second], 1)).toEqual([answers, tools, tools]);
+    for (const list of [[first], [], { error: 'no' }, [first, { ...second, path: '/x/other.gguf' }]]) expect(await run(list)).toEqual([undefined, undefined, undefined]);
+  });
   it('streams whole words, and asks for no thinking', async () => {
     const { f, seen } = model(['Gold is at 2403.70 now.']), l = await up({ url: 'http://x/', fetcher: f }), got: string[] = []; const r = await l.ask(ask({ onText: (t) => got.push(t) }));
     expect(r.text).toBe('Gold is at 2403.70 now.'); expect(got.join('')).toBe(r.text); expect(got.length).toBeGreaterThan(3); expect(got.some((t) => /240$|2403\.$/.test(t))).toBe(false); expect(r.spent).toEqual({ input: 50, output: 9 });
