@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -12,6 +12,8 @@ import { createApp, type AppOptions } from './app.js';
 import { AiError } from './claude.js';
 import { createLite, enoughAt, fitTurns, LITE_SYSTEM, loopAt, wordGate, type LiteAsk } from './lite.js';
 import { findLessons } from './liteLessons.js';
+/** A Wednesday at noon, and running from there: gold is open, whatever day the tests are run on. */
+const real = Date.now.bind(Date), shift = Date.UTC(2026, 11, 16, 12) - real(); vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
 
 const servers: Server[] = []; afterAll(() => servers.forEach((s) => s.close()));
 /** A model that says these things, one after another, in small pieces. */

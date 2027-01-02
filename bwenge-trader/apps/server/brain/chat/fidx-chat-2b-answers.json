@@ -1,1 +1,1 @@
-{"model": "Qwen/Qwen3.5-2B", "steps": 1539, "minutes": 471, "before": 2.5041, "after": 0.5049, "lessons": 6329, "test": 176, "sha256": "fc49fa55ce484261182cf8068fb82a4f5e5bd38074a50ce50df23b2413ff68d3", "strength": 0.75}
+{"model": "Qwen/Qwen3.5-2B", "steps": 1853, "minutes": 562, "before": 2.4945, "after": 0.4261, "lessons": 7430, "test": 192, "sha256": "bce5ccf718db29161028a60229af71c820c9e54d8d041c8eb958818bed6aa804", "strength": 0.75}
