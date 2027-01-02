@@ -60,6 +60,12 @@ if [ "${OWN:-on}" != off ] && [ -f "$TRAINED.gguf" ] && [ -f "$TRAINED.json" ]; 
   WANT="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sha256??"")' "$TRAINED.json")"
   if [ "$(sha256sum "$TRAINED.gguf" | cut -d' ' -f1)" = "$WANT" ]; then $SUDO install -m 644 "$TRAINED.gguf" "$LITE_DIR/$MODEL-own.gguf"; STRENGTH="$(node -e 'const s=Number(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).strength);console.log(s>0&&s<=1?s:1)' "$TRAINED.json")"; LEARNED=" --lora-scaled $LITE_DIR/$MODEL-own.gguf:$STRENGTH"; echo "With our own training, at strength $STRENGTH."; else echo "The training file is damaged, so it is left out."; fi
 fi
+# A second training writes the answers, and the first then only chooses the tools. It is loaded at strength 0: the app asks for it by name.
+SECOND="$TRAINED-answers"; ONE="$LEARNED"
+if [ -n "$LEARNED" ] && [ -f "$SECOND.gguf" ] && [ -f "$SECOND.json" ]; then
+  read -r WANT STRENGTH < <(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")),s=Number(j.strength);console.log(j.sha256??"",s>0&&s<=1?s:1)' "$SECOND.json")
+  if [ "$(sha256sum "$SECOND.gguf" | cut -d' ' -f1)" = "$WANT" ]; then $SUDO install -m 644 "$SECOND.gguf" "$LITE_DIR/$MODEL-answers-$STRENGTH.gguf"; LEARNED="$LEARNED,$LITE_DIR/$MODEL-answers-$STRENGTH.gguf:0"; echo "A second training writes the answers, at strength $STRENGTH."; else echo "The second training is damaged and left out."; fi
+fi
 
 say "Starting it"
 start() {
@@ -91,7 +97,8 @@ $SUDO systemctl daemon-reload; $SUDO systemctl enable -q fidx-lite; $SUDO system
 for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break; sleep 2; done
 curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1
 }
-if ! start && [ -n "$LEARNED" ]; then echo "It does not start with our training. Going on without it."; LEARNED=""; start || true; fi
+if ! start && [ "$LEARNED" != "$ONE" ]; then echo "It does not start with both trainings. Going on with the first."; LEARNED="$ONE"; fi
+if ! { curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 || start; } && [ -n "$LEARNED" ]; then echo "It does not start with our training. Going on without it."; LEARNED=""; start || true; fi
 curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null || { $SUDO journalctl -u fidx-lite -n 15 --no-pager; echo "Lite did not start. The site was not changed."; exit 1; }
 SPEED="$(curl -fsS "http://127.0.0.1:$PORT/v1/chat/completions" -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"Explain a stop loss in three sentences."}],"max_tokens":120,"chat_template_kwargs":{"enable_thinking":false}}' | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log((JSON.parse(s).timings?.predicted_per_second??0).toFixed(1)))')"
 echo "It writes $SPEED tokens a second here."

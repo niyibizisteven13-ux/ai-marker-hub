@@ -62,6 +62,12 @@ export function enoughAt(text: string, most: number): number {
   for (const e of ends) { const k = text.slice(from, e).trim().toLowerCase().split(/\s+/).slice(0, 4).join(' '), n = (starts.get(k) ?? 0) + 1; if (n > 3 && !/\d/.test(k)) return from; starts.set(k, n); if (text.slice(0, e).split(/\s+/).length >= most) return e; from = e; }
   return -1;
 }
+type Lora = Array<{ id: number; scale: number }>;
+/** Which training does which work, from what the server has loaded. */
+export function twoOf(all: Array<{ id: number; path: string; scale: number }>): { tools: Lora; answers: Lora } | null {
+  if (!Array.isArray(all) || all.length !== 2) return null; const name = (x: { path: string }) => /-answers-(\d(?:\.\d+)?)\.gguf$/.exec(String(x.path)), b = all.find(name), a = all.find((x) => x !== b), k = b ? Number(name(b)![1]) : 0; if (!a || !b || !(k > 0 && k <= 1) || !(a.scale > 0)) return null;
+  return { tools: [{ id: a.id, scale: a.scale }, { id: b.id, scale: 0 }], answers: [{ id: a.id, scale: 0 }, { id: b.id, scale: k }] };
+}
 const LONG = /\b(?:detail\w*|deep\w*|long(?:er)?|full\w*|complete\w*|everything|step by step|in depth|more|lesson|teach|course|list|all|guide)\b/i;
 /** Only the finished sentences. */
 const whole = (t: string) => /^[\s\S]*[.!?](?=\s|$)/.exec(t)?.[0].trim() ?? '';
@@ -74,7 +80,11 @@ export function createLite(o: LiteOptions) {
   const f = o.fetcher ?? fetch, now = o.now ?? Date.now, log = o.log ?? (() => {}), room = o.room ?? 16_384, words = o.words ?? 4_096, slots = Math.max(1, o.slots ?? 1), line = o.line ?? 8, perDay = o.perDay ?? 100, quiet = o.quietMs ?? 90_000, reading = o.readMs ?? Math.max(quiet, o.quietMs ? 0 : 300_000), base = o.url.replace(/\/+$/, '');
   const head = { 'content-type': 'application/json', ...(o.key ? { authorization: `Bearer ${o.key}` } : {}) }, mine = new Set<string>(), queue: Array<() => void> = []; let up = false, running = 0, spare: AbortController | null = null, day = '', used = new Map<string, number>();
   /** Answers, tool choices and the server's own reading each keep a place of their own in the model's memory, so none makes it read the fixed rules of another again. Still one at a time. An older set-up has one place: then nothing changes. */
-  let lanes = false; const places = async () => { try { const r = await f(`${base}/props`, { headers: head, signal: AbortSignal.timeout(5_000) }), j = r.ok ? await r.json() as { total_slots?: number } : null; lanes = slots === 1 && (j?.total_slots ?? 1) >= 3; } catch { lanes = false; } };
+  let lanes = false;
+  /** Two trainings over one model: one chooses the tools, the other writes the answers. Each was the better one at its work in the exams. The server says which it has, and the name of the second holds its strength. With one or none, nothing is asked for. */
+  let two: { tools: Lora; answers: Lora } | null = null;
+  const trained = async () => { try { const r = await f(`${base}/lora-adapters`, { headers: head, signal: AbortSignal.timeout(5_000) }), all = r.ok ? await r.json() as Array<{ id: number; path: string; scale: number }> : []; two = twoOf(all); } catch { two = null; } };
+  const places = async () => { await trained(); try { const r = await f(`${base}/props`, { headers: head, signal: AbortSignal.timeout(5_000) }), j = r.ok ? await r.json() as { total_slots?: number } : null; lanes = slots === 1 && (j?.total_slots ?? 1) >= 3; } catch { lanes = false; } };
   const check = async () => { let ok = false; try { ok = (await f(`${base}/health`, { headers: head, signal: AbortSignal.timeout(5_000) })).ok; } catch { /* down */ } if (ok !== up) { up = ok; if (ok) void places(); if (ok && o.warm) setTimeout(() => void warm(), 1_000).unref?.(); log(up ? 'lite: ready' : 'lite: not answering, everything else goes on without it'); } return up; };
   void check(); const timer = setInterval(() => void check(), o.checkMs ?? 20_000); timer.unref?.();
   const count = (u: string) => { const d = new Date(now()).toISOString().slice(0, 10); if (d !== day) { day = d; used = new Map(); } return used.get(u) ?? 0; };
@@ -90,7 +100,7 @@ export function createLite(o: LiteOptions) {
     const halt = new AbortController(), stop = () => halt.abort(); a.signal?.addEventListener('abort', stop, { once: true }); if (a.signal?.aborted) stop(); let still: ReturnType<typeof setTimeout> | undefined, silent = false, round = -1, begun = false; const alive = () => { clearTimeout(still); still = setTimeout(() => { silent = true; stop(); }, begun ? quiet : reading); };
     const gate = wordGate(a.wrong, (t) => a.onText?.(t)), spent: Spent = { input: 0, output: 0 }; let raw = ''; alive();
     try {
-      const r = await f(`${base}/v1/chat/completions`, { method: 'POST', headers: head, redirect: 'error', signal: halt.signal, body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, return_progress: true, max_tokens: plain?.max ?? words, ...(plain ? { temperature: 0 } : { temperature: 0.3, top_p: 0.9, top_k: 20, presence_penalty: 0.4 }), cache_prompt: true, ...(lanes ? { id_slot: plain?.lane ?? 0 } : {}), ...(plain?.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'line', strict: true, schema: plain.schema } } } : {}), chat_template_kwargs: { enable_thinking: false } }) });
+      const r = await f(`${base}/v1/chat/completions`, { method: 'POST', headers: head, redirect: 'error', signal: halt.signal, body: JSON.stringify({ messages, stream: true, stream_options: { include_usage: true }, return_progress: true, max_tokens: plain?.max ?? words, ...(plain ? { temperature: 0 } : { temperature: 0.3, top_p: 0.9, top_k: 20, presence_penalty: 0.4 }), cache_prompt: true, ...(lanes ? { id_slot: plain?.lane ?? 0 } : {}), ...(two ? { lora: plain?.lane ? two.tools : two.answers } : {}), ...(plain?.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'line', strict: true, schema: plain.schema } } } : {}), chat_template_kwargs: { enable_thinking: false } }) });
       if (!r.ok || !r.body) { log(`lite ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`); void check(); throw new AiError('FAILED', 'Lite could not answer right now.'); }
       const take = (l: string) => { if (!l.startsWith('data:')) return; const data = l.slice(5).trim(); if (!data || data === '[DONE]') return; let j: any; try { j = JSON.parse(data); } catch { return; } if (j.usage) { spent.input = Number(j.usage.prompt_tokens) || 0; spent.output = Number(j.usage.completion_tokens) || 0; } const t = j.choices?.[0]?.delta?.content; if (typeof t === 'string' && t) { begun = true; if (plain) raw += t; else gate.push(t); } };
       // fetch can lose the stop signal once the answer has begun, so the reader is stopped by hand too.
